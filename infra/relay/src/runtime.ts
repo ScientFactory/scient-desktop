@@ -100,17 +100,12 @@ const layerRelayApi = Layer.mergeAll(
  * Full relay domain runtime composed from only its external boundaries
  * (`RelayDb`, `RelayConfiguration`, `IdentityProvider`, `HttpClient`,
  * `ManagedEndpointTunnelClient`, `ManagedEndpointDnsClient`, `HookInbox`,
- * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`).
+ * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`, `SharedCache`).
  */
 // SCIENT-FORK:START account-deletion — heads the runtime chain, which is at pipe's arity limit.
 const layerScientAccountDeletion = ScientAccountDeletion.layer.pipe(
   Layer.provideMerge(
-    Layer.mergeAll(
-      AccountRecords.layer,
-      ClerkUsers.layer,
-      LinkSupersession.layer,
-      AppleSignInRevocation.layer,
-    ),
+    Layer.mergeAll(AccountRecords.layer, ClerkUsers.layer, AppleSignInRevocation.layer),
   ),
 );
 // SCIENT-FORK:END account-deletion
@@ -122,6 +117,9 @@ export const layerRelayRuntime = layerScientAccountDeletion.pipe(
   Layer.provideMerge(
     HostRequests.layer.pipe(
       Layer.provideMerge(EnvironmentLinker.layer),
+      // SCIENT-FORK:START link-supersession
+      Layer.provideMerge(LinkSupersession.layer),
+      // SCIENT-FORK:END link-supersession
       Layer.provideMerge(
         Layer.mergeAll(HostRequests.layerStore, HostRequests.layerAccountAddresses),
       ),

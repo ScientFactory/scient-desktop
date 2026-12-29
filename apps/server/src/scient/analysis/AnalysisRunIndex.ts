@@ -28,6 +28,8 @@ const encodeCursorJson = Schema.encodeSync(CursorJson);
 const decodeCursorJson = Schema.decodeUnknownOption(CursorJson);
 
 interface IndexedRunRow {
+  readonly run_id: string;
+  readonly started_at: string;
   readonly summary_json: string;
 }
 
@@ -123,6 +125,20 @@ const make = Effect.gen(function* () {
 
   const mapError = (operation: string) =>
     Effect.mapError((cause: unknown) => new AnalysisRunIndexError({ operation, cause }));
+
+  /** One row another version wrote must not hide every other run. */
+  const readableRuns = (rows: ReadonlyArray<IndexedRunRow>) =>
+    Effect.forEach(
+      rows,
+      (row) =>
+        decodeSummary(row.summary_json).pipe(
+          Effect.tapError(() =>
+            Effect.logWarning("analysis run skipped as unreadable", { runId: row.run_id }),
+          ),
+          Effect.option,
+        ),
+      { concurrency: 16 },
+    ).pipe(Effect.map(Arr.getSomes));
 
   const indexedFields = (run: AnalysisRunSummaryType, summaryJson: string) => ({
     project_id: run.projectId,
@@ -277,14 +293,12 @@ const make = Effect.gen(function* () {
   const listNonTerminal = Effect.fn("AnalysisRunIndex.listNonTerminal")(
     function* (projectId: string) {
       const rows = yield* sql<IndexedRunRow>`
-        SELECT summary_json FROM scient_analysis_run_index
+        SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
         WHERE project_id = ${projectId}
           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')
         ORDER BY started_at ASC, run_id ASC
       `;
-      return yield* Effect.forEach(rows, (row) => decodeSummary(row.summary_json), {
-        concurrency: 16,
-      });
+      return yield* readableRuns(rows);
     },
     (effect) => effect.pipe(mapError("list-non-terminal")),
   );
@@ -292,15 +306,13 @@ const make = Effect.gen(function* () {
   const listRetainedTerminal = Effect.fn("AnalysisRunIndex.listRetainedTerminal")(
     function* (projectId: string) {
       const rows = yield* sql<IndexedRunRow>`
-        SELECT summary_json FROM scient_analysis_run_index
+        SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
         WHERE project_id = ${projectId}
           AND storage_status = 'retained'
           AND status IN ('succeeded', 'failed', 'cancelled', 'lost')
         ORDER BY started_at ASC, run_id ASC
       `;
-      return yield* Effect.forEach(rows, (row) => decodeSummary(row.summary_json), {
-        concurrency: 16,
-      });
+      return yield* readableRuns(rows);
     },
     (effect) => effect.pipe(mapError("list-retained-terminal")),
   );
@@ -358,7 +370,7 @@ const make = Effect.gen(function* () {
       let rows: ReadonlyArray<IndexedRunRow>;
       if (input.relativePath !== undefined && cursor !== null) {
         rows = yield* sql<IndexedRunRow>`
-          SELECT summary_json FROM scient_analysis_run_index
+          SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
           WHERE project_id = ${input.projectId}
             AND relative_path = ${input.relativePath}
             AND (started_at < ${cursor.startedAt}
@@ -367,13 +379,13 @@ const make = Effect.gen(function* () {
         `;
       } else if (input.relativePath !== undefined) {
         rows = yield* sql<IndexedRunRow>`
-          SELECT summary_json FROM scient_analysis_run_index
+          SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
           WHERE project_id = ${input.projectId} AND relative_path = ${input.relativePath}
           ORDER BY started_at DESC, run_id DESC LIMIT ${rowLimit}
         `;
       } else if (cursor !== null) {
         rows = yield* sql<IndexedRunRow>`
-          SELECT summary_json FROM scient_analysis_run_index
+          SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
           WHERE project_id = ${input.projectId}
             AND (started_at < ${cursor.startedAt}
               OR (started_at = ${cursor.startedAt} AND run_id < ${cursor.runId}))
@@ -381,26 +393,21 @@ const make = Effect.gen(function* () {
         `;
       } else {
         rows = yield* sql<IndexedRunRow>`
-          SELECT summary_json FROM scient_analysis_run_index
+          SELECT run_id, started_at, summary_json FROM scient_analysis_run_index
           WHERE project_id = ${input.projectId}
           ORDER BY started_at DESC, run_id DESC LIMIT ${rowLimit}
         `;
       }
-      const decoded = yield* Effect.forEach(
-        rows.slice(0, input.limit),
-        (row) => decodeSummary(row.summary_json),
-        { concurrency: 16 },
-      );
+      const page = rows.slice(0, input.limit);
       const hasMore = rows.length > input.limit;
+      // The cursor follows the rows, so a page that skipped one still leads to the next.
+      const last = page.at(-1);
       return {
-        runs: decoded,
+        runs: yield* readableRuns(page),
         hasMore,
         nextCursor:
-          hasMore && decoded.length > 0
-            ? analysisRunHistoryCursor(
-                decoded[decoded.length - 1]!.receipt.startedAt,
-                decoded[decoded.length - 1]!.receipt.runId,
-              )
+          hasMore && last !== undefined
+            ? analysisRunHistoryCursor(last.started_at, last.run_id)
             : null,
       } satisfies AnalysisListRunsResult;
     },

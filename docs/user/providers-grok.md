@@ -11,8 +11,7 @@ For shared account controls, see [Providers in Scient](./providers.md).
 1. In **Settings > Providers**, turn on **Grok Build**.
 2. Choose **Sign in** and finish in your browser. A paid plan is required.
 
-To use an API key instead, set `CURSOR_API_KEY` in the provider's settings or on the computer that
-runs it. The key is then used instead of browser sign-in.
+Choose **Use API key** to use a key for this instance. Remove it to return to browser sign-in.
 
 Each provider instance keeps its own sign-in, separate from the desktop app and any CLI. Signing
 out stops that instance's running sessions and forgets its saved sign-in, but keeps conversation

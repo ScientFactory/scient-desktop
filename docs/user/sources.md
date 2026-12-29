@@ -1415,7 +1415,8 @@ name, for example "add a methods paragraph from this comparison to
 ## Save from the Browser
 
 In the Browser, choose **Save to Library** from the tab's menu. Select a
-passage first to keep it in the source's note.
+passage first to keep it in the source's note. Saving a page sets up the
+thread's folder as a Scient project first if it is not one yet.
 
 - On an article page, Scient reads the DOI, PMID, arXiv ID or ISBN the page
   states, checks it at its registry and saves the work with the registry's
@@ -1871,7 +1872,8 @@ whole Library, and check quotes against it before they give them to you: `scient
 `scient_sources_quote_check` says whether a quote is exactly in a paper (or the
 same once spacing, ligatures and line-break hyphens are evened out), on which
 page, and what the paper says instead when it is not there. An agent can also
-save a web page with `scient_sources_save_page`, keeping a passage as you would.
+save a web page with `scient_sources_save_page`, keeping a passage as you would,
+and save a paper from its link alone, as a [link's card](link-previews.md) does.
 
 The conversation's [permission mode](permission-modes.md) and provider approval
 flow still apply to writes. Library tools read and change the current

@@ -19,13 +19,11 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { mergeEnvironmentSettings } from "../../hooks/useSettings"; // SCIENT-FORK
+import { separateModelSeed, useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useTextGenerationTargets } from "../../textGenerators";
 import {
-  dedicatedModelSeed, // SCIENT-FORK
   getTextGenerationModelOptionsByInstance,
   resolveAppModelSelectionState,
   selectsPlanAgent,
@@ -46,7 +44,7 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 
 const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; description: string }> =
   {
@@ -71,6 +69,7 @@ const MODE_OPTIONS: Record<SourceControlWritingStyleMode, { label: string; descr
   };
 
 export function SourceControlWritingSettingsSection() {
+  const subsection = useSettingsSubsection();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -78,7 +77,7 @@ export function SourceControlWritingSettingsSection() {
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
   const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
+  const { environment, connectedEnvironments, targets, target, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
@@ -216,7 +215,7 @@ export function SourceControlWritingSettingsSection() {
   );
 
   return (
-    <SettingsSection id="source-control-text-generation" title={gt`Commits & pull requests`}>
+    <SettingsSection {...subsection("source-control-text-generation")}>
       <SettingsRow
         serverScoped
         settingKeys={["sourceControlWritingStyle"]}
@@ -374,7 +373,7 @@ export function SourceControlWritingSettingsSection() {
                       instanceEntries={instanceEntries}
                       modelOptionsByInstance={reviewGuideModelOptionsByInstance}
                       triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                      triggerAriaLabel={gt`Review guide model`}
+                      settingLabel={gt`Review guide model`}
                       {...(mixedReviewGuideModel ? { triggerLabel: gt`Mixed` } : {})}
                       getModelDisabledReason={reviewGuideModelDisabledReason}
                       onInstanceModelChange={(instanceId, model) => {
@@ -429,20 +428,18 @@ export function SourceControlWritingSettingsSection() {
                         updateSettings({ reviewGuideModelSelection: null });
                         return;
                       }
-                      const seedCandidates = [
-                        activeSelection,
-                        reviewGuideSelection,
-                        ...projectAgentProviders.map((provider) =>
-                          resolveAppModelSelectionState(settings, [provider]),
-                        ),
-                      ];
-                      const isUsableSeed = (candidate: typeof activeSelection) =>
-                        projectAgentProviders.some(
-                          (provider) => provider.instanceId === candidate.instanceId,
-                        ) &&
-                        reviewGuideModelDisabledReason(candidate.instanceId, candidate.model) ===
-                          null;
-                      const seed = seedCandidates.find(isUsableSeed) ?? reviewGuideSelection;
+                      const writerIsAgent = projectAgentProviders.some(
+                        (provider) => provider.instanceId === activeSelection.instanceId,
+                      );
+                      const seed = separateModelSeed({
+                        key: "reviewGuideModelSelection",
+                        targets,
+                        source: target,
+                        settings,
+                        providers: projectAgentProviders,
+                        entries: instanceEntries,
+                        preferred: writerIsAgent ? activeSelection : reviewGuideSelection,
+                      });
                       const reason = reviewGuideModelDisabledReason(seed.instanceId, seed.model);
                       if (reason) {
                         toastManager.add({
@@ -452,13 +449,7 @@ export function SourceControlWritingSettingsSection() {
                         });
                         return;
                       }
-                      updateSettings({
-                        reviewGuideModelSelection: createModelSelection(
-                          seed.instanceId,
-                          seed.model,
-                          seed.options,
-                        ),
-                      });
+                      updateSettings({ reviewGuideModelSelection: seed });
                     }}
                     aria-label={gt`Use a separate review guide model`}
                   />
@@ -561,7 +552,11 @@ export function SourceControlWritingSettingsSection() {
           control={
             !hasServerTargets ? (
               <span className="text-sm text-muted-foreground">
-                <T>Connect an environment to choose its source control writer model.</T>
+                {configPending ? (
+                  <T>Loading…</T>
+                ) : (
+                  <T>Connect an environment to choose its source control writer model.</T>
+                )}
               </span>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -579,7 +574,7 @@ export function SourceControlWritingSettingsSection() {
                     instanceEntries={writerEntries}
                     modelOptionsByInstance={modelOptionsByInstance}
                     triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                    triggerAriaLabel={gt`Source control writer model`}
+                    settingLabel={gt`Source control writer model`}
                     {...(mixedWriterModel ? { triggerLabel: gt`Mixed` } : {})}
                     {...(environmentId
                       ? {
@@ -640,45 +635,29 @@ export function SourceControlWritingSettingsSection() {
                   checked={mixedWriterModel ? false : usesDedicatedModel}
                   disabled={(mixedWriterModel || !usesDedicatedModel) && !canEnableDedicatedModel}
                   onCheckedChange={(checked) => {
-                    // SCIENT-FORK:START — a native agent whose shown models the person hid
-                    // resolves to no model; seed the writer with another provider's instead.
-                    const seed = dedicatedModelSeed(
-                      [
-                        { settings, providers: projectEffectiveTextGenerationProviders },
-                        ...targets.flatMap((candidate) =>
-                          candidate.environmentId === environment?.environmentId
-                            ? []
-                            : [
-                                {
-                                  settings: mergeEnvironmentSettings(candidate.settings, settings),
-                                  providers: (
-                                    providersByEnvironment.get(candidate.environmentId) ?? []
-                                  ).filter((provider) => provider.supportsTextGeneration !== false),
-                                },
-                              ],
-                        ),
-                      ],
-                      defaultModelSelection,
-                      (candidate) =>
-                        writerModelDisabledReason(candidate.instanceId, candidate.model) === null,
-                    );
-                    // SCIENT-FORK:END
-                    if (checked) {
-                      const reason = writerModelDisabledReason(seed.instanceId, seed.model);
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt`Writer model not saved`,
-                          description: reason,
-                        });
-                        return;
-                      }
+                    if (!checked) {
+                      updateSettings({ sourceControlWriterModelSelection: null });
+                      return;
                     }
-                    updateSettings({
-                      sourceControlWriterModelSelection: checked
-                        ? createModelSelection(seed.instanceId, seed.model, seed.options) // SCIENT-FORK
-                        : null,
+                    const seed = separateModelSeed({
+                      key: "sourceControlWriterModelSelection",
+                      targets,
+                      source: target,
+                      settings,
+                      providers: projectEffectiveTextGenerationProviders,
+                      entries: writerEntries,
+                      preferred: defaultModelSelection,
                     });
+                    const reason = writerModelDisabledReason(seed.instanceId, seed.model);
+                    if (reason) {
+                      toastManager.add({
+                        type: "error",
+                        title: gt`Writer model not saved`,
+                        description: reason,
+                      });
+                      return;
+                    }
+                    updateSettings({ sourceControlWriterModelSelection: seed });
                   }}
                   aria-label={gt`Use a separate source control writer model`}
                 />

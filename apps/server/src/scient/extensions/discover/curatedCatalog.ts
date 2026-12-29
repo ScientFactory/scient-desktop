@@ -54,6 +54,23 @@ export const CATEGORY_HOME_PICKS: Readonly<Partial<Record<ExtensionCategory, rea
     chemistry: ["chembl", "materials-project-docs", "rcsb-pdb", "open-targets", "maven-bio"],
   };
 
+/** Subjects people search for that few picks name themselves; the category's picks answer them. */
+export const CATEGORY_SEARCH_WORDS: Readonly<Partial<Record<ExtensionCategory, string>>> = {
+  papers: "literature article articles journal journals references bibliography research scholar",
+  biology:
+    "biology genomics genetics gene genes dna rna medicine medical clinical health sequencing disease",
+  code: "programming software development developer coding",
+  "ai-ml": "ai ml llm machine learning deep training",
+  cloud: "devops hosting deployment monitoring infrastructure",
+  files: "document documents docs storage wiki",
+  communication: "messaging messenger",
+  projects: "todo planning kanban tickets",
+  figures:
+    "figure figures image images picture pictures chart charts poster posters presentation presentations illustration illustrations",
+  chemistry: "chemistry chemical chemicals molecule molecules materials",
+  "social-science": "economics economy finance stocks population census",
+};
+
 /** Section order on the Discover home page: most used, then fields led by where users work. */
 export const CATALOG_CATEGORY_ORDER: ReadonlyArray<ListedExtensionCategory> = [
   "most-used",
@@ -637,9 +654,9 @@ const CURATED_SERVER_ENTRIES: ReadonlyArray<CuratedServerEntry> = [
     hosting: "Community",
     accountRequired: true,
     displayName: "Telegram",
-    tagline: "Send, read and search messages with your bot",
+    tagline: "Post to Telegram with GhostPaw",
     description:
-      "Lets agents send, edit and pin messages, read and search the chats your bot is in, and moderate groups it runs. It works through a bot: create one by messaging @BotFather in Telegram, send /newbot, and paste the token it gives you. Runs on your computer and keeps a copy of the bot's messages there.",
+      "GhostPaw runs on your computer. Agents can send, edit and pin messages where your bot has permission. This connector does not fetch incoming messages or chat history. Create a bot with /newbot in @BotFather and enter its token during setup.",
     localPackage: {
       runner: "npx",
       identifier: "@ghostpaw/telegram",

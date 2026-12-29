@@ -377,6 +377,47 @@ describe("Oh My Pi provider executable checks", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("marks a sign-in optional when the agent offers its models without one", () =>
+    Effect.gen(function* () {
+      const account = (id: string, connected: boolean) => ({
+        id,
+        name: id,
+        kind: "key" as const,
+        connected,
+        canDisconnect: connected,
+      });
+      const result = yield* checkOmpProviderStatus(
+        scientAgentTarget,
+        settings,
+        {},
+        () =>
+          Effect.succeed(
+            process({
+              getModels: () =>
+                Effect.succeed({
+                  models: [
+                    { provider: "ollama", id: "small" },
+                    { provider: "openrouter", id: "large" },
+                  ],
+                }),
+            }),
+          ),
+        undefined,
+        () =>
+          Effect.succeed([
+            account("ollama", false),
+            account("openrouter", true),
+            account("anthropic", false),
+          ]),
+      );
+      expect(result.accounts).toEqual([
+        { ...account("ollama", false), signInOptional: true },
+        account("openrouter", true),
+        account("anthropic", false),
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "marks Apple's on-device model, which cannot hold Scient Agent's prompt, unusable",
     () =>
@@ -397,6 +438,11 @@ describe("Oh My Pi provider executable checks", () => {
         ]);
         expect(alone.status).toBe("warning");
         expect(alone.message).toContain(scientAgentTarget.noModelsHint);
+
+        // The agent may still report an account Scient does not offer; it makes nothing ready.
+        const unoffered = yield* check([apple, { provider: "google-antigravity", id: "gemini" }]);
+        expect(unoffered.models.map((model) => model.slug)).toEqual(["apple/on-device"]);
+        expect(unoffered.status).toBe("warning");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

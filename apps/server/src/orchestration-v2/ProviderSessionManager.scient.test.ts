@@ -240,6 +240,7 @@ it.effect.each(
                 codexThreadRuntimeParams({
                   backgroundCompaction: false,
                   lateBackgroundCompaction: false,
+                  mcpToolRefresh: false,
                   threadId: null,
                   mcpSession:
                     opening.configureMcp === false
@@ -1216,6 +1217,64 @@ it.effect.each(
   }),
 );
 
+it.effect(
+  "refreshes changed plugin hooks on reuse only after servers and background work finish",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listening = yield* Ref.make(true);
+      const backgroundWork = yield* Ref.make(false);
+      const hooksChanged = yield* Ref.make(false);
+      const replacementRequested = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-changed-hooks");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* sink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
+        yield* Ref.set(hooksChanged, true);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(listening, false);
+        yield* Ref.set(backgroundWork, true);
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(backgroundWork, false);
+        const refreshed = yield* open;
+        assert.notStrictEqual(refreshed, runtime);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+
+        // Replaced keys still take priority over a listening server.
+        yield* Ref.set(listening, true);
+        yield* reserveSessionForStartup(manager, providerSessionId);
+        yield* Deferred.succeed(replacementRequested, undefined);
+        assert.notStrictEqual(yield* open, refreshed);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            state,
+            idleTimeoutMs: 60_000,
+            replacementRequested,
+            pluginHooksChanged: Ref.get(hooksChanged),
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+            portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+              trackAgent: () => () => undefined,
+              hasAgentServerForThreads: () => Ref.get(listening),
+            }),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect("keeps silent background work alive past the idle pin cap beside a dev server", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -1261,11 +1320,12 @@ it.effect("keeps silent background work alive past the idle pin cap beside a dev
 // A close that times out records its session stopped while the process can still write to its
 // folder; a detach (as when its thread is deleted) releases it the same way. Storage cleanup and
 // file restore read the folder from this list.
-it.effect.each(["close", "detach"] as const)(
+it.effect.each(["close", "detach", "interrupted close"] as const)(
   "lists a released session's folder while its timed-out %s still runs",
   (release) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
+      const started = yield* Deferred.make<void>();
       const finishClose = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
@@ -1285,13 +1345,30 @@ it.effect.each(["close", "detach"] as const)(
         assert.deepEqual(yield* manager.getClosingSessionFolders!(), []);
 
         const released = yield* (
-          release === "close"
+          release !== "detach"
             ? manager.close(providerSessionId)
             : manager.detach({ providerSessionId, threadId })
         ).pipe(Effect.forkChild);
-        yield* TestClock.adjust("31 seconds");
+        if (release === "interrupted close") {
+          yield* Deferred.await(started);
+          // A second caller can detach without cancelling the original retirement.
+          const joining = yield* manager
+            .close(providerSessionId)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          assert.isUndefined(joining.pollUnsafe());
+          yield* Fiber.interrupt(joining);
+          const interrupting = yield* Fiber.interrupt(released).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* TestClock.adjust("29 seconds");
+          assert.isUndefined(interrupting.pollUnsafe());
+          yield* TestClock.adjust("2 seconds");
+          assert.isDefined(interrupting.pollUnsafe());
+        } else {
+          yield* TestClock.adjust("31 seconds");
+        }
         yield* Fiber.await(released);
-        if (release === "close") {
+        if (release !== "detach") {
           const recorded = (yield* projections.getThreadProjection(threadId)).providerSessions.find(
             ({ id }) => id === providerSessionId,
           );
@@ -1305,7 +1382,7 @@ it.effect.each(["close", "detach"] as const)(
           {
             providerSessionId,
             cwd: runtimePolicy.cwd,
-            threadIds: release === "close" ? [threadId] : [],
+            threadIds: release !== "detach" ? [threadId] : [],
           },
         ]);
 
@@ -1320,7 +1397,10 @@ it.effect.each(["close", "detach"] as const)(
             state,
             idleTimeoutMs: 60_000,
             capabilities: ExclusiveCapabilities,
-            closeSession: () => Deferred.await(finishClose),
+            closeSession: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(finishClose)),
+              ),
           }),
         ),
       );

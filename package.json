@@ -108,7 +108,7 @@
   },
   "devDependencies": {
     "@coderabbitai/config": "1.2.0",
-    "@effect/tsgo": "0.76.2",
+    "@effect/tsgo": "0.80.0",
     "@generaltranslation/icu": "1.0.0-samsara.11",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",

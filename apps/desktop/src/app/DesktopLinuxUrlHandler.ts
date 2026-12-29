@@ -112,7 +112,8 @@ export function renderUrlHandlerDesktopEntry(input: {
     // SCIENT-FORK:START linux-app-menu-entry
     ...(input.listed === true ? ["Categories=Science;Education;Office;"] : ["NoDisplay=true"]),
     // SCIENT-FORK:END
-    "StartupNotify=false",
+    // Firefox needs startup notification to pass a Wayland activation token.
+    "StartupNotify=true",
     `MimeType=x-scheme-handler/${input.scheme};${CONVERSATION_FILE_TYPE.mediaType};`,
     "",
   ].join("\n");

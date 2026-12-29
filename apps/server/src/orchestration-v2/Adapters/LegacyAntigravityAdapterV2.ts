@@ -13,9 +13,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import type { AgyFailure } from "../../provider/antigravity/AgyFailure.ts";
 import { makeAgySession } from "../../provider/antigravity/AgySession.ts";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import type { ServerConfig } from "../../config.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
@@ -27,6 +29,27 @@ import {
 } from "./NativeSessionAdapterV2.ts";
 
 const encodeNativeOutput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+/** A failed terminal as agy reported it; without a report, only its text. */
+const failedTerminal = (failure: AgyFailure | undefined, detail: string | undefined) => {
+  const text = failure?.message ?? detail;
+  if (text === undefined) return {};
+  // The session keeps this text and the turn a cleaned copy; clients match the two.
+  const { message } = makeProviderFailure({ message: text });
+  if (failure === undefined) return { detail: message };
+  const { usageLimit, resetAt, code, httpStatus } = failure;
+  return {
+    detail: message,
+    ...(usageLimit ? { failureClass: "usage_limit" as const } : {}),
+    ...(resetAt === undefined ? {} : { resetAt }),
+    ...(code !== undefined
+      ? { failureCode: code }
+      : usageLimit
+        ? { failureCode: "QUOTA_EXHAUSTED" }
+        : {}),
+    ...(httpStatus === undefined ? {} : { httpStatus }),
+  };
+};
 
 export interface LegacyAntigravityAdapterV2Options extends Pick<
   NativeSessionAdapterV2Options,
@@ -106,7 +129,12 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
             ...(nativeId === undefined ? {} : { conversationId: nativeId }),
             addDirs: [attachmentStagingDir],
             onUnexpectedExit: (error) =>
-              onUpdate({ type: "terminal", status: "failed", detail: error.detail, broken: true }),
+              onUpdate({
+                type: "terminal",
+                status: "failed",
+                ...failedTerminal(error.failure, error.detail),
+                broken: true,
+              }),
           }).pipe(
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner),
             Effect.provideService(Scope.Scope, scope),
@@ -225,7 +253,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
                             : result.status === "cancelled"
                               ? "cancelled"
                               : "failed",
-                        ...(result.error === undefined ? {} : { detail: result.error }),
+                        ...failedTerminal(result.failure, result.error),
                         broken: result.status === "cancelled",
                       });
                     }),
@@ -234,7 +262,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
                     onUpdate({
                       type: "terminal",
                       status: "failed",
-                      detail: cause.detail,
+                      ...failedTerminal(cause.failure, cause.detail),
                       broken: true,
                     }),
                   ),

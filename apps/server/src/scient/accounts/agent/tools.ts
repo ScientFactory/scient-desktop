@@ -86,6 +86,8 @@ const list = metadata(
           reason: Schema.optional(Schema.String),
           lastWorked: Schema.optional(Schema.String),
           profileId: Schema.optional(Schema.String),
+          /** Other rows certainly into the same account. */
+          sameAccount: Schema.optional(Schema.Array(AccountId)),
           /** Scient won't sign in by itself until the person does or the saved value changes. */
           held: Schema.optional(Schema.Boolean),
           /** A 2FA key is stored; Scient types its codes. */
@@ -485,15 +487,20 @@ const connectorAdd = metadata(
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add by catalog name, MCP URL or .mcpb/.zip path. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
+      "Add by catalog name, MCP URL, .mcpb/.zip path or command. Asks for keys and sign-in app details privately. Never ask in chat. Then scient_connector_setup for missing settings, scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      args: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description: "Runs `from` as a program.",
+      }),
+      values: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))).annotate({
+        description: "Program variables or URL headers. null asks for a key.",
+      }),
       scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
         description: "This project or all (default).",
       }),
       accountLabel: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
-        description:
-          "Give a second hosted connection a distinct label. With project scope this project switches to it. With all, both accounts may be available together.",
+        description: "Names a second hosted account. Project scope switches this project to it.",
       }),
     }),
     success: Schema.Struct({
@@ -773,7 +780,7 @@ const accountManage = metadata(
   Tool.make("scient_account_manage", {
     ...common,
     description:
-      "Manage a saved account, never its value: get (returns its version), activity, edit (name, a website's username, fewer sites, oneSession: a new sign-in there ends the other session, so Scient won't sign in by itself), controls (tighter only), remove (returns undo), undo, check_all (never signs in), save_offer, pin_task/unpin_task (the scheduledTaskId runs only as this sign-in, in its profile, on this computer). Writes take the version from get.",
+      "Manage a saved account, never its value: get (returns its version), activity, edit (name, a website's username, fewer sites, oneSession: a new sign-in there ends the other session, so Scient won't sign in by itself), controls (tighter only), remove (returns undo), undo, check_all (never signs in), save_offer, pin_task/unpin_task (the task runs as this account; only: this sign-in). Writes take the version from get.",
     parameters: Schema.Struct({
       action: Schema.Literals([
         "get",
@@ -789,6 +796,7 @@ const accountManage = metadata(
       ]),
       accountId: Schema.optional(AccountId),
       scheduledTaskId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+      only: Schema.optional(Schema.Boolean),
       version: Schema.optional(Schema.String),
       name: Schema.optional(AccountSummary.fields.name),
       username: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),

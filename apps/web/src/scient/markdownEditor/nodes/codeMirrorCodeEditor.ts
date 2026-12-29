@@ -7,7 +7,13 @@ import {
   type LanguageSupport,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorSelection,
+  EditorState,
+  Transaction,
+} from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -18,6 +24,9 @@ import {
 import { highlightCode, tags } from "@lezer/highlight";
 import pierreDark from "@pierre/theme/pierre-dark";
 import pierreLight from "@pierre/theme/pierre-light";
+import { sourceStringChange } from "@scientfactory/scient-document";
+
+import { fieldText, mapFieldSelection } from "../prosemirror/nestedFieldSource";
 
 const externalCodeAnnotation = Annotation.define<boolean>();
 
@@ -412,19 +421,21 @@ export function createScientNestedCodeEditor(input: {
     replaceExternalCode: (code, nextLanguage = language) => {
       configureLanguage(nextLanguage);
       const before = view.state.doc.toString();
-      if (code === before) return;
+      const after = fieldText(code);
+      if (after === before) return;
       // Preserve the nested selection outside the changed range on outer undo,
       // redo and external updates instead of replacing its entire document.
-      let from = 0;
-      while (from < before.length && from < code.length && before[from] === code[from]) from++;
-      let to = before.length;
-      let end = code.length;
-      while (to > from && end > from && before[to - 1] === code[end - 1]) {
-        to--;
-        end--;
-      }
+      const { start, end, afterEnd } = sourceStringChange(before, after);
+      const { ranges, mainIndex } = view.state.selection;
       view.dispatch({
-        changes: { from, to, insert: code.slice(from, end) },
+        changes: { from: start, to: end, insert: after.slice(start, afterEnd) },
+        selection: EditorSelection.create(
+          ranges.map((range) => {
+            const { anchor, head } = mapFieldSelection(before, after, range);
+            return EditorSelection.range(anchor, head);
+          }),
+          mainIndex,
+        ),
         annotations: [externalCodeAnnotation.of(true), Transaction.addToHistory.of(false)],
       });
     },

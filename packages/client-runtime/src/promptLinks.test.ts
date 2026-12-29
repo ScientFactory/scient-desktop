@@ -173,6 +173,15 @@ describe("parseNewThreadLink", () => {
     }
   });
 
+  it("gives the address Git can clone for a Bitbucket Data Center pull request", () => {
+    const link = parse({
+      pr: "https://bitbucket.example.test/projects/WEB/repos/shop/pull-requests/42",
+    });
+    expect(
+      link.ok && link.value.kind === "pull-request" && link.value.pullRequest.repository.url,
+    ).toBe("https://bitbucket.example.test/scm/WEB/shop.git");
+  });
+
   it("refuses repositories and pull requests it cannot read", () => {
     for (const repo of ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a"]) {
       expect(parse({ prompt: "x", repo }).ok).toBe(false);
@@ -183,7 +192,7 @@ describe("parseNewThreadLink", () => {
       "https://gitlab.com/group/project/-/issues/9",
       "https://gitlab.com/groups/gitlab-org",
       "https://github.com/a/b/c",
-      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.org/ws/web/downloads/app.zip",
       "https://source.tanstack.com/@TanStack/router/settings",
       "https://git.cafe/owner/repo/settings",
       "https://git.cafe/owner/repo/commit/0123456",
@@ -259,7 +268,7 @@ describe("findPromptLinkProjects", () => {
 });
 
 describe("findPromptLinkPullRequestThread", () => {
-  it("takes the newest linked thread, never a side chat that inherited the link", () => {
+  it("takes the newest open linked thread, never a side chat that inherited the link", () => {
     const link: ThreadPullRequestLink = {
       host: "github.com",
       repository: "acme/web",
@@ -281,6 +290,10 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("old", "2026-01-01T00:00:00.000Z"),
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
+        {
+          ...thread("archived", "2026-01-04T00:00:00.000Z"),
+          archivedAt: "2026-01-04T00:00:00.000Z",
+        },
       ],
       { repository: github("acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );
@@ -330,6 +343,7 @@ describe("resolvePromptLinkModelSelection", () => {
       readonly name: string;
       readonly aliases?: ReadonlyArray<string>;
       readonly isDefault?: boolean;
+      readonly unavailableReason?: string;
     }> = [
       { slug: "small", name: "Small" },
       { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
@@ -341,6 +355,28 @@ describe("resolvePromptLinkModelSelection", () => {
     status,
     models,
   });
+
+  // SCIENT-FORK:START — a listed model can be known not to run.
+  it("never stands in with a model that cannot run", () => {
+    const gone = { slug: "gone", name: "Gone", unavailableReason: "Signed out." };
+    const link = { provider: "claude", model: "gone" };
+    const first = provider("work", "claudeAgent", "ready", [
+      gone,
+      { slug: "small", name: "Small" },
+    ]);
+    expect(resolvePromptLinkModelSelection([first], link)).toEqual({
+      selection: { instanceId: "work", model: "small" },
+      exact: false,
+    });
+    const none = provider("work", "claudeAgent", "ready", [gone]);
+    expect(resolvePromptLinkModelSelection([none], link)).toBeNull();
+    const second = provider("home", "claudeAgent");
+    expect(resolvePromptLinkModelSelection([none, second], link)?.selection).toEqual({
+      instanceId: "home",
+      model: "big",
+    });
+  });
+  // SCIENT-FORK:END
 
   it("maps the requested provider and model onto a usable instance", () => {
     const providers = [provider("broken", "claudeAgent", "error"), provider("work", "claudeAgent")];

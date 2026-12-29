@@ -19,7 +19,6 @@ import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { resolveCliCommand } from "./invocation.ts";
 import { runningLauncherVersion } from "../cloud/servicePreflight.ts";
-import { serviceTaskName } from "../serviceLauncher.ts";
 
 // Remote and local updates pass the same arguments, but only the server's own request runs here
 // with its launcher's context and directly under it. CLIs that clear the context for a local update
@@ -38,7 +37,6 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
   const running = yield* runningLauncherVersion;
   if (running === undefined && environment[AGENT_THREAD_ENV]) return undefined;
   const available = yield* HostProcess.AvailableMemoryBytes;
-  const platform = yield* HostProcess.Platform;
   // The server's database is in <T3 home>/userdata. Always pass --base-dir so an outside shell's
   // T3CODE_HOME cannot redirect the update away from this service.
   const path = yield* Path.Path;
@@ -52,10 +50,13 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
       "--base-dir",
       baseDir,
     ]),
+    restartCommand: yield* resolveCliCommand(["service", "restart", "--base-dir", baseDir]),
     // SCIENT-FORK:END
-    platform,
-    windowsTask: serviceTaskName(environment.USERDOMAIN ?? "", environment.USERNAME ?? ""),
     runningLauncherVersion: running,
+    // A server whose launcher cannot be told may not run under the service at all.
+    nextLauncherVersion: running
+      ? yield* installedLauncherVersion(baseDir).pipe(Effect.provide(ProcessRunner.layer))
+      : undefined,
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))

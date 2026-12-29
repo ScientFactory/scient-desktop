@@ -192,6 +192,10 @@ export const PreviewSessionSnapshot = Schema.Struct({
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
   /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
   openerTabId: Schema.optional(PreviewTabId),
+  // SCIENT-FORK:START — Scient Browser: a restart keeps each conversation's tabs.
+  /** Open since before a server restart; its page loads again once someone shows or uses it. */
+  asleep: Schema.optional(Schema.Boolean),
+  // SCIENT-FORK:END
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;

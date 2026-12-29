@@ -71,7 +71,8 @@ vi.mock(import("../../state/entities"), () => ({
     select(
       ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
     )) as never,
-  useQuietThreadProjection: ((ref: unknown) =>
+  useQuietThreadProjection: () => null,
+  useThreadOutline: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
     state.projection === null
@@ -80,6 +81,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
+  useSubagentChildShellsComplete: () => false,
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
@@ -96,10 +98,9 @@ vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
   useLinkedEnvironments: (() => new Map()) as never,
 }));
-vi.mock(import("../../lib/archivedThreadsState"), () => ({
-  useArchivedThreadSnapshots: (() => ({
-    snapshots: [{ environmentId: "environment", snapshot: { threads: state.archivedThreads } }],
-  })) as never,
+// SCIENT-FORK: the panel reads only this thread's archived relationships.
+vi.mock(import("../../scient/chat/useArchivedRelationships"), () => ({
+  useArchivedRelationships: (() => state.archivedThreads) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: (() => async () =>

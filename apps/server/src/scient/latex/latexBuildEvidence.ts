@@ -73,11 +73,14 @@ export type PublishedLatexBuildEvidence = typeof PublishedLatexBuildEvidence.Typ
 /** A real content hash, as opposed to one of the missing/unverified/oversize markers. */
 const isHashed = (item: LatexDependencyEvidence): boolean => /^[a-f0-9]{64}$/u.test(item.sha256);
 
+export const isLatexBuildSourcePath = (path: string): boolean =>
+  /\.(?:tex|latex|ltx)$/iu.test(path);
+
 function hashedSourceRevisions(evidence: LatexBuildEvidence): Readonly<Record<string, string>> {
   if (evidence.truncated || !evidence.dependencies.every(isHashed)) return {};
   return Object.fromEntries(
     evidence.dependencies
-      .filter((item) => /\.(?:tex|latex|ltx)$/iu.test(item.path))
+      .filter((item) => isLatexBuildSourcePath(item.path))
       .map((item) => [item.path, `sha256:${item.sha256}`]),
   );
 }

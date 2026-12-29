@@ -9,6 +9,58 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.45",
+    publishedAt: "2026-12-28",
+    format: "paragraphs",
+    headline: "Your year in Scient, and better tools for your next one",
+    highlights: [
+      {
+        id: "wrapped-0645",
+        title: "Discover your 2026 Wrapped 🎁",
+        description:
+          "Open the colourful gift in the sidebar to look back at your year in Scient. Discover your busiest hours, your longest conversations, the agents you worked with most and your working style. Share your results without revealing project or computer names.",
+      },
+      {
+        id: "links-0645",
+        title: "Preview links and save papers directly from chat",
+        description:
+          "Hover over a link to see what's behind it. Academic papers show their title, authors, journal and publication year. Save the reference directly to your Library or add it to your current project. You can also preview websites, repositories and YouTube videos.",
+      },
+      {
+        id: "extensions-0645",
+        title: "One place for your extensions",
+        description:
+          "Discover services, plugins and skills in Extensions. Choose which agent to connect, see what's already available and manage your connections in one place. Install compatible Agent Plugins once and make their tools and skills available across your agents.",
+      },
+      {
+        id: "compute-0645",
+        title: "More reproducible scientific computing",
+        description:
+          "Agents can turn exploratory analyses into saved scripts and run them from a clean start. This helps catch results that depend on leftover variables. Python package installation is also more reliable and can record dependencies in your project's environment.",
+      },
+      {
+        id: "continuity-0645",
+        title: "Pick up where you left off",
+        description:
+          "Your browser tabs now survive restarts and updates. Each conversation remembers its pages and browser profiles. Drafts are also safer across windows, including when you add an attachment while another window sends a message.",
+      },
+      {
+        id: "threads-0645",
+        title: "More control over your conversations",
+        description:
+          "Choose which queued message to send next, resume a paused queue and stop an agent even while it's preparing to start. Thread groups are now available in the Sections view, and favorite stars stay in a consistent position.",
+      },
+      {
+        id: "agent-0645",
+        title: "Improvements to Scient Agent",
+        description:
+          "Use /loop to repeat a task a specified number of times, for a period of time or until a condition is met. Model availability, account switching and sign-in messages have also improved.",
+      },
+    ],
+    alsoIncluded:
+      "GitHub Copilot support, better PDF and conversation search, improved LaTeX editing, more reliable connections between computers, better management of shared conversations and automatic monitoring of GitHub Actions workflows.",
+  },
+  {
     version: "0.6.44",
     publishedAt: "2026-12-23",
     format: "paragraphs",

@@ -3,6 +3,7 @@ import { useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Table as TableIcon } from "lucide-react";
 
 import { Menu, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 
 import type { ShortcutPresentation } from "../keyboard/presentation";
@@ -102,6 +103,7 @@ export function InsertMenu(props: {
 }) {
   const m = useMessages();
   const ownerId = useId();
+  const { document: ownerDocument } = useOwnerWindow();
   const [ownOpen, setOwnOpen] = useState(false);
   const open = props.open ?? ownOpen;
   const setOpen = (next: boolean) => {
@@ -111,7 +113,7 @@ export function InsertMenu(props: {
   const commandOwnsFocus = useRef(false);
   const returnToEditor = useRef(false);
   const restoreSelection = (focus: boolean) =>
-    document.getElementById(ownerId)?.dispatchEvent(
+    ownerDocument.getElementById(ownerId)?.dispatchEvent(
       new CustomEvent("scient-writing-restore-selection", {
         bubbles: true,
         detail: focus ? "focus" : "selection",
@@ -121,7 +123,7 @@ export function InsertMenu(props: {
   // next keys reach what it opened.
   const run = (command: () => void) => {
     commandOwnsFocus.current = true;
-    runMenuCommand(document.getElementById(ownerId), () => setOpen(false), command);
+    runMenuCommand(ownerDocument.getElementById(ownerId), () => setOpen(false), command);
   };
   return (
     <Menu

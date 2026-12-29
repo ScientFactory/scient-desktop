@@ -8,7 +8,7 @@ import { useDelegatedUnderParent } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
 import { frozenPlacementEnvironmentsKeyAtom } from "../sections/loadedEnvironments";
 import { sortByPlacement } from "../sections/automaticPlacement";
-import { placementEligible } from "../sections/placementEligibility";
+import { placementRow } from "../sections/placementRow";
 import { useAutomaticPlacement } from "../sections/useAutomaticPlacement";
 import { automaticPlacementThreads } from "../sections/placementThreads";
 import { statusPlacementKey } from "./statusAutomaticPlacement";
@@ -37,11 +37,7 @@ export function useStatusAutomaticPlacement(input: {
   );
   const rowFor = (thread: EnvironmentThreadShell) => {
     const key = statusPlacementKey(thread);
-    return {
-      key,
-      orderKey: thread.activeOrderKey ?? null,
-      eligible: placementEligible(thread, visits[key], input.now),
-    };
+    return placementRow(thread, key, visits[key], input.now);
   };
   const active = input.visible && !input.workingShelfEnabled;
   const placement = useAutomaticPlacement({
@@ -59,22 +55,31 @@ export function useStatusAutomaticPlacement(input: {
     enabled && input.optimisticOrder === null && order !== undefined
       ? sortByPlacement(input.activeThreads, statusPlacementKey, order)
       : input.activeThreads;
-  const onManualPlacement = useStableCallback(
-    (key: string, order: readonly string[], orderKeys: ReadonlyMap<string, string>) => {
+  const onManualPlacements = useStableCallback(
+    (
+      drops: ReadonlyArray<{ readonly key: string; readonly order: readonly string[] }>,
+      orderKeys: ReadonlyMap<string, string>,
+    ) => {
       if (!enabled) return;
-      const moved = input.threads.find((thread) => statusPlacementKey(thread) === key);
-      placement.onManualPlacement(
-        GROUP_ID,
-        order,
-        key,
+      placement.onManualPlacements(
+        drops.map(({ key, order }) => {
+          const moved = input.threads.find((thread) => statusPlacementKey(thread) === key);
+          return {
+            groupId: GROUP_ID,
+            order,
+            key,
+            movedRow: moved === undefined ? undefined : rowFor(moved),
+          };
+        }),
         orderKeys,
-        moved === undefined ? undefined : rowFor(moved),
       );
     },
   );
   return {
     activeThreads,
-    canonicalActiveOrder: enabled ? completeThreads.map(statusPlacementKey) : undefined,
+    /** Every unpinned inbox thread in saved order, and as placed; undefined while off. */
+    canonicalActiveThreads: enabled ? completeThreads : undefined,
+    placementOrder: order,
     reorderableKeys: enabled
       ? new Set(
           input.threads
@@ -86,7 +91,7 @@ export function useStatusAutomaticPlacement(input: {
             .map(statusPlacementKey),
         )
       : undefined,
-    onManualPlacement,
+    onManualPlacements,
     onInteractionChange: placement.onInteractionChange,
   };
 }

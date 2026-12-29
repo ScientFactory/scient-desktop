@@ -70,25 +70,8 @@ const make = Effect.gen(function* () {
           instance.driverKind,
         ]),
       );
-      const snapshot = yield* projections.getShellSnapshot();
-      for (const shell of [...snapshot.threads, ...snapshot.archivedThreads]) {
-        const records = yield* projections.getThreadRecords(shell.id, [
-          "runs",
-          "providerSessions",
-          "providerThreads",
-        ]);
-        if (
-          hasProviderActivity({
-            provider,
-            driverByInstance,
-            runs: records.runs,
-            sessions: records.providerSessions,
-            threads: records.providerThreads,
-          })
-        )
-          return true;
-      }
-      return false;
+      const candidates = yield* projections.getProviderActivityCandidates();
+      return hasProviderActivity({ provider, driverByInstance, ...candidates });
     },
     (effect, provider) =>
       effect.pipe(

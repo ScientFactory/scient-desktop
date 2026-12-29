@@ -58,7 +58,7 @@ const backend = (input: {
     }),
     Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
       getBearerToken: Effect.sync(() => tokens[Math.min(issued, tokens.length - 1)]!),
-      forgetBearerToken: Effect.sync(() => void (issued += 1)),
+      forgetBearerToken: () => Effect.sync(() => void (issued += 1)),
     }),
     input.http,
   );

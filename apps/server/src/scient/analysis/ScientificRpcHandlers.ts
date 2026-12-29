@@ -126,7 +126,11 @@ export const makeScientificRpcHandlers = ({
         computeGateway.cancelManagedRuntime(input),
       ),
     [WS_METHODS.computeAddPythonLibrary]: (input) =>
-      computeRpc(WS_METHODS.computeAddPythonLibrary, computeGateway.addPythonLibrary(input)),
+      computeRpc(
+        WS_METHODS.computeAddPythonLibrary,
+        // The app needs only success; what was installed is for agents.
+        computeGateway.addPythonLibrary(input).pipe(Effect.asVoid),
+      ),
     [WS_METHODS.computeStartSession]: (input) =>
       computeRpc(WS_METHODS.computeStartSession, computeGateway.startSession(input)),
     [WS_METHODS.computeListSessions]: (input) =>

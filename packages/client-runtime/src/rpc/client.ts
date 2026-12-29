@@ -269,6 +269,14 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   yield* guard.authorize(supervisor.target.environmentId, method, input);
 });
 
+// Indexing this with a generic tag gives one method. Casting `session.client[tag]` instead makes the
+// type-aware lint rules resolve the union of every unary method, which takes seconds.
+type UnaryRpcMethods = {
+  readonly [TTag in EnvironmentUnaryRpcTag]: (
+    input: EnvironmentRpcInput<TTag>,
+  ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+};
+
 export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
   function* <TTag extends EnvironmentUnaryRpcTag>(
     session: RpcSession,
@@ -282,9 +290,13 @@ export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes
     });
     yield* authorizeRequest(tag, input);
     const observer = yield* EnvironmentRpcRequestObserver;
-    const method = session.client[tag] as (
-      input: EnvironmentRpcInput<TTag>,
-    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+    // SCIENT-FORK:START — Checking the whole client against `UnaryRpcMethods` instantiates every
+    // method's types at once. With Scient's methods added that reaches the checker's limit
+    // (TS2589) in programs that come to this file late, such as `evals`, and whether it does
+    // changes with unrelated edits elsewhere. The streaming methods below are cast the same way.
+    const methods = session.client as unknown as UnaryRpcMethods;
+    // SCIENT-FORK:END
+    const method = methods[tag];
     const completeObservation = yield* observer.observe({
       environmentId: supervisor.target.environmentId,
       environmentLabel: supervisor.target.label,

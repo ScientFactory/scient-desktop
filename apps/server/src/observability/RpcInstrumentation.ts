@@ -125,6 +125,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
+  [WS_METHODS.serverGetWrappedHistory]: "server",
   [WS_METHODS.serverRefreshUsageRates]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
@@ -158,6 +159,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadRoomInviteLink]: "thread-room",
   [WS_METHODS.threadRoomPresence]: "thread-room",
   // SCIENT-FORK:END
+  [WS_METHODS.guestShareList]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
   [WS_METHODS.cloudInstallRelayClient]: "cloud",
   // SCIENT-FORK:START — Scient Connect on the desktop's own computer.
@@ -470,6 +472,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsMoveVaultToKeychain]: "accounts",
   [WS_METHODS.accountsSetAgentAccess]: "accounts",
   [WS_METHODS.accountsSetRenewAutomatically]: "accounts",
+  [WS_METHODS.accountsSort]: "accounts",
+  [WS_METHODS.accountsPinTask]: "accounts",
+  [WS_METHODS.accountsSaveTask]: "accounts",
   [WS_METHODS.accountsProfileUpdate]: "accounts",
   [WS_METHODS.accountsProfileRemove]: "accounts",
   [WS_METHODS.accountsProfilesStoreDone]: "accounts",
@@ -535,6 +540,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.extensionsConnectorInspectLocal]: "extensions",
   [WS_METHODS.extensionsConnectorUndo]: "extensions",
   [WS_METHODS.extensionsConnectorExport]: "extensions",
+  [WS_METHODS.extensionsSettingsServerMove]: "extensions",
   [WS_METHODS.extensionsConnectorImportable]: "extensions",
   [WS_METHODS.extensionsDiscoverSearch]: "extensions",
   [WS_METHODS.extensionsDiscoverCatalog]: "extensions",
@@ -653,8 +659,10 @@ export const makeRpcInstrumentationLayer = (client: {
       : {}),
     ...(client.surface === undefined ? {} : { "t3.client.surface": client.surface }),
   };
-  return Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
+  return Layer.succeed(RpcInstrumentation)((effect, { rpc, payload }) => {
     const method = rpc._tag;
+    // Open for minutes by design, so it would only skew the timings.
+    if ((payload as { ahead?: boolean } | undefined)?.ahead) return effect;
     const measured = effect.pipe(
       withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
     );

@@ -19,6 +19,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { scientOcrAssets } from "./scripts/scientOcrAssets";
 import { scientPdfAssets } from "./scripts/scientPdfAssets";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -762,6 +763,7 @@ export default defineConfig(({ command, mode }) => {
     },
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
+      ...testWorkerLimit(),
       projects: [
         // SCIENT-FORK:START — the unit project is split in two.
         ...(namesUnitTest === false

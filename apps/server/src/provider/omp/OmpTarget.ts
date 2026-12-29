@@ -56,6 +56,8 @@ export interface OmpTarget {
   readonly minimumVersion: string;
   /** What the user can do when the product has no model to run. */
   readonly noModelsHint: string;
+  /** False for a model Scient does not offer, though the product reports it. Without it, all are. */
+  readonly offersModel?: (model: OmpRpcModel) => boolean;
   /** Why no conversation can run on a model the product reports, shown to the user. */
   readonly unavailableModelReason?: (model: OmpRpcModel) => string | undefined;
   /**

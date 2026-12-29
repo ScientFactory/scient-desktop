@@ -9,6 +9,7 @@ import {
   approvedTargetKeys,
   validateManagedRuntimeCandidate,
   validateManagedRuntimeCatalog,
+  withoutRetiredTargets,
   type ManagedRuntimeCatalogData,
   type ManagedRuntimeCatalogProviderData,
 } from "./managed-runtime-catalog.ts";
@@ -99,7 +100,10 @@ export function snapshotBundledManagedRuntimeCatalog(input: {
       );
       continue;
     }
-    providers[provider] = validateManagedRuntimeCandidate(selected, provider);
+    providers[provider] = withoutRetiredTargets(
+      provider,
+      validateManagedRuntimeCandidate(selected, provider),
+    );
     changes.push({ provider, from: current.version, to: candidate.version });
   }
   return { catalog: { ...input.bundled, providers }, changes };

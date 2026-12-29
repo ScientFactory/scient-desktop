@@ -663,6 +663,8 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  yield* secrets.set(CliState.CLOUD_CLI_LINK_REQUESTED_SECRET, stringToBytes("true"));
   // SCIENT-FORK:START — Scient Accounts: a running server drops the revoked link itself.
   const dropped = yield* dropRevokedLinkLive();
   if (dropped === "dropped") yield* Console.log("Replacing the link Scient Connect revoked.");
@@ -672,7 +674,6 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
     );
   // SCIENT-FORK:END
   if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;

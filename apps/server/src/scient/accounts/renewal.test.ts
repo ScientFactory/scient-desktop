@@ -364,6 +364,23 @@ describe("which sign-in Scient renews next", () => {
     // Looked at since the wait began: next after an hour, the overdue row first meanwhile.
     expect(turn({ [lab.accountId]: daysAgo(0.005) })).toEqual(["old"]);
     expect(turn({ [lab.accountId]: daysAgo(0.05) })).toEqual(["lab", "old"]);
+    // A password never used here is looked at for the task that waits on it, and not typed.
+    const fresh = row("fresh", {
+      secrets: { password: { source: { type: "scient" } } },
+    } as Partial<AccountSummary>);
+    const looks = (waits: Record<string, string>) =>
+      renewalTurn({
+        accounts: [fresh],
+        now,
+        renewedAt: {},
+        deferred: new Set<string>(),
+        personActive: true,
+        factors: {},
+        renewAutomatically: true,
+        pinWaits: waits,
+      }).map(({ lane, lookOnly }) => [lane, lookOnly]);
+    expect(looks({ [fresh.accountId]: daysAgo(0.01) })).toEqual([["pinned", true]]);
+    expect(looks({})).toEqual([]);
   });
   it("asks no look for a wait its task can't replay: paused, gone, or no longer bound", () => {
     const lab = row("lab", { signIn: { state: "signed-in", at: daysAgo(1 / 24) } });

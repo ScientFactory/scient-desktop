@@ -470,7 +470,7 @@ import { latexCounterStepAttributes } from "./latexListCounters";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
 import { mathFieldKeptInside, narrowMathFieldEdit } from "./latexMathFieldEdit";
-import { latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
+import { latexLexicalFacts, latexPreambleEnd, latexWithoutComments } from "./latexSourceSyntax";
 import { LatexTitleView } from "./LatexTitleView";
 import { LatexTableToolbar } from "./LatexTableToolbar";
 import { LatexFigureToolbar } from "./LatexFigureToolbar";
@@ -7324,6 +7324,8 @@ function LatexVisualEditorReady(
   }, [props.draftKey]);
 
   const deferredSource = useRef(false);
+  // The outside source version the notice last announced as waiting for open drafts.
+  const announcedSource = useRef<string | null>(null);
 
   // The typing snapshot this editor last stored or put back. Another view of
   // the document may have stored a different one since; only ours is removed.
@@ -7746,11 +7748,19 @@ function LatexVisualEditorReady(
   );
 
   const projectCheckpoint = useRef<VisualCheckpoint | null>(null);
-  const checkpointSource = useStableCallback((snapshot: LatexEditorSourceSnapshot) => {
-    projectCheckpoint.current = props.projectRecovery
-      ? props.projectRecovery.checkpoint(snapshot)
-      : checkpointVisualDraft(draftKeyRef.current, snapshot.source, sourceRevision.current);
-  });
+  const checkpointSource = useStableCallback(
+    (snapshot: LatexEditorSourceSnapshot, previousSource: string) => {
+      projectCheckpoint.current = props.projectRecovery
+        ? props.projectRecovery.checkpoint(snapshot)
+        : checkpointVisualDraft(
+            draftKeyRef.current,
+            snapshot.source,
+            sourceRevision.current,
+            undefined,
+            { source: previousSource },
+          );
+    },
+  );
 
   const flushSourceEdit = useStableCallback(() => {
     cancelSourcePublish.current?.();
@@ -7773,7 +7783,7 @@ function LatexVisualEditorReady(
       }
       queuedSourceHistory.current = [];
       adoptAcceptedProjection(change, outcome, pending.document, snapshot);
-      checkpointSource(outcome.snapshot);
+      checkpointSource(outcome.snapshot, snapshot.source);
       setUnsynced(false);
       return true;
     }
@@ -8527,7 +8537,7 @@ function LatexVisualEditorReady(
         snapshot,
         nativeEdit?.physical?.[0]?.documentId,
       );
-      checkpointSource(outcome.snapshot);
+      checkpointSource(outcome.snapshot, snapshot.source);
       setUnsynced(false);
       setNotice(change?.materializedGenerator ? gt`The edited loop is now ordinary LaTeX.` : null);
     } else refusedChanges.current++;
@@ -8971,8 +8981,17 @@ function LatexVisualEditorReady(
           (selection.node.type.name === "latexRawBlock" || isLatexSmallPiece(selection.node))
         ) {
           event.preventDefault();
-          if (!event.repeat)
-            removeRawBlock.current(selection.from, String(selection.node.attrs.raw));
+          if (event.repeat) return true;
+          const raw = String(selection.node.attrs.raw);
+          // Arrow navigation can select an entire literal environment. Require
+          // an explicit source action to remove the example it contains.
+          if (
+            selection.node.type.name === "latexRawBlock" &&
+            raw.startsWith("\\begin") &&
+            latexLexicalFacts(raw, false, []).literals.some(({ from }) => from === 0)
+          )
+            return true;
+          removeRawBlock.current(selection.from, raw);
           return true;
         }
         if (
@@ -9439,7 +9458,11 @@ function LatexVisualEditorReady(
       const fields = parkVisualFieldDrafts(draftKeyRef.current, false, props.projectRecovery);
       if (fields) setRecovery(fields);
 
-      setNotice(sourceNotice);
+      // A late draft report runs this again for the same source. By then the notice may be
+      // the answer to an edit refused because of it, which must stay readable.
+      const announced = announcedSource.current === props.sourceSnapshot.id;
+      announcedSource.current = props.sourceSnapshot.id;
+      setNotice((shown) => (announced && shown !== null ? shown : sourceNotice));
       return;
     }
     deferredSource.current = false;
@@ -9465,6 +9488,11 @@ function LatexVisualEditorReady(
         props.draftKey,
         currentSource.current,
         projectCheckpoint.current,
+        {
+          source: props.source,
+          matchesProject: props.projectRecovery?.matches,
+          projectPaths: props.projectRecovery?.paths,
+        },
       );
       if (checkpoint && checkpoint.source !== props.source)
         setRecovery(
@@ -11881,7 +11909,7 @@ function LatexVisualEditorReady(
         return;
       }
       // Do not retire unapplied input until the accepted source has a durable copy.
-      checkpointSource(currentSnapshot.current);
+      checkpointSource(currentSnapshot.current, expected);
       rawInputAccepted.current = true;
       setRawCheckpointPending(true);
       if (!finishRawCheckpoint.current())
@@ -12049,7 +12077,7 @@ function LatexVisualEditorReady(
       if (!applySourcePiece(active.position, active.original, active.draft, "piece-source"))
         return false;
       // A failed transfer must leave the exact input available for View/Copy.
-      checkpointSource(currentSnapshot.current);
+      checkpointSource(currentSnapshot.current, active.baseSource);
       releasePieceInput(!flushVisualDraft(props.draftKey));
       return true;
     },
@@ -12668,6 +12696,7 @@ function LatexVisualEditorReady(
         sidebarContents="outline"
         scale={zoom}
         sidebarOpen={navigationOpen}
+        sidebarPane={workspaceRef}
         searchOpen={find.open}
         onPage={goToPage}
         focusDocument={() => visualScroll.current?.focus({ preventScroll: true })}
@@ -13120,7 +13149,7 @@ function LatexVisualEditorReady(
                                 <div
                                   ref={zoomFrame}
                                   className="scient-latex-page-zoom-frame"
-                                  style={{ width: shownWidth * zoom }}
+                                  style={{ width: zoomMode === "fit" ? "100%" : shownWidth * zoom }}
                                 >
                                   <div
                                     ref={paperStage}

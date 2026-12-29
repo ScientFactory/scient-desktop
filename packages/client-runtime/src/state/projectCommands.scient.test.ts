@@ -402,6 +402,8 @@ const makeHarness = Effect.fn("ProjectCommandsTest.makeHarness")(function* (
     removeRoute: () => Effect.void,
     reorderRoutes: () => Effect.void,
     removeRelayEnvironments: () => Effect.void,
+    dropUnlisted: () => Effect.void,
+    unlisted: Effect.succeed([]),
     setEnabled: () => Effect.die("Unexpected environment toggle"),
     setPinned: () => Effect.die("Unexpected environment pin"),
     followServerLabel: () => Effect.succeedNone,

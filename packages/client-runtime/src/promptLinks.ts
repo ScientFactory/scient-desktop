@@ -98,9 +98,21 @@ function readRepository(value: string): PromptLinkRepository | null {
   return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
 }
 
+// Bitbucket Data Center clones from another path than its web page. An address above the page is a
+// page route that cut the repository's own path, as in `gitHostUrlOf`.
+function withCloneUrl(repository: PromptLinkRepository): PromptLinkRepository {
+  const cloneUrl = sourceControlClients.repositoryUrlFromPage(repository.url);
+  return cloneUrl === null || repository.url.startsWith(`${cloneUrl}/`)
+    ? repository
+    : { ...repository, url: cloneUrl };
+}
+
 /** Reads a link's repository and pull request URLs with every built-in source control host. */
 export const promptLinkSourceControl: PromptLinkSourceControl = {
-  repository: readRepository,
+  repository: (value) => {
+    const repository = readRepository(value);
+    return repository && withCloneUrl(repository);
+  },
   pullRequest: (value) => {
     const parsed = sourceControlClients.parseChangeRequestUrl(value);
     if (parsed === null) return null;
@@ -113,7 +125,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
       number: link.number,
       webUrl: repository.url,
     });
-    return { repository, number: link.number, url: url ?? value };
+    return { repository: withCloneUrl(repository), number: link.number, url: url ?? value };
   },
 };
 
@@ -157,6 +169,7 @@ export function findPromptLinkProjects<
 export function findPromptLinkPullRequestThread<
   T extends {
     readonly updatedAt: string;
+    readonly archivedAt?: string | null | undefined;
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
     readonly lineage?: { readonly sideChat?: boolean | undefined } | undefined;
@@ -171,6 +184,8 @@ export function findPromptLinkPullRequestThread<
   let latest: T | undefined;
   for (const thread of threads) {
     if (latest !== undefined && thread.updatedAt <= latest.updatedAt) continue;
+    // Optimistic archive/delete updates stamp archivedAt before the server removes the row.
+    if (thread.archivedAt != null) continue;
     // Side chats inherit their parent's links but stay hidden.
     if (thread.lineage?.sideChat === true) continue;
     const linked = visibleThreadPullRequests(threadPullRequestsOf(thread)).some(
@@ -202,11 +217,14 @@ export function pickPromptLinkPullRequestThread(
   return null;
 }
 
-const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
+const PROVIDER_ALIASES: Record<string, string> = {
+  claude: "claudeagent",
+  copilot: "githubcopilot",
+};
 
 /**
  * Ready instances are searched before warning ones for the requested model. `exact` is
- * false when none offers it, so the first instance's default model stands in. Null when no
+ * false when none offers it, so the first usable instance's default model stands in. Null when no
  * usable instance of that provider exists; the user's default applies then.
  */
 export function resolvePromptLinkModelSelection(
@@ -230,8 +248,6 @@ export function resolvePromptLinkModelSelection(
     ...usable.filter((provider) => provider.status === "ready"),
     ...usable.filter((provider) => provider.status === "warning"),
   ];
-  const fallback = candidates[0];
-  if (fallback === undefined) return null;
   if (request.model !== null) {
     for (const candidate of candidates) {
       const requested = resolveSelectableModel(candidate.driver, request.model, candidate.models);
@@ -243,11 +259,16 @@ export function resolvePromptLinkModelSelection(
       }
     }
   }
-  const model = (fallback.models.find((candidate) => candidate.isDefault) ?? fallback.models[0])
-    ?.slug;
-  if (model === undefined) return null;
-  return {
-    selection: { instanceId: fallback.instanceId, model },
-    exact: request.model === null,
-  };
+  // SCIENT-FORK:START — the first instance with a model that can run stands in.
+  for (const candidate of candidates) {
+    const offered = candidate.models.filter((model) => !model.unavailableReason);
+    const model = (offered.find((entry) => entry.isDefault) ?? offered[0])?.slug;
+    if (model === undefined) continue;
+    return {
+      selection: { instanceId: candidate.instanceId, model },
+      exact: request.model === null,
+    };
+  }
+  return null;
+  // SCIENT-FORK:END
 }

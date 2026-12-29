@@ -15,8 +15,7 @@ export const ScientHandoffSummaryReadInput = Schema.Struct({
   contextHandoffId: ContextHandoffId,
   textOffset: Schema.optional(
     NonNegativeInt.annotate({
-      description:
-        "Start at this UTF-16 code unit offset. Omit for the start; pass the previous nextTextOffset to continue.",
+      description: "UTF-16 offset. Omit to start. Then pass nextTextOffset until null.",
     }),
   ),
 });
@@ -37,7 +36,7 @@ export class ScientHandoffSummaryReadToolError extends Schema.TaggedError<Scient
 
 export const ScientHandoffSummaryReadTool = Tool.make("scient_handoff_summary_read", {
   description:
-    "Read a saved context-handoff summary that was too long to include in your context, using the threadId and contextHandoffId it names. Continue with textOffset=nextTextOffset until nextTextOffset is null. Read-only.",
+    "Read a saved handoff summary omitted from context using its threadId and contextHandoffId. Read-only.",
   parameters: ScientHandoffSummaryReadInput,
   success: ScientHandoffSummaryReadResult,
   failure: ScientHandoffSummaryReadToolError,

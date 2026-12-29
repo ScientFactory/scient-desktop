@@ -10,7 +10,12 @@ import { connectorRecordIdentity, settingsServerIdentity } from "./ConnectorIden
 import { ConnectorRecord } from "./connectors/ConnectorStateStore.ts";
 
 const decodeRecord = Schema.decodeUnknownSync(ConnectorRecord);
-const connector = (url: string, auth: unknown = { type: "none" }, name = "service") =>
+const connector = (
+  url: string,
+  auth: unknown = { type: "none" },
+  name = "service",
+  headers?: unknown,
+) =>
   connectorRecordIdentity(
     decodeRecord({
       connectorId: `con_${name}00000000`,
@@ -19,6 +24,7 @@ const connector = (url: string, auth: unknown = { type: "none" }, name = "servic
       url,
       source: { type: "url" },
       auth,
+      headers,
       status: "connected",
       enabled: true,
       availability: { type: "all-projects" },
@@ -55,6 +61,13 @@ describe("ConnectorIdentity", () => {
       http("https://mcp.example.com/mcp", [{ name: "X-Tenant", value: "two", sensitive: false }]),
     ).toBe(undefined);
     expect(http("https://user:secret@mcp.example.com/mcp")).toBe(undefined);
+    // A connector's own headers can name a tenant too, or it would be left out as a double.
+    expect(
+      connector("https://mcp.example.com/mcp", { type: "none" }, "service", {
+        ref: "connector-1",
+        names: [{ name: "x-tenant", secret: false }],
+      }),
+    ).toBe(undefined);
     expect(settings({ type: "stdio", command: "npx", args: ["server"], env: [] })).toBe(undefined);
     expect(connector("https://mcp.example.com/mcp", { type: "oauth", usesOwnClient: false })).toBe(
       undefined,

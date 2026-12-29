@@ -1,3 +1,4 @@
+require("./git-fixture-env.cjs");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -8,6 +9,25 @@ const { decide, readWorkspace } = require("./ci-changes.cjs");
 
 const packages = readWorkspace();
 
+test("test:affected recognizes every workspace package that owns tracked tests", () => {
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.*", "*.spec.*"], {
+    cwd: path.resolve(__dirname, "../.."),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  // A nested workspace owns its tests even when its parent also has a test task.
+  const deepestFirst = packages.toSorted((a, b) => b.dir.length - a.dir.length);
+  const owners = new Set();
+  for (const file of tracked.split("\0")) {
+    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) continue;
+    const owner = deepestFirst.find((pkg) => file.startsWith(`${pkg.dir}/`));
+    if (owner) owners.add(owner);
+  }
+  assert.ok(owners.size > 0);
+  const missing = [...owners].filter((pkg) => !pkg.hasTest).map((pkg) => pkg.name);
+  assert.deepEqual(missing, []);
+});
+
 test("undeclared cross-package and doc-reader seams expand affected packages without polluting release_smoke", () => {
   for (const [file, expectedOwner] of [
     ["docs/user/scient-connect-troubleshooting.md", "t3"],
@@ -15,12 +35,13 @@ test("undeclared cross-package and doc-reader seams expand affected packages wit
     ["docs/fixtures/scient-chat-plotly.md", "@t3tools/web"],
     ["apps/desktop/src/scient/documentExport/helper.ts", "@t3tools/web"],
     ["apps/desktop/src/ipc/DesktopIpcHandlers.ts", "@t3tools/web"],
+    ["apps/desktop/src/i18n/translations/he.json", "@t3tools/web"],
     ["apps/server/src/scient/markdown/http.ts", "@t3tools/web"],
     ["apps/web/src/session-logic.ts", "t3"],
     ["apps/web/src/lib/diffRendering.ts", "@t3tools/shared"],
     ["apps/web/public/.well-known/apple-app-site-association", "@t3tools/mobile"],
     ["apps/web/src/assets/icon.svg", "@t3tools/mobile"],
-    ["apps/mobile/src/lib/threadActivity.ts", "t3"],
+    ["packages/client-runtime/src/work-log/threadFeed.ts", "t3"],
     ["packages/client-runtime/src/state/threads.ts", "t3"],
   ]) {
     const result = decide([file], packages, false);
@@ -35,6 +56,22 @@ test("undeclared cross-package and doc-reader seams expand affected packages wit
     decide(["apps/desktop/src/ipc/DesktopIpcHandlers.ts"], packages, false).outputs.release_smoke,
     false,
   );
+});
+
+test("local test consumers follow workspace dependencies without triggering release smoke", () => {
+  for (const [file, consumers] of [
+    ["apps/server/src/mcp/McpHttpServer.ts", ["@t3tools/evals", "@t3tools/scripts"]],
+    ["apps/mobile-nitro/src/features/keyboard/commandPaletteItems.ts", ["@t3tools/evals"]],
+    ["packages/client-runtime/src/work-log/itemDetail.ts", ["@t3tools/provider-pi"]],
+    // Cursor also affects client-runtime, which Pi's adapter test imports.
+    ["packages/provider-cursor/src/server/sdk.ts", ["@t3tools/scripts", "@t3tools/provider-pi"]],
+  ]) {
+    const { affected, outputs } = decide([file], packages, false);
+    for (const consumer of consumers) {
+      assert.ok(affected.includes(consumer), `${file} should select ${consumer}`);
+    }
+    assert.equal(outputs.release_smoke, false, file);
+  }
 });
 
 test("mobile_native covers install inputs and narrows root package.json and pnpm-lock.yaml when diff bounds are available", (t) => {

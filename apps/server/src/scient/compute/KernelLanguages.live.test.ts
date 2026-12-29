@@ -511,7 +511,9 @@ describe.runIf(Boolean(BARE_PYTHON))("running on what people have", () => {
     () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const project = makeProject();
+          // People name folders in their own language, with spaces.
+          const project = NodePath.join(makeProject(), "ניתוח נתונים – été");
+          NodeFS.mkdirSync(project);
           const created = NodeChildProcess.spawnSync(BARE_PYTHON!, ["-m", "venv", ".venv"], {
             cwd: project,
           });
@@ -552,11 +554,14 @@ describe.runIf(Boolean(BARE_PYTHON))("running on what people have", () => {
                 "frame = pandas.DataFrame({'a': [1, 2], 'b': ['x', 'y']})",
                 "print(sys.executable)",
                 "print(numpy.__file__)",
-              ].join("\n"),
+                "print('שלום, café')",
+              ].join("\r\n"),
             ),
           );
           expect(paths).toContain(".venv");
           expect(paths.split("\n")[1]).toContain(".venv");
+          expect(paths).toContain(`${project}${NodePath.sep}.venv`);
+          expect(paths).toContain("שלום, café");
           const figure = "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()";
           expect(hasMedia(yield* run(figure), "image/png")).toBe(true);
           const variables = yield* inspectVariables(session, INITIAL_COMPUTE_SESSION_GENERATION);

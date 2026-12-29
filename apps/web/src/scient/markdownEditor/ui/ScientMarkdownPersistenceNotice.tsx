@@ -332,7 +332,7 @@ function DocumentVersionNotice({
       label={label}
       detail={
         restored
-          ? gt`This is an unsaved draft from an earlier session, and the file has changed since.`
+          ? gt`This is an unsaved draft, and the file has changed since.`
           : elsewhere
             ? gt`This file also changed elsewhere. Your version was saved.`
             : gt`Your earlier edits can still be restored.`

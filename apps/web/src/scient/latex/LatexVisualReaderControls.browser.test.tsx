@@ -2,7 +2,10 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { type ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { DocumentReaderControls } from "../writing/DocumentReaderControls";
+import "../pdf/scientPdfReader.css";
+import "./scient-latex.css";
 
 describe("shared PDF and Visual controls", () => {
   async function _setupFixture0(_fixture: _Fixture) {
@@ -25,6 +28,7 @@ describe("shared PDF and Visual controls", () => {
       pageCount={3}
       scale={1}
       sidebarOpen={false}
+      sidebarPane={{ current: null }}
       searchOpen={false}
       onPage={vi.fn()}
       onZoom={vi.fn()}
@@ -81,6 +85,52 @@ describe("shared PDF and Visual controls", () => {
     expect(
       _fixture.host.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.disabled,
     ).toBe(true);
+  });
+  // The real stylesheets decide whether the sidebar shows; the controls must agree with them.
+  it.each([
+    ["scient-pdf-reader", "scient-pdf-sidebar"],
+    ["scient-latex-visual-workspace", "scient-latex-document-navigation"],
+  ])("offers the sidebar only while %s is wide enough to show it", async (paneClass, sideClass) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const pane = document.createElement("div");
+    pane.className = paneClass;
+    const sidebar = document.createElement("div");
+    sidebar.className = sideClass;
+    sidebar.textContent = "Section";
+    pane.append(sidebar);
+    document.body.append(pane);
+    _fixture.cleanup.defer(() => pane.remove());
+    const sidebarPane = { current: pane };
+    const button = () => _fixture.host.querySelector(".scient-pdf-action-sidebar");
+    const menuItems = async () => {
+      await click(_fixture, "More Document actions");
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) =>
+        item.textContent?.trim(),
+      );
+      await userEvent.keyboard("{Escape}");
+      await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+      return items;
+    };
+    for (const sidebarOpen of [false, true]) {
+      const label = sidebarOpen ? "Hide sidebar" : "Show outline";
+      await render(_fixture, { sidebarOpen, sidebarContents: "outline", sidebarPane });
+      for (const [width, shows] of [
+        [359, false],
+        [360, true],
+      ] as const) {
+        pane.style.width = `${width}px`;
+        expect(sidebar.getClientRects().length > 0).toBe(shows);
+        // LaTeX Split: a wide header row above a narrow reader.
+        _fixture.host.style.width = "600px";
+        await vi.waitFor(() => expect(button() !== null).toBe(shows));
+        // A row with no room for the button leaves the menu as the only way to the sidebar.
+        _fixture.host.style.width = "300px";
+        expect((await menuItems()).includes(label)).toBe(shows);
+      }
+    }
   });
   it("does not navigate again when a committed page display loses focus", async () => {
     await using _fixture = _createFixture();

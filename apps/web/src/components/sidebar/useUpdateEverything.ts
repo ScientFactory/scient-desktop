@@ -4,9 +4,9 @@ import { connectionErrorText } from "@t3tools/client-runtime/connection";
 
 import { useLayoutEffect, useRef } from "react";
 
-import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
+import { useRunningAppVersion } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
@@ -15,8 +15,8 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
-} from "../ProviderUpdateLaunchNotification.logic";
-import { useProviderUpdates } from "../ProviderUpdatesAction";
+} from "@t3tools/client-runtime/provider-update-all";
+import { useProviderUpdates, useUncheckedProvidersNote } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
 import {
   closeFinishedUpdateRun,
@@ -78,9 +78,10 @@ export type ReportLocalUpdateError = (title: string, description: string) => voi
  * Relaunch locally only after remote restarts, preserving unfinished restart tracking across relaunch.
  */
 export function useUpdateEverything(localUpdateVersion: string | null) {
-  const targetVersion = localUpdateVersion ?? APP_VERSION;
   const { environments } = useEnvironments();
   const resolve = useMessages();
+  const appVersion = useRunningAppVersion();
+  const targetVersion = localUpdateVersion ?? appVersion;
   const environmentIds = environmentIdsKey(environments.map(({ environmentId }) => environmentId));
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const updateStates = useAtomValue(environmentUpdateStatesAtom(environmentIds));
@@ -96,11 +97,11 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
     updateState: updateStates[index]!,
   }));
   // SCIENT-FORK: exact artifact availability below gates servers.
-  const { targets: behindServers, skipped: unreachable } = collectServerUpdateTargets(
-    machines,
-    targetVersion,
-    resolve,
-  );
+  const {
+    targets: behindServers,
+    skipped: unreachable,
+    hasRefusal,
+  } = collectServerUpdateTargets(machines, targetVersion, resolve);
   // SCIENT-FORK:START — do not advertise or dispatch an unqualified exact artifact target.
   const needsExactArtifact = behindServers.some(
     (server) => server.selfUpdate !== "desktop-managed",
@@ -140,6 +141,7 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
   // SCIENT-FORK:END
   const restarts = collectRestartingMachines(machines, servers, localUpdateVersion !== null);
   const providers = useProviderUpdates();
+  const uncheckedProvidersNote = useUncheckedProvidersNote();
   const updateServer = useServerUpdate();
   const stageServerUpdate = useAtomCommand(serverEnvironment.stageServerUpdate, {
     reportFailure: false,
@@ -166,12 +168,14 @@ export function useUpdateEverything(localUpdateVersion: string | null) {
     hasUpdates:
       servers.length > 0 || providers.machines.length > 0 || managedRuntimes.targets.length > 0,
     // SCIENT-FORK:END
+    hasRefusedServer: hasRefusal,
     machines,
     ...view,
     restarts,
     // SCIENT-FORK:START — the sidebar's circle for other machines and providers.
     otherServers,
     // SCIENT-FORK:END
+    uncheckedProvidersNote,
     run: async ({
       downloadLocal,
       installLocal,

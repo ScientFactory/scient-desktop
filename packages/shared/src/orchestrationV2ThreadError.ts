@@ -5,6 +5,9 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
+// SCIENT-FORK:START
+import { OPENROUTER_SPENDING_LIMIT_CODE } from "./usageLimits.ts";
+// SCIENT-FORK:END
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
@@ -124,6 +127,9 @@ function laterUsageLimitReset(
 ): { readonly resetAt: string | null } | null {
   const failure = latestRootProviderFailure(run, turnItems);
   if (failure?.class !== "usage_limit") return null;
+  // SCIENT-FORK:START — retrying cannot lift an OpenRouter limit that never resets.
+  if (failure.code === OPENROUTER_SPENDING_LIMIT_CODE && failure.resetAt == null) return null;
+  // SCIENT-FORK:END
   const endedMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
   return {
     resetAt: failure.resetAt && Date.parse(failure.resetAt) > endedMs ? failure.resetAt : null,
@@ -217,13 +223,15 @@ export function usageLimitRunPresentedAsLatest(
 export function latestUnheldRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | null {
-  let latest: OrchestrationV2Run | null = null;
-  for (const run of runs) {
-    if (run.status === "queued" && run.queueHeld === true) continue;
-    if (outlivedBeforeStart(run, runs)) continue;
-    if (latest === null || run.ordinal > latest.ordinal) latest = run;
-  }
-  return latest;
+  // Newest first, since each skipped run is checked against every other run.
+  return (
+    [...runs]
+      .sort((left, right) => right.ordinal - left.ordinal)
+      .find(
+        (run) =>
+          !(run.status === "queued" && run.queueHeld === true) && !outlivedBeforeStart(run, runs),
+      ) ?? null
+  );
 }
 
 // Steering a queued message cancels its run before it starts and hands the message to the

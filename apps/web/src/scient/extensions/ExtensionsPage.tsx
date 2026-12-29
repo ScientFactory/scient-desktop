@@ -37,7 +37,7 @@ import {
 } from "./extensionsView";
 import { ExtensionVisit, useListParent } from "./extensionHistory";
 import type { ProviderInventoryView } from "./providerInventory";
-import { useProviderInventory } from "./useProviderInventory";
+import { useAgentCheckWaits, useProviderInventory } from "./useProviderInventory";
 
 export interface ExtensionsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -98,6 +98,7 @@ function ExtensionsEnvironmentProvider({
     providers,
     enabled: loadProviderInventory,
   });
+  useAgentCheckWaits({ environmentId, providers, enabled: !loadProviderInventory });
   const value: ExtensionsEnvironment = {
     environmentId,
     canWrite,
@@ -248,11 +249,14 @@ export function ExtensionsTopBar({
 export function ExtensionsSection({
   id,
   title,
+  note,
   action,
   children,
 }: {
   readonly id?: string;
   readonly title: ReactNode;
+  /** What its first items are, beside the heading: "Most installed". */
+  readonly note?: string | undefined;
   readonly action?: ReactNode;
   readonly children: ReactNode;
 }) {
@@ -266,7 +270,10 @@ export function ExtensionsSection({
       aria-label={typeof title === "string" ? title : undefined}
     >
       <div className="flex min-h-7 flex-wrap items-center justify-between gap-3">
-        <h2 className={SECTION_HEADING_CLASS}>{title}</h2>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+          <h2 className={SECTION_HEADING_CLASS}>{title}</h2>
+          {note ? <span className="text-xs text-muted-foreground">{note}</span> : null}
+        </div>
         {action}
       </div>
       {children}

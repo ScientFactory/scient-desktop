@@ -22,7 +22,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import { historicalMessage } from "../ScientHistoricalContext.ts";
 import { quoteSlashCommands } from "../ContextHandoffDelivery.ts";
-import { withContextSources } from "../ContextHandoffService.ts";
+import { attachedContext, withContextSources } from "../ContextHandoffService.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "../deferredCommandMessage.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
@@ -408,7 +408,7 @@ export class ContextHistoryReadError extends Schema.TaggedError<ContextHistoryRe
 
 /** Body materialization has a separate limit from the receiving context. SQL
  * discards fields the historical formatter never uses before measuring that limit;
- * a user message keeps only its Reply records, which name where the cited answer is read. */
+ * a user message keeps reply and thread pointers. Read captures separately after admission. */
 const contextItemSql = (
   sql: SqlClient.SqlClient,
   payload: import("effect/sql/Statement").Fragment,
@@ -420,11 +420,11 @@ const contextItemSql = (
     WHEN 'user_message' THEN CASE
       WHEN EXISTS (
         SELECT 1 FROM json_each(${payload}, '$.context.records')
-        WHERE json_extract(value, '$.kind') = 'response'
+        WHERE json_extract(value, '$.kind') IN ('response', 'thread')
       )
       THEN json_set(${payload}, '$.context.records', json((
         SELECT json_group_array(json(value)) FROM json_each(${payload}, '$.context.records')
-        WHERE json_extract(value, '$.kind') = 'response'
+        WHERE json_extract(value, '$.kind') IN ('response', 'thread')
       )))
       ELSE json_remove(${payload}, '$.context') END
     WHEN 'assistant_message' THEN json_remove(${payload}, '$.context')
@@ -487,6 +487,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         kind: message.kind,
         role: message.role,
         minimumBytes: Buffer.byteLength(message.text),
+        ...(message.automatedPrompt ? { automatedPrompt: true } : {}),
         ...(message.usageLimitResume ? { usageLimitResume: true } : {}),
         ...(message.compactionCommand === true ? { compactionCommand: true } : {}),
         read: () => Effect.succeed(message as OrchestrationV2HistoricalMessage | null),
@@ -510,6 +511,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
       readonly item_id: string;
       readonly kind: string | null;
       readonly usage_limit_resume: number | null;
+      readonly automated_prompt: number | null;
       readonly compaction_command: number | null;
     }>`${
       // Selection order needs upstream's usage-limit resume mark before any body is read.
@@ -519,6 +521,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         ? sql`SELECT message.position, message.text_bytes AS bytes, body.bytes AS raw_bytes,
             message.item_id, CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.kind')
               ELSE (SELECT message_kind FROM scient_history_frames WHERE hash=body.hash AND offset=0) END AS kind,
+            CASE WHEN typeof(body.body)='text' THEN json_extract(body.body, '$.automatedPrompt') END AS automated_prompt,
             CASE WHEN typeof(body.body)='text' AND json_extract(body.body, '$.usageLimitResume') = 1
               THEN 1 WHEN message.role = 'user' AND ${storedResumeSql(sql, sql`message.item_id`)}
               THEN 1 ELSE 0 END AS usage_limit_resume,
@@ -529,6 +532,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           WHERE message.source_id = ${source.id} ORDER BY message.position`
         : sql`SELECT position, text_bytes AS bytes, octet_length(payload_json) AS raw_bytes, item_id,
             json_extract(payload_json, '$.kind') AS kind,
+            json_extract(payload_json, '$.automatedPrompt') AS automated_prompt,
             CASE WHEN json_extract(payload_json, '$.usageLimitResume') = 1 THEN 1
               WHEN role = 'user' AND ${storedResumeSql(sql, sql`item_id`)} THEN 1
               ELSE 0 END AS usage_limit_resume,
@@ -548,6 +552,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         itemId: row.item_id,
         kind: row.kind ?? "",
         ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+        ...(row.automated_prompt === 1 ? { automatedPrompt: true } : {}),
         ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
         minimumBytes: row.bytes,
         read: Effect.fn("ContextHistorySource.read")(function* () {
@@ -581,6 +586,10 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           + octet_length(COALESCE(json_extract(${payload}, '$.providerThreadId'), 'none'))
         END
       + octet_length(json_extract(${payload}, '$.status')) AS minimum_bytes,
+      CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
+        AND (json_extract(${payload}, '$.createdBy') IS NOT 'user'
+          OR json_extract(${payload}, '$.scheduledTaskId') IS NOT NULL)
+        THEN 1 ELSE 0 END AS automated_prompt,
       -- Upstream marks a run's own message when the run resumes after a usage limit. Those run
       -- fields never change, so delivery reads them instead of storing a copy. A run status
       -- means the run was known at capture, which is when upstream marks the message. Fork
@@ -592,6 +601,9 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
           AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL
           AND json_extract(run.payload_json, '$.userMessageId') = json_extract(${payload}, '$.messageId'))
         THEN 1 ELSE 0 END AS usage_limit_resume,
+      CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
+        AND json_array_length(${payload}, '$.context.records') > 0
+        THEN 1 ELSE 0 END AS has_context,
       -- Mirrors historicalMessage: a /compact sent with files is an ordinary prompt.
       CASE WHEN json_extract(${payload}, '$.type') = 'user_message'
         AND ${isCompactionTextSql(sql, sql`json_extract(${payload}, '$.text')`)}
@@ -644,6 +656,7 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
         : ("assistant" as const),
     runStatus: row.run_status,
     ...(row.usage_limit_resume === 1 ? { usageLimitResume: true } : {}),
+    ...(row.automated_prompt === 1 ? { automatedPrompt: true } : {}),
     ...(row.compaction_command === 1 ? { compactionCommand: true } : {}),
     minimumBytes: row.minimum_bytes ?? 0,
     row,
@@ -660,7 +673,9 @@ interface CapturedItem {
   readonly body_id: string | null;
   readonly run_status: string | null;
   readonly usage_limit_resume: number;
+  readonly automated_prompt: number;
   readonly compaction_command: number;
+  readonly has_context: number;
   readonly bytes: number | null;
 }
 
@@ -672,8 +687,9 @@ const PAGE_BYTES = 512 * 1024;
 const readCapturedPage = (
   sql: SqlClient.SqlClient,
   page: ReadonlyArray<{ readonly row: CapturedItem }>,
+  includeContext = false,
 ) => sql<{ readonly payload_json: string }>`
-  SELECT ${contextItemSql(sql, sql`payload`, sql`view_thread_id`)} AS payload_json
+  SELECT ${includeContext ? sql`payload` : contextItemSql(sql, sql`payload`, sql`view_thread_id`)} AS payload_json
   FROM (
     SELECT requested.key AS position, COALESCE(frozen.item_json, body.item_json, item.payload_json) AS payload,
       json_extract(requested.value, '$.view_thread_id') AS view_thread_id
@@ -821,9 +837,28 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
   const page: Array<{ index: number; row: CapturedItem }> = [];
   let bytes = 0;
   const readLimit = Math.max(128_000, input.budget * 2);
-  const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) =>
-    message !== null &&
-    selection.tryAdd(index, { ...message, text: quoteSlashCommands(message.text) });
+  const commented: Array<number> = [];
+  const admit = (index: number, message: OrchestrationV2HistoricalMessage | null) => {
+    if (message === null) return false;
+    const { attachedComments, attachedExcerpts, ...body } = message;
+    if (!selection.tryAdd(index, { ...body, text: quoteSlashCommands(body.text) })) return false;
+    if (
+      attachedComments !== undefined ||
+      attachedExcerpts !== undefined ||
+      (body.kind === "user_message" && body.text.includes("](t3-context:"))
+    )
+      commented.push(index);
+    return true;
+  };
+  // Comments take precedence over every excerpt in their batch. Keep only addresses between
+  // passes: the captures for a single selected message can be larger than the whole budget.
+  const readAttached = Effect.fn("ContextHistory.readAttached")(function* (index: number) {
+    const candidate = candidates[index]!;
+    if (!("row" in candidate)) return (yield* candidate.read()) ?? undefined;
+    const rows = yield* readCapturedPage(sql, [candidate], true);
+    const item = yield* decodeTurnItemRow(rows[0]!.payload_json);
+    return attachedContext(item, Math.floor(input.budget / 8));
+  });
   const flush = Effect.gen(function* () {
     if (page.length === 0) return;
     const bodies = yield* readCapturedPage(sql, page);
@@ -840,28 +875,51 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     bytes = 0;
     yield* Effect.yieldNow;
   });
-  for (const index of selection.order) {
-    const candidate = candidates[index]!;
-    if (!selection.canRead()) break;
-    if ("row" in candidate) {
-      const size = candidate.row.bytes!;
-      if (size > readLimit || !selection.canRead(candidate)) continue;
-      // Larger eligible items retain the existing single-item limit.
-      if (bytes + size > PAGE_BYTES && page.length > 0) {
+  // Keep a single read page across priority groups when there are no captures to price.
+  const batches = candidates.some((candidate) =>
+    "row" in candidate ? candidate.row.has_context === 1 : true,
+  )
+    ? selection.batches
+    : [selection.batches.flat()];
+  for (const batch of batches) {
+    for (const index of batch) {
+      const candidate = candidates[index]!;
+      if (!selection.canRead()) break;
+      if ("row" in candidate) {
+        const size = candidate.row.bytes!;
+        if (size > readLimit || !selection.canRead(candidate)) continue;
+        // Larger eligible items retain the existing single-item limit.
+        if (bytes + size > PAGE_BYTES && page.length > 0) {
+          yield* flush;
+          if (!selection.canRead(candidate)) continue;
+        }
+        page.push({ index, row: candidate.row });
+        bytes += size;
+        if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
+      } else {
+        // Inline and legacy messages participate in the same selection order.
         yield* flush;
-        if (!selection.canRead(candidate)) continue;
+        if (selection.canRead(candidate) && admit(index, yield* candidate.read()))
+          yield* Effect.yieldNow;
       }
-      page.push({ index, row: candidate.row });
-      bytes += size;
-      if (page.length === PAGE_ITEMS || bytes >= PAGE_BYTES) yield* flush;
-    } else {
-      // Inline and legacy messages participate in the same selection order.
-      yield* flush;
-      if (selection.canRead(candidate) && admit(index, yield* candidate.read()))
-        yield* Effect.yieldNow;
+    }
+    yield* flush;
+    const excerpts: Array<number> = [];
+    for (const index of commented.splice(0)) {
+      const context = yield* readAttached(index);
+      if (context?.attachedComments !== undefined) {
+        const attachedComments = quoteSlashCommands(context.attachedComments);
+        if (!selection.expand(index, { attachedComments }, attachedComments)) continue;
+      }
+      if (context?.attachedExcerpts !== undefined) excerpts.push(index);
+    }
+    for (const index of excerpts) {
+      const context = yield* readAttached(index);
+      if (context?.attachedExcerpts === undefined) continue;
+      const attachedExcerpts = quoteSlashCommands(context.attachedExcerpts);
+      selection.expand(index, { attachedExcerpts }, attachedExcerpts);
     }
   }
-  yield* flush;
   return { ...selection.finish(), itemIdsByHandoff };
 });
 

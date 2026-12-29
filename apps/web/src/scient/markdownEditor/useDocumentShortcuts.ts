@@ -1,5 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 import { attachShortcutHost } from "../keyboard/host";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
 import {
@@ -22,9 +24,9 @@ const CHROME_SHORTCUTS: readonly ScientMarkdownShortcutId[] = [
 ];
 
 // A task checkbox sits inside the editable document but edits no text, like a button.
-function targetOwnsTextEditing(target: EventTarget | null): boolean {
+function targetOwnsTextEditing(target: EventTarget | null): target is HTMLElement {
   return (
-    target instanceof Element &&
+    isElementOfAnyWindow(target) &&
     !target.matches("input[type='checkbox']") &&
     target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !==
       null
@@ -39,10 +41,7 @@ function runShortcut(
   if (id === "find") {
     // Find spans the rendered document even when a nested math/code
     // source field or a portaled control currently owns text focus.
-    const returnFocus =
-      target instanceof HTMLElement &&
-      target !== controller.view?.dom &&
-      targetOwnsTextEditing(target);
+    const returnFocus = target !== controller.view?.dom && targetOwnsTextEditing(target);
     controller.requestFind(returnFocus ? target : null);
     return true;
   }
@@ -72,7 +71,7 @@ export function useDocumentShortcuts(controller: ScientMarkdownEditorView) {
           execute: (command, event) => runShortcut(controller, idOf(command), event.target),
           accepts: (event) =>
             !(
-              event.target instanceof Element &&
+              isElementOfAnyWindow(event.target) &&
               event.target.closest("[data-keybinding-capture]:not([data-document-shortcut-host])")
             ),
         })

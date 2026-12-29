@@ -10,7 +10,6 @@ import { act, render as _fixtureRender, type Screen } from "../../../test/render
 
 import { CustomModelConnectionDialog } from "./CustomModelConnectionDialog";
 import { CustomModelRowActions } from "./CustomModelRowActions";
-import { getDriverOption } from "./providerDriverMeta";
 import { ProviderModelsSection } from "./ProviderModelsSection";
 
 describe("connection management", () => {
@@ -246,7 +245,6 @@ describe("provider-native model catalogs", () => {
             instanceId={ProviderInstanceId.make(driver)}
             driverKind={kind}
             canManageCustomModels
-            supportsCustomModels={getDriverOption(kind)?.supportsCustomModels !== false}
             models={[
               {
                 slug: "local/model",
@@ -270,7 +268,7 @@ describe("provider-native model catalogs", () => {
     );
     return { onChange, onFavoriteModelsChange, onToggleFavorite };
   }
-  // pi and antigravity share the supportsCustomModels: false branch.
+  // pi and antigravity share the branch without custom models.
   it("keeps pi catalog curation without offering invented models", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -309,29 +307,15 @@ describe("provider-native model catalogs", () => {
     await _setupFixture0(_fixture);
 
     const callbacks = await render(_fixture, "opencode");
-    const add = [..._fixture.container.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent?.includes("Add custom model"),
-    );
-    expect(add).toBeDefined();
-    await act(() => add!.click());
-    const input = _fixture.container.querySelector<HTMLInputElement>('input[id$="-custom-model"]')!;
-    expect(input).not.toBeNull();
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
-        input,
-        "custom/model",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(() =>
-      input.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
-      ),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Add custom model" }));
+    const input = page.getByRole("textbox", { name: "Model ID" });
+    await expect.element(input).toBeVisible();
+    await input.fill("custom/model");
+    await userEvent.keyboard("{Enter}");
     expect(callbacks.onChange).toHaveBeenCalledWith([
       { slug: "custom/model", name: "custom/model", capabilities: null },
     ]);
-    expect(_fixture.container.querySelector('input[id$="-custom-model"]')).toBeNull();
+    await expect.element(input).not.toBeInTheDocument();
   });
 
   function _createFixture() {

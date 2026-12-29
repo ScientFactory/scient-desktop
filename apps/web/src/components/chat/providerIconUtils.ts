@@ -67,6 +67,7 @@ export type ModelEsque = {
   isLegacy?: boolean | undefined;
   /** Provider-reported compact cost label (e.g. `"0.5×"`); absent when unknown. */
   providerCostLabel?: string | undefined;
+  notice?: string | undefined;
   isUnavailable?: boolean | undefined;
 };
 

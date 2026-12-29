@@ -9,6 +9,8 @@ import {
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
+import { checkPinnedPage, pinnedPageUrl } from "../../../scient/accounts/agent/pinnedPage.ts";
+import { profileDetectionScript } from "../../../scient/accounts/agent/profileDetection.ts";
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
@@ -142,6 +144,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     budgetMs = timeoutMs,
     persistent?: { readonly scientPersistentKey?: string },
     resumeTab?: PreviewTabId,
+    pageInput: unknown = input,
+    checkedTab = tabId,
   ) =>
     broker.invoke<A>({
       ...(chromeLifetime ? { chromeLifetime } : {}),
@@ -153,7 +157,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       // SCIENT-FORK: only the agent's own script can claim a download as the agent's.
       ...(operation === "evaluate" ? { agentScript: true as const } : {}),
       input: {
-        ...(input as object),
+        ...(pageInput as object),
         ...persistent,
         ...(resumeTab ? { resumeAfterGesture: true } : {}),
         ...(budgetMs !== undefined && OPERATIONS_WITH_INPUT_TIMEOUT.has(operation)
@@ -161,7 +165,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
           : {}),
       },
       ...(budgetMs === undefined ? {} : { timeoutMs: budgetMs }),
-      ...(resumeTab ? { tabId: resumeTab } : tabId === undefined ? {} : { tabId }),
+      ...(resumeTab ? { tabId: resumeTab } : checkedTab === undefined ? {} : { tabId: checkedTab }),
     });
   // The check spends the action's budget, so the call still ends when the agent asked.
   const budgetMs = timeoutMs ?? PreviewAutomationBroker.PREVIEW_AUTOMATION_DEFAULT_TIMEOUT_MS;
@@ -219,12 +223,65 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
             snapshot &&
             (intervention === "ready" ||
               (waited?.outcome === "done" && waited.status.control?.intervention === "ready"));
+          let pageInput = input;
+          const inspectPinned = Effect.gen(function* () {
+            const inspectMs = yield* remainingMs;
+            if (inspectMs < 1) return yield* expired;
+            yield* checkPinnedPage(
+              accountScope,
+              scope.environmentId,
+              tab,
+              broker.invoke<unknown>({
+                scope,
+                operation: "evaluate",
+                tabId: tab.tabId,
+                updateCurrentTab: false,
+                input: { ...persistent, expression: profileDetectionScript },
+                timeoutMs: inspectMs,
+              }),
+            );
+          });
+          const scheduled = accountScope.scheduledTaskId && !tab.tabId.startsWith("chrome:");
+          const checkAfterResume = scheduled && resume && !status.dialog;
+          if (scheduled) {
+            if (operation === "navigate") {
+              const nav =
+                input as import("@t3tools/contracts/previewAutomation").PreviewAutomationNavigateInput;
+              const pinned = (url: string) =>
+                pinnedPageUrl(accountScope, scope.environmentId, tab.profileId, url);
+              if (nav.target?.kind === "url")
+                pageInput = {
+                  ...nav,
+                  target: { ...nav.target, url: yield* pinned(nav.target.url) },
+                };
+              else if (!nav.target && nav.url) pageInput = { ...nav, url: yield* pinned(nav.url) };
+            } else if (
+              !status.dialog &&
+              operation !== "dialog" &&
+              operation !== "recordingStop" &&
+              operation !== "close" &&
+              !checkAfterResume &&
+              status.control?.owner !== "human"
+            ) {
+              // A pending dialog prevents evaluation. Stopping a capture must always remain possible.
+              yield* inspectPinned;
+            }
+          }
           const leftMs = signingIn
             ? budgetMs
             : Math.min(budgetMs, (yield* remainingMs) + (resume ? QUIET_WAIT_MS : 0));
           if (leftMs < 1) return yield* expired;
           // Only the tab we waited for can supply the new snapshot.
-          return yield* request(leftMs, persistent, resume ? tab.tabId : undefined);
+          const result = yield* request(
+            leftMs,
+            persistent,
+            resume ? tab.tabId : undefined,
+            pageInput,
+            scheduled ? tab.tabId : tabId,
+          );
+          // A fresh snapshot gives control back to the task. Check before releasing it.
+          if (checkAfterResume) yield* inspectPinned;
+          return result;
         }),
       );
   // SCIENT-FORK:END
@@ -234,10 +291,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -274,6 +331,15 @@ const invokeTargeted = <A extends object>(
 };
 
 // SCIENT-FORK:START — Keep an interrupted tool alive through a short gesture.
+/** Why an action was not sent, if its target came to stand for something else. */
+const targetChangeReason = (
+  error: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
+) => {
+  if (error._tag !== "PreviewAutomationExecutionError") return undefined;
+  const detail = (error.cause as { readonly detail?: { readonly targetChanged?: unknown } | null })
+    ?.detail;
+  return detail?.targetChanged === true ? error.reason : undefined;
+};
 // Chrome wraps CDP failures as execution errors. Only a matching tab owner's
 // temporary state may replace either error with a fresh observation.
 const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
@@ -296,18 +362,20 @@ const resumeAfterGesture = <A, E, R>(work: Effect.Effect<A, E, R>) =>
               error.reason !== "interrupted")
           )
             return yield* error;
+          // The agent chooses again from the page as it is, in the same turn.
+          const changed = targetChangeReason(error);
           const { result } = yield* invoke<PreviewAutomationSnapshotMetadata>(
             "snapshot",
             { pixelsRequired: false },
             undefined,
             error.tabId,
             undefined,
-            error,
-          );
+            changed === undefined ? error : undefined,
+          ).pipe(Effect.mapError((failure) => (changed === undefined ? failure : error)));
           return {
             interrupted: true as const,
             tabId: error.tabId,
-            guidance: RESUME_GUIDANCE,
+            guidance: changed ?? RESUME_GUIDANCE,
             snapshot: {
               url: result.url,
               title: result.title,
@@ -436,10 +504,15 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 });
 
 const handlers = {
-  preview_dialog: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("dialog", input),
-  ),
   // SCIENT-FORK:START — Scient Accounts: enforce profile grants before opening the resolved profile.
+  preview_dialog: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const status = yield* invokeTargeted<PreviewAutomationStatus>("dialog", input);
+      return yield* withPreviewAccounts(Effect.succeed(status), (scope) =>
+        filterPreviewProfiles(scope, status),
+      );
+    }),
+  ),
   preview_status: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const status = yield* invokeTargeted<PreviewAutomationStatus>("status", input ?? {});
@@ -518,6 +591,15 @@ const handlers = {
           chromeLifetime || input.tabId?.startsWith("chrome:")
             ? {}
             : yield* persistentOpen(scope, profile.profileId);
+        const direct =
+          input.url && scope.scheduledTaskId && !createChrome
+            ? yield* pinnedPageUrl(
+                scope,
+                (yield* McpInvocationContext.McpInvocationContext).environmentId,
+                profile.profileId,
+                input.url,
+              )
+            : undefined;
         // Counted as open while it opens: a Remove decided meanwhile waits for it, or refuses.
         const opened = yield* accounts.admitProfileTab(
           profile.profileId,
@@ -528,6 +610,7 @@ const handlers = {
             openThenTarget(
               {
                 ...input,
+                ...(direct ? { url: direct } : {}),
                 ...persistent,
                 profileId: profile.profileId,
                 ...(createChrome

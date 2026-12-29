@@ -83,7 +83,7 @@ function EnvironmentCorrectionModelPicker({
             selected.model,
           )}
           {...(label && !selection ? { triggerLabel: label } : {})}
-          triggerAriaLabel={pickerLabel}
+          settingLabel={pickerLabel}
           onInstanceModelChange={(instanceId, model) =>
             onChange(pickModelSelection(selected, instanceId, model))
           }

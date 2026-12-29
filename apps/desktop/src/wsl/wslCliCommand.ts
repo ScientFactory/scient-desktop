@@ -33,6 +33,7 @@ const LAUNCHER = [
   // Lets the CLI name this launcher, not the versioned runtime, in the commands it suggests.
   'export T3CODE_CLI_PATH="$0"',
   // SCIENT-FORK:START — Scient's home, as the desktop launcher reads it; an ambient T3CODE_HOME is T3's.
+  'case "${SCIENT_NEXT_HOME:-}" in "~" | "~/"*) SCIENT_NEXT_HOME="$HOME${SCIENT_NEXT_HOME#"~"}" ;; esac',
   'export SCIENT_NEXT_HOME="${SCIENT_NEXT_HOME:-$HOME/.scient-next}"',
   // Some commands (theme, trace) read only T3CODE_HOME, so it names Scient's home too, as in the
   // backend's env (scientWslBackendEnv).

@@ -35,10 +35,11 @@ const scientProviderClientDefinitions: ReadonlyArray<ProviderClientDefinition> =
 ];
 
 /** Upstream's shared registry plus the drivers Scient adds. */
-export const providerClients = makeProviderClientRegistry([
-  ...upstreamProviderClients.definitions,
-  ...scientProviderClientDefinitions,
-]);
+export const providerClients = makeProviderClientRegistry(
+  [...upstreamProviderClients.definitions, ...scientProviderClientDefinitions].sort((a, b) =>
+    compareProviderDriverKinds(a.driverKind, b.driverKind),
+  ),
+);
 
 function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;

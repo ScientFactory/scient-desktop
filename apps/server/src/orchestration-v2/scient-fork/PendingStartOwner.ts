@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import type * as SqlClient from "effect/sql/SqlClient";
 
 import type * as EffectOutbox from "../EffectOutbox.ts";
 import type * as EventSink from "../EventSink.ts";
@@ -163,7 +164,6 @@ export function matchesPendingStartOwner(
     priorRoot.providerThreadId === owner.providerThread.id;
   return (
     current.thread.id === owner.threadId &&
-    current.thread.archivedAt === null &&
     current.thread.deletedAt === null &&
     current.thread.activeProviderThreadId === owner.providerThread.id &&
     run?.status === "running" &&
@@ -210,15 +210,15 @@ export function matchesPendingStartOwner(
 
 /** Recheck the captured owner inside the write transaction that commits the cancellation. */
 export const pendingStartOwnerIsCurrent = Effect.fn("pendingStartOwnerIsCurrent")(function* (
+  sql: SqlClient.SqlClient,
   projectionStore: ProjectionStore.ProjectionStoreV2Shape,
   input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly activeAttemptId: RunAttemptId;
+    readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   },
-  owner: PendingStartOwner & {
-    readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
-  },
+  owner: PendingStartOwner,
 ) {
   const current = yield* projectionStore.getThreadRecords(input.threadId, [
     "runs",
@@ -227,12 +227,26 @@ export const pendingStartOwnerIsCurrent = Effect.fn("pendingStartOwnerIsCurrent"
     "providerThreads",
     "providerTurns",
   ]);
+  // Archive writes its interrupt and archivedAt together. Only an outstanding
+  // Stop for this exact attempt and session can end an archived start.
+  if (current.thread.archivedAt !== null) {
+    const control = yield* sql`
+      SELECT 1 FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${input.threadId} AND effect_type = 'provider-run.interrupt'
+        AND status IN ('pending', 'running')
+        AND json_extract(payload_json, '$.runId') = ${input.runId}
+        AND json_extract(payload_json, '$.expectedAttemptId') = ${input.activeAttemptId}
+        AND json_extract(payload_json, '$.providerThreadId') = ${owner.providerThread.id}
+        AND json_extract(payload_json, '$.providerSessionId') = ${owner.providerThread.providerSessionId}
+      LIMIT 1`;
+    if (control.length === 0) return false;
+  }
   return !(
     owner.threadId !== input.threadId ||
     owner.runId !== input.runId ||
     owner.activeAttemptId !== input.activeAttemptId ||
     !matchesPendingStartOwner(current, owner) ||
-    !owner.effects.every(
+    !(input.effects ?? []).every(
       (effect) =>
         effect.threadId === owner.threadId &&
         effect.request.type === "checkpoint.capture" &&
@@ -347,15 +361,6 @@ export const pendingStartCancellation =
       if (!matchesPendingStartOwner(current, owner)) return undefined;
       const live = yield* providerSessions.get(input.providerSessionId);
       if (Option.isNone(live) || live.value !== input.session) return undefined;
-      if (owner.retainedTurn !== undefined) {
-        // The new turn was never offered. Stop retained work through its real
-        // previous native turn, preserving shared-session and receipt identity.
-        yield* input.session.interruptTurn({
-          providerThread: input.providerThread,
-          providerTurnId: owner.retainedTurn.id,
-          requestRuntimeRestart: true,
-        });
-      }
       return owner;
     });
 

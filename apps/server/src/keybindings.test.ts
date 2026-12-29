@@ -233,7 +233,6 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
         const byCommand = new Map(persisted.map((entry) => [entry.command, entry]));
 
         const persistedToggle = byCommand.get("terminal.toggle");
-        assert.isNotNull(persistedToggle);
         assert.equal(persistedToggle?.key, "mod+shift+y");
         assert.isFalse(
           persisted.some((entry) => entry.command === "terminal.toggle" && entry.key === "mod+j"),
@@ -294,6 +293,32 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       });
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       assert.deepEqual((yield* readKeybindingsConfig(keybindingsConfigPath)).at(-1), recent);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  // SCIENT-FORK: Ctrl+Tab moves between right-panel tabs in Scient, not between threads.
+  it.effect("gives Ctrl+Tab to the right panel in configs that recorded the first migrations", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+shift+[", command: "thread.previous" },
+        { key: "mod+shift+]", command: "thread.next" },
+      ]);
+      yield* fileSystem.writeFileString(
+        path.join(path.dirname(keybindingsConfigPath), "keybindings-migrations"),
+        "thread.next:ctrl+tab\nthread.previous:ctrl+shift+tab\n",
+      );
+      yield* (yield* Keybindings.Keybindings).syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        [
+          { key: "ctrl+tab", command: "rightPanel.nextTab" },
+          { key: "ctrl+shift+tab", command: "rightPanel.previousTab" },
+        ],
+      );
     }).pipe(Effect.provide(layerKeybindings())),
   );
 

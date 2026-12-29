@@ -22,6 +22,9 @@ import { issueAssetUrl } from "../../assets/AssetAccess.ts";
 import * as ServerConfig from "../../config.ts";
 import { sourceAttachmentPreview } from "./SourceAttachmentPreview.ts";
 import { searchSourceFullText } from "./SourceFullText.ts";
+import { linkSource } from "./linkSource.ts";
+import { readLinkPreview } from "./linkPreview.ts";
+import { saveLinkedWork } from "./saveLink.ts";
 import { saveWebPageSource } from "./SourceWebPage.ts";
 import { makeSourceImportAnalytics } from "../../telemetry/SourceImportAnalytics.ts";
 import { zoteroKeyLookup } from "./ZoteroAccountKey.ts";
@@ -157,6 +160,15 @@ const handle = Effect.fn("ScientSourcesHttp.handle")(function* <A>(
 
 type Scope = typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope;
 
+const failLibrary = (cause: { readonly _tag: string }) =>
+  failEnvironmentInternal(
+    // Retryable: the move goes on, and `moveStatus` reports its progress.
+    cause._tag === "ScientLibraryMoveBusyError"
+      ? "scient_sources_library_moving"
+      : "scient_sources_operation_failed",
+    cause,
+  );
+
 /**
  * The library a route works on, or null under the project backend, which reads nothing here.
  * Only change endpoints (operate) may write; reads write nothing in either tree.
@@ -165,17 +177,7 @@ const libraryFor = (root: string, scope: Scope) =>
   resolveScientLibraryStoreAt(
     root,
     scope === AuthOrchestrationOperateScope ? "write" : "read",
-  ).pipe(
-    Effect.catch((cause) =>
-      failEnvironmentInternal(
-        // Retryable: the move goes on, and `moveStatus` reports its progress.
-        cause._tag === "ScientLibraryMoveBusyError"
-          ? "scient_sources_library_moving"
-          : "scient_sources_operation_failed",
-        cause,
-      ),
-    ),
-  );
+  ).pipe(Effect.catch(failLibrary));
 
 /** Like `handle`, with the store resolved the way agent tools resolve it. */
 const route = Effect.fn("ScientSourcesHttp.route")(function* <A>(
@@ -334,32 +336,47 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
             AuthOrchestrationOperateScope,
             args.payload.root,
             async (library) => {
-              if (!library) {
-                return saveWebPageSource(
-                  {
-                    root: args.payload.root,
-                    page: args.payload.page,
-                    actor: "user",
-                    resolveIdentifier: keyed.resolveIdentifier,
-                  },
-                  observeImport,
-                );
-              }
-              const saved = await saveWebPageSource(
-                {
-                  root: library.library,
-                  page: args.payload.page,
-                  actor: "user",
-                  resolveIdentifier: keyed.resolveIdentifier,
-                },
-                observeImport,
-              );
-              if (saved.outcome !== "not-added" && args.payload.pin !== false) {
+              const request = {
+                root: library ? library.library : args.payload.root,
+                page: args.payload.page,
+                actor: "user" as const,
+                resolveIdentifier: keyed.resolveIdentifier,
+              };
+              const saved = args.payload.link
+                ? await saveLinkedWork(
+                    { ...request, resolveIdentifiers: keyed.resolveIdentifiers },
+                    observeImport,
+                  )
+                : await saveWebPageSource(request, observeImport);
+              if (library && saved.outcome !== "not-added" && args.payload.pin !== false) {
                 await pinLibraryIntake(library, [saved.sourceId]);
               }
               return saved;
             },
           ),
+        )
+        .handle("linkPreview", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+            return yield* Effect.promise(() => readLinkPreview(args.payload));
+          }),
+        )
+        .handle("linkSource", (args) =>
+          Effect.gen(function* () {
+            yield* annotateEnvironmentRequest(args.endpoint.name);
+            yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+            // A folder that is not set up has no papers yet: an answer, not a failure to log.
+            const found = yield* resolveScientLibraryStoreAt(args.payload.root, "read").pipe(
+              Effect.map((library) => ({ library })),
+              Effect.catchTags({ ScientLibraryProjectError: () => Effect.succeed(null) }),
+              Effect.catch(failLibrary),
+            );
+            if (!found || found.library?.exists === false) return null;
+            return yield* Effect.promise(() =>
+              linkSource(found.library, args.payload).catch(() => null),
+            );
+          }),
         )
         .handle("journalIcon", (args) =>
           Effect.gen(function* () {

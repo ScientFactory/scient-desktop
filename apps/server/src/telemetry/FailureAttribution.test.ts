@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   computeRunAttribution,
+  failedExecutionFacts,
   pdfExportAttribution,
   programRunAttribution,
 } from "./FailureAttribution.ts";
@@ -36,6 +37,7 @@ describe("failure attribution", () => {
   });
 
   it.each([
+    [failedExecutionFacts({ startedAt: null, diagnostics: [] }), false, "scient", "dispatch"],
     [{ kind: "runtime-reported", errorName: "PrivateProjectError" }, false, "code", "code-error"],
     [
       { kind: "runtime-reported", errorName: "requests.exceptions.ConnectionError" },
