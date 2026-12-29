@@ -610,3 +610,19 @@ describe("language passages", () => {
     });
   });
 });
+
+it("edits exercise prose around labels and references with underscored keys", () => {
+  const body =
+    "\\begin{problem}\\label{prob:a_b}\nFind $x$ in \\ref{tab:data_all}.\n\\end{problem}";
+  const source = document(
+    body,
+    "\\newcounter{problem}\n\\newenvironment{problem}{\\paragraph{Exercise}\\refstepcounter{problem}}{}\n",
+  );
+  const projection = projectLatexVisualDocument(source);
+  expect(containers(projection.content)).toHaveLength(1);
+  const next = editText(projection.content, "Find", "Compute");
+  expect(applyLatexVisualDocumentChange(source, projection, next, {})?.source).toBe(
+    source.replace("Find", "Compute"),
+  );
+  expect(latexEnvironmentContainer(body.replace("Find", "Find_"))).toBeNull();
+});

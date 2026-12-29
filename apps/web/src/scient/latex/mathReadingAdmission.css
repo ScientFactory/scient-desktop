@@ -1,3 +1,14 @@
+.scient-latex-math-receiver {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 [data-math-editor-admission="pending"] {
   position: relative;
 }

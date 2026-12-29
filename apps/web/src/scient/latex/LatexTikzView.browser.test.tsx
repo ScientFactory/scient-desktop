@@ -29,7 +29,23 @@ vi.mock("~/lib/runtime", () => ({
 vi.mock("~/state/session", () => ({ readPreparedConnection: () => ({}) }));
 vi.mock("../pdf/pdfRuntime", () => ({ startPdfDocumentLoad: captured.pdfLoads }));
 
-import { LatexTikzArtwork } from "./LatexTikzView";
+import { LatexTikzArtwork as Artwork } from "./LatexTikzView";
+import { useState, type ComponentProps } from "react";
+import { LatexLocalSourcePanel, LocalArtworkContext } from "./LatexLocalSourcePanel";
+
+function LatexTikzArtwork(props: ComponentProps<typeof Artwork>) {
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const target = root?.querySelector(".scient-latex-tikz");
+  const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
+  return (
+    <LocalArtworkContext value={target && outlet ? { target, outlet } : null}>
+      <div ref={setRoot}>
+        <Artwork {...props} />
+      </div>
+      <div ref={setOutlet} />
+    </LocalArtworkContext>
+  );
+}
 
 async function runPreview(panel: HTMLElement) {
   await expect
@@ -223,3 +239,46 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
+
+it("previews a renamed grid and uses the author's bar colour without executing TeX", async () => {
+  const grid = String.raw`\newcommand{\tile}[4]{\begin{tikzpicture}
+    \foreach \x/\y in {#4} \fill[gray!50] (\x,\y) rectangle +(1,1);
+    \draw (0.01,0.01) grid (#2+0.99,#2+0.99);
+    \foreach \x/\y in {#3} \filldraw (\x,\y) circle (6pt);
+    \end{tikzpicture}}`;
+  const chart = String.raw`\begin{tikzpicture}[x=1cm,y=1cm,font=\small]
+    \draw[black] (0,0) -- (4,0);
+    \foreach \x/\v/\lab in {1/2/A,3/4/B}{
+      \fill[red] (\x-.3,0) rectangle (\x+.3,\v);
+      \node[above] at (\x,\v) {$\v$};
+      \node[below] at (\x,0) {\lab};
+    }
+    \end{tikzpicture}`;
+  const panel = (draft: string) => (
+    <LatexLocalSourcePanel
+      path="paper.tex"
+      from={0}
+      setup={grid}
+      original={draft}
+      draft={draft}
+      readOnly
+      pending={false}
+      slots={[]}
+      schematic
+      error={null}
+      anchor={null}
+      onOutlet={() => {}}
+      onChange={() => {}}
+      onApply={() => {}}
+      onClose={() => {}}
+    />
+  );
+  captured.requests.length = 0;
+  await using screen = await _fixtureRender(panel(chart), { router: false });
+  screen.container.style.setProperty("--scient-color-red", "#ff0000");
+  const bar = screen.container.querySelector("rect")!;
+  expect(getComputedStyle(bar).fill).toBe("rgb(255, 0, 0)");
+  await screen.rerender(panel("$\\tile{scale=0.8}{1}{1/1}{1/0}$"));
+  expect(screen.container.querySelector("[data-grid-preview]")).not.toBeNull();
+  expect(captured.requests).toHaveLength(0);
+});

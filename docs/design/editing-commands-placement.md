@@ -478,3 +478,34 @@ Source preservation and recovery behavior lives in
 [Source-derived writing canvas](../internals/scient-latex-visual.md#source-and-editing).
 The remaining performance and caret/selection work is tracked in its
 [Remaining fixes](../internals/scient-latex-visual.md#remaining-fixes) section.
+
+## Visual writing decision, 18 December 2026
+
+This replaces the on-page source-only exception above for Visual and the
+Visual pane of Split. Keep captions, reference and footnote marks, listings
+and verbatim text on the paper. Preserve first-click editing, navigation
+and keyboard access.
+
+- The code icon beside the object controls in the footer opens **Edit LaTeX**
+  or **View LaTeX**. Selecting an object alone leaves the panel closed.
+  Read-only inspection remains available when editing is disabled.
+- The panel docks between the document viewport and the footer and scrolls
+  independently. Escape cancels a draft. Ctrl/Command + Enter applies it.
+  Closing the panel restores the previous reading position unless the user
+  has navigated or edited.
+- Citation and reference search, manual bibliography copy and target
+  diagnostics use the picker. Citation commands, statement labels and
+  footnote commands use contextual controls. Keep navigation to the target
+  and back available.
+- Under **Text > Formatting**, **Copy bold and italic** and **Apply copied
+  formatting** transfer those two marks between single text runs in one
+  session. Styles, lists, breaks and page setup keep their existing locations.
+
+Label drawing sketches as approximations. Previewing a draft never grants
+permission to execute drawing code on the host. Unrecognized syntax can
+remain visible as literal text. Parameter fields require a resolved literal
+declaration and a matching invocation. Before applying a change, check the
+source snapshot, the owning file and the original bytes. If any have changed,
+keep the draft available to copy.
+
+Native Split and desktop keyboard behavior still need verification.

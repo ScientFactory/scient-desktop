@@ -16,8 +16,13 @@ import { Schema } from "@tiptap/pm/model";
 import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { createVisualTypingJournal } from "./visualTypingJournal";
 import { parseTypingDraft, typingDraftIdentity } from "./visualTyping";
+import { LatexVisualRecoveryBar } from "./LatexVisualRecovery";
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import {
+  readMountedLatexVisualTestEditor,
+  stubLatexReadingFonts,
+  useLatexVisualTestOwner,
+} from "./latexVisualTestOwner";
 import {
   checkpointVisualDraft,
   clearVisualDraft,
@@ -80,8 +85,55 @@ function Harness({ opens = SOURCE, twins = false }: { opens?: string; twins?: bo
   );
 }
 
+// SCIENT-FORK:START
+it("requires a new comparison before choosing after an outside revision", async () => {
+  await using stack = new AsyncDisposableStack();
+  const container = document.body.appendChild(document.createElement("div"));
+  // Like the editor footer, the recovery panel opens upwards from this slot.
+  container.style.cssText = "position:fixed;inset:auto 0 0";
+  stack.defer(() => container.remove());
+  const apply = vi.fn(() => true);
+  const discard = vi.fn();
+  const render = (current: string) => (
+    <LatexVisualRecoveryBar
+      recovery={{
+        origin: "source",
+        source: "draft",
+        text: "draft",
+        parked: true,
+        identity: "draft-a",
+        baseRevision: "r0",
+      }}
+      currentSource={current}
+      applicable
+      disabled={false}
+      onApply={apply}
+      onDiscard={discard}
+    />
+  );
+  const screen = stack.use(await _fixtureRender(render("first"), { container, router: false }));
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Compare").click();
+  await screen.rerender(render("second"));
+  await expect.element(button("Use recovered")).toBeDisabled();
+  // Both the wide and compact actions must reject the stale comparison.
+  const discardButtons = [...container.querySelectorAll("button")].filter(
+    (control) => control.textContent === "Discard",
+  );
+  expect(discardButtons).toHaveLength(2);
+  for (const control of discardButtons) expect(control.disabled).toBe(true);
+  expect(apply).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
+  await button("Hide").click();
+  await button("Compare").click();
+  await button("Use recovered").click();
+  expect(apply).toHaveBeenCalledExactlyOnceWith("second");
+});
+// SCIENT-FORK:END
+
 it("never lets recovered work write over a locked piece or a definition", async () => {
   await using stack = new AsyncDisposableStack();
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   mocks.readScientSources.mockReset().mockResolvedValue({
@@ -139,6 +191,7 @@ it.each(["available", "full"])(
   "adopts a peer's accepted checkpoint with %s storage",
   async (storage) => {
     await using stack = new AsyncDisposableStack();
+    stack.defer(stubLatexReadingFonts());
     localStorage.clear();
     clearVisualDraft(KEY);
     stack.defer(() => {
@@ -182,6 +235,7 @@ it.each(["available", "full"])(
 
 /** Opens the editor over a two-paragraph, formatted journal the full synchronous store cannot take. */
 async function openRetained(stack: AsyncDisposableStack, earlierSave = false) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(async () => {
@@ -323,6 +377,7 @@ it("acts on a retained journal once, however often its actions are pressed", asy
 
 /** Types into a document and closes it once the typing is stored, before its source is published. */
 async function closeWhileTyping(stack: AsyncDisposableStack, beforeAccepted: Promise<void>) {
+  stack.defer(stubLatexReadingFonts());
   localStorage.clear();
   clearVisualDraft(KEY);
   stack.defer(() => {

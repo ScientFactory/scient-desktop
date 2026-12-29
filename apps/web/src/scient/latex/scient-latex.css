@@ -170,7 +170,9 @@
     --scient-latex-visual-notice-height: 44px;
   }
 }
-.scient-latex-visual-workspace:has(> .scient-latex-visual-notice) .scient-latex-visual-scroll {
+/* Keep this state on the scroller. Testing the workspace with :has() makes
+   toolbar changes invalidate layout throughout long papers in Chromium. */
+.scient-latex-visual-scroll[data-latex-notice] {
   padding-bottom: calc(72px - var(--scient-latex-visual-notice-height));
 }
 .scient-latex-visual-notice {
@@ -435,6 +437,18 @@
   outline: 2px solid color-mix(in srgb, var(--primary) 65%, transparent);
   outline-offset: 3px;
 }
+/* With overlay scrollbars the stable gutter can consume the last few
+   pixels of an overflowing sheet. Allow a little extra horizontal travel
+   without changing the measured paper, fit width or vertical layout. */
+.scient-latex-visual-scroll::after {
+  content: "";
+  display: block;
+  height: 0;
+  width: calc(
+    var(--scient-zoomed-page, 0px) + clamp(0px, var(--scient-zoomed-page, 0px) - 100%, 16px)
+  );
+  pointer-events: none;
+}
 .scient-latex-page-zoom-frame {
   position: relative;
   flex: none;
@@ -518,17 +532,19 @@
   > .react-renderer:has([data-layout="sourceColumns"]) {
   content-visibility: visible;
 }
-/* Float skips belong to the outer block so adjacent floats share one skip. */
-.scient-latex-visual-paper[data-paged]
+/* Float skips belong to the outer block so adjacent floats share one skip.
+   Not only once [data-paged] is set: the first pass measures blocks before it sets that,
+   and would place what follows a float without the float's skips. */
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
@@ -695,6 +711,57 @@
   display: flow-root;
   min-width: 0;
   max-width: 100%;
+}
+.scient-latex-content-layout[data-macro-role] {
+  text-align: left;
+  --scient-latex-text-align: left;
+  --scient-latex-par-indent: 0;
+  --scient-latex-par-gap: 0;
+}
+.scient-latex-content-layout[data-macro-role="panel"] {
+  margin-block: 0.8em;
+  padding: 0.65em 0.9em;
+  border: 1px solid currentColor;
+  border-radius: 0.35em;
+  overflow-wrap: anywhere;
+}
+.scient-latex-content-layout[data-macro-role="callout"] {
+  padding: 0.85em;
+  background: var(--scient-macro-background);
+}
+.scient-latex-content-layout:is([data-macro-role="entry"], [data-macro-role="grid"])
+  > .scient-latex-content-layout-body
+  > div,
+.scient-macro-header {
+  display: grid;
+  grid-template-columns: var(--scient-macro-tracks);
+  overflow-wrap: anywhere;
+}
+.scient-macro-header {
+  background: var(--scient-macro-background);
+  color: white;
+  font-weight: 700;
+  user-select: none;
+}
+.scient-macro-header > span,
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  padding: 0.36em 0.5em;
+}
+[data-macro-role="grid"] [data-latex-page-layout="macroField"] {
+  min-width: 0;
+}
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  height: 100%;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :first-child {
+  grid-row: span 2;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :nth-child(3) {
+  margin-inline-start: 0.5em;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :last-child {
+  grid-column: 2 / -1;
+  color: var(--scient-latex-url-color, #17605d);
 }
 .scient-latex-content-layout[data-layout="macroHeading"][data-rule] {
   border-bottom: var(--scient-latex-heading-rule-height, calc(0.45 * 96px / 72.27)) solid
@@ -909,16 +976,17 @@
 .scient-latex-visual-document > .react-renderer {
   display: flow-root;
 }
+/* Structured prose always paints its own selection overlay. Keep its native
+   highlight transparent even while active. Ancestor state on the paper would
+   invalidate every formula's styles on each handoff to an equation. */
 .scient-latex-visual-document ::selection {
   background: transparent;
   color: inherit;
 }
-.scient-latex-visual-document[data-scient-active-slot] ::selection,
 .scient-latex-visual-document [data-scient-active-slot]::selection,
 .scient-latex-visual-document [data-scient-active-slot] ::selection {
   background: var(--scient-latex-selection-background);
 }
-.scient-latex-visual-document[data-scient-selection-overlay] ::selection,
 .scient-latex-visual-document [data-scient-selection-overlay]::selection,
 .scient-latex-visual-document [data-scient-selection-overlay] ::selection {
   background: transparent;
@@ -1851,45 +1919,6 @@ body #mathlive-suggestion-popover .ML__popover__command {
 body #mathlive-suggestion-popover .ML__popover__keybinding {
   display: none;
 }
-.scient-latex-math-source-popover {
-  position: absolute;
-  z-index: 3;
-  bottom: calc(100% + 6px);
-  left: 0;
-  width: min(480px, calc(100cqw - 24px));
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--popover);
-  box-shadow: 0 6px 22px #00000026;
-  color: var(--popover-foreground);
-  text-align: left;
-  font: 11px/1.4 var(--font-sans);
-}
-.scient-latex-math-source-popover textarea {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  max-height: min(240px, calc(100dvh - 180px));
-  resize: vertical;
-  border: 0;
-  border-radius: 3px;
-  padding: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font: 12px/1.5 var(--font-mono);
-  white-space: pre;
-  tab-size: 2;
-}
-.scient-latex-math-source-popover textarea:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.scient-latex-math-source-error {
-  margin-top: 6px;
-  color: var(--destructive);
-  font-size: 11px;
-}
 .scient-latex-math-bar-error {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -2062,6 +2091,16 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   line-height: 0;
   vertical-align: super;
 }
+.scient-latex-visual-command[data-prose-command] > button sup[data-note-marker] {
+  display: inline-block;
+  min-inline-size: 0.85em;
+  font-size: max(0.78em, 12px);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1;
+  vertical-align: baseline;
+  top: -0.42em;
+}
 .scient-latex-visual-command[data-prose-command] > button:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
@@ -2210,10 +2249,94 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
+  /* Shown whole, however long: nothing the author wrote may hide behind an inner
+     scroll. A block taller than a page runs on over the next ones. */
+  overflow-wrap: anywhere;
+  tab-size: 2;
   margin: 0;
   white-space: pre-wrap;
   text-align: left;
   font: 12px/1.6 var(--font-mono, monospace);
+}
+
+.scient-latex-visual-raw[data-reading-layout] {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-block: 0.8em;
+}
+/* Literal blocks keep the source font above. Equal
+   specificity across lazy stylesheets made pagination depend on load order. */
+.scient-latex-visual-raw[data-reading-layout]:not([data-reading-layout="literal"]) pre {
+  font: inherit;
+  white-space: normal;
+  text-indent: 0;
+}
+.scient-latex-visual-raw[data-reading-layout] pre:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.scient-latex-visual-raw[data-reading-layout="heading"] pre {
+  font-size: 1.25em;
+  font-weight: bold;
+}
+.scient-latex-visual-raw:is([data-reading-layout="quote"], [data-reading-layout="abstract"]) pre {
+  margin-inline: 6%;
+}
+.scient-latex-visual-raw:is([data-reading-layout="center"], [data-reading-layout="figure"]) pre {
+  text-align: center;
+}
+.scient-latex-grid-float {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  margin: 0.8em auto;
+  text-align: center;
+  text-indent: 0;
+}
+.scient-latex-grid-float [role="table"] {
+  display: table;
+  margin: 0 auto 0.5em;
+  border-collapse: collapse;
+  font-size: 0.84em;
+}
+.scient-latex-grid-float [role="row"] {
+  display: table-row;
+}
+.scient-latex-grid-float [role="cell"] {
+  display: table-cell;
+  padding: 0.25em;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.scient-latex-grid-float code {
+  font-size: 0.8em;
+}
+.scient-latex-sketch-panels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  margin-bottom: 0.5em;
+}
+.scient-latex-sketch-panels > span {
+  max-width: 100%;
+}
+.scient-latex-visual-raw [data-reading-style="strong"] {
+  font-weight: bold;
+}
+.scient-latex-visual-raw [data-reading-style="emphasis"] {
+  font-style: italic;
+}
+.scient-latex-visual-raw :is([data-reading-style="code"], [data-reading-style="source"]) {
+  font: 0.85em/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+}
+.scient-latex-visual-raw [data-reading-style="source"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 .scient-latex-content-layout[data-layout="titlepage"] {
@@ -2584,7 +2707,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-preview ol {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  /* An author-year label can be longer than the line: it wraps and the entry keeps its width. */
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -2599,6 +2723,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-label {
   min-width: 1.5em;
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .scient-latex-bibliography-preview li[data-reference-highlight] {
@@ -3283,7 +3408,22 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   vertical-align: baseline;
   outline: none;
 }
+.scient-latex-block-switch[data-nonprinting] {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.scient-latex-tikz > pre {
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8em;
+}
 .scient-latex-tikz {
+  min-width: 0;
+  max-width: 100%;
   position: relative;
   flex: none;
   text-align: left;
@@ -3617,12 +3757,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   --scient-latex-statement-sep: var(--scient-latex-proof-sep, 0.6em);
 }
 /* amsthm's adjacent trivlists combine their skips with addvspace. Keep the
-   preceding paragraph gap, but contribute only the larger environment skip. */
+   preceding paragraph gap, but contribute only the larger environment skip.
+   A presentation gap, like a page marker, is not a new source paragraph. */
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-theorem-sep, 0.8em);
@@ -3639,7 +3780,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .node-latexScientific:has(
     > .scient-latex-scientific-structure[data-theorem-style="remark"]:not([data-quote-wrapper])
   )
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: calc(var(--scient-latex-theorem-sep, 0.8em) / 2);
@@ -3648,7 +3789,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure[data-proof])
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-proof-sep, 0.6em);
@@ -4860,6 +5001,9 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-overflow: ellipsis;
 }
 
+.scient-latex-selection-host {
+  display: contents;
+}
 .scient-latex-selection-overlay {
   position: absolute;
   top: 0;
@@ -5009,22 +5153,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .ProseMirror-selectednode.scient-latex-source-piece > [data-source-piece-chip] {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
-}
-.scient-latex-source-piece > [data-source-piece-chip][data-dirty] {
-  border-style: dashed;
-}
-.scient-latex-source-piece-field {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: calc(3em + 16px);
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 6px);
-  background: transparent;
-  color: inherit;
-  font: 12px/1.5 var(--font-mono);
 }
 /* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
 /* A letter's opening, closing and notes, laid out as the letter class prints them. */

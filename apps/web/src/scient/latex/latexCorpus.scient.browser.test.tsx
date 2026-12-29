@@ -1,0 +1,272 @@
+import "../../index.css";
+import "./scient-latex.css";
+import type { Editor } from "@tiptap/core";
+import { expect, it } from "vite-plus/test";
+import { page, userEvent } from "vitest/browser";
+
+import { act } from "../../../test/render";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
+import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { caretAfter, mountVisual, position, SOON } from "./latexVisualBrowser.testkit";
+import { batch, click, drag, press, typing } from "./latexCdpInput.testkit";
+
+async function withDocument(
+  source: string,
+  run: (editor: Editor, container: HTMLElement, read: () => string) => Promise<void>,
+) {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  await using paper = await mountVisual("corpus-preview", source, { readiness: "typing" });
+  await run(paper.editor, paper.container, () => paper.source);
+}
+
+it("keeps code examples protected and whole, and opens the entire unmodified environment", async () => {
+  const lines = "  [Top [Left] [Right]]\n".repeat(70).trimEnd();
+  const code = `\\begin{forestexample}\n${lines}\n\\end{forestexample}`;
+  const unknown = `\\mystery{${"Very long content ".repeat(125)}}`;
+  const source = `\\documentclass{article}\n\\begin{document}\nBefore.\n\n${code}\n\n${unknown}\n\nAfter.\n\\end{document}`;
+  await withDocument(source, async (editor, container, read) => {
+    const pre = container.querySelector<HTMLElement>('[data-reading-layout="code"] pre')!;
+    expect(pre?.textContent).toBe(lines);
+    // Nothing scrolls inside a block, even one taller than a page: the pages go on below it.
+    await expect
+      .poll(() => {
+        const sheets = container.querySelectorAll(".scient-latex-page-sheet");
+        const after = editor.view.dom.lastElementChild!.getBoundingClientRect();
+        return (
+          sheets.length > 2 &&
+          sheets[sheets.length - 1]!.getBoundingClientRect().bottom >= after.bottom &&
+          after.top >=
+            editor.view.dom
+              .querySelector('[data-reading-layout="literal"]')!
+              .getBoundingClientRect().bottom
+        );
+      })
+      .toBe(true);
+    for (const box of container.querySelectorAll(".scient-latex-visual-raw pre"))
+      expect(box.scrollHeight).toBe(box.clientHeight);
+    expect(pre.isContentEditable).toBe(false);
+    await userEvent.click(pre);
+    expect(container.querySelector(".scient-local-panel")).toBeNull();
+    await userEvent.click(container.querySelector<HTMLButtonElement>(".scient-local-action")!);
+    await expect
+      .poll(
+        () => container.querySelector<HTMLTextAreaElement>(".scient-local-panel textarea")?.value,
+      )
+      .toBe(code);
+    await userEvent.keyboard("{Escape}");
+    await act(() => caretAfter(editor, "Before"));
+    await userEvent.keyboard("K");
+    await expect.poll(read, SOON).toBe(source.replace("Before.", "BeforeK."));
+  });
+});
+
+it.each([
+  // Independent presses keep clickCount 1, like returning from the workspace.
+  [
+    "three independent clicks",
+    "A piecewise example.",
+    5,
+    [1, 1, 1],
+    "x",
+    "A piexcewise example.",
+    7,
+  ],
+  ["a double click", "Change a word in it.", 11, [1, 2], "term", "Change a term in it.", 14],
+] as const)(
+  "types where %s left the selection",
+  async (_name, text, at, counts, keys, next, end) => {
+    const source = `\\documentclass{article}\n\\begin{document}\n${text}\n\\end{document}`;
+    await withDocument(source, async (editor, container, read) => {
+      container.querySelector<HTMLElement>(".tiptap p")!.scrollIntoView({ block: "center" });
+      const caret = editor.view.coordsAtPos(at + 1);
+      const x = caret.left + 1;
+      const y = (caret.top + caret.bottom) / 2;
+      await batch([...counts.flatMap((count) => click(x, y, count)), ...typing(keys)]);
+      await expect.poll(read, SOON).toBe(source.replace(text, next));
+      expect(editor.state.selection.from).toBe(end);
+      expect(editor.state.selection.empty).toBe(true);
+    });
+  },
+);
+
+it("keeps what a repeated click selected, and drags by words across a formula", async () => {
+  const source =
+    "\\documentclass{article}\n\\begin{document}\nChange a term in this $x+1$ whole paragraph.\n\\end{document}";
+  await withDocument(source, async (editor, container) => {
+    container.querySelector<HTMLElement>(".tiptap p")!.scrollIntoView({ block: "center" });
+    const selected = () => {
+      const { from, to } = editor.state.selection;
+      return editor.state.doc.textBetween(from, to, "", "|");
+    };
+    const over = (text: string) => {
+      const { left, top, bottom } = editor.view.coordsAtPos(position(editor, text) - 1);
+      return [left, (top + bottom) / 2] as const;
+    };
+    // Each repeated press keeps its selection at the release, also over one already there.
+    const [x, y] = over("term");
+    await batch([
+      ...click(...over("whole")),
+      ...[1, 2, 3, 1, 2, 3].flatMap((count) => click(x, y, count)),
+    ]);
+    expect(document.getSelection()!.isCollapsed).toBe(false);
+    await expect.poll(selected, SOON).toBe("Change a term in this | whole paragraph.");
+    // A drag from the second press takes whole words, over a formula too.
+    const formula = container.querySelector(".node-latexInlineMath")!.getBoundingClientRect();
+    const inFormula = [formula.x + formula.width / 2, y] as const;
+    await batch([
+      ...click(x, y),
+      ...drag([[x, y], over("this"), inFormula, over("whole"), over("paragraph")], 2),
+    ]);
+    await expect.poll(selected, SOON).toBe("term in this | whole paragraph");
+  });
+});
+
+it("exits display math onto a table without adding a phantom undo step", async () => {
+  const source =
+    "\\documentclass{article}\n\\begin{document}\nIntro.\n\\[2\\]\n\\begin{tabular}{ll}\nA & B\\\\\n\\end{tabular}\n\\end{document}";
+  await withDocument(source, async (editor, container, read) => {
+    let pos = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.type.name === "latexDisplayMath") pos = offset;
+    });
+    expect(pos).toBeGreaterThan(0);
+    editor.commands.setNodeSelection(pos);
+    editor.view.focus();
+    await expect.poll(() => container.querySelector("math-field"), { timeout: 10000 }).toBeTruthy();
+    const field = container.querySelector<HTMLElement>("math-field")!;
+    field.focus();
+    await userEvent.keyboard("{End}7");
+    await expect.poll(read, SOON).toContain("\\[27\\]");
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .poll(() => editor.state.selection.$from.nodeAfter?.type.name)
+      .toBe("latexRichPreview");
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await expect.poll(read, SOON).toBe(source);
+  });
+});
+
+it("keeps Ctrl+End and the immediate next key in a table cell", async () => {
+  await page.viewport(1100, 860);
+  const source =
+    "\\documentclass{article}\n\\begin{document}\nIntro.\n\\begin{tabular}{ll}\nA & B\\\\\n\\end{tabular}\nAfter.\n\\end{document}";
+  await withDocument(source, async (_, container, read) => {
+    const cell = container.querySelector<HTMLElement>('[data-table-cell="0-0"]')!;
+    await expect
+      .poll(() => {
+        const rect = cell.getBoundingClientRect();
+        return (
+          !cell.closest("[inert]") &&
+          cell.contains(
+            document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+          )
+        );
+      })
+      .toBe(true);
+    const b = cell.getBoundingClientRect();
+    await batch([
+      ...click(b.left + b.width / 2, b.top + b.height / 2),
+      ...press("End", "End", 35, { modifiers: 2 }),
+      ...press("x", "KeyX", 88, { text: "x" }),
+    ]);
+    expect(document.activeElement === cell).toBe(true);
+    expect(cell.textContent).toBe("Ax");
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(read, SOON).toBe(source.replace("A & B", "Ax & B"));
+  });
+});
+
+it.each([
+  ["from math", false, "irst $x+1$"],
+  ["to math", true, "irst.\n\n\\[\nx+1\n\\]"],
+  ["from active math", true, "irst.\n\n\\[\nx+1\n\\]"],
+] as const)(
+  "copies math selected across the prose boundary %s (display %s)",
+  async (direction, display, copied) => {
+    const source = display
+      ? "\\documentclass{article}\n\\begin{document}\nFirst.\n\n\\[x+1\\]\n\nLast.\n\\end{document}"
+      : "\\documentclass{article}\n\\begin{document}\nFirst $x+1$ last.\n\\end{document}";
+    await withDocument(source, async (editor, container, read) => {
+      const formula = container.querySelector<HTMLElement>(
+        display ? ".node-latexDisplayMath" : ".node-latexInlineMath",
+      )!;
+      formula.scrollIntoView({ block: "center" });
+      await expect.poll(() => formula.getBoundingClientRect().width).toBeGreaterThan(8);
+      await expect.poll(() => pagedLayoutSettled(editor.view), SOON).toBe(true);
+      if (direction === "from active math") {
+        await userEvent.click(formula.querySelector<HTMLElement>(".scient-latex-math-preview")!);
+        await expect.poll(() => formula.querySelector("math-field:focus-within")).toBeTruthy();
+      }
+      const rect = formula.getBoundingClientRect();
+      const before = editor.view.coordsAtPos(2);
+      const ink = [rect.left + rect.width / 2, rect.top + rect.height / 2] as const;
+      const prose = [before.left + 1, (before.top + before.bottom) / 2] as const;
+      await batch(drag(direction === "to math" ? [prose, ink] : [ink, prose]));
+      await expect
+        .poll(() => editor.view.serializeForClipboard(editor.state.selection.content()).text)
+        .toBe(copied);
+      const data = new DataTransfer();
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      expect(data.getData("text/plain")).toBe(copied);
+      expect(read()).toBe(source);
+    });
+  },
+);
+
+const updateEquation = String.raw`\begin{equation}\label{eq:update}
+ \vect p_{t+1}=\vect p_t P,\qquad
+ P=\begin{pmatrix}
+ \tfrac{31}{2}&\tfrac12&0\\[2pt]
+ \tfrac14&\tfrac12&\tfrac14\\[2pt]
+ 3&\tfrac12&\tfrac12
+ \end{pmatrix},\quad \vect p_0=(1,0,1).
+\end{equation}`;
+
+const reference = "See \\eqref{eq:x}.\n\n\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+const referenced = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+
+it.each([
+  {
+    name: "a labelled matrix whose label is taken",
+    existing: updateEquation + "\n\nSee \\ref{eq:update}.\n\n",
+    formats: ["text/plain", "application/x-latex"],
+    text: updateEquation,
+    pasted: "A\n\n" + updateEquation.replace("eq:update", "eq:update-copy") + "\n\nB",
+  },
+  {
+    name: "a spaced reference with its display",
+    existing: referenced + "\n\n",
+    formats: ["application/x-latex"],
+    text: " " + reference + "\n\nAfter ",
+    pasted: "A " + reference.replaceAll("eq:x", "eq:x-copy") + "\n\nAfter B",
+  },
+])("pastes $name between two letters", async ({ existing, formats, text, pasted }) => {
+  const source =
+    "\\documentclass{article}\n\\usepackage{amsmath,bm}\n\\newcommand{\\vect}[1]{\\bm{#1}}\n\\begin{document}\n" +
+    existing +
+    "AB\n\\end{document}";
+  await withDocument(source, async (editor, container, read) => {
+    editor.view.focus();
+    editor.commands.setTextSelection(editor.state.doc.content.size - 2);
+    const data = new DataTransfer();
+    for (const format of formats) data.setData(format, text);
+    editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+    await expect.poll(read, SOON).toBe(source.replace("AB\n", () => pasted + "\n"));
+    const displays = container.querySelectorAll<HTMLElement>(".tiptap > .node-latexDisplayMath");
+    expect(displays).toHaveLength(2);
+    const display = displays[displays.length - 1]!;
+    await expect.poll(() => display.getBoundingClientRect().height).toBeGreaterThan(20);
+    expect(display.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      display.previousElementSibling!.getBoundingClientRect().bottom - 1,
+    );
+    expect(display.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      display.nextElementSibling!.getBoundingClientRect().top + 1,
+    );
+    editor.commands.undo();
+    await expect.poll(read, SOON).toBe(source);
+  });
+});

@@ -50,8 +50,8 @@ export interface PagedPlan {
   }[];
 }
 
-/** Reuse identical measurements. A change can affect an earlier heading,
- * a whole column of elastic gaps or any preceding vertical fill. */
+/** A line keeps its unit only when its presentation also matches. Equal
+ * dimensions alone can hide a change in word spacing or hyphenation. */
 export function* planPagedFlow(
   units: readonly PagedUnit[],
   dimensions: PagedDimensions,
@@ -61,14 +61,14 @@ export function* planPagedFlow(
   const stride = dimensions.height + dimensions.gap;
   if (
     previous &&
+    dimensions.height === previous.dimensions.height &&
+    dimensions.gap === previous.dimensions.gap &&
+    dimensions.top === previous.dimensions.top &&
+    dimensions.bottom === previous.dimensions.bottom &&
     units.length === previous.units.length &&
-    (Object.keys(dimensions) as (keyof PagedDimensions)[]).every(
-      (key) => previous.dimensions[key] === dimensions[key],
-    ) &&
-    units.every((unit, index) => previous.units[index] === unit)
+    units.every((unit, i) => unit === previous.units[i])
   )
     return previous;
-
   const placements: PagedPlacement[] = [];
   let page = 0,
     column = 0,

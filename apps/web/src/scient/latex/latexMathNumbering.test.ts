@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { patchNumberedMathSource } from "./latexMathNumbering";
+import { patchNumberedMathSource, withMathReferenceLabel } from "./latexMathNumbering";
+import { article, save } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   latexVisualMathSource,
@@ -78,6 +79,40 @@ describe("numbered equation source preservation", () => {
     expect(
       patchNumberedMathSource("\\begin{equation}a \\label{middle} + b\\end{equation}", "c - d"),
     ).toBeNull();
+  });
+
+  // A blank line inside a display does not build, and a removed label must not join two tokens.
+  it.each([
+    ["\\in\\label{a}t", "", "\\in t"],
+    ["\\in \\label{a}t", "", "\\in t"],
+    ["x \\le\\label{a}2", "", "x \\le2"],
+    ["\\alpha\\label{a}\u05d0", "", "\\alpha \u05d0"],
+    ["x\\label{a}y", "", "xy"],
+    ["\\in\\label{a}t", "b", "\\in\\label{b}t"],
+    ["\n  \\label{a}\n  c = d\n", "", "\n  c = d\n"],
+    ["\r\n\\in\r\n\t\\label{a} \r\nt\r\n", "", "\r\n\\in\r\nt\r\n"],
+    ["\nc = d\n\\label{a}\n", "", "\nc = d\n"],
+    ["\\label{a}\n  c = d \n", "", "\n  c = d \n"],
+    ["\nc = d \\label{a}\n", "", "\nc = d \n"],
+    ["\n\\label{a} c = d\n", "", "\n c = d\n"],
+    ["c = d", "a", "c = d\\label{a}"],
+    ["\nc\n= d\n", "a", "\nc\n= d\n\\label{a}\n"],
+    ["\r\n  c = d\r\n  ", "a", "\r\n  c = d\r\n  \\label{a}\r\n  "],
+    ["\n", "a", "\n\\label{a}\n"],
+  ])("writes %j with the label %j as %j", (body, label, saved) => {
+    expect(withMathReferenceLabel(`\\begin{equation}${body}\\end{equation}`, label)).toBe(
+      `\\begin{equation}${saved}\\end{equation}`,
+    );
+  });
+
+  it("writes a labelled equation put in place of another as it is", () => {
+    const equation = "\\begin{equation}\n  \\label{a} x \\tag{T}\n\\end{equation}";
+    const amsmath = "\\usepackage{amsmath}\n";
+    const replaced = save(article("\\begin{equation}c = d\\end{equation}", amsmath), (content) => {
+      const node = content.content![0]!;
+      node.attrs = { ...node.attrs, ...parseLatexVisualMathSource(equation, true) };
+    });
+    expect(replaced).toBe(article(equation, amsmath));
   });
 });
 

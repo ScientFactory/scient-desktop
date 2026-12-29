@@ -15,6 +15,7 @@ export function useLatexAutoBuild(input: {
   busy: boolean;
   toolchainReady: boolean;
   sourceKey: string;
+  inputPending?: () => boolean;
   requestBuild: () => void;
 }) {
   const {
@@ -24,6 +25,7 @@ export function useLatexAutoBuild(input: {
     busy,
     toolchainReady,
     sourceKey,
+    inputPending,
     requestBuild,
     documentKey,
   } = input;
@@ -67,14 +69,19 @@ export function useLatexAutoBuild(input: {
       attempted.current === sourceKey
     )
       return;
-    const timer = setTimeout(
-      () => {
-        openingPending.current = false;
-        attempted.current = sourceKey;
-        requestBuild();
-      },
-      mode === "auto" ? LATEX_AUTO_COMPILE_DELAY_MS : 0,
-    );
+    // The editor reports the first keystroke synchronously, before the
+    // blocked prop paints. Keep the opening request if the edit is undone
+    // within that frame and React never observes a blocked transition.
+    const build = () => {
+      if (inputPending?.()) {
+        timer = setTimeout(build, LATEX_AUTO_COMPILE_DELAY_MS);
+        return;
+      }
+      openingPending.current = false;
+      attempted.current = sourceKey;
+      requestBuild();
+    };
+    let timer = setTimeout(build, mode === "auto" ? LATEX_AUTO_COMPILE_DELAY_MS : 0);
     return () => clearTimeout(timer);
   }, [
     visible,
@@ -85,6 +92,7 @@ export function useLatexAutoBuild(input: {
     busy,
     toolchainReady,
     sourceKey,
+    inputPending,
     requestBuild,
   ]);
 }

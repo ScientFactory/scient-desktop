@@ -527,6 +527,22 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     expect(h.coordinator.getSnapshot().draftSource).toBe("a=newest\nb=1\n");
   });
 
+  it("hands late input to the kept draft only over the reviewed disk revision", async () => {
+    const h = fixture({
+      draftSource: "a=mine\nb=1\n",
+      initialConflict: { externalSource: "a=other\nb=1\n", externalRevision: "r1" },
+    });
+    h.setDisk("a=other\nb=1\n");
+    h.setDisk("a=newer\nb=1\n");
+    const commit = vi.fn(() => h.coordinator.change("a=mine plus typing\nb=1\n"));
+    expect(await h.coordinator.resolveWithLocal("r1", commit)).toBe(false);
+    expect(commit).not.toHaveBeenCalled();
+    expect(await h.coordinator.resolveWithLocal("r2", () => false)).toBe(false);
+    expect(h.write).not.toHaveBeenCalled();
+    expect(await h.coordinator.resolveWithLocal("r2", commit)).toBe(true);
+    expect(h.disk().source).toBe("a=mine plus typing\nb=1\n");
+  });
+
   it("does not adopt a disk-resolution read while input is held", async () => {
     const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
     const nextRead = Promise.withResolvers<DocumentPersistenceReadResult>();
