@@ -1,12 +1,14 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";
 
-type UiSignal = "voice" | "document" | "navigation";
+type UiSignal = "voice" | "document" | "navigation" | "agent_artifact" | "artifact";
 type UiResult =
   | "inserted"
   | "submitted"
   | "edited"
   | "opened"
+  | "pinned"
+  | "interactive"
   | "saved"
   | "exported"
   | "created"

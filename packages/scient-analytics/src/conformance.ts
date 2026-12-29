@@ -546,7 +546,14 @@ export function buildAnalyticsConformanceFixture() {
       httpStatus: 4040,
       retryAttempts: -1,
     }),
+    fixtureCase("delegated-references", "mcp.delegated_task.finished", {
+      status: "completed",
+      taskRef: "1234567890abcdef",
+      parentRef: "6543210987abcdef",
+    }),
     fixtureCase("delegated-failure-hostile", "mcp.delegated_task.finished", {
+      taskRef: "PRIVATE-TASK",
+      parentRef: "PRIVATE-PARENT",
       status: "failed",
       callerProvider: "claudeAgent",
       targetProvider: "scient",

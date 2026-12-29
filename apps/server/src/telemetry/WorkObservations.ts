@@ -53,7 +53,7 @@ function counts(state: Trace) {
   let pending = 0;
   let unsuccessful = 0;
   for (const status of state.children.values()) {
-    if (["pending", "running", "waiting"].includes(status)) pending++;
+    if (!["completed", "failed", "interrupted", "cancelled"].includes(status)) pending++;
     else if (status !== "completed") unsuccessful++;
   }
   return { children: state.children.size, pending, unsuccessful };

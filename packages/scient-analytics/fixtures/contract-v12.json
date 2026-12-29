@@ -3472,6 +3472,22 @@
       }
     },
     {
+      "case": "mcp.delegated_task.finished:delegated-references",
+      "name": "mcp.delegated_task.finished",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "taskRef": "1234567890abcdef",
+        "parentRef": "6543210987abcdef",
+        "status": "completed",
+        "callerProvider": "other",
+        "targetProvider": "other",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "mcp.delegated_task.finished:delegated-failure-hostile",
       "name": "mcp.delegated_task.finished",
       "privacyLevel": "product",

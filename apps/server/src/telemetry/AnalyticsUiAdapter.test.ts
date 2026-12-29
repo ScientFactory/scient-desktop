@@ -20,6 +20,24 @@ function fixture() {
 }
 
 describe("UI operation collection context", () => {
+  it.effect("allows current UI actions, rejects server-only signals and stale contexts", () =>
+    Effect.gen(function* () {
+      const f = fixture();
+      const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+      const collectionContext = (yield* ui.status).collectionContext;
+      const event = {
+        name: "work.observed",
+        properties: { signal: "agent_artifact", result: "opened" },
+      };
+      expect((yield* ui.record(event)).accepted).toBe(false);
+      expect((yield* ui.record({ ...event, collectionContext })).accepted).toBe(true);
+      for (const signal of ["terminal", "drained", "startup", "event_loop_stall", "redirect"])
+        expect(
+          (yield* ui.record({ ...event, collectionContext, properties: { signal } })).accepted,
+        ).toBe(false);
+      expect(f.events).toEqual([event]);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
   it.effect("fences all voice stages across a server restart without exporting the context", () =>
     Effect.gen(function* () {
       const f = fixture();

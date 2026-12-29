@@ -3343,6 +3343,12 @@ function normalizeEvent(
       });
     case "mcp.delegated_task.finished":
       return event(name, "product", "summary", {
+        ...whenPresent(input, "taskRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { taskRef: value } : {},
+        ),
+        ...whenPresent(input, "parentRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { parentRef: value } : {},
+        ),
         status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
         callerProvider: normalizedProvider(property(input, "callerProvider")),
         targetProvider: normalizedProvider(property(input, "targetProvider")),
@@ -3570,6 +3576,8 @@ function normalizeEvent(
       const previous = property(input, "previousProvider");
       const signal = closedCategory(property(input, "signal"), [
         "event_loop_stall",
+        "agent_artifact",
+        "artifact",
         "terminal",
         "drained",
         "startup",
@@ -3580,7 +3588,14 @@ function normalizeEvent(
         "attention",
         "redirect",
       ]);
-      const summary = ["attention", "navigation", "document", "voice"].includes(signal);
+      const summary = [
+        "attention",
+        "navigation",
+        "document",
+        "voice",
+        "agent_artifact",
+        "artifact",
+      ].includes(signal);
       return event(name, "product", summary ? "summary" : "core", {
         signal,
         ...optionalClosed(input, "workOrigin", [
@@ -3608,6 +3623,8 @@ function normalizeEvent(
           "submitted",
           "edited",
           "opened",
+          "pinned",
+          "interactive",
           "saved",
           "exported",
           "created",

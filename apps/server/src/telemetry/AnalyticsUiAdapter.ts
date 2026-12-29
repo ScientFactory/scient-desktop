@@ -55,7 +55,9 @@ export function makeAnalyticsUiAdapter(
     // Run, child and recovery observations are exclusively server-side.
     if (
       event.name === "work.observed" &&
-      !["voice", "navigation", "document", "attention"].includes(String(event.properties.signal))
+      !["voice", "navigation", "document", "attention", "agent_artifact", "artifact"].includes(
+        String(event.properties.signal),
+      )
     )
       return { accepted: false } as const;
     // Only the server can confirm a setup trial or save.
