@@ -242,7 +242,7 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));
   });
 
-  it("does not replace a coloured selection after clicking an empty paragraph", async () => {
+  it("keeps typing and Undo at the new caret when a click leaves coloured text", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
     const { editor } = mounted;
@@ -250,27 +250,28 @@ describe("typing in LaTeX Visual", () => {
     const end = view.state.selection.head;
     editor.commands.setTextSelection(view.state.doc.content.size - 1);
     editor.commands.splitBlock();
-    editor.commands.setTextSelection({ from: end - 2, to: end });
     const original = view.state.doc;
-    const paragraph = view.dom.lastElementChild!;
-    document.getSelection()!.collapse(paragraph, 0);
-    // Deliver the native target before selectionchange reaches ProseMirror.
-    const point = {
-      startContainer: paragraph,
-      startOffset: 0,
-      endContainer: paragraph,
-      endOffset: 0,
-    };
-    const input = new InputEvent("beforeinput", {
-      inputType: "insertText",
-      data: "Z",
-      bubbles: true,
-      cancelable: true,
-      targetRanges: [new StaticRange(point)],
-    });
-    view.dom.dispatchEvent(input);
-    expect(input.defaultPrevented).toBe(false);
-    expect(view.state.doc).toBe(original);
+    for (const empty of [false, true]) {
+      editor.commands.setTextSelection({ from: end - 2, to: end });
+      view.dispatch(closeHistory(view.state.tr));
+      // Move only the native caret just before insertion, ahead of selectionchange.
+      const target = empty ? view.dom.lastElementChild! : view.dom.firstElementChild!.lastChild!;
+      const offset = empty ? 0 : 2;
+      const caret = view.posAtDOM(target, offset);
+      view.dom.addEventListener(
+        "keydown",
+        () => document.getSelection()!.collapse(target, offset),
+        { capture: true, once: true },
+      );
+      await userEvent.keyboard("Z");
+      expect(view.state.doc.textContent).toBe(empty ? "A ab z.Z" : "A ab zZ.");
+      expect(editor.commands.undo()).toBe(true);
+      expect(view.state.doc.toString()).toBe(original.toString());
+      expect(view.state.selection.head).toBe(caret);
+    }
+    await userEvent.keyboard("Q");
+    expect(view.state.doc.firstChild?.toString()).toBe(original.firstChild?.toString());
+    expect(view.state.doc.lastChild?.textContent).toBe("Q");
   });
 
   it("keeps typing in a wrapper emptied by deletion until Save", async () => {

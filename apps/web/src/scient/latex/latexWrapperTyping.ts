@@ -228,6 +228,7 @@ function enterText(
   if (target) {
     const { $from, $to } = state.selection;
     if (
+      (target.collapsed && from !== to) ||
       !$from.depth ||
       !$to.depth ||
       !view.nodeDOM($from.before())?.contains(target.startContainer) ||

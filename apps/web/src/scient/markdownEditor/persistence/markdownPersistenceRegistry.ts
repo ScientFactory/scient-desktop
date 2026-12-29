@@ -1078,7 +1078,7 @@ export class MarkdownPersistenceRegistry {
         whenNoInput(() =>
           ownedEntry.coordinator.resolveWithLocal(
             revision,
-            () => isActive() && ownedEntry.pendingInput === null && (prepareDraft?.() ?? true),
+            () => ownedEntry.pendingInput === null && (!isActive() || (prepareDraft?.() ?? true)),
           ),
         ),
       resolveWithDisk: (revision) =>

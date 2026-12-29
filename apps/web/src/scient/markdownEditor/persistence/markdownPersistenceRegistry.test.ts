@@ -1102,6 +1102,17 @@ describe("a merge strategy per file", () => {
     crashed.release();
   });
 
+  it("finishes Keep after the editor closes during the revision check", async () => {
+    const shared = shareFile("A");
+    const lease = await shared.openHeld("B", "C");
+    const prepare = vi.fn(() => true);
+    const choice = lease.resolveWithLocal(shared.file.revision, prepare);
+    lease.release();
+    expect(await choice).toBe(true);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(shared.file.source).toBe("B");
+  });
+
   // regression: keys typed in Visual while the choice read the file were not looked at again
   it.each(["local", "disk"])("does not settle a %s choice over newer typing", async (kept) => {
     const shared = shareFile("A");

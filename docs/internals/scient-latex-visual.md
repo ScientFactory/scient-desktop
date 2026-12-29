@@ -489,7 +489,9 @@ focus to the active LaTeX view button. Keeping the draft returns to a deliberate
 caret when available. For a manuscript
 or bibliography, this choice includes edits made during the disk read, provided
 the on-disk revision still matches the comparison and the editor can hand over
-its pending input. Otherwise the conflict stays open for review.
+its pending input. Closing the view during that check leaves the file session
+responsible for finishing the choice. A changed disk revision or input that
+cannot be handed over keeps the conflict open for review.
 Choosing disk parks focus on the active view button or workspace panel during
 the read. A successful manuscript or bibliography replacement returns to the
 caret only if focus stayed there. For a restored Markdown draft, Use the file
@@ -1995,10 +1997,11 @@ restoration. Owned portaled menus/selects preserve selection; other focus choice
 release it.
 
 A click can move the browser caret before the editor receives `selectionchange`.
-For ordinary text insertion, `latexWritingKeys.ts` checks the live text endpoints
-against the focused editor before the edit enters history. This lets Undo restore
-the clicked position even when typing follows the click immediately. Composition
-keeps its own selection.
+Before insertion, `latexWritingKeys.ts` checks the browser selection against the
+focused editor. It accepts matching text positions and the start of an empty
+text block so Undo restores the clicked caret. A coloured or boxed selection
+cannot intercept a native insertion aimed at a collapsed caret or a different
+block. Composition keeps its own selection.
 
 Ctrl/Cmd+A expands from the innermost scope through parents, retaining distinct
 owners even when their ranges coincide. Clicking/moving/typing resets that ladder.

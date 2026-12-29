@@ -5,20 +5,26 @@ import { Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 // Selection may move before selectionchange fires, leaving the gap cursor in
-// the previous paragraph. Trust only text endpoints that round-trip here.
+// the previous paragraph. Trust only endpoints that round-trip here.
 function textEndpoint(view: EditorView, node: Node | null, offset: number) {
-  if (
-    node?.nodeType !== Node.TEXT_NODE ||
-    node.parentElement?.closest("[contenteditable]") !== view.dom ||
-    !view.dom.contains(node)
-  )
-    return null;
+  if (!node || !view.dom.contains(node)) return null;
+  const element = node instanceof Element ? node : node.parentElement;
+  if (element?.closest("[contenteditable]") !== view.dom) return null;
   try {
     const pos = view.posAtDOM(node, offset);
     const point = view.domAtPos(pos, offset === 0 ? 1 : -1);
     if (point.node !== node || point.offset !== offset) return null;
     const resolved = view.state.doc.resolve(pos);
     if (!resolved.parent.isTextblock) return null;
+    // An empty paragraph has a browser caret on the block itself, before
+    // its trailing break. Undo must return there just as for a text node.
+    if (node.nodeType !== Node.TEXT_NODE) {
+      return offset === 0 &&
+        resolved.parent.content.size === 0 &&
+        view.nodeDOM(resolved.before()) === node
+        ? pos
+        : null;
+    }
     const atEnd = offset > 0 && offset === node.textContent?.length;
     const run = atEnd ? resolved.nodeBefore : resolved.parent.maybeChild(resolved.index());
     if (!run?.isText || run.text !== node.textContent) return null;
