@@ -38,7 +38,8 @@ it.live("a failed publication already says how the script's run ended", () => {
     expect(outcome._tag).toBe("failed");
     expect(freshRunCall(outcome)).toEqual({ runStatus: "failed" });
   }).pipe(
-    Effect.provide(layer.pipe(Layer.provide(compute), Layer.provide(config))),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      layer.pipe(Layer.provide(compute), Layer.provide(config), Layer.provide(NodeServices.layer)),
+    ),
   );
 });
