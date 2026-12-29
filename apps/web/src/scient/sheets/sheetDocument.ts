@@ -4,6 +4,8 @@ import {
   boxCells,
   type CellBox,
   type CellPoint,
+  cellName,
+  type CellState,
   type Refusal,
   type SaveProblem,
   type SheetCommand,
@@ -28,6 +30,7 @@ import {
 import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
+import { type Entry, type TypingNote, typingNotes } from "./typingNotes";
 
 type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
 type OpenInput = SheetMethods["open"]["input"];
@@ -373,13 +376,16 @@ export class SheetDocument {
       return value;
     }
     const again = await engine.call("replay", { commands: this.commands }, { signal });
-    if (again.ran.length !== this.commands.length) {
-      this.commands = [...again.ran];
+    const changed = again.ran.length !== this.commands.length;
+    if (changed) this.commands = [...again.ran];
+    if (changed && this.commands.length === 0) await this.drop();
+    else if (changed) {
       // The save that was sent holds other edits than the first of these.
       this.before = namesOf(this.draft, this.before);
       this.draft = { ...this.draft, by: randomUUID(), was: undefined, sends: undefined };
       await this.keepAll();
-    }
+    } else if (!this.kept) await this.keepAll();
+    this.noteTyping();
     const [refused] = again.refused;
     this.update({
       mode: "editing",
@@ -430,6 +436,12 @@ export class SheetDocument {
     let stored: ClaimedDraft | undefined = await sheetDrafts
       .claim(this.key, this.owner)
       .catch(() => undefined);
+    let typed = typingNotes.read(this.key);
+    if (typed && stored?.draft?.state.by === typed.by) {
+      stored = { ...stored, draft: await this.withTyped(stored.draft, typed) };
+      typed = undefined;
+      this.noteTyping();
+    }
     let resolve = this.decided ? "ask" : this.resolve;
     this.decided = true;
     this.base = this.original;
@@ -457,6 +469,7 @@ export class SheetDocument {
           await this.drop();
         } else if (!stored) this.update({ message: { kind: "unread" } });
         else savedNotes.clear(this.key);
+        if (typed) this.takeTyped(typed, revision);
         return;
       }
       if (left) this.put({ owner: this.owner, before: left.before, draft: last }, left);
@@ -490,6 +503,8 @@ export class SheetDocument {
         await this.drop();
         if (this.leftover) this.update({ message: { kind: "leftover" } });
         if (this.filled) return;
+        // Let go of with the edits it came after.
+        if (resolve === "discard") typed = undefined;
         stored = { draft: undefined };
         resolve = "ask";
         continue;
@@ -497,6 +512,29 @@ export class SheetDocument {
       const now = { ...state, changed, sends };
       await this.takeUp({ ...found, state: now }, left !== undefined, resolve);
       return;
+    }
+  }
+
+  /** The stored edits with what was still being typed after them, as if it had been entered. */
+  private async withTyped(draft: SheetDraft, { count, entries }: TypingNote): Promise<SheetDraft> {
+    const has = new Set(draft.commands.slice(count).map((one) => JSON.stringify(one)));
+    const commands = [...draft.commands];
+    for (const entry of entries)
+      if (!has.has(JSON.stringify(entry))) {
+        const index = commands.push(entry) - 1;
+        await sheetDrafts.append(this.key, this.owner, index, entry).catch(() => false);
+      }
+    return { ...draft, commands };
+  }
+  /** Goes on with what was typed when there were no other edits, unless the file is another now. */
+  private takeTyped({ entries, revision }: TypingNote, now: string) {
+    const [first] = entries;
+    if (revision === now) this.commands = [...entries];
+    else if (first) {
+      const cell = `${cellName(first.at)} ${first.text}`;
+      const reason = "The file changed since it was typed";
+      this.update({ message: { kind: "refused", cell, reason, more: entries.length - 1 } });
+      this.noteTyping();
     }
   }
 
@@ -607,11 +645,26 @@ export class SheetDocument {
     return () => {
       if (this.enterTyping !== enter) return;
       this.enterTyping = undefined;
-      this.typed(false);
+      this.typed(undefined);
     };
   }
-  typed(typing: boolean) {
+  /** What the cell being typed in would enter now, or nothing once that is over. */
+  typed(entry: Entry | undefined) {
+    if (this.typing === entry) return;
+    this.typing = entry;
+    this.noteTyping();
+    const typing = entry !== undefined;
     if (typing !== this.state.typing) this.update({ typing });
+  }
+  private typing: Entry | undefined;
+  /** Entered, but not yet among the stored edits. */
+  private readonly entering = new Set<Entry>();
+  private noteTyping() {
+    if (latest.get(this.key) !== this.owner) return;
+    const entries = [...this.entering, ...(this.typing ? [this.typing] : [])];
+    const { by, revision } = this.draft;
+    const note = { by, revision, count: this.commands.length, entries };
+    typingNotes.write(this.key, entries.length > 0 ? note : undefined);
   }
 
   private readonly running = new Set<Promise<unknown>>();
@@ -630,13 +683,26 @@ export class SheetDocument {
   run(command: SheetCommand): Promise<SheetResult | undefined> {
     const run = this.runNow(command);
     this.running.add(run);
+    if (command.kind === "enter") {
+      this.entering.add(command);
+      this.noteTyping();
+      const stored = async () => {
+        await run.catch(() => undefined);
+        await this.keeping;
+        this.entering.delete(command);
+        this.noteTyping();
+      };
+      void stored();
+    }
     return run.finally(() => this.running.delete(run));
   }
 
   private async runNow(command: SheetCommand): Promise<SheetResult | undefined> {
     if (!this.state.editable) return undefined;
-    if (command.kind === "undo" && !this.state.canUndo) return undefined;
-    if (command.kind === "redo" && !this.state.canRedo) return undefined;
+    // An edit still under way can make the first step to undo.
+    const known = this.running.size === 0;
+    if (known && command.kind === "undo" && !this.state.canUndo) return undefined;
+    if (known && command.kind === "redo" && !this.state.canRedo) return undefined;
     let failure: string | undefined;
     const reply = await this.engine?.call("edit", { command }).catch((cause: unknown) => {
       failure = textOf(cause);
@@ -650,7 +716,9 @@ export class SheetDocument {
     }
     const { result, layout, canUndo, canRedo } = reply;
     if (!result.ok) return result;
-    if (result.box || command.kind === "undo" || command.kind === "redo") this.keep(command);
+    if (result.box) this.keep(command);
+    if (this.copied && result.box && result.sheet === this.copied.sheet)
+      this.copied.changed ||= touching(result.box, this.copied.box);
     this.update({
       canUndo,
       canRedo,
@@ -696,27 +764,45 @@ export class SheetDocument {
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. */
   private copied:
-    | { readonly mark: string; readonly sheet: number; readonly box: CellBox }
+    | {
+        readonly mark: string;
+        readonly sheet: number;
+        readonly box: CellBox;
+        /** What was in them, unless there are very many. */
+        readonly cells: Promise<readonly CellState[] | undefined> | undefined;
+        /** Whether any of them was edited since. */
+        changed: boolean;
+      }
     | undefined;
   /** Gives the mark that has to go on the clipboard with the cells' text. */
   copying(sheet: number, box: CellBox): string {
     const mark = randomUUID();
-    this.copied = { mark, sheet, box };
+    const cells =
+      boxCells(box) > 20_000
+        ? undefined
+        : this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
+    this.copied = { mark, sheet, box, cells, changed: false };
     return mark;
   }
   /**
-   * The cells that what is on the clipboard was copied from. Only the mark tells: text from anywhere else can read
-   * the same as a cell here that holds a formula.
+   * The cells that what is on the clipboard was copied from, with what they held if they were edited since. Only the
+   * mark tells: text from anywhere else can read the same as a cell here that holds a formula.
    */
   async source(text: string, mark: string) {
     const { copied, engine } = this;
     if (!copied || copied.mark !== mark || !engine || boxCells(copied.box) > 200_000)
       return undefined;
+    while (this.running.size > 0) await Promise.all(this.running);
+    const from = { sheet: copied.sheet, box: copied.box };
+    if (copied.changed) {
+      const was = await copied.cells;
+      return was && { from, was };
+    }
     const input = { sheet: copied.sheet, range: copied.box };
     const now = await engine.call("copy", input).catch(() => undefined);
     const plain = (value: string) => value.replaceAll("\r\n", "\n").replace(/\n$/, "");
     if (now === undefined || plain(now) !== plain(text)) return undefined;
-    return { sheet: copied.sheet, box: copied.box };
+    return { from };
   }
 
   dismiss(what: "message" | "notes") {
@@ -1245,6 +1331,9 @@ export class SheetDocument {
     this.hold();
   }
 }
+
+const touching = (a: CellBox, b: CellBox) =>
+  a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
 
 function textOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);

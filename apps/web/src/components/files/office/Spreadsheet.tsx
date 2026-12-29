@@ -1177,7 +1177,7 @@ function SpreadsheetGrid(props: {
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
         data-sheet={layout.info.activeSheet}
-        aria-readonly={editing ? undefined : "true"} // SCIENT-FORK
+        aria-readonly="true"
         aria-multiselectable="true"
         aria-rowcount={lastCell.row + 1}
         aria-colcount={lastCell.col + 1}

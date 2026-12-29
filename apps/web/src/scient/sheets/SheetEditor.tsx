@@ -186,7 +186,7 @@ function CellEditor(props: {
   });
   const end = useEffectEvent(() => {
     if (input.current) input.current.value = "";
-    editing.typed(false);
+    editing.typed(undefined);
     setTyping(undefined);
     setRefused(undefined);
   });
@@ -214,7 +214,7 @@ function CellEditor(props: {
     }
     grid.select(at);
     begin({ at, how: "into", was: "" }, text);
-    editing.typed(true);
+    editing.typed({ kind: "enter", sheet, at, text });
     setRefused({ at, reason });
     return false;
   });
@@ -222,8 +222,11 @@ function CellEditor(props: {
   const commit = useEffectEvent(async () => {
     if (!typing) return true;
     const text = input.current?.value ?? "";
+    // First on its way to the workbook, and only then no longer typing: at no moment is it neither.
+    const same = typing.how === "into" && text === typing.was;
+    const entered = same ? true : enter(typing.at, text);
     end();
-    return typing.how === "into" && text === typing.was ? true : enter(typing.at, text);
+    return entered;
   });
   const change = useEffectEvent(async () => {
     const at = grid.active();
@@ -260,7 +263,7 @@ function CellEditor(props: {
         : rows;
     const result = await run(
       from
-        ? { kind: "copy", from, sheet, to }
+        ? { kind: "copy", ...from, sheet, to }
         : { kind: "paste", sheet, at: { row: to.top, col: to.left }, rows: repeated },
     );
     if (result?.ok && result.box) choose(result.box);
@@ -324,7 +327,14 @@ function CellEditor(props: {
       }
       return;
     }
-    if (event.key === "Enter" || event.key === "Tab") {
+    if (event.key === "F6") {
+      const near = beside.current?.querySelector("button");
+      const next =
+        near ?? root.closest("[data-office-editor]")?.querySelector("[data-sheet-toolbar] button");
+      if (!(next instanceof HTMLElement)) return;
+      done();
+      next.focus();
+    } else if (event.key === "Enter" || event.key === "Tab") {
       if (command || event.altKey) return;
       done();
       const by = event.shiftKey ? -1 : 1;
@@ -395,6 +405,11 @@ function CellEditor(props: {
       release();
     };
   }, [editing, grid, root]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the grid itself does not know when its cells take input
+  useLayoutEffect(() => {
+    root.setAttribute("aria-readonly", "false");
+    return () => root.setAttribute("aria-readonly", "true");
+  }, [root]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enters unfinished typing when the grid unmounts
   useLayoutEffect(() => () => leave(), []);
 
@@ -465,9 +480,10 @@ function CellEditor(props: {
           onCompositionStart={() => {
             if (!typing) begin({ at: grid.active(), how: "over", was: "" });
           }}
-          onInput={() => {
-            if (!typing) begin({ at: grid.active(), how: "over", was: "" });
-            editing.typed(true);
+          onInput={(event) => {
+            const at = typing?.at ?? grid.active();
+            if (!typing) begin({ at, how: "over", was: "" });
+            editing.typed({ kind: "enter", sheet, at, text: event.currentTarget.value });
             if (refused) setRefused(undefined);
           }}
           onPaste={(event) => {
@@ -501,12 +517,18 @@ function CellEditor(props: {
           <div
             ref={beside}
             role="status"
-            className="pointer-events-auto absolute flex max-w-80 flex-col gap-1 rounded-md border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground shadow-md"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" && event.key !== "F6") return;
+              event.preventDefault();
+              event.stopPropagation();
+              input.current?.focus({ preventScroll: true });
+            }}
+            className="pointer-events-auto absolute flex max-h-32 max-w-80 flex-col gap-1 overflow-y-auto rounded-md border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground shadow-md"
           >
             {refused ? (
               <span dir="auto">{refused.reason}</span>
             ) : (
-              notes?.slice(0, 4).map((note) => (
+              notes?.map((note) => (
                 <Note
                   key={`${note.kind} ${placesOf(note)} ${note.as} ${note.reason ?? ""}`}
                   note={note}

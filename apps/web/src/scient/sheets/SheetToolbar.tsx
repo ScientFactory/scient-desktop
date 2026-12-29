@@ -52,7 +52,17 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
   };
   return (
     <>
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2">
+      <div
+        data-sheet-toolbar=""
+        aria-keyshortcuts="F6"
+        // Before the tooltip of the button takes the key for itself.
+        onKeyDownCapture={(event) => {
+          if (event.key !== "Escape" && event.key !== "F6") return;
+          event.preventDefault();
+          grid?.root.focus({ preventScroll: true });
+        }}
+        className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2"
+      >
         <FileSurfaceAction
           label={gt`Undo`}
           disabled={!state.canUndo && !state.typing}

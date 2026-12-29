@@ -18,6 +18,7 @@ import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 import { DocumentIdentityContext } from "~/scient/documentCache/documentIdentity";
 import { useShelfPlace } from "~/scient/documentShelf/ScientDocumentShelf";
 import { acquireOfficeDocument, type OfficeDocument } from "~/scient/office/officeDocuments";
+import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 // SCIENT-FORK:END
 
 const WordDocument = lazyPanel(() => import("./office/WordDocument"), <FileSurfaceLoading />);
@@ -30,6 +31,7 @@ function prepareOfficeFile(
   signal: AbortSignal,
   requestPassword: (incorrect: boolean, unlock: (password: string) => void) => void,
   m: MessageResolver,
+  editable: boolean,
 ) {
   return new Promise<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>((resolve, reject) => {
     const controller = new AbortController();
@@ -89,7 +91,7 @@ function prepareOfficeFile(
       .then((bytes) => {
         if (!controller.signal.aborted) {
           if (timer === undefined) timer = startTimeout();
-          worker.postMessage({ type: "open", kind, bytes }, [bytes]);
+          worker.postMessage({ type: "open", kind, bytes, editable }, [bytes]);
         }
       })
       .catch(failure);
@@ -116,7 +118,10 @@ export default function OfficeViewer(
   // document cache when this file was open recently (scient/office/officeDocuments.ts).
   const [opened, setOpened] = useState<OfficeDocument>();
   const identity = use(DocumentIdentityContext);
-  const cacheKey = identity === null ? null : JSON.stringify(["office", props.kind, identity]);
+  // Only a workbook that may be edited brings the file's own bytes along.
+  const editable = use(SheetEditContext) !== null;
+  const cacheKey =
+    identity === null ? null : JSON.stringify(["office", props.kind, identity, editable]);
   const failed = useRef(false);
   const lease = useRef<{ release: (options?: { discard?: boolean }) => void } | null>(null);
   const shelfPlace = useShelfPlace();
@@ -154,6 +159,7 @@ export default function OfficeViewer(
           setPasswordPrompt({ incorrect, unlock });
         },
         readMessages(),
+        editable,
       ),
     );
     lease.current = acquired;
@@ -183,7 +189,16 @@ export default function OfficeViewer(
       if (lease.current === acquired) lease.current = null;
     };
     // SCIENT-FORK:END
-  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile, cacheKey, fail, shelfPlace]);
+  }, [
+    props.src,
+    props.kind,
+    props.sizeBytes,
+    props.allowLargeFile,
+    cacheKey,
+    fail,
+    shelfPlace,
+    editable,
+  ]);
   if (error && downloadTooLarge)
     return (
       <FileSurfaceFailure

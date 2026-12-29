@@ -80,7 +80,8 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
       : input.bytes;
     // SCIENT-FORK:START — the bounded preview ZIP has a different revision and may normalize XML.
     const prepared = await prepareOffice(bytes, input.kind, password);
-    if (input.kind !== "docx" && password === undefined && bytes === input.bytes) {
+    const original = input.kind === "pptx" || (input.kind === "xlsx" && input.editable);
+    if (original && password === undefined && bytes === input.bytes) {
       self.postMessage(
         { type: input.kind, ...prepared, originalOfficeBytes: bytes },
         { transfer: prepared.bytes === bytes ? [bytes] : [prepared.bytes, bytes] },

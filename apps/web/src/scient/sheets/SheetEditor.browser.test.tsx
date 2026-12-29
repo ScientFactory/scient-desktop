@@ -1,0 +1,63 @@
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { openSheet } from "../../../test/openSheet";
+
+const typing = () =>
+  Object.keys(localStorage).filter((key) => key.startsWith("scient:sheet-typing:"));
+
+it("can be left and used with the keyboard alone", async () => {
+  await using sheet = await openSheet();
+  const { root, panel } = sheet;
+  const field = root.querySelector("textarea")!;
+  expect(root.getAttribute("aria-readonly")).toBe("false");
+  root.focus();
+  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  await userEvent.keyboard("{F6}");
+  const toolbar = panel.querySelector("[data-sheet-toolbar]")!;
+  expect(toolbar.contains(document.activeElement)).toBe(true);
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(field);
+});
+
+it("offers the other readings of every column that was pasted, also to the keyboard", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const field = root.querySelector("textarea")!;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  const data = new DataTransfer();
+  data.setData("text/plain", Array.from({ length: 6 }, () => "1e5").join("\t"));
+  field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  const notes = await vi.waitFor(() => {
+    const status = root.querySelector('[role="status"]')!;
+    expect(status.querySelectorAll("button")).toHaveLength(6);
+    return status;
+  });
+  expect(notes.scrollHeight).toBeGreaterThan(notes.clientHeight);
+  await userEvent.keyboard("{F6}");
+  const buttons = [...notes.querySelectorAll("button")];
+  expect(document.activeElement).toBe(buttons[0]);
+  buttons.at(-1)!.focus();
+  expect(buttons.at(-1)!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    notes.getBoundingClientRect().bottom + 1,
+  );
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(field);
+});
+
+it("writes down what is typed with every key, until it is entered or given up", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("42");
+  const [key = ""] = typing();
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+    entries: [{ kind: "enter", sheet: 0, at: { row: 2, col: 1 }, text: "42" }],
+  });
+  await userEvent.keyboard("{Escape}");
+  expect(typing()).toEqual([]);
+  await userEvent.keyboard("43{Enter}");
+  await vi.waitFor(() => expect(typing()).toEqual([]));
+});

@@ -51,11 +51,12 @@ async function open(resolve: Resolve = "ask") {
   };
   const original = new Uint8Array(disk).buffer;
   const cells: number[] = [];
+  const box = { top: 0, left: 0, bottom: 0, right: 0 };
   const enter = (text: string | undefined) => {
-    if (text === undefined) return { ok: true, sheet: 0, notes: [] };
+    if (text === undefined) return { ok: true, sheet: 0, box, notes: [] };
     if (text === "refused") return { ok: false, refused: [{ cell: "A1", reason: "no" }], count: 1 };
     cells.push(Number(text));
-    return { ok: true, sheet: 0, box: { top: 0, left: 0, bottom: 0, right: 0 }, notes: [] };
+    return { ok: true, sheet: 0, box, notes: [] };
   };
   const can = { canUndo: true, canRedo: true };
   const engine = {

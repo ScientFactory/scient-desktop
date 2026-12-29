@@ -67,6 +67,7 @@ export function sheetEditing(
         marked: session.isMarked(sheet, at.col),
       };
     },
+    snapshot: ({ sheet, box }) => editing().session.snapshot(sheet, box),
     save: () => moved(editing().session.save()),
   };
 }

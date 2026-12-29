@@ -1,6 +1,8 @@
 import type {
   Carried,
+  CellBox,
   CellPoint,
+  CellState,
   Refusal,
   SaveProblem,
   SheetCommand,
@@ -60,6 +62,11 @@ export type SheetEditMethods = {
       readonly items: readonly string[] | undefined;
       readonly marked: boolean;
     }
+  >;
+  /** What cells hold and how they look, row by row. */
+  readonly snapshot: Method<
+    { readonly sheet: number; readonly box: CellBox },
+    readonly CellState[]
   >;
   readonly save: Method<Record<string, never>, SavedBytes>;
 };

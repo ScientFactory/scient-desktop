@@ -103,6 +103,8 @@ export type SheetCommand =
       readonly from: { readonly sheet: number; readonly box: CellBox };
       readonly sheet: number;
       readonly to: CellBox;
+      /** What the cells held when they were copied, row by row, if they hold something else by now. */
+      readonly was?: readonly CellState[];
     }
   | { readonly kind: "clear"; readonly sheet: number; readonly box: CellBox }
   | {
@@ -324,7 +326,7 @@ export class SheetSession {
       case "fill":
         return this.fill(command.sheet, command.from, command.to, command.how ?? "auto");
       case "copy":
-        return this.copy(command.from, command.sheet, command.to);
+        return this.copy(command);
       case "clear":
         return this.clear(command.sheet, command.box);
       case "replace":
@@ -434,6 +436,15 @@ export class SheetSession {
         states.set(cellName(at), { value: valueOf(cell), look: styles(at).captured });
     }
     return states;
+  }
+
+  /** What cells hold and how they look, row by row, as a copy of them takes it. */
+  snapshot(sheet: number, box: CellBox): CellState[] {
+    const styles = this.stylesIn(sheet, box);
+    return this.points(sheet, box).map(({ at, cell }) => ({
+      value: valueOf(cell),
+      look: styles(at).captured,
+    }));
   }
 
   contents(sheet: number): SheetContents {
@@ -783,11 +794,12 @@ export class SheetSession {
     return this.writeMoved(sheet, to, pending, moves);
   }
 
-  private copy(
-    from: { readonly sheet: number; readonly box: CellBox },
-    sheet: number,
-    to: CellBox,
-  ): SheetResult {
+  private copy({
+    from,
+    sheet,
+    to,
+    was,
+  }: Extract<SheetCommand, { readonly kind: "copy" }>): SheetResult {
     const height = from.box.bottom - from.box.top + 1;
     const width = from.box.right - from.box.left + 1;
     const rows = to.bottom - to.top + 1;
@@ -799,9 +811,20 @@ export class SheetSession {
       fits ? columns : width,
     );
     if (!box) return outside({ row: to.top, col: to.left });
-    const source = this.read(from.sheet, from.box);
+    if (was && was.length !== height * width)
+      return refusal([{ cell: boxName(from.box), reason: "What was copied is not complete" }]);
+    const place = ({ row, col }: CellPoint) =>
+      was?.[(row - from.box.top) * width + col - from.box.left];
+    const source = was ? [] : this.read(from.sheet, from.box);
     const styles = this.stylesIn(from.sheet, from.box);
-    const like = this.lookingLike(styles, sheet, box);
+    const like = this.lookingLike(
+      (at) => {
+        const old = place(at);
+        return old ? { captured: old.look } : styles(at);
+      },
+      sheet,
+      box,
+    );
     const pending: Pending[] = [];
     const moves: Move[] = [];
     for (let row = box.top; row <= box.bottom; row++)
@@ -810,7 +833,7 @@ export class SheetSession {
         const down = (row - box.top) % height;
         const across = (col - box.left) % width;
         const origin = { row: from.box.top + down, col: from.box.left + across };
-        const value = valueOf(source[down]?.[across]);
+        const value = place(origin)?.value ?? valueOf(source[down]?.[across]);
         if (value.kind === "formula") moves.push({ from: origin, to: at, formula: value.formula });
         pending.push({ at, reading: settled(value), ...like(origin, at) });
       }
@@ -819,16 +842,17 @@ export class SheetSession {
 
   /** The looks of copied cells. Where a sheet is protected, they do not lock the cells that take input. */
   private lookingLike(
-    styles: (at: CellPoint) => CellStyle,
+    source: (at: CellPoint) => Pick<CellStyle, "captured"> & Partial<CellStyle>,
     sheet: number,
     to: CellBox,
   ): (from: CellPoint, at: CellPoint) => Pick<Pending, "style" | "look"> {
     const own = this.locksOf(sheet)?.guarded ? this.stylesIn(sheet, to) : undefined;
     return (from, at) => {
-      const { index, captured } = styles(from);
+      const { index, captured } = source(from);
       const protection = own?.(at).captured.protection;
       const locks = protection?.locked === false && captured.protection?.locked !== false;
-      return locks ? { look: { whole: { ...captured, protection } } } : { style: index };
+      if (locks) return { look: { whole: { ...captured, protection } } };
+      return index === undefined ? { look: { whole: captured } } : { style: index };
     };
   }
 

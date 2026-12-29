@@ -1028,7 +1028,8 @@ describe("keeping edits when the file changed", () => {
       await document.close();
       expect(cell(place)).toContain("<v>99</v>");
       for (const [other, value] of Object.entries(change))
-        expect(cell(other)).toContain(value === undefined ? "" : `${value}`);
+        if (value === undefined) expect(cell(other)).toBe("");
+        else expect(cell(other)).toContain(`${value}`);
       const again = await open();
       expect(again.snapshot()).toMatchObject({ dirty: false, changed: false, message: undefined });
       await again.close();
@@ -1357,7 +1358,7 @@ describe("keeping edits when the file changed", () => {
       }
     });
 
-    it("takes along what is typed at that moment, and names what the workbook refuses", async () => {
+    it("takes along what is typed at that moment", async () => {
       disk = new Uint8Array(book());
       const document = await open();
       const works = broken("begin", "append");
@@ -2053,7 +2054,10 @@ describe("keeping edits when the file changed", () => {
     });
 
     /** 55 is saved, and that was stored. Then 99 is typed and stored too. */
-    const confirmed = async (save: typeof saveOfficeFile = store) => {
+    const confirmed = async (
+      save: typeof saveOfficeFile = store,
+      before: () => void = () => undefined,
+    ) => {
       fresh();
       const document = await open("ask", save);
       await run(document, enter("C3", "55"));
@@ -2063,6 +2067,7 @@ describe("keeping edits when the file changed", () => {
       await run(document, enter("C3", "99"));
       await document["keeping"];
       expect(document.snapshot()).toMatchObject({ dirty: true, unkept: false });
+      before();
       return { document, earlier };
     };
     /** From now on nothing on this computer can be written. */
@@ -2151,13 +2156,19 @@ describe("keeping edits when the file changed", () => {
         },
       );
 
-      it.each(["append", "claim"] as const)(
-        "goes on without a question when only the draft store failed before quitting: %s",
-        async (write) => {
-          const { document } = await confirmed();
-          const works = failing(...(write === "claim" ? writes : [write]));
+      it.each(["the last edit", "anything"])(
+        "goes on without a question when the draft store failed before quitting, and did not take %s",
+        async (what) => {
+          const works: (() => void)[] = [];
+          const { document } = await confirmed(store, () => {
+            works.push(failing(...(what === "anything" ? writes : (["append"] as const))));
+          });
+          await run(document, enter("B14", "8"));
+          await document["keeping"];
+          expect(document.snapshot()).toMatchObject({ dirty: true, unkept: true });
           quits(document);
-          works();
+          for (const work of works) work();
+          // What could not be stored is gone with the window, as was said. The rest is not doubted.
           await goesOn("99");
         },
       );
@@ -4358,7 +4369,150 @@ describe("cells next to others", () => {
     expect(await document.source("2", "")).toBeUndefined();
     expect(await document.source("2", "another window")).toBeUndefined();
     expect(await document.source("3", mark)).toBeUndefined();
-    expect(await document.source("2", mark)).toMatchObject({ sheet: 0, box: box("C1:C1") });
+    expect(await document.source("2", mark)).toMatchObject({
+      from: { sheet: 0, box: box("C1:C1") },
+    });
     await document.close();
+  });
+});
+
+describe("typing that was not entered", () => {
+  const typed = (cell: string, text: string) => ({
+    kind: "enter" as const,
+    sheet: 0,
+    at: at(cell),
+    text,
+  });
+  /** Closes the window in the middle of a word: nothing gets to run any more. */
+  const gone = (document: SheetDocument) => {
+    document["unlock"]?.();
+    vi.stubGlobal("window", newWindow());
+  };
+
+  it.each([
+    ["alone", []],
+    ["after other edits", [enter("B2", "no")]],
+  ])("is there again after Scient closed, %s", async (_, commands) => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+    const document = await open();
+    await run(document, ...commands);
+    document.typed(typed("C2", "4"));
+    document.typed(typed("C2", "42"));
+    await document["keeping"];
+    gone(document);
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: true, canUndo: true, message: undefined });
+    await again.save();
+    await again.close();
+    expect(cell("C2")).toContain("<v>42</v>");
+    if (commands.length > 0) expect(cell("B2")).toContain(">no<");
+    const last = await open();
+    expect(last.snapshot()).toMatchObject({ dirty: false, canUndo: false });
+    await last.close();
+  });
+
+  it("goes with the edits before it when the file changed too, and with them when they are let go of", async () => {
+    for (const how of ["keep", "discard"] as const) {
+      name++;
+      disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+      const document = await open();
+      await run(document, enter("B2", "no"));
+      document.typed(typed("C3", "42"));
+      await document["keeping"];
+      gone(document);
+      disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two, three) }));
+      const again = await open(how);
+      expect(again.snapshot()).toMatchObject({ dirty: how === "keep", changed: false });
+      await again.save();
+      await again.close();
+      expect(cell("C3")).toContain(how === "keep" ? "<v>42</v>" : "<v>20</v>");
+      expect(cell("A4")).toContain(">S3<");
+    }
+  });
+
+  it("is named, not entered, when the file is another one now or does not take it", async () => {
+    const limited = (mass: number) =>
+      makeWorkbook({
+        Data: `${subjects(["S1", "yes", mass])}<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="C2"><formula1>50</formula1></dataValidation></dataValidations>`,
+      });
+    for (const [text, outside] of [
+      ["42", limited(11)],
+      ["99", limited(10)],
+    ] as const) {
+      name++;
+      disk = new Uint8Array(limited(10));
+      const document = await open();
+      document.typed(typed("C2", text));
+      gone(document);
+      disk = new Uint8Array(outside);
+      const again = await open();
+      const { message, dirty } = again.snapshot();
+      expect(dirty).toBe(false);
+      expect(message).toMatchObject({ kind: "refused" });
+      expect(sheetMessage(message!, mSource).label).toContain("C2");
+      await again.close();
+      expect((await open()).snapshot().message).toBeUndefined();
+    }
+  });
+
+  it("is over once it is entered or left", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one) }));
+    const document = await open();
+    document.typed(typed("C2", "42"));
+    document.typed(undefined);
+    gone(document);
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: false, canUndo: false });
+    again.typed(typed("C2", "43"));
+    const entered = again.run(typed("C2", "43"));
+    again.typed(undefined);
+    await entered;
+    await again["keeping"];
+    await run(again, undo);
+    await again.close();
+    expect((await open()).snapshot()).toMatchObject({ dirty: false, canUndo: false });
+  });
+});
+
+describe("steps right after each other", () => {
+  it("an undo takes back an edit that is still on its way", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one) }));
+    const document = await open();
+    const edits = [document.run(enter("C2", "42")), document.run(undo)];
+    await Promise.all(edits);
+    expect(document.snapshot()).toMatchObject({ dirty: false, canUndo: false, canRedo: true });
+    // One with nothing to take back is no step.
+    const nothing = [document.run(enter("C2", "10")), document.run(undo)];
+    await Promise.all(nothing);
+    expect(document["commands"]).toHaveLength(2);
+    await document.close();
+  });
+
+  it("pastes the cells as they were copied, though they were edited since", async () => {
+    disk = new Uint8Array(
+      makeWorkbook({
+        Data: sheetOf([[numberCell("A1", 1.23456, 3), `<c r="B1"><f>A1*2</f><v>2.46912</v></c>`]]),
+      }),
+    );
+    const document = await open();
+    const from = { sheet: 0, box: box("A1:B1") };
+    const mark = document.copying(0, from.box);
+    expect(await document.source("1.23\t2.46912", mark)).toEqual({ from });
+    // The same text, but it says something else now.
+    await run(document, enter("B1", "=A1+1.23456"), enter("A1", "7"));
+    const source = await document.source("1.23\t2.46912", mark);
+    expect(source?.was).toHaveLength(2);
+    await run(document, { kind: "copy", ...source!, sheet: 0, to: box("A2:B2") });
+    await document.save();
+    expect(cell("A2")).toContain("<v>1.23456</v>");
+    expect(cell("B2")).toContain("<f>A2*2</f>");
+    expect(style("A2")).toContain('numFmtId="2" fontId="1"');
+    // Kept and carried out again, it is the same.
+    await run(document, { kind: "copy", ...source!, sheet: 0, to: box("A3:B3") });
+    await document.close();
+    const again = await open();
+    await again.save();
+    await again.close();
+    expect(cell("B3")).toContain("<f>A3*2</f>");
   });
 });
