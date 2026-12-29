@@ -261,7 +261,7 @@ describe("Oh My Pi redaction and executable lease", () => {
             unref: Effect.succeed(Effect.void),
             stdin: Sink.drain,
             stdout: Stream.make(
-              isVersionProbe ? encoder.encode("omp/19.0.0-beta.1\n") : new Uint8Array(),
+              isVersionProbe ? encoder.encode("omp/20.0.0-beta.1\n") : new Uint8Array(),
             ),
             stderr: Stream.empty,
             all: Stream.empty,
@@ -277,7 +277,7 @@ describe("Oh My Pi redaction and executable lease", () => {
           Effect.flip,
         ),
       );
-      expect(error.message).toMatch(/18\.x releases/u);
+      expect(error.message).toMatch(/18\.2\.8 through 19\.x/u);
       NodeFS.rmSync(root, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),
   );

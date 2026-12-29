@@ -10,20 +10,20 @@ install a chosen version, follows npm `latest` across major versions, and has no
 You can use Oh My Pi in two ways:
 
 - **Your own installation.** When provider update checks are on, Scient shows a notice for a newer
-  stable release in the same major version, read from the channel that installed it: npm `latest`
+  stable release in a supported major version, read from the channel that installed it: npm `latest`
   for bun, npm and the standalone installer, the `can1357/tap` formula for Homebrew, and the GitHub
   release for mise and as a fallback. A failed check is retried on the next refresh. The notice
   gives the command to run yourself, usually `omp update`, and names Scient-managed Oh My Pi when
   Scient has a qualified private runtime for your computer. Nix installations are not checked.
 - **Scient-managed Oh My Pi.** On the desktop app for macOS (Apple silicon and Intel), Windows
-  (x64 and ARM64) and Linux (x64 and ARM64, glibc), Scient can install a private copy of Oh My Pi (18.2.8 in the catalog bundled with this release) through the same
+  (x64 and ARM64) and Linux (x64 and ARM64, glibc), Scient can install a private copy of Oh My Pi through the same
   install, repair, update and removal pipeline as its other managed providers. Each release in
   Scient's catalog is checksum-verified and qualified first, including an RPC handshake and a state
   request against the installed binary. The copy updates only when the catalog has a newer qualified
   release, and only after you click **Update**. It leaves any system installation untouched.
 
-Oh My Pi 18.2.8 or newer, below major 19, is supported. Scient refuses a newer major it has not
-qualified instead of guessing.
+Scient supports Oh My Pi 18.x starting at 18.2.8 and all 19.x releases. You can continue an
+18.x conversation after upgrading to 19.x. Once saved on 19.x, it cannot resume on 18.x.
 
 ## Setup
 
@@ -246,8 +246,8 @@ Scient-managed Oh My Pi, or a package-manager upgrade that moves the executable,
 conversation. The cursor also records the launch policy and the last Oh My Pi request id when one
 exists. Scient does not use that id to skip a prompt, so sending the same prompt again can run the
 work again. Resume checks that the file is a readable regular file inside that directory after
-resolving symlinks. A cursor from another instance, workspace, home or profile, protocol, major Oh My
-Pi version, or an unreadable path is rejected.
+resolving symlinks. A cursor from another instance, workspace, home or profile, protocol, or an
+unreadable path is rejected.
 
 Cursors written before this identity format are handled explicitly. A cursor from the first
 format, whose executable identity depended on `PATH`, is rejected with a message asking you to start

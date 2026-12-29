@@ -222,8 +222,8 @@ const advisoryMessage = (input: {
     .join(" ");
 
 /**
- * A notice is offered only for a newer stable release inside the supported
- * major, from a stable install in that same major. The advisory never carries
+ * A notice is offered only when both stable releases are in supported
+ * majors and the channel offers a newer version. The advisory never carries
  * an update action.
  */
 export const shapeOmpVersionAdvisory = (input: {

@@ -30,6 +30,10 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
 import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
+import {
+  SCIENT_CONNECTOR_LOAD_MODE_ENV,
+  scientConnectorLoadMode,
+} from "../scient/ScientAgentToolLoading.ts";
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
@@ -1094,12 +1098,15 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           // The probe really printed both environments.
           expect(shellEnvironment).toMatch(/^PATH=/mu);
           expect(parentEnvironment).toContain(`${ompQualifyStateVariable}=`);
-          const names = shellEnvironment
-            .split("\n")
-            .map((line) => line.split("=", 1)[0] ?? "")
-            .filter((name) => scientInternalName.test(name));
-          expect(names).toEqual([]);
-          expect(parentEnvironment).not.toMatch(scientInternalAssignment);
+          // Stock OMP can pass the extension's non-secret load mode through to bash.
+          // Only the exact mode for this executable is allowed in either environment.
+          const { version, runtimeVersion } = client!;
+          const mode = scientConnectorLoadMode(ompQualifyTarget, { version, runtimeVersion });
+          const modeLine = `${SCIENT_CONNECTOR_LOAD_MODE_ENV}=${mode}`;
+          for (const environment of [shellEnvironment, parentEnvironment]) {
+            const internal = environment.split("\n").filter((line) => line !== modeLine);
+            expect(internal.join("\n")).not.toMatch(scientInternalAssignment);
+          }
           const leaked = [...(launch?.secrets ?? [])].filter((secret) => shell!.includes(secret));
           expect(leaked).toEqual([]);
 
