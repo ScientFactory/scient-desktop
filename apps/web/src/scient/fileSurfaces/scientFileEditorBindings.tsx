@@ -46,13 +46,66 @@ import {
   type FilePostRender,
 } from "./StaticTextFileSurface";
 
-const sourceSurfaces = new WeakMap<object, HTMLElement>();
+// The workspace can focus a heading or the first visible line just by opening
+// a file or closing a menu. Only an editor gesture gives review a return point.
+export function useReviewEditor(surfaceRef: RefObject<HTMLElement | null>, enabled = true) {
+  const last = useRef<WeakRef<Element> | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observe native beforeinput before Pierre consumes it without firing input
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface || !enabled) return;
+    const remember = (event: Event) => {
+      if (
+        event.type === "keydown" &&
+        !/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(
+          (event as globalThis.KeyboardEvent).key,
+        )
+      )
+        return;
+      const editor = (event.target as Element | null)?.closest?.("diffs-container, .ProseMirror");
+      if (editor && last.current?.deref() !== editor) last.current = new WeakRef(editor);
+    };
+    const controller = new AbortController();
+    for (const type of ["pointerdown", "keydown", "beforeinput", "input"]) {
+      surface.addEventListener(type, remember, { capture: true, signal: controller.signal });
+    }
+    return () => {
+      controller.abort();
+      last.current = null;
+    };
+  }, [surfaceRef, enabled]);
+  return last;
+}
+
+const sourceSurfaces = new WeakMap<
+  object,
+  {
+    surface: HTMLElement;
+    gesture: ReturnType<typeof useReviewEditor> | null;
+  }
+>();
+
+export function focusFileEditorFromPanel<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  revealLine: number | null,
+) {
+  if (editor.getViewState().selections?.length) {
+    editor.focus({ preventScroll: true });
+    return;
+  }
+  // A previous caret may have been dismissed since the last interaction.
+  const gesture = sourceSurfaces.get(editor)?.gesture;
+  if (gesture) gesture.current = null;
+  editor.focus({ preventScroll: true, lineNumber: revealLine ?? "first-visible" });
+}
 
 /** A review choice can unmount its own button. Restore only an actual
  * caret, since focusing an empty selection can type at the file start. */
 export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, undefined> | null) {
   if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
-  const host = sourceSurfaces.get(editor)?.querySelector("diffs-container");
+  const binding = sourceSurfaces.get(editor);
+  const host = binding?.surface.querySelector("diffs-container");
+  if (binding?.gesture && binding.gesture.current?.deref() !== host) return false;
   const input = host?.shadowRoot?.querySelector<HTMLElement>(
     '[data-content][contenteditable="true"]',
   );
@@ -293,15 +346,19 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     mathEditable.current = !editingBlocked;
   });
+  // The manuscript surface tracks both panes together. A bibliography can
+  // open directly in the panel or in a linked Source pane.
+  const bibliography = /\.bib$/iu.test(relativePath);
+  const gesture = useReviewEditor(surfaceRef, bibliography);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind review focus to this editor's mounted input
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     if (!editor || !surface || !externalPersistence || !viewActive || editingBlocked) return;
-    sourceSurfaces.set(editor, surface);
+    sourceSurfaces.set(editor, { surface, gesture: bibliography ? gesture : null });
     return () => {
       sourceSurfaces.delete(editor);
     };
-  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked]);
+  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked, bibliography, gesture]);
 
   const canEditMath = useStableCallback(() => mathEditable.current);
   const mathInput = (() => {

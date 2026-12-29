@@ -1172,8 +1172,16 @@ describe("the LaTeX surface on a document session", () => {
       await mount(screen, mode);
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
-      await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      await userEvent.keyboard("{End}");
+      if (mode === "split") {
+        // Source consumes beforeinput. Typing alone must identify the pane.
+        const input = textbox.element() as HTMLElement;
+        input.focus();
+        const line = input.querySelector("[data-line]")!;
+        document.getSelection()!.collapse(line, line.childNodes.length);
+      } else {
+        await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+        await userEvent.keyboard("{End}");
+      }
       await userEvent.keyboard("%mine");
       const review = document.createElement("button");
       review.dataset.versionReview = lease.documentId;

@@ -22,6 +22,7 @@ import {
 import {
   ScientMathSourceToolbar,
   applyShownSource,
+  focusFileEditorFromPanel,
   focusSourceCaret,
   minimalSourceEdit,
   moveEditorToSource,
@@ -3058,14 +3059,8 @@ function FilePreviewPanelContent({
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
     if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
-    // Without a caret the editor focuses with no selection, so no caret shows and typing
-    // lands on whatever the browser selection held.
-    const hasCaret = Boolean(editor.getViewState().selections?.length);
-    editor.focus(
-      hasCaret
-        ? { preventScroll: true }
-        : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
-    );
+    // SCIENT-FORK: a caret placed on entry is not a review return point.
+    focusFileEditorFromPanel(editor, revealLine);
   };
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;

@@ -113,7 +113,7 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
-import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
+import { focusSourceCaret, useReviewEditor } from "../fileSurfaces/scientFileEditorBindings";
 import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
 import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
 import { LatexToolchainSetupCard } from "./LatexToolchainSetupCard";
@@ -1602,14 +1602,7 @@ function LatexSurface(
   if (showVisual && !visualOpened) setVisualOpened(true);
 
   const focusProse = useRef<(() => void) | null>(null);
-  // Closing a workspace menu can focus the first editable heading. Only a
-  // gesture inside the editor establishes a place to resume after review.
-  const lastEditor = useRef<WeakRef<Element> | null>(null);
-  const rememberEditor = (event: { target: EventTarget }) => {
-    if (!(event.target instanceof Element)) return;
-    const editor = event.target.closest("diffs-container, .ProseMirror");
-    if (editor && lastEditor.current?.deref() !== editor) lastEditor.current = new WeakRef(editor);
-  };
+  const lastEditor = useReviewEditor(containerRef);
   const sourceEditor = useRef<FileEditor | null>(null);
   const focusReviewCaret = useStableCallback(() => {
     const editor = lastEditor.current?.deref();
@@ -2909,12 +2902,6 @@ function LatexSurface(
       <div
         className="scient-latex-content"
         ref={containerRef}
-        onPointerDownCapture={rememberEditor}
-        onKeyDownCapture={(event) => {
-          if (/^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key))
-            rememberEditor(event);
-        }}
-        onInputCapture={rememberEditor}
         data-latex-split={mode === "split" || undefined}
       >
         {showEditor ? (

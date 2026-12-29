@@ -8,7 +8,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
 import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
-import { focusSourceCaret } from "../../fileSurfaces/scientFileEditorBindings";
+import {
+  focusFileEditorFromPanel,
+  focusSourceCaret,
+} from "../../fileSurfaces/scientFileEditorBindings";
 import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
@@ -193,7 +196,7 @@ it("returns to the bibliography caret through the review popover", async () => {
       </div>
       <ScientMarkdownPersistenceNotice
         persistence={{ ...lease, getRecoveryCopyStatus: () => (hasCaret ? null : "owned") }}
-        returnToSource={() => hasCaret && focusSourceCaret(editor)}
+        returnToSource={() => focusSourceCaret(editor)}
       />
       <MarkdownSourceSurface
         persistence={lease}
@@ -249,10 +252,15 @@ it("returns to the bibliography caret through the review popover", async () => {
 
   // A linked bibliography can be reviewed before the user puts a caret in it.
   hasCaret = false;
-  lease.change(disk.source + "% draft", lease.getSnapshot().editVersion);
+  const draft = disk.source + "% draft";
+  lease.change(draft, lease.getSnapshot().editVersion);
   disk = { source: original, revision: "outside-again" };
   await lease.refresh();
   await expect.element(page.getByText(/Changes aren’t backed up/)).toBeVisible();
+  await expect.poll(() => editor).not.toBeNull();
+  editor!.setSelections([]);
+  focusFileEditorFromPanel(editor!, null);
+  await expect.poll(() => document.activeElement?.shadowRoot?.activeElement).toBe(source.element());
   await choose("Keep my draft");
   // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- a completed disk read removes the trigger, then the workspace recovers focus.
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -260,11 +268,26 @@ it("returns to the bibliography caret through the review popover", async () => {
   expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
   expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
   expect(await lease.flushNow()).toBe(true);
+  expect(disk.source).toBe(draft);
+
+  lease.change(draft + " more", lease.getSnapshot().editVersion);
+  disk = { source: original, revision: "outside-final" };
+  await lease.refresh();
+  await expect.poll(() => editor).not.toBeNull();
+  focusFileEditorFromPanel(editor!, null);
+  await choose("Use the file");
+  await userEvent.keyboard("XX");
+  expect(lease.getSnapshot().draftSource).toBe(original);
+  expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
 });
 
-it.each(["paper.tex", "refs.bib"])(
-  "keeps the blocked window's latest %s source apart from the contested journal",
-  async (relativePath) => {
+it.each([
+  { relativePath: "paper.tex", caret: "none" },
+  { relativePath: "refs.bib", caret: "automatic" },
+  { relativePath: "refs.bib", caret: "deliberate" },
+])(
+  "keeps the blocked window's latest $relativePath apart from the contested journal (caret: $caret)",
+  async ({ relativePath, caret }) => {
     const target = {
       environmentId: EnvironmentId.make("contested-journal"),
       cwd: "/synthetic",
@@ -368,7 +391,7 @@ it.each(["paper.tex", "refs.bib"])(
       expect(await lease.flushNow()).toBe(true);
       const controller = createWorkspaceFocusController(document);
       using _focus = { [Symbol.dispose]: () => controller.dispose() };
-      const hasCaret = relativePath === "refs.bib";
+      const hasCaret = caret === "deliberate";
       let editor: FileEditor | null = null;
       await using _screen = await render(
         <div
@@ -404,6 +427,13 @@ it.each(["paper.tex", "refs.bib"])(
       await expect.element(page.getByText("Earlier edits available")).toBeVisible();
       const source = page.getByRole("textbox");
       await expect.element(source).toHaveAttribute("contenteditable", "true");
+      if (caret === "automatic") {
+        // The panel focuses the first visible line when the file opens.
+        focusFileEditorFromPanel(editor!, null);
+        await expect
+          .poll(() => document.activeElement?.shadowRoot?.activeElement)
+          .toBe(source.element());
+      }
       if (hasCaret) {
         await userEvent.click(source, { position: { x: 300, y: 5 } });
         await userEvent.keyboard("{End}{ArrowLeft}");
@@ -432,7 +462,7 @@ it.each(["paper.tex", "refs.bib"])(
       expect(await lease.flushNow()).toBe(true);
       expect(disk.source).toBe(hasCaret ? "Current texXYt" : "Current text");
       // Without Web Locks another tab could discard even a live copy.
-      if (relativePath === "refs.bib") {
+      if (hasCaret) {
         using _navigator = stubGlobal("navigator", {});
         const unguarded = createBlockedDraft(target);
         try {

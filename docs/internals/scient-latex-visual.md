@@ -480,8 +480,10 @@ external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
 editor used if it is still visible. A pointer press, caret navigation or
-input identifies that editor. Automatic focus when a menu closes does
-not establish a caret. Source must show the file under review,
+typing identifies that editor. Source handles some edits in `beforeinput`
+without firing `input`, so both events count. Automatically focusing a heading
+or the first visible line when a file opens or a menu closes does not establish
+a return point. Source must show the file under review,
 including in Split. A manuscript conflict without a matching caret returns
 focus to the active LaTeX view button. Bibliography choices and discarding
 a blocked copy return focus to the matching editor caret when available,
