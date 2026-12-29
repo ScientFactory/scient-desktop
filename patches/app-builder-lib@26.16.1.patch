@@ -35,7 +35,7 @@ index f6913614a0fda2edb9a5ffc068d79ade82cb0e43..be861ec918a4d788b53d5cd77d11ab4b
  !macroend
  !define ${variableName} \`"" ${variableName} ""\`
 diff --git a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
-index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d3f001ea7 100644
+index 7d08e55f5ddf70e51ebd965803d001561bca6d71..09850476bf7983d9384ee7faf9535c61b003e6f0 100644
 --- a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
 +++ b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
 @@ -2,6 +2,9 @@
@@ -48,7 +48,7 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d
  !ifmacrondef customCheckAppRunning
    !include "getProcessInfo.nsh"
    Var pid
-@@ -34,6 +37,12 @@
+@@ -34,47 +37,56 @@
    Var /GLOBAL PowerShellPath
    StrCpy $CmdPath "$SYSDIR\cmd.exe"
    StrCpy $PowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
@@ -61,60 +61,122 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d
    !ifmacrodef customCheckAppRunning
      !insertmacro customCheckAppRunning
    !else
-@@ -45,12 +54,12 @@
- !macro IS_POWERSHELL_AVAILABLE
-   Var /GLOBAL IsPowerShellAvailable ; 0 = available, 1 = not available
-   # Try running PowerShell with a simple command to check if it's available
+-    !insertmacro IS_POWERSHELL_AVAILABLE
+     !insertmacro _CHECK_APP_RUNNING
+   !endif
+ !macroend
+ 
+-!macro IS_POWERSHELL_AVAILABLE
+-  Var /GLOBAL IsPowerShellAvailable ; 0 = available, 1 = not available
+-  # Try running PowerShell with a simple command to check if it's available
 -  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"`
-+  nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"`
-   Pop $0  # Return code (0 = success, other = error)
- 
-   ${if} $0 == 0
-     # PowerShell is available, check if it's not blocked by policies
+-  Pop $0  # Return code (0 = success, other = error)
+-
+-  ${if} $0 == 0
+-    # PowerShell is available, check if it's not blocked by policies
 -    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
-+    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
-     Pop $0
-   ${endIf}
- 
-@@ -63,9 +72,15 @@
+-    Pop $0
+-  ${endIf}
+-
+-  ${if} $0 != 0
+-    StrCpy $0 1
+-  ${endIf}
+-
+-  StrCpy $IsPowerShellAvailable $0
+-!macroend
++# Use this PowerShell's own modules, not pwsh's inherited search path. TryInPlace can run
++# the uninstaller from inside the install directory; never count or stop our own PID.
++# @() makes a single CimInstance countable in Windows PowerShell 5.1.
++!define APP_PROCESS_QUERY `$$ErrorActionPreference='Stop'; $$env:PSModulePath=$$PSHOME+'\Modules'; if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted' -or !$$env:SCIENT_INSTALL_PROCESS_ROOT) { exit 1 }; $$targets=@(Get-CimInstance -ClassName Win32_Process | ? { $$_.ProcessId -ne $pid -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$env:SCIENT_INSTALL_PROCESS_ROOT, 'OrdinalIgnoreCase') })`
  
  !macro FIND_PROCESS _FILE _RETURN
-   ${if} $IsPowerShellAvailable == 0
+-  ${if} $IsPowerShellAvailable == 0
 -    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }"`
-+    # @() makes a single match countable: Windows PowerShell 5.1 gives one CimInstance no usable .Count.
-+    # The trailing \ keeps sibling folders such as t3code-tools from matching $INSTDIR.
-+    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')}).Count -gt 0) { exit 0 } else { exit 1 }"`
++  ${if} $IsPowerShellAvailable != 1
++    # Check policy and query CIM in one process. Only an explicit 42 means no match.
++    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "${APP_PROCESS_QUERY}; if ($$targets.Count -gt 0) { exit 0 }; exit 42"`
      Pop ${_RETURN}
 -  ${else}
-+    ${if} ${_RETURN} == "timeout"
++    ${if} ${_RETURN} == 0
++    ${orIf} ${_RETURN} == 42
++      StrCpy $IsPowerShellAvailable 0
++    ${elseIf} $IsPowerShellAvailable == -1
++      # Only the initial availability check can select the name-based fallback.
 +      StrCpy $IsPowerShellAvailable 1
++    ${else}
++      # A failed recheck cannot prove an exit. The bounded close loop will retry with
++      # a fresh directory-scoped query, never taskkill another installation by name.
++      StrCpy ${_RETURN} 0
 +    ${endIf}
 +  ${endIf}
-+  ${if} $IsPowerShellAvailable != 0
++  ${if} $IsPowerShellAvailable == 1
      !ifdef INSTALL_MODE_PER_ALL_USERS
        # exact match via findstr anchored to the start of each CSV line
-       nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
-@@ -91,7 +106,7 @@
+-      nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
++      nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
+       Pop ${_RETURN}
+     !else
+       # find process owned by current user — anchored exact match
+-      nsExec::Exec `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
++      nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$CmdPath" /C tasklist /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\""`
+       Pop ${_RETURN}
+     !endif
++    ${if} ${_RETURN} != 0
++    ${andIf} ${_RETURN} != 1
++      SetErrorLevel 2
++      Quit
++    ${endIf}
+   ${endIf}
+ !macroend
+ 
+@@ -91,18 +103,24 @@
    ${endIf}
  
    ${if} $IsPowerShellAvailable == 0
 -    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
-+    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId $0 }"`
++    nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$PowerShellPath" -NoProfile -NonInteractive -C "${APP_PROCESS_QUERY}; $$targets | % { Stop-Process -Id $$_.ProcessId $0 -ErrorAction Continue }"`
    ${else}
      !ifdef INSTALL_MODE_PER_ALL_USERS
-       nsExec::Exec `taskkill /IM "${_FILE}" /FI "PID ne $pid"`
-@@ -103,6 +118,9 @@
- !macroend 
+-      nsExec::Exec `taskkill /IM "${_FILE}" /FI "PID ne $pid"`
++      nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `taskkill /IM "${_FILE}" /FI "PID ne $pid"`
+     !else
+-      nsExec::Exec `"$CmdPath" /C taskkill $0 /IM "${_FILE}" /FI "PID ne $pid" /FI "USERNAME eq %USERNAME%"`
++      nsExec::Exec /TIMEOUT=${POWERSHELL_TIMEOUT_MS} `"$CmdPath" /C taskkill $0 /IM "${_FILE}" /FI "PID ne $pid" /FI "USERNAME eq %USERNAME%"`
+     !endif
+   ${endIf}
+-  Pop $0
+-!macroend 
++  Pop $0 ; nsExec status, including timeout. Always re-probe before proceeding.
++  Pop $0 ; saved register
++!macroend
  
  !macro _CHECK_APP_RUNNING
++  Var /GLOBAL IsPowerShellAvailable ; -1 = untested, 0 = PowerShell, 1 = tasklist
++  StrCpy $IsPowerShellAvailable -1
 +  Var /GLOBAL appRunningMessage
 +  Var /GLOBAL appClosingMessage
 +  Var /GLOBAL appCannotBeClosedMessage
    ${GetProcessInfo} 0 $pid $1 $2 $3 $4
    ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
      ${if} ${isUpdated}
-@@ -112,17 +130,23 @@
+@@ -110,19 +128,39 @@
+       Sleep 300
+     ${endIf}
  
++    System::Call 'kernel32::GetCurrentProcessId() i .r0'
++    StrCpy $pid $0
++    ${if} $pid == ""
++    ${orIf} $pid == 0
++    ${orIf} $INSTDIR == ""
++      SetErrorLevel 2
++      Quit
++    ${endIf}
++    # Pass the directory as data (it may contain apostrophes). The trailing \ excludes siblings.
++    System::Call 'kernel32::SetEnvironmentVariableW(w "SCIENT_INSTALL_PROCESS_ROOT", w "$INSTDIR\") i .r0'
++    ${if} $0 == 0
++      SetErrorLevel 2
++      Quit
++    ${endIf}
      !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
      ${if} $R0 == 0
 +      StrCpy $appRunningMessage "$(appRunning)"
@@ -139,7 +201,7 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d
  
        !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 0
        # to ensure that files are not "in-use"
-@@ -153,7 +177,7 @@
+@@ -153,12 +191,13 @@
          # App likely running with elevated permissions.
          # Ask user to close it manually
          ${if} $R1 > 1
@@ -148,6 +210,12 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..b2c978cf090eb55ebc1fc383a943598d
            Quit
          ${else}
            Goto loop
+         ${endIf}
+       not_running:
+     ${endIf}
++    System::Call 'kernel32::SetEnvironmentVariableW(w "SCIENT_INSTALL_PROCESS_ROOT", p 0)'
+   ${endIf}
+ !macroend
 diff --git a/templates/nsis/include/commandLineParameter.nsh b/templates/nsis/include/commandLineParameter.nsh
 new file mode 100644
 index 0000000000000000000000000000000000000000..1d51fdded70c9cfd6a855b06bd8176b210f0ce09
@@ -249,6 +317,52 @@ index 0000000000000000000000000000000000000000..1d51fdded70c9cfd6a855b06bd8176b2
 +  Pop $0
 +  !undef _CMD_PARAM_L
 +!macroend
+diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/include/extractAppPackage.nsh
+index f5470bf52e923dc47266cea4684c76ef78ced451..49a678dcac25c16084dc5bba42ec7faefbd9fc91 100644
+--- a/templates/nsis/include/extractAppPackage.nsh
++++ b/templates/nsis/include/extractAppPackage.nsh
+@@ -6,7 +6,13 @@
+   Var /GLOBAL packageArch
+   
+   !insertmacro identify_package
++  !ifmacrodef customInstallPhase
++    !insertmacro customInstallPhase start
++  !endif
+   !insertmacro compute_files_for_current_arch
++  !ifmacrodef customInstallPhase
++    !insertmacro customInstallPhase archiveCopy
++  !endif
+ 
+   !ifdef COMPRESS
+     SetCompress "${COMPRESS}"
+@@ -84,6 +90,9 @@
+     StrCmp $R0 "success" +3
+       MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)$\n$R0"
+       Quit
++    !ifmacrodef customInstallPhase
++      !insertmacro customInstallPhase decompress
++    !endif
+   !else
+     !insertmacro extractUsing7za "$PLUGINSDIR\app-$packageArch.7z"
+   !endif
+@@ -97,6 +106,9 @@
+   Nsis7z::Extract "${FILE}"
+   Pop $R0
+   SetOutPath $R0
++  !ifmacrodef customInstallPhase
++    !insertmacro customInstallPhase decompress
++  !endif
+ 
+   # Retry counter
+   StrCpy $R1 0
+@@ -135,4 +147,7 @@
+     Goto LoopExtract7za
+ 
+   DoneExtract7za:
++    !ifmacrodef customInstallPhase
++      !insertmacro customInstallPhase payloadCopy
++    !endif
+ !macroend
 diff --git a/templates/nsis/include/installUtil.nsh b/templates/nsis/include/installUtil.nsh
 index 47367741632726ba0886ac516461dbe98b7aea58..4b556c1d6666e63c8fca57b25df98ae527776030 100644
 --- a/templates/nsis/include/installUtil.nsh
@@ -269,7 +383,7 @@ index 47367741632726ba0886ac516461dbe98b7aea58..4b556c1d6666e63c8fca57b25df98ae5
      Sleep 1000
      Goto UninstallLoop
 diff --git a/templates/nsis/include/installer.nsh b/templates/nsis/include/installer.nsh
-index 300ef3dd699d0f5a081b1934fcc22dbe12025bdb..a84e560871afa7559c9ae13bc57d3b2e002e886d 100644
+index 300ef3dd699d0f5a081b1934fcc22dbe12025bdb..94faf08049586dfb40d2d1fc40a2b108b5a91a82 100644
 --- a/templates/nsis/include/installer.nsh
 +++ b/templates/nsis/include/installer.nsh
 @@ -14,7 +14,7 @@
@@ -281,11 +395,25 @@ index 300ef3dd699d0f5a081b1934fcc22dbe12025bdb..a84e560871afa7559c9ae13bc57d3b2e
        ${if} $packageFile == ""
          !ifdef APP_64_NAME
            !ifdef APP_32_NAME
+@@ -90,7 +90,13 @@
+       ${if} $installMode == "all"
+         SetShellVarContext current
+       ${endif}
++      !ifmacrodef customInstallPhase
++        !insertmacro customInstallPhase start
++      !endif
+       !insertmacro copyFile "$EXEPATH" "$LOCALAPPDATA\${APP_INSTALLER_STORE_FILE}"
++      !ifmacrodef customInstallPhase
++        !insertmacro customInstallPhase installerCopy
++      !endif
+       ${if} $installMode == "all"
+         SetShellVarContext all
+       ${endif}
 diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
-index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aacea54352ff 100644
+index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..64e6923b11e48a42a4f11c6e19470cab1d3f3838 100644
 --- a/templates/nsis/installSection.nsh
 +++ b/templates/nsis/installSection.nsh
-@@ -49,6 +49,12 @@ ${if} $isTryToKeepShortcuts == "true"
+@@ -49,6 +49,15 @@ ${if} $isTryToKeepShortcuts == "true"
    ${endIf}
  ${endif}
  
@@ -295,17 +423,22 @@ index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aace
 +  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", t "Restricted")'
 +${endIf}
 +
++!ifmacrodef customInstallPhase
++  !insertmacro customInstallPhase start
++!endif
  !insertmacro uninstallOldVersion SHELL_CONTEXT
  !insertmacro handleUninstallResult SHELL_CONTEXT
  
-@@ -57,6 +63,10 @@ ${if} $installMode == "all"
+@@ -56,5 +65,12 @@ ${if} $installMode == "all"
+   !insertmacro uninstallOldVersion HKEY_CURRENT_USER
    !insertmacro handleUninstallResult HKEY_CURRENT_USER
  ${endIf}
- 
++!ifmacrodef customInstallPhase
++  !insertmacro customInstallPhase uninstall
++!endif
++
 +${if} ${IsNativeARM64}
 +  System::Call 'kernel32::SetEnvironmentVariable(t "PSExecutionPolicyPreference", p 0)'
 +${endIf}
-+
- SetOutPath $INSTDIR
  
- !ifdef UNINSTALLER_ICON
+ SetOutPath $INSTDIR

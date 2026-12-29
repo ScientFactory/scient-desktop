@@ -16,6 +16,7 @@ export function RawAudioControl(props: {
   presented: boolean;
   shortcut: NonNullable<ScientVoiceComposerControlProps["shortcut"]>;
   onBusyChange: (busy: boolean) => void;
+  persistentDraft?: Parameters<typeof useEnvironmentSpeechInput>[0]["persistentDraft"];
   attachAudio: NonNullable<Parameters<typeof useEnvironmentSpeechInput>[0]["attachAudio"]>;
 }) {
   const audio = useEnvironmentSpeechInput({
@@ -28,6 +29,7 @@ export function RawAudioControl(props: {
     presented: props.presented,
     acceptsAudio: true,
     attachAudio: props.attachAudio,
+    persistentDraft: props.persistentDraft,
     cleanup: false,
     // A recording is a file. Never replace the draft or send its text for cleanup.
     readDraft: () => ({ text: "", selection: { start: 0, end: 0 } }),

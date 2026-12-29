@@ -147,6 +147,7 @@ describe("DesktopPreReadyPlatform", () => {
         // SCIENT-FORK:START desktop-state-isolation
         assert.notInclude(identity.handler ?? "", "T3CODE_HOME");
         assert.include(identity.desktopEntry ?? "", "Name=Scient");
+        assert.include(identity.desktopEntry ?? "", "StartupNotify=true");
         assert.include(
           identity.desktopEntry ?? "",
           "MimeType=x-scheme-handler/scient;application/vnd.scient.conversation+zip;",

@@ -19,6 +19,9 @@ import { makeDesktopAccountsBridge } from "./scient/accounts/preloadBridge.ts";
 // SCIENT-FORK:START — feedback reports to the Scient team.
 import { makeDesktopFeedbackBridge } from "./scient/feedback/preloadBridge.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { makeBrowserDownloadsBridge } from "./scient/browser/downloadsPreloadBridge.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import { makeMultiWindowBridge } from "./scient/multiWindow/preloadBridge.ts";
 // SCIENT-FORK:END
@@ -764,6 +767,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — feedback reports to the Scient team.
   feedback: makeDesktopFeedbackBridge(ipcRenderer),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient Browser: the downloads list.
+  browserDownloads: makeBrowserDownloadsBridge(ipcRenderer),
   // SCIENT-FORK:END
   // SCIENT-FORK:START — several app windows share one desktop process.
   ...makeMultiWindowBridge(ipcRenderer),

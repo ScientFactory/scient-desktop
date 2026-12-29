@@ -36,6 +36,7 @@ import { DesktopIpc, type DesktopIpcInvokeEvent } from "../../ipc/DesktopIpc.ts"
 import { ElectronWindow } from "../../electron/ElectronWindow.ts";
 import { appWindowForSender } from "../multiWindow/appWindows.ts";
 import { PreviewManager } from "../../preview/Manager.ts";
+import { BrowserDownloads } from "../browser/BrowserDownloads.ts";
 import { safeHttpOrigin } from "../../preview/FaviconCapture.ts";
 import { resolvePartitionScope } from "../../ipc/methods/preview.ts";
 import { chromeRegistries } from "@t3tools/shared/scientChromeRelay";
@@ -577,6 +578,12 @@ const purgeProfileData = Effect.fn("DesktopAccounts.purgeProfileData")(function*
   if (!(yield* appWindowSender(event))) return false;
   const input = decodePurge(raw);
   if (Option.isNone(input)) return false;
+  const purged = resolvePartitionScope(
+    input.value.environmentId ?? PRIMARY_LOCAL_ENVIRONMENT_ID,
+    input.value.profileId,
+    input.value.generation,
+  );
+  (yield* BrowserDownloads).list.forget((key) => key === purged.scope);
   return yield* profileSession(
     input.value.environmentId,
     input.value.profileId,

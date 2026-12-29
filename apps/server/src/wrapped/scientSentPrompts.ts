@@ -1,7 +1,7 @@
-/** What tells a prompt sent here from a copy or an import, without its text. */
+/** What tells a prompt sent here from a copy or an import, using T3’s prompt opening. */
 export interface StoredPrompt {
   readonly sentAt: string;
-  readonly firstCharacter: string | null;
+  readonly opening: string | null;
   readonly textLength: number | null;
   readonly threadCreatedAt: string;
   /** 1 when the prompt came in with an import: it was typed in another app or by someone else. */
@@ -18,7 +18,7 @@ export function promptsSentHere<Row extends StoredPrompt>(
 ): ReadonlyArray<Row> {
   const sent = new Map<string, Row>();
   for (const row of rows) {
-    const key = `${row.sentAt}\0${row.textLength}\0${row.firstCharacter}`;
+    const key = `${row.sentAt}\0${row.textLength}\0${row.opening?.codePointAt(0) ?? row.opening}`;
     const kept = sent.get(key);
     if (kept === undefined || row.threadCreatedAt < kept.threadCreatedAt) sent.set(key, row);
   }

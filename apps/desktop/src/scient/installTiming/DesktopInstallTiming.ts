@@ -21,7 +21,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopStartupTiming from "../startupTiming/DesktopStartupTiming.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
 
-/** The installer writes about 100 bytes; anything much larger is not its file. */
+/** Even with local phase timings the installer writes only a few hundred bytes. */
 const MAX_FILE_BYTES = 1_024;
 
 export class DesktopInstallTiming extends Context.Service<

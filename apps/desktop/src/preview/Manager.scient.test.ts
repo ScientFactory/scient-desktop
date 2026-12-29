@@ -17,6 +17,7 @@ import { describe, expect, vi } from "vite-plus/test";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as BrowserDownloads from "../scient/browser/BrowserDownloads.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -43,6 +44,11 @@ const managerLayer = PreviewManager.layer.pipe(
     }),
   ),
   Layer.provideMerge(DesktopBrowserHost.layer),
+  Layer.provideMerge(
+    Layer.succeed(BrowserDownloads.BrowserDownloads, {
+      follow: () => {},
+    } as unknown as BrowserDownloads.BrowserDownloads["Service"]),
+  ),
   Layer.provideMerge(
     Layer.succeed(
       BrowserSession.BrowserSession,

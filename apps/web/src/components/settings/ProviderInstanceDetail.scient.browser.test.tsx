@@ -33,6 +33,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 async function renderDetail(liveProvider: ServerProvider) {
   return render(
     <ProviderInstanceDetail
+      codexCliSwitch={{ notice: null, switchBack: null }}
       environmentId={environmentId}
       instanceId={liveProvider.instanceId}
       instance={{ driver: liveProvider.driver, enabled: liveProvider.enabled }}

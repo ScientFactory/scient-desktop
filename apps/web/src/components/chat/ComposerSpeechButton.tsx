@@ -288,7 +288,6 @@ export function ComposerSpeechRecordingPill(props: {
           <Button
             type="button"
             size={compact ? "icon-xs-pill" : "icon-sm-pill"}
-            variant={recording ? "secondary" : "ghost"}
             aria-label={gt`Finish voice input`}
             disabled={starting}
             onPointerDown={keepFocus}

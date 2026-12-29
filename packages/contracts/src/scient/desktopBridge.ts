@@ -19,6 +19,7 @@ import type {
   DesktopDocumentPageRenderOutcome,
 } from "../scientDocumentExport.ts";
 import type { ClientSettings } from "../settings.ts";
+import type { DesktopBrowserDownloadsBridge } from "./browserDownloads.ts";
 import type { DesktopAccountsBridge } from "./desktopAccountsBridge.ts";
 import type { DesktopFeedbackBridge } from "./feedback.ts";
 import type { DesktopVoiceBridge } from "./desktopVoiceBridge.ts";
@@ -140,6 +141,8 @@ export interface ScientDesktopBridge {
   voice?: DesktopVoiceBridge;
   /** Scient Accounts: browser profile details, sign-in capture and fill. Desktop only. */
   accounts?: DesktopAccountsBridge;
+  /** Scient Browser: what people downloaded on this computer. Desktop only. */
+  browserDownloads?: DesktopBrowserDownloadsBridge;
   /** Scient: feedback and problem reports to the Scient team. Desktop only. */
   feedback?: DesktopFeedbackBridge;
   /**

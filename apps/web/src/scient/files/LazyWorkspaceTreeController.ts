@@ -2,6 +2,7 @@ import type { FileTree, FileTreeBatchOperation } from "@pierre/trees";
 import type {
   ProjectDirectoryEntry,
   ProjectDirectoryView,
+  ProjectEntry,
   ProjectListDirectoryResult,
 } from "@t3tools/contracts/project";
 import { getMessages, msg } from "gt-react";
@@ -259,13 +260,12 @@ export class LazyWorkspaceTreeController {
     return this.#entries.has(relativePath);
   }
 
-  /**
-   * Adds indexed paths to the existing tree by loading only their ancestor
-   * directories. Unlike ensurePath, this does not change normal expansion;
-   * the tree's temporary search projection decides what to reveal.
-   */
-  async openSearchDirectory(directory: string): Promise<void> {
+  async openSearchDirectory(
+    directory: string,
+    listEntries: ((directory: string) => Promise<readonly ProjectEntry[]>) | null,
+  ): Promise<void> {
     await this.primePaths([directory]);
+    let parentIgnored: boolean | undefined;
     // Search expands ancestors of every result. Only follow a branch the user opened.
     for (let depth = 0; depth <= 16 && !this.#destroyed && this.#model.isSearchOpen(); depth++) {
       if (this.#entries.get(directory)?.kind !== "directory" || !(await this.load(directory)))
@@ -273,11 +273,29 @@ export class LazyWorkspaceTreeController {
       const children = this.#branches.get(directory)?.children;
       if (children?.size !== 1) return;
       const child = children.values().next().value;
-      if (!child) return;
+      if (!child || this.#entries.get(child)?.kind !== "directory" || depth === 16) return;
+      // Only directory listings carry Git status. Cross an ignore boundary only
+      // when the user explicitly opens it, as in T3's file tree.
+      if (listEntries) {
+        const entry = (await listEntries(directory)).find((item) => item.path === child);
+        if (entry?.kind !== "directory") return;
+        if (entry.ignored && parentIgnored === undefined) {
+          parentIgnored = (await listEntries(parentDirectory(directory))).some(
+            (item) => item.path === directory && item.ignored,
+          );
+        }
+        if (entry.ignored && !parentIgnored) return;
+        parentIgnored = entry.ignored === true;
+      }
       directory = child;
     }
   }
 
+  /**
+   * Adds indexed paths to the existing tree by loading only their ancestor
+   * directories. Unlike ensurePath, this does not change normal expansion;
+   * the tree's temporary search projection decides what to reveal.
+   */
   async primePaths(relativePaths: readonly string[]): Promise<void> {
     if (!(await this.load(""))) return;
 

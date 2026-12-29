@@ -21,6 +21,9 @@ import {
   watchSignInPopup,
 } from "../scient/browser/googleSignInRecovery.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { BrowserDownloads } from "../scient/browser/BrowserDownloads.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: a trackpad pinch zooms the preview tab.
 import { pinchZoomFactor, watchPinchZoom } from "../scient/browser/pinchZoom.ts";
 // SCIENT-FORK:END
@@ -65,7 +68,7 @@ import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutom
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import { BrowserWindow, app, type Session, nativeImage, shell, webContents } from "electron";
+import { BrowserWindow, type Session, nativeImage, shell, webContents } from "electron";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -108,7 +111,6 @@ import { captureGuestScreenshot } from "./GuestCapture.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
-import { copyDownloadToDirectory } from "./DownloadCopy.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -4809,35 +4811,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const downloadSessions = new WeakSet<Electron.Session>();
-  const path = yield* Path.Path;
-  const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
-    source: string,
-    fileName: string,
-  ) {
-    const target = yield* copyDownloadToDirectory(source, fileName, app.getPath("downloads")).pipe(
-      Effect.provideService(Path.Path, path),
-    );
-    shell.showItemInFolder(target);
-  });
-  const placeServerDownloads = (session: Electron.Session) => {
+  // SCIENT-FORK:START — Scient Browser: a person's downloads are listed and saved by one service.
+  const downloads = yield* BrowserDownloads;
+  const placeServerDownloads = (session: Electron.Session, scope = "shared", persistent = true) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
-    session.on("will-download", (_event, item, source) => {
-      browserHost.placeDownload(
-        source,
-        item,
-        // SCIENT-FORK
-        browserHost.humanStartedDownload(source, item)
-          ? (savePath, fileName) =>
-              copyToDownloads(savePath, fileName).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("preview download copy failed", { cause: error }),
-                ),
-              )
-          : undefined,
-      );
-    });
+    downloads.follow(session, { key: scope, persistent }, browserHost);
   };
+  // SCIENT-FORK:END
 
   const operations = yield* makeNativeOperations(
     environment.browserArtifactsDir,
@@ -4863,7 +4844,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         // SCIENT-FORK:START — Scient Accounts: bind capture to the session's profile identity.
         rememberAccountsSession(session, scope, persistent, namespace);
         // SCIENT-FORK:END
-        placeServerDownloads(session);
+        // SCIENT-FORK
+        placeServerDownloads(session, scope, persistent);
         passkeys.installSessionHandlers(session);
         return session;
       },

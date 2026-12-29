@@ -133,6 +133,10 @@ Sharing & access** shows how many are in use, and says so when a new computer
 doesn't fit. To free a place, select **Manage tunnels**, then **Deregister** a
 computer you no longer use, and turn Scient Connect on again.
 
+Your other devices remove that computer the next time they check your account.
+Connections you added separately stay available. Restarting the computer does not
+add it back. Link it again to reconnect.
+
 Scient Connect runs on macOS (Apple Silicon and Intel), Windows (x64, and ARM on
 Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
