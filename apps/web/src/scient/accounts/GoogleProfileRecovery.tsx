@@ -11,7 +11,7 @@ import {
   DialogFooter,
 } from "~/components/ui/dialog";
 import {
-  checkGoogle,
+  observeGoogleSession,
   missingGoogleAddresses,
   type googleAddresses,
   type GoogleAnswer,
@@ -50,26 +50,42 @@ export function GoogleProfileRecovery({
   const [answer, setAnswer] = useState<GoogleAnswer>();
   const [confirmed, setConfirmed] = useState<boolean | "pending">(false);
   const generation = useRef(0);
+  const pending = useRef<(() => void) | undefined>(undefined);
   const check = async (emails: readonly string[]) => {
     const id = ++generation.current;
     setRequested(emails);
     setAnswer(undefined);
-    const sessions = await checkGoogle(profileId, environmentId);
+    const observation = observeGoogleSession(profileId, environmentId, true);
+    pending.current = observation.forget;
+    const sessions = await observation.read;
     if (generation.current !== id) return;
     const recorded = await onChecked(sessions).catch(() => false);
     if (generation.current !== id) return;
     setConfirmed(recorded);
     setAnswer(sessions);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Discard the pending desktop reply when this profile leaves the screen.
-  useEffect(
-    () => () => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An imported or replaced session invalidates the open question and pending desktop reply.
+  useEffect(() => {
+    const discard = () => {
       generation.current++;
-    },
-    [],
-  );
+      pending.current?.();
+      pending.current = undefined;
+    };
+    const invalidate = () => {
+      if (!pending.current) return;
+      discard();
+      setRequested([]);
+    };
+    window.addEventListener("scient-accounts-session-changed", invalidate);
+    return () => {
+      discard();
+      window.removeEventListener("scient-accounts-session-changed", invalidate);
+    };
+  }, []);
   const close = () => {
     generation.current++;
+    pending.current?.();
+    pending.current = undefined;
     setRequested([]);
   };
   const rows = new Map(requested.map((email) => [email.toLowerCase(), email]));

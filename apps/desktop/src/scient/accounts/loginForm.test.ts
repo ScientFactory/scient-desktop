@@ -12,6 +12,7 @@ import {
 } from "./loginFields.ts";
 import { installLoginFormDetection } from "./autofill.ts";
 import { scanStep } from "./hujiScanStep.ts";
+import { detailField } from "./detailFields.ts";
 import { installSignInCapture } from "./capture.ts";
 
 function fixture(
@@ -1380,4 +1381,42 @@ it("fills and keeps HUJI's password tab, where a service shows one, as any site'
   const values = { username: "ada@mail.huji.ac.il", password: NodeCrypto.randomUUID() };
   expect(window.eval(loginFillScript(values, location.origin))).toBe(true);
   expect(f.inputs.map((input) => input.value)).toEqual([values.username, values.password]);
+});
+
+it("offers an empty registration field while leaving email-first sign-in and occupied controls alone", () => {
+  using f = fixture(
+    '<form autocomplete="off"><input type="email" aria-label="Invoice email" required><button>Register</button></form>',
+  );
+  const box = f.inputs[0]!;
+  const happy = (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM;
+  const before = location.href;
+  happy.setURL("https://conference.example/register");
+  using _url = { [Symbol.dispose]: () => happy.setURL(before) };
+  box.style.cssText = "opacity:1;visibility:visible";
+  using _rect = vi
+    .spyOn(box, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(10, 20, 200, 38));
+  const prior = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => box });
+  try {
+    expect(detailField(box)).toMatchObject({
+      kind: "email",
+      label: "Invoice email",
+      required: true,
+    });
+    box.value = "kept";
+    expect(detailField(box)).toBeUndefined();
+    box.value = "";
+    box.form!.querySelector("button")!.textContent = "Next";
+    expect(detailField(box)).toBeUndefined();
+    box.form!.querySelector("button")!.textContent = "Register";
+    box.autocomplete = "username";
+    expect(detailField(box)).toBeUndefined();
+    box.autocomplete = "email";
+    box.form!.insertAdjacentHTML("beforeend", '<input type="password">');
+    expect(detailField(box)).toBeUndefined();
+  } finally {
+    if (prior) Object.defineProperty(document, "elementFromPoint", prior);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
 });

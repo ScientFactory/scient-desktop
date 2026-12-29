@@ -67,6 +67,7 @@ it.effect(
       const writes = [
         reader[WS_METHODS.accountsMoveVaultToKeychain]({}),
         reader[WS_METHODS.accountsKeychainCandidates]({}),
+        reader[WS_METHODS.accountsDetails]({ action: "list" }),
         reader[WS_METHODS.accountsSave](website()),
         reader[WS_METHODS.accountsRemove]({ accountId }),
         reader[WS_METHODS.accountsRestore]({ accountId, removalId: "synthetic-removal" }),
@@ -117,6 +118,9 @@ it.effect(
       );
       expect(
         yield* writer[WS_METHODS.accountsMoveVaultToKeychain]({}).pipe(Effect.flip),
+      ).toMatchObject({ reason: "denied" });
+      expect(
+        yield* writer[WS_METHODS.accountsDetails]({ action: "list" }).pipe(Effect.flip),
       ).toMatchObject({ reason: "denied" });
       const saved = yield* writer[WS_METHODS.accountsSave](website());
       expect((yield* service.snapshot).accounts[0]?.accountId).toBe(saved.accountId);

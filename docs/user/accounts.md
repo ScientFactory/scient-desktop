@@ -9,6 +9,39 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Personal details
+
+On desktop, open **Settings → Accounts & secrets → Personal details**. Select **Add detail** and choose a type. Save an email, phone number, address or any other detail once. Give it a short label and an optional note describing when to use it.
+
+- Choose **By type** to see all your emails, phone numbers or IDs together, including those without a profile.
+- Choose **By profile** to see what belongs together. A phone number can belong to Personal and University. Inside University you can give one email the role Research and another Teaching. Choose **Unassigned** for details that stand alone.
+- Select a profile and choose **Add detail** to link an existing item or save a new one. To start a profile, add or edit a detail and choose **Add to profile**. You can also link a browser profile separately to help with website suggestions.
+- Editing a value updates every profile that uses it. Removing a role keeps the detail under the parent profile. Removing a profile leaves the original detail and its access settings intact. Deleting a detail removes it from all profiles.
+
+Choose **Custom text** for a sign-off or reference. Use **Private note**, **ID number** or **Signature image** for items that agents cannot look up. Scient stores a resized PNG for a signature. Choose **Show** to see it or save a copy. Keep passwords in Accounts and link the sign-in to the detail if useful.
+
+Details start private on this computer. Under **Agent access**, choose the projects whose agents can read an ordinary detail. They can read the value, label, profile names, roles, use note and links available to them. This includes scheduled tasks and subagents in those projects. Editing a shared note or adding a profile changes what these agents can see. A note helps an agent choose. Use access settings to enforce a restriction. Removing access stops future lookups. It cannot recall earlier answers or chat history.
+
+### Check connections and outstanding requests
+
+Open **Used by** in Accounts to see known connections on this computer. Search for a project or account to find linked details, task sign-ins, keys and browser preferences. Open the relevant item to make a change. A running program may need restarting. A file or another device may retain a copy.
+
+**Needs you** brings together pending requests, including Library sign-in. Where available, open a waiting task from the request. **Connections to review** lists repairs separately. A Google check applies to the addresses in that browser profile. A failed check cannot tell you whether the account is signed out.
+
+### Fill a form in the Scient browser
+
+1. In a regular profile on this computer, click an empty field on an HTTPS page or use Tab to reach it. The list opens near the field. Type normally or press Escape to dismiss it.
+2. Check the site and the reason beside the suggestion. For instance, a field labelled “Invoice email” can bring a detail marked “Billing” to the top. A generic email field may use the form heading, your linked sign-in or browser profile instead. If several choices fit, pick the one you want.
+3. Select a detail to fill this field. The site can read the answer immediately. Check the form before submitting it yourself.
+
+Select **Remember for this field and profile** to remember a manual choice for the site, browser profile, project, field and form section. It still takes a click. The option is hidden for indistinguishable repeated fields. It does not choose an agent's answer. If an older choice no longer matches, choose it again. You can clear a detail's choices with **Forget remembered fields**.
+
+For **ID number** or **Signature image**, review the destination, field and masked ID or marked thumbnail, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
+
+Use **Custom text** with the exact field label for a city, first name, postal code or another separate component. Scient won't guess how to split a full name or address. Suggestions are limited to supported fields in the main page. Incognito, recorded tabs, embedded frames, sign-in forms and fields with existing values may have no suggestions. If the page changes or rejects the value, check the field before trying again.
+
+You can ask an agent to use your shared details for a form and leave it open for review. The agent can suggest only details shared with this project. It should ask you when several fit. If you need an ID or a signature, select the field in the browser yourself to approve it.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter

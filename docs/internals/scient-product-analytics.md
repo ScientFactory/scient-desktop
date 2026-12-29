@@ -1832,6 +1832,24 @@ Successful agent sends and explicit reads now count alongside failures in
 clients cannot measure successful usage. No phone number, conversation identifier,
 group name, content or attachment is collected by these events.
 
+## Personal details and autofill
+
+Three product-consent `feature.used` summaries cover different parts of the flow. Use the feature property to separate them from general RPC and tool counts. Browser observations retain the consent context from focus. An absent context suppresses collection. A development build may send nothing.
+
+| Feature                     | What to measure                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.personal_details` | Ordinary save, suggest and remember operations. Mixed lists, owner reveals, removals, handoffs and private operations stay out of these summaries.                                           |
+| `accounts.detail_lookup`    | Ordinary project lookups by field, keyword, chosen ID or browse. Inspect none, ambiguous and unique results by basis. A unique browse result can be metadata only.                           |
+| `accounts.autofill`         | Ordinary field detection, no match, offered, dismissed, selected, filled, failed, edited and remembered. Compare by platform, broad kind, required state, candidate count and ranking basis. |
+
+Protected fields emit no browser observation. The event normalizer also drops older protected and manual-result events. Test private approvals with local synthetic fixtures. Do not derive protected-item ownership from usage data.
+
+For a single release and interval, count offers per detected field and selections per offer. Separate first-choice selections from alternatives within each basis. Compare the selected basis with the top basis. Split ambiguous and conflicting suggestions out before measuring first-choice uptake. Count fills per ordinary selection. Review edits after fills as a possible indication of a mismatch. A user may simply be refining a correct answer. These ratios count events, not unique people or matched sessions. Filter to eligible product-consent clients before interpreting adoption.
+
+Offer speed includes lookup and ranking. Fill speed starts at the final click. Fast is under 100 ms, normal is under 500 ms and slow is the rest. Inspect stale, invalid, changed, bridge, timeout, unknown receipt, hidden, vault, recording, release and preference outcomes separately. A preference failure can follow a successful fill. An expired suggestion is a dismissal or cancellation. Custom text without a saved label match does not enter the browser funnel. Rapid focus changes and app exits can interrupt a funnel. A filled event verifies short-term retention, never form submission, downstream acceptance or semantic correctness. Confirm accuracy separately with labelled synthetic forms and review corrections.
+
+The closed event schemas discard arbitrary fields and restrict categories. Never attach a typed or saved value, raw task, field label, account, site, origin, profile, tab, token, screenshot, image, exception text or document to these events. Keep analytics failures independent of the fill. Contract tests use sentinel data to verify filtering.
+
 ## Work observations
 
 Revision 12 accepts additive product events. The closed `work.observed` event uses the existing run reference and, when supplied by the domain, a similarly derived continuation or delivery parent reference. No thread, user, project, file, input, content or search value is added. The live observer retains up to 2,048 active or waiting runs with up to 256 direct app-owned children per run. Unobserved admissions are skipped. Turning off collection clears correlations. Losing the process, missing data or hitting a bound can prevent observing closure.

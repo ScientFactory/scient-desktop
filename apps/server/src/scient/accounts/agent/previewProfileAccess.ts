@@ -31,7 +31,7 @@ import {
   type SessionAccounts,
 } from "../AccountsService.ts";
 
-const profileIds = (status: PreviewAutomationStatus) => [
+export const profileIds = (status: PreviewAutomationStatus) => [
   ...new Set([
     ...(status.profiles?.map((profile) => profile.id) ?? []),
     ...(status.tabs?.flatMap((tab) => (tab.profileId ? [tab.profileId] : [])) ?? []),
@@ -83,6 +83,7 @@ const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
   tabIds: ReadonlyArray<string | null | undefined>,
 ) {
   const accounts = yield* AccountsService;
+  const { privateSignIns } = yield* accounts.signInAttempts;
   const signingIn = new Set<string>((yield* accounts.attempts).map((attempt) => attempt.tabId));
   // Asked now, whatever the tab's navigation said before, of the asked tabs only.
   const asked = new Set(tabIds);
@@ -93,7 +94,9 @@ const privateTabs = Effect.fn("AccountsAgent.privateTabs")(function* (
   marked.forEach((tabId, index) => held[index] && signingIn.add(tabId));
   const { accounts: rows } = yield* accounts.snapshot;
   return (tab: { readonly tabId: string; readonly url?: string | null | undefined }) =>
-    signingIn.has(tab.tabId) || (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
+    privateSignIns.holdsDetails(tab.tabId) ||
+    signingIn.has(tab.tabId) ||
+    (typeof tab.url === "string" && onUniversitySignIn(rows, tab.url));
 });
 
 const signingInHere = () =>
@@ -152,6 +155,12 @@ export const authorizePreviewTab = Effect.fn("AccountsAgent.authorizePreviewTab"
   if (!tab || !profileVisible(session)(tab.profileId)) return yield* profileUnavailable();
   // What the user types while signing in is theirs: no agent reads or drives that tab, the one
   // that started the sign-in included, and a university's own sign-in pages stay closed after.
+  if ((yield* accounts.signInAttempts).privateSignIns.holdsDetails(tab.tabId))
+    return yield* new AccountsError({
+      reason: "denied",
+      message:
+        "This tab was handed to the user to fill personal details. Leave it to them to finish.",
+    });
   if ((yield* privateTabs([tab.tabId]))(tab)) return yield* signingInHere();
   // Autofill fills every tab for the user; a tab holding a sign-in this agent may not use stays
   // closed to it while it shows that site (a page may change its address without clearing the

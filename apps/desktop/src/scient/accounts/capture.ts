@@ -1,5 +1,6 @@
 import { collectLoginFields, loginFieldsKit } from "@t3tools/shared/scientLoginFields";
 
+import { detailFilled } from "./detailFields.ts";
 import { loginDocumentState } from "./loginFields.ts";
 
 /**
@@ -57,6 +58,12 @@ export function installSignInCapture(
     if (!checked && !form.noValidate && !form.checkValidity()) return;
     const inputs = Array.from(form.querySelectorAll("input"));
     const fields = collectLoginFields(inputs);
+    if (
+      [fields.username, fields.other, fields.password].some(
+        (i) => fields.inputs[i] && detailFilled.has(fields.inputs[i]!),
+      )
+    )
+      return;
     // A national ID is never a username or password to keep, even for a later step's login: only
     // the ID the person typed beside an email, never Scient's own fill, and never "With OTP". Any
     // other submission here still goes, without an ID, so an earlier one is never confirmed by it.

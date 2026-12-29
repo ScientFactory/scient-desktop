@@ -3,7 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopGoogleSession } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { expect, it, vi } from "vite-plus/test";
 
-import { GoogleCheckFinished } from "./googleRecovery";
+import { GoogleCheckFinished, observeGoogleSession } from "./googleRecovery";
 import { watchGoogleSessions } from "./googleSessions";
 
 const state = vi.hoisted(() => ({
@@ -161,6 +161,53 @@ it("discards an older background answer and cancels a scheduled confirmation aft
     expect(watching.reads).toHaveLength(2);
   } finally {
     state.retry = false;
+    watching.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("coalesces a manual observation with a background one only on the same computer and profile", async () => {
+  vi.useFakeTimers();
+  state.profiles = [{ id: "work", kind: "custom" }];
+  state.seen = [];
+  const watching = watcher();
+  try {
+    await vi.advanceTimersByTimeAsync(3000);
+    const joined = observeGoogleSession("work", EnvironmentId.make("synthetic"), true);
+    const other = observeGoogleSession("work", EnvironmentId.make("remote"));
+    const different = observeGoogleSession("home", EnvironmentId.make("synthetic"));
+    expect(watching.reads).toHaveLength(3);
+    for (const read of watching.reads) read.answer.resolve([]);
+    await Promise.all([joined.read, other.read, different.read]);
+    expect(state.seen).toEqual([]); // The foreground publishes the observation exactly once.
+    const next = observeGoogleSession("work", EnvironmentId.make("synthetic"));
+    expect(watching.reads).toHaveLength(4);
+    watching.reads.at(-1)!.answer.resolve(null);
+    expect(await next.read).toBeNull();
+  } finally {
+    watching.dispose();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("a sign-in during a check discards the old negative and publishes only the new address", async () => {
+  vi.useFakeTimers();
+  state.profiles = [{ id: "work", kind: "custom" }];
+  state.seen = [];
+  const watching = watcher();
+  try {
+    await vi.advanceTimersByTimeAsync(3000);
+    window.dispatchEvent(new Event("scient-accounts-session-changed"));
+    watching.reads[0]!.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.seen).toEqual([]);
+    const sessions = [{ email: "me@example.org", valid: true }];
+    watching.reads[1]!.answer.resolve(sessions);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.seen).toEqual([{ profileId: "work", sessions }]);
+  } finally {
     watching.dispose();
     vi.useRealTimers();
     vi.unstubAllGlobals();

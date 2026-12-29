@@ -1,3 +1,4 @@
+import { makeDetailDelivery, signatureThumbnail } from "./detailDelivery.ts";
 import {
   Enrollment,
   enrollHuji,
@@ -1107,6 +1108,7 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     }),
   });
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
+  yield* ipc.handle({ channel: Channels.INSERT_DETAIL, handler: insertDetail });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
   yield* ipc.handle({
@@ -1201,6 +1203,35 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   const capture = (event: Electron.IpcMainEvent, raw: unknown) => {
     void runPromise(forwardCapturedSignIn(event, raw).pipe(Effect.ignore)).catch(() => undefined);
   };
+  const focus = (event: Electron.IpcMainEvent, raw: unknown) => {
+    if (!isCaptureGuest(event) || !raw || typeof raw !== "object") return;
+    void runPromise(
+      Effect.gen(function* () {
+        const tabId = yield* manager.accountsTabIdForWebContents(event.sender.id);
+        const owner = yield* appWindowForSender(
+          yield* ElectronWindow,
+          previewOwner(event.sender)?.id,
+        );
+        const identity = accountsSessionIdentity(event.sender.session);
+        const origin = safeHttpOrigin(event.sender.getURL());
+        if (
+          !origin ||
+          !identity?.persistent ||
+          !tabId ||
+          Option.isNone(owner) ||
+          !isCaptureGuest(event)
+        )
+          return;
+        detailDelivery.focus(event.sender, raw);
+        owner.value.webContents.send(Channels.DETAIL_FOCUS, {
+          ...raw,
+          tabId,
+          origin,
+          profileId: identity.profileId,
+        });
+      }),
+    ).catch(() => undefined);
+  };
   const detected = (event: Electron.IpcMainEvent) => {
     void runPromise(forwardLoginForm(event).pipe(Effect.ignore)).catch(() => undefined);
   };
@@ -1229,12 +1260,14 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     Effect.sync(() => {
       Electron.ipcMain.on(Channels.CAPTURE_ALLOWED, allowed);
       Electron.ipcMain.on(Channels.CAPTURE, capture);
+      Electron.ipcMain.on(Channels.DETAIL_FOCUS, focus);
       Electron.ipcMain.on(Channels.LOGIN_FORM_REPORT, detected);
     }),
     () =>
       Effect.sync(() => {
         Electron.ipcMain.removeListener(Channels.CAPTURE_ALLOWED, allowed);
         Electron.ipcMain.removeListener(Channels.CAPTURE, capture);
+        Electron.ipcMain.removeListener(Channels.DETAIL_FOCUS, focus);
         Electron.ipcMain.removeListener(Channels.LOGIN_FORM_REPORT, detected);
       }),
   );
@@ -1610,4 +1643,81 @@ const forwardLoginForm = Effect.fn("DesktopAccounts.forwardLoginForm")(function*
   const form = yield* readLoginForm(tabId);
   if (form && isCaptureGuest(event))
     hostWindow.value.webContents.send(Channels.LOGIN_FORM_DETECTED, form);
+});
+
+// Send through the frame's preload channel. Never interpolate a personal value into executable source.
+function deliverDetail(wc: Electron.WebContents, token: string, value: string) {
+  return new Promise<string>((resolve) => {
+    const frame = wc.mainFrame;
+    const finish = (result: string) => {
+      clearTimeout(timer);
+      Electron.ipcMain.removeListener(Channels.DETAIL_RESULT, receive);
+      wc.removeListener("destroyed", gone);
+      resolve(result);
+    };
+    const gone = () => finish("unknown");
+    const receive = (event: Electron.IpcMainEvent, id: unknown, status: unknown) => {
+      if (event.sender !== wc || event.senderFrame !== frame || id !== token) return;
+      finish(
+        status === "filled" || status === "changed" || status === "invalid" || status === "stale"
+          ? status
+          : "unknown",
+      );
+    };
+    // oxlint-disable-next-line effecttsgo/global-timers -- Bound the lifetime of these Electron event listeners.
+    const timer = setTimeout(() => finish("timeout"), 5000);
+    wc.once("destroyed", gone);
+    Electron.ipcMain.on(Channels.DETAIL_RESULT, receive);
+    try {
+      frame.send(Channels.INSERT_DETAIL, token, value);
+    } catch {
+      finish("unknown");
+    }
+  });
+}
+const detailDelivery = makeDetailDelivery((data) => signatureThumbnail(Electron.nativeImage, data));
+const decodeInsert = Schema.decodeUnknownOption(
+  Schema.Struct({
+    tabId: DesktopPreviewTabInputSchema.fields.tabId,
+    origin: Schema.String,
+    profileId: Schema.String,
+    token: Schema.String,
+    delivery: Schema.String.check(Schema.isMaxLength(500000)),
+    review: Schema.Boolean,
+  }),
+);
+const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  const decoded = decodeInsert(raw);
+  if (Option.isNone(decoded) || !event || !(yield* appWindowSender(event))) return "stale";
+  const { tabId, origin, profileId } = decoded.value;
+  const manager = yield* PreviewManager;
+  return yield* Effect.gen(function* () {
+    const backend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+    const config = yield* backend.currentConfig;
+    const secret = Option.isSome(config) ? config.value.bootstrap.desktopPageSealSecret : undefined;
+    if (!secret) return "stale";
+    const wc = yield* manager.accountsWebContents(tabId);
+    if (wc.isDestroyed()) return "stale";
+    const owner = previewOwner(wc);
+    if (
+      wc.getType() !== "webview" ||
+      owner?.id !== event.sender.id ||
+      !Electron.BrowserWindow.fromWebContents(owner)?.isVisible() ||
+      safeHttpOrigin(wc.getURL()) !== origin
+    )
+      return "stale";
+    const identity = accountsSessionIdentity(wc.session);
+    if (!identity?.persistent || identity.profileId !== profileId) return "stale";
+    const now = yield* Clock.currentTimeMillis;
+    const delivery = yield* Effect.try({
+      try: () => detailDelivery.open(wc, decoded.value, pageSealKey(secret), now),
+      catch: unavailable,
+    });
+    if (!delivery) return "stale";
+    if (delivery.preview !== undefined) return { preview: delivery.preview };
+    return yield* Effect.promise(() => deliverDetail(wc, decoded.value.token, delivery.value));
+  }).pipe(Effect.orElseSucceed(() => "stale"));
 });

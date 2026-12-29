@@ -76,3 +76,34 @@ export async function checkGoogle(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Only share an in-flight observation. Copy, import and repair must still do
+ * independent before/after reads. The original read does not retain a result.
+ */
+const observations = new Map<string, { read: Promise<GoogleAnswer>; manual: boolean }>();
+export function observeGoogleSession(
+  profileId: string,
+  environmentId: EnvironmentId,
+  manual = false,
+) {
+  const key = JSON.stringify([environmentId, profileId]);
+  const shared = observations.get(key) ?? {
+    read: checkGoogle(profileId, environmentId).finally(() => {
+      if (observations.get(key) === shared) observations.delete(key);
+    }),
+    manual: false,
+  };
+  if (manual) shared.manual = true;
+  observations.set(key, shared);
+  return {
+    read: shared.read,
+    // The manual dialog publishes a joined answer. A dismissed dialog
+    // leaves the original background observer free to finish.
+    manual: () => shared.manual,
+    forget: () => {
+      if (manual) shared.manual = false;
+      if (observations.get(key) === shared) observations.delete(key);
+    },
+  };
+}

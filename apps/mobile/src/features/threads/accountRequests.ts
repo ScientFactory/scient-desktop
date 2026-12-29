@@ -29,13 +29,23 @@ export function accountRequestsIn(
     approvals: data?.approvals.filter((item) => here(item.threadId)) ?? [],
     handoffs: data?.handoffs?.filter((item) => here(item.threadId)) ?? [],
     needs: speaks2 ? (data?.needsYou?.filter((item) => here(item.threadId)) ?? []) : [],
-    // What this chat's papers wait on that one tap here settles: a sign-in, or turning it on.
-    papers: ("threadId" in scope ? (data?.paperQueues ?? []) : [])
+    // A sign-in can also be answered from Home for a library without an open chat.
+    // Keep access changes inside the conversation that explains who will receive it.
+    papers: (data?.paperQueues ?? [])
       .filter((queue) => here(queue.threadId))
       .flatMap((queue) =>
         queue.requests.flatMap((request) =>
-          (request.kind === "sign-in" || request.kind === "access") && request.accountId
-            ? [{ root: queue.root, request, accountId: request.accountId }]
+          (request.kind === "sign-in" || (request.kind === "access" && "threadId" in scope)) &&
+          request.accountId &&
+          data?.accounts.some((account) => account.accountId === request.accountId)
+            ? [
+                {
+                  root: queue.root,
+                  request,
+                  accountId: request.accountId,
+                  threadId: queue.threadId ?? PHONE_SIGN_IN_THREAD,
+                },
+              ]
             : [],
         ),
       ),

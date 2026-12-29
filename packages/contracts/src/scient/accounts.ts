@@ -3032,3 +3032,113 @@ export const AccountBrowserSessions = Schema.Array(
   }),
 );
 export type AccountBrowserSessions = typeof AccountBrowserSessions.Type;
+
+// One value may belong to several cards. A card, login or browser link never grants access.
+export const DetailKind = Schema.Literals([
+  "name",
+  "email",
+  "phone",
+  "address",
+  "text",
+  "id",
+  "private",
+  "signature",
+]);
+export type DetailKind = typeof DetailKind.Type;
+export function privateDetail(kind: DetailKind) {
+  return kind === "id" || kind === "signature" || kind === "private";
+}
+const Caption = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const DetailFields = Schema.Struct({
+  kind: DetailKind,
+  label: Caption,
+  cards: Schema.Array(Caption).check(Schema.isMaxLength(32)),
+  purpose: Schema.String.check(Schema.isMaxLength(320)),
+  accounts: Schema.Array(AccountId).check(Schema.isMaxLength(64)),
+  profiles: Schema.Array(BrowserProfileId).check(Schema.isMaxLength(64)),
+  projects: Schema.Array(ProjectId).check(Schema.isMaxLength(128)),
+});
+export type DetailFields = typeof DetailFields.Type;
+export const DetailSummary = Schema.Struct({
+  id: Caption,
+  version: Caption,
+  ...DetailFields.fields,
+});
+export type DetailSummary = typeof DetailSummary.Type;
+const DetailValue = Schema.RedactedFromValue(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(360000)),
+);
+const DetailPlace = Schema.Struct({
+  task: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+  projectId: Schema.optional(ProjectId),
+  origin: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  profileId: BrowserProfileId,
+  label: Schema.String.check(Schema.isMaxLength(240)),
+  kind: DetailKind,
+});
+export type DetailPlace = typeof DetailPlace.Type;
+export const PersonalDetailsInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("suggest"), place: DetailPlace }),
+  Schema.Struct({
+    action: Schema.Literal("renameCard"),
+    from: Caption,
+    to: Schema.String.check(Schema.isMaxLength(100)),
+    revision: Caption,
+  }),
+  Schema.Struct({ action: Schema.Literal("forget"), id: Caption, revision: Caption }),
+  Schema.Struct({
+    action: Schema.Literal("remember"),
+    place: DetailPlace,
+    id: Caption,
+    revision: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("release"),
+    tabId: PreviewTabId,
+    token: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("insert"),
+    tabId: PreviewTabId,
+    target: Schema.Struct({
+      runtime: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+      origin: DetailPlace.fields.origin,
+      profileId: BrowserProfileId,
+      kind: DetailKind,
+      review: Schema.Boolean,
+    }),
+    projectId: Schema.optional(ProjectId),
+    token: Caption,
+    id: Caption,
+    revision: Caption,
+  }),
+  Schema.Struct({ action: Schema.Literal("list") }),
+  Schema.Struct({
+    action: Schema.Literal("save"),
+    revision: Caption,
+    id: Schema.optional(Caption),
+    version: Schema.optional(Caption),
+    fields: DetailFields,
+    value: Schema.optional(DetailValue),
+  }),
+  Schema.Struct({ action: Schema.Literal("remove"), revision: Caption, id: Caption }),
+  Schema.Struct({
+    action: Schema.Literal("show"),
+    revision: Caption,
+    id: Caption,
+    version: Schema.optional(Caption),
+  }),
+]);
+export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
+export const PersonalDetailsResult = Schema.Struct({
+  remembered: Schema.optional(Schema.Array(Caption)),
+  // Bound to the original field. Only the local desktop can open this delivery.
+  delivery: Schema.optional(
+    Schema.RedactedFromValue(Schema.String.check(Schema.isMaxLength(500000))),
+  ),
+  preferred: Schema.optional(Caption),
+  revision: Caption,
+  items: Schema.Array(DetailSummary),
+  value: Schema.optional(DetailValue),
+});
+export type PersonalDetailsResult = typeof PersonalDetailsResult.Type;
