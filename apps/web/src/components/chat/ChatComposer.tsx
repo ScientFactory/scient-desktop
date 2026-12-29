@@ -3441,7 +3441,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (rangeStart, rangeEnd, replacement) =>
         applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
     );
-    if (inserted) {
+    if (inserted && !isComposerApprovalState && pendingUserInputs.length === 0) {
       const report = beginUiWork(environmentId, "voice");
       report("inserted");
       voiceMarker.current = {

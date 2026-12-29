@@ -55,7 +55,6 @@ export const ANALYTICS_EVENT_NAMES = [
   "provider.turn.failed",
   "provider.turn.stopped",
   "work.observed",
-  "perf.signal",
   "provider.turn.interrupted",
   "provider.request.responded",
   "provider.conversation.rolled_back",
@@ -3565,32 +3564,25 @@ function normalizeEvent(
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
-    case "perf.signal": {
-      if (property(input, "kind") !== "event_loop_stall") return event(name, "product", "core", {});
-      closedEvent(input);
-      const utilization = property(input, "utilization");
-      return event(name, "product", "core", {
-        kind: "event_loop_stall",
-        ...(typeof utilization === "number" && Number.isFinite(utilization) ? { utilization } : {}),
-        ...optionalProperties(input, { delayMaxMs: "count", rssMb: "count", databaseMb: "count" }),
-      });
-    }
     case "work.observed": {
       closedEvent(input);
       const parent = property(input, "parentRef");
       const previous = property(input, "previousProvider");
-      return event(name, "product", "core", {
-        signal: closedCategory(property(input, "signal"), [
-          "terminal",
-          "drained",
-          "startup",
-          "shutdown",
-          "voice",
-          "document",
-          "navigation",
-          "attention",
-          "redirect",
-        ]),
+      const signal = closedCategory(property(input, "signal"), [
+        "event_loop_stall",
+        "terminal",
+        "drained",
+        "startup",
+        "shutdown",
+        "voice",
+        "document",
+        "navigation",
+        "attention",
+        "redirect",
+      ]);
+      const summary = ["attention", "navigation", "document", "voice"].includes(signal);
+      return event(name, "product", summary ? "summary" : "core", {
+        signal,
         ...optionalClosed(input, "workOrigin", [
           "direct",
           "agent",
@@ -3630,6 +3622,9 @@ function normalizeEvent(
           ? { parentRef: parent }
           : {}),
         ...optionalProperties(input, {
+          delayMaxMs: "count",
+          rssMb: "count",
+          databaseMb: "count",
           children: "count",
           pending: "count",
           unsuccessful: "count",
@@ -3638,7 +3633,7 @@ function normalizeEvent(
           steer: "boolean",
           truncated: "boolean",
           started: "boolean",
-          afterStop: "boolean",
+          afterInterruption: "boolean",
           samples: "count",
           visible: "count",
           focused: "count",

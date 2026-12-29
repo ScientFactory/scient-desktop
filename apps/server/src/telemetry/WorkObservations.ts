@@ -221,11 +221,10 @@ export function createWorkObserver() {
     const requested = millis(r.requestedAt);
     const direct = origin === "direct";
     if (direct && stopAt !== undefined && requested >= stopAt) stopped.delete(r.threadId);
-    if (direct && r.status === "cancelled") {
-      if (state.start === undefined)
-        rememberBounded(cancelled, state.message, { run: r.id, end }, 2048);
-      else rememberBounded(stopped, r.threadId, end, 2048);
-    }
+    if (direct && r.status === "cancelled" && state.start === undefined)
+      rememberBounded(cancelled, state.message, { run: r.id, end }, 2048);
+    if (direct && r.status === "interrupted" && state.start !== undefined)
+      rememberBounded(stopped, r.threadId, end, 2048);
     if (!state.truncated && stats.pending > 0) {
       state.ended = end;
       state.origin = origin;
@@ -249,7 +248,7 @@ export function createWorkObserver() {
           truncated: state.truncated,
           ...(state.truncated ? {} : stats),
           ...(direct && stopAt !== undefined && requested >= stopAt && requested - stopAt <= 120000
-            ? { afterStop: true }
+            ? { afterInterruption: true }
             : {}),
           ...(state.start === undefined
             ? {}

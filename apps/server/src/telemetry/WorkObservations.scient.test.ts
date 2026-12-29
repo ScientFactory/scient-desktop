@@ -109,6 +109,27 @@ describe("work observations", () => {
       { overlap: 1, previousProvider: "claudeAgent" },
     );
   });
+  it("attributes a new direct request to a preceding interruption only", () => {
+    for (const result of ["interrupted", "cancelled", "completed"]) {
+      const { run, emit, message, finish } = fixture();
+      emit("run.created", run);
+      emit("message.updated", message);
+      finish(result);
+      const next = {
+        ...run,
+        id: "next",
+        userMessageId: "next-message",
+        requestedAt: DateTime.makeUnsafe(1799000010000),
+        startedAt: DateTime.makeUnsafe(1799000010100),
+      };
+      emit("run.created", next, 10000);
+      emit("message.updated", { ...message, id: next.userMessageId, runId: next.id }, 10000);
+      const out = emit("run.updated", { ...next, status: "completed" }, 12000);
+      expect(out[0]?.properties.afterInterruption).toBe(
+        result === "interrupted" ? true : undefined,
+      );
+    }
+  });
   it("closes the wire event even to otherwise safe-looking extra data", () => {
     const p = normalizeInheritedEvent(
       "work.observed",

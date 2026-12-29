@@ -271,14 +271,6 @@ function representativeInput(
   name: string,
   overrides: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
-  if (name === "perf.signal")
-    return {
-      kind: "event_loop_stall",
-      delayMaxMs: 5200,
-      rssMb: 512,
-      databaseMb: 3072,
-      utilization: 0.95,
-    };
   if (name === "work.observed")
     return {
       signal: "terminal",
@@ -331,6 +323,14 @@ export function buildAnalyticsConformanceFixture() {
       : [fixtureCase("fallbacks", name, undefined)]),
     fixtureCase("representative", name, representativeInput(name)),
   ]);
+  cases.push(
+    fixtureCase("severe-stall", "work.observed", {
+      signal: "event_loop_stall",
+      delayMaxMs: 5200,
+      rssMb: 512,
+      databaseMb: 3072,
+    }),
+  );
   for (const captureSource of ["interactive", "run-file"]) {
     cases.push(
       fixtureCase(`capture-v2-${captureSource}-started`, "scient.operation.started", {

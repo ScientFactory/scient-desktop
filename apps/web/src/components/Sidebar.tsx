@@ -2057,9 +2057,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    state?: HistoryState,
+    deliberate = true,
+  ) => {
     // SCIENT-FORK:START — count navigation intent, excluding the current row.
-    if (readRouteThreadKey(router) !== scopedThreadKey(threadRef))
+    if (deliberate && readRouteThreadKey(router) !== scopedThreadKey(threadRef))
       beginUiWork(threadRef.environmentId, "navigation")("switched");
     // SCIENT-FORK:END
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
@@ -2309,7 +2313,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !effectiveSnoozed(thread, { now })
         );
       });
-      if (nextRef) navigateToThread(nextRef);
+      if (nextRef) navigateToThread(nextRef, undefined, false); // SCIENT-FORK: skip automatic traversal.
       // SCIENT-FORK: a projectless thread has no project to start the next thread in.
       else if (shell && shell.projectId !== null)
         void handleNewThread(

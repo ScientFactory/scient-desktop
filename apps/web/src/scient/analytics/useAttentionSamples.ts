@@ -35,6 +35,7 @@ export function useAttentionSamples() {
       if (counts.samples === 20) {
         const batch = counts;
         counts = empty();
+        if (!batch.visible) return;
         recordScientAnalyticsInContext(environmentId, context, {
           name: "work.observed",
           properties: { signal: "attention", ...batch },

@@ -232,9 +232,19 @@ const layerWith = (
             delayMaxMs,
             utilization: attributes.utilization,
             rssMb: attributes.rssMb,
-            // SCIENT-FORK: no database query on this path.
-            ...(delayMaxMs >= 5000 ? { databaseMb: yield* size } : {}),
           });
+          // SCIENT-FORK:START — a bounded Scient health report. Full-tier T3 data remains excluded.
+          if (delayMaxMs >= 5_000) {
+            yield* analytics.value
+              .record("work.observed", {
+                signal: "event_loop_stall",
+                delayMaxMs,
+                rssMb: attributes.rssMb,
+                databaseMb: yield* size,
+              })
+              .pipe(Effect.ignoreCause);
+          }
+          // SCIENT-FORK:END
         }
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(

@@ -862,33 +862,6 @@
       }
     },
     {
-      "case": "perf.signal:fallbacks",
-      "name": "perf.signal",
-      "privacyLevel": "product",
-      "consentLevel": "product",
-      "properties": {
-        "appVersion": "0.6.8",
-        "buildChannel": "stable",
-        "contractRevision": "12"
-      }
-    },
-    {
-      "case": "perf.signal:representative",
-      "name": "perf.signal",
-      "privacyLevel": "product",
-      "consentLevel": "product",
-      "properties": {
-        "kind": "event_loop_stall",
-        "utilization": 0.95,
-        "delayMaxMs": 5200,
-        "rssMb": 512,
-        "databaseMb": 3072,
-        "appVersion": "0.6.8",
-        "buildChannel": "stable",
-        "contractRevision": "12"
-      }
-    },
-    {
       "case": "provider.turn.interrupted:fallbacks",
       "name": "provider.turn.interrupted",
       "privacyLevel": "product",
@@ -3033,6 +3006,21 @@
       "properties": {
         "credentialKind": "unknown",
         "action": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "work.observed:severe-stall",
+      "name": "work.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "signal": "event_loop_stall",
+        "delayMaxMs": 5200,
+        "rssMb": 512,
+        "databaseMb": 3072,
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"
