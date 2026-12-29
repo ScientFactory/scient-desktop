@@ -14,9 +14,15 @@ its tooltip shows the download. When Windows or Linux NetworkManager marks the
 connection as metered, Scient waits for you to choose the update instead.
 
 **Automatically install updates** is on by default in **Settings → About**.
-When an update is ready and work can be saved, quitting Scient installs it
-and leaves the app closed. Closing a window while Scient keeps running in
+When an update is ready and work can be saved, **Quit** starts the installation
+and leaves Scient closed. Closing a window while Scient keeps running in
 the background is different from choosing **Quit**.
+
+On a Mac, Scient waits up to five seconds for macOS to prepare the update.
+If preparation hasn’t finished by the time Scient closes, it can try again
+when you next open the app. Scient can spend up to 45 seconds checking the
+saved download, then give macOS up to two minutes to prepare it. You can quit
+during this wait. Opening a file or link takes priority over restarting.
 
 Scient can also restart after 30 minutes without activity on your computer.
 Move the pointer or press a key during the 30-second notice to postpone it.
