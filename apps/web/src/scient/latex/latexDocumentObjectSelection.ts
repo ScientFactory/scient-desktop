@@ -131,22 +131,10 @@ export function latexDocumentObjectSelection() {
       const finish = (event: PointerEvent) => {
         if (drag?.managed && event.type === "pointerup") {
           suppressClick = true;
-          const selection = drag.origin
-            ? latexObjectSelectionAtPointer(
-                view,
-                drag.origin.position,
-                event,
-                drag.origin.element.getBoundingClientRect(),
-              )
-            : latexDocumentSelectionAtPointer(
-                view,
-                Math.min(drag.anchor, view.state.doc.content.size),
-                event,
-              );
-          if (selection) {
-            apply(selection);
-            finishing = { selection, doc: view.state.doc, generation, nested: false };
-          }
+          // The capture handler already resolved the release coordinates. Focusing
+          // that selection can scroll the page, so a second hit test is stale.
+          const pending = readLatexObjectDragSelection(view);
+          if (pending) finishing = { ...pending, generation, nested: false };
         }
         stop();
       };
@@ -187,7 +175,7 @@ export function latexDocumentObjectSelection() {
             apply(selection);
           }
         }
-        release = captureLatexObjectDrag(event.pointerId, move, finish);
+        release = captureLatexObjectDrag(event, move, finish);
       };
       const click = (event: MouseEvent) => {
         if (!suppressClick) return;

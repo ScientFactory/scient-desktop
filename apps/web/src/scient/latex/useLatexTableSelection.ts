@@ -347,7 +347,7 @@ export function useLatexTableSelection(props: {
       }
       storeRef.current(null);
       drag = { anchor: cell, active: false, outside: false };
-      releaseDrag = captureLatexObjectDrag(event.pointerId, pointerMove, finishDrag);
+      releaseDrag = captureLatexObjectDrag(event, pointerMove, finishDrag);
     };
     const outside = (event: PointerEvent) => {
       if (
