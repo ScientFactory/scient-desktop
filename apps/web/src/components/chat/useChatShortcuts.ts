@@ -11,6 +11,7 @@ import {
 } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { surfaceShortcutKey } from "../../lib/surfaceShortcutKey";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -273,6 +274,20 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       readContext: getShortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    // Word handles Replace below this window capture listener. Leave the
+    // host picker shortcut available outside the editor and on custom chords.
+    if (
+      command === "composer.host" &&
+      event.shiftKey &&
+      event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.isComposing &&
+      surfaceShortcutKey(event) === "h" &&
+      isElementOfAnyWindow(event.target) &&
+      event.target.closest("[data-scient-word-editor]")
+    )
+      return;
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||

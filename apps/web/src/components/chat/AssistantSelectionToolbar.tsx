@@ -46,6 +46,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   capture,
   onCite,
   allowPreventedSelectionStart,
+  editorHandlesTab, // SCIENT-FORK: editable Word pages give Tab to the editor.
   subscribeSelection,
   getShortcutContext,
   selectionOwnerId,
@@ -77,6 +78,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       ) => (() => void) | null)
     | undefined;
   allowPreventedSelectionStart?: (target: EventTarget | null) => boolean;
+  editorHandlesTab?: (target: EventTarget | null) => boolean; // SCIENT-FORK
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
   preserveSelection?: boolean;
@@ -137,6 +139,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     ) {
       return;
     }
+    if (editorHandlesTab?.(event.target)) return; // SCIENT-FORK: includes replay after a collaboration turn.
     if (event.target instanceof Element && event.target.closest(".cm-editor") !== null) return;
     const action = toolbar.querySelector<HTMLButtonElement>("button:enabled");
     if (!action) return;

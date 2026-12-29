@@ -340,6 +340,7 @@ export const make = Effect.gen(function* () {
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       serverBrowserPdfExport: true,
+      wordEditor: true, // SCIENT-FORK: live DOCX and the file presentation and Word view operations.
       peerLinks: true,
       threadHandoffBlocked: true,
       threadGroups: true,

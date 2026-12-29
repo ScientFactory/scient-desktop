@@ -50,7 +50,7 @@ import * as VcsDriverRegistry from "../../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import * as DocumentHostBroker from "../../../scient/documents/DocumentHostBroker.ts";
-import { buildScientPdfForInvocation } from "./handlers.ts";
+import { buildScientPdfForInvocation, openProjectFileForInvocation } from "./handlers.ts";
 import { layerKnownWorkspacesAllowAll } from "../../../scient/workspace/knownWorkspaces.testkit.ts";
 
 const fixtures: string[] = [];
@@ -438,6 +438,71 @@ function runBuild(
 afterEach(async () => {
   await Promise.all(
     fixtures.splice(0).map((root) => NodeFSP.rm(root, { recursive: true, force: true })),
+  );
+});
+
+describe("scient_file_open", () => {
+  it.effect(
+    "presents the workspace file in the requesting thread and verifies the tab receipt",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.promise(() => fixture("scient-panel-worktree-"));
+        const workspace = yield* Effect.promise(() => fixture("scient-panel-project-"));
+        const projectId = ProjectId.make("project-panel");
+        const threadId = ThreadId.make("thread-panel");
+        const query = makeQuery({
+          project: makeProject(projectId, workspace),
+          thread: makeThread({ threadId, projectId, worktreePath: root }),
+        });
+        const invocation = makeInvocation(threadId);
+        const relativePath = "papers/עברית manuscript.docx";
+        const path = NodePath.join(root, relativePath);
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.dirname(path));
+          await NodeFSP.writeFile(path, "draft");
+          await NodeFSP.symlink(workspace, NodePath.join(root, "outside"), "junction");
+          await NodeFSP.writeFile(NodePath.join(workspace, "report.docx"), "other");
+        });
+        const { broker, invoke } = makeBroker();
+        const open = (name: string, host = broker) =>
+          openProjectFileForInvocation({ path: name }).pipe(
+            Effect.provideService(AgentInvocationContext.AgentInvocationContext, invocation),
+            Effect.provideService(WorkspaceBindingResolver, makeResolverForQuery(query)),
+            Effect.provideService(DocumentHostBroker.DocumentHostBroker, host),
+            Effect.provide(NodeServices.layer),
+          );
+        for (const invalid of [
+          "missing",
+          "papers",
+          "outside/report.docx",
+          "../file",
+          NodePath.join(workspace, "report.docx"),
+        ]) {
+          expect(yield* open(invalid).pipe(Effect.flip)).toMatchObject({
+            _tag: "ScientFileOpenError",
+          });
+        }
+        expect(invoke).not.toHaveBeenCalled();
+        invoke.mockReturnValueOnce(Effect.succeed({ relativePath }));
+        expect(yield* open(path)).toEqual({ path, panel: "selected" });
+        expect(invoke).toHaveBeenCalledWith(
+          expect.objectContaining({
+            scope: invocation,
+            operation: "documentFilePresent",
+            input: { relativePath },
+          }),
+        );
+        expect(yield* open(relativePath)).toEqual({ path, panel: "unconfirmed" });
+        const disconnected = yield* DocumentHostBroker.DocumentHostBroker.pipe(
+          Effect.provide(
+            DocumentHostBroker.layer.pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+        );
+        expect(yield* open(relativePath, disconnected)).toEqual({ path, panel: "unconfirmed" });
+        expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toBe("draft");
+      }),
   );
 });
 

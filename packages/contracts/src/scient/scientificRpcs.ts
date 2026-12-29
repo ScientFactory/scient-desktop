@@ -140,6 +140,7 @@ import {
   NotebookRecordRunResult,
   NotebookView,
 } from "../scientNotebook.ts";
+import { OfficeConnectInput, OfficeError, OfficeEvent, OfficeSendInput } from "../scientOffice.ts";
 
 /** Spread into rpc.ts WS_METHODS where these methods have always been listed. */
 export const SCIENT_SCIENTIFIC_WS_METHODS = {
@@ -201,6 +202,8 @@ export const SCIENT_SCIENTIFIC_WS_METHODS = {
   notebookReadOutput: "notebook.readOutput",
   notebookEdit: "notebook.edit",
   notebookRecordRun: "notebook.recordRun",
+  officeSend: "office.send",
+  subscribeOfficeDocument: "subscribe.officeDocument",
   notebookFreshStart: "notebook.freshStart",
   notebookFreshStatus: "notebook.freshStatus",
   notebookFreshStop: "notebook.freshStop",
@@ -725,6 +728,19 @@ const WsNotebookRecordRunRpc = Rpc.make(SCIENT_SCIENTIFIC_WS_METHODS.notebookRec
   error: NotebookRpcError,
 });
 
+const OfficeRpcError = Schema.Union([OfficeError, EnvironmentAuthorizationError]);
+
+const WsSubscribeOfficeDocumentRpc = Rpc.make(
+  SCIENT_SCIENTIFIC_WS_METHODS.subscribeOfficeDocument,
+  { payload: OfficeConnectInput, success: OfficeEvent, error: OfficeRpcError, stream: true },
+);
+
+const WsOfficeSendRpc = Rpc.make(SCIENT_SCIENTIFIC_WS_METHODS.officeSend, {
+  payload: OfficeSendInput,
+  success: Schema.Void,
+  error: OfficeRpcError,
+});
+
 const WsSubscribeComputeSessionsRpc = Rpc.make(
   SCIENT_SCIENTIFIC_WS_METHODS.subscribeComputeSessions,
   {
@@ -804,5 +820,7 @@ export const WsScientificRpcGroup = RpcGroup.make(
   WsNotebookFreshStatusRpc,
   WsNotebookFreshStopRpc,
   WsSubscribeNotebookFreshRunRpc,
+  WsSubscribeOfficeDocumentRpc,
+  WsOfficeSendRpc,
   WsSubscribeComputeSessionsRpc,
 );

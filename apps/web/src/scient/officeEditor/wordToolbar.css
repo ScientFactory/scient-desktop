@@ -1,0 +1,669 @@
+/* Keep the engine's commands and keyboard handling. */
+.scient-word .docx-toolbar {
+  --doc-toggle-active-bg: var(--doc-primary-light);
+  --doc-toggle-active-fg: var(--doc-primary);
+  --word-hover: color-mix(in srgb, var(--doc-text) 7%, transparent);
+  position: relative;
+  container: word-tools / inline-size;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 12px;
+}
+
+.scient-word .docx-toolbar__separator {
+  height: 17px;
+  margin-inline: 3px;
+}
+
+.scient-word .docx-toolbar__group,
+.scient-word .docx-toolbar__stepper {
+  gap: 4px;
+}
+
+.scient-word .docx-toolbar__style-trigger,
+.scient-word .docx-toolbar__font-family-trigger,
+.scient-word .docx-toolbar__picker {
+  height: 28px;
+  min-width: 0;
+  padding-inline: 6px;
+  border: 0;
+  background: transparent;
+}
+
+.scient-word .docx-toolbar__style-trigger {
+  width: 98px;
+  padding-inline: 4px;
+}
+
+.scient-word .docx-toolbar__font-family-trigger {
+  width: 92px;
+  justify-content: space-between;
+  gap: 5px;
+  padding-inline: 4px;
+}
+
+.scient-word .docx-toolbar__font-size .docx-toolbar__stepper {
+  gap: 3px;
+}
+
+.scient-word .docx-toolbar__font-size-input {
+  width: 34px;
+  min-width: 34px;
+  border-radius: 5px;
+}
+
+.scient-word .docx-toolbar__font-size .docx-toolbar__stepper-button {
+  width: 24px;
+  font-size: 16px;
+}
+
+.scient-word .docx-toolbar__picker-caret,
+.scient-word .docx-toolbar__colorsplit-caret {
+  font-size: 0;
+}
+
+.scient-word .docx-toolbar__picker-caret::after,
+.scient-word .docx-toolbar__font-family-trigger::after,
+.scient-word .docx-toolbar__style-trigger::after {
+  content: "";
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 3px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.scient-word
+  .docx-toolbar
+  :is(
+    .docx-toolbar__button,
+    .docx-toolbar__picker,
+    .docx-toolbar__stepper-button,
+    .docx-toolbar__style-trigger,
+    .docx-toolbar__font-family-trigger,
+    .docx-toolbar__colorsplit-caret
+  ):hover:not(:disabled, [data-active]) {
+  background: var(--word-hover);
+}
+
+/* Use only the palette button. The other button supplies the editor's
+   glyph and last-used colour, but must never apply it on click or Tab. */
+.scient-word .docx-toolbar__colorsplit {
+  display: inline-grid;
+}
+
+.scient-word .docx-toolbar__colorsplit-main {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.scient-word .docx-toolbar__colorsplit-main > * {
+  visibility: visible;
+}
+
+.scient-word .docx-toolbar__colorsplit-caret {
+  grid-area: 1 / 1;
+  width: 28px;
+}
+
+.scient-word .docx-toolbar__more {
+  position: static;
+}
+
+.scient-word .docx-toolbar__more:has(.scient-word-more) > .docx-toolbar__more-trigger {
+  display: none;
+}
+
+.scient-word .scient-word-quick {
+  position: absolute;
+  /* End padding, More button and the gap between the two controls. */
+  inset-inline-end: calc(9px + 28px + 4px);
+}
+
+.scient-word .scient-word-quick > .docx-toolbar {
+  display: contents;
+}
+
+.scient-word .scient-word-quick .docx-toolbar__line-spacing-menu {
+  inset-inline: auto 0;
+}
+
+.scient-word-extra .docx-toolbar {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.scient-word-extra .docx-toolbar__group,
+.scient-word-extra .docx-toolbar__contextual {
+  display: contents;
+}
+
+.scient-word-extra[data-contextual] .docx-toolbar__contextual {
+  display: none;
+}
+
+/* Controls can land at either edge after wrapping. Keep their lists inside
+   the document pane, even when it's narrower than the browser window. */
+.scient-word
+  .scient-word-extra
+  .docx-toolbar
+  :is(
+    .docx-toolbar__font-family,
+    .docx-toolbar__style,
+    .docx-toolbar__font-size,
+    .docx-toolbar__line-spacing,
+    .docx-toolbar__colorsplit
+  ) {
+  position: static;
+}
+
+.scient-word
+  .scient-word-extra
+  .docx-toolbar
+  :is(
+    .docx-toolbar__font-family-content,
+    .docx-toolbar__style-content,
+    .docx-toolbar__font-size-menu,
+    .docx-toolbar__line-spacing-menu,
+    .docx-toolbar__swatch-popup
+  ) {
+  inset: 100% 0 auto;
+  width: max-content;
+  min-width: min(100%, 200px);
+  max-width: 100%;
+  margin-inline: auto;
+  max-height: min(48vh, 260px);
+  overflow: auto;
+}
+
+.scient-word .docx-toolbar :is(button, input):focus-visible {
+  outline: 1px solid var(--doc-primary);
+  outline-offset: -1px;
+}
+
+/* Show the mode name at every width. Keep the icons in the menu rows. */
+.scient-word .docx-toolbar__mode .docx-toolbar__picker > svg {
+  display: none;
+}
+
+.scient-word .docx-toolbar__mode-menu {
+  min-width: 0;
+  width: 232px;
+}
+
+.scient-word .docx-toolbar__mode-item {
+  padding-inline: 6px;
+  gap: 8px;
+}
+
+@container word-tools (max-width: 460px) {
+  .scient-word .docx-menubar .docx-menubar__trigger {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+}
+
+.scient-word .scient-word-extra .docx-toolbar .docx-toolbar__swatch-popup {
+  max-height: min(48vh, 300px);
+}
+
+/* Keep Navigation anchored to the viewport, including when the sheet is zoomed. */
+.scient-word .docx-nav {
+  width: 100%;
+  container: word-navigation / size;
+}
+
+.scient-word .docx-nav .docx-nav__panel-shell {
+  inset-inline: 0 auto;
+  width: min(264px, 100%);
+  padding-inline: 8px;
+  background: var(--doc-surface);
+  border-inline-end: 1px solid var(--doc-border-light);
+  box-shadow: 2px 0 8px var(--doc-shadow);
+  overflow: auto;
+}
+
+@container word-navigation (width < 600px) {
+  .scient-word .docx-nav .docx-nav__panel-shell {
+    max-height: 60%;
+    border-block-end: 1px solid var(--doc-border-light);
+  }
+}
+
+.scient-word .docx-nav__header {
+  padding: 8px 0 0;
+}
+
+.scient-word .docx-nav__title {
+  font-size: 14px;
+}
+
+.scient-word .docx-nav__tabs {
+  gap: 0;
+  padding-inline: 0;
+}
+
+.scient-word .docx-nav__tab {
+  flex: 1;
+  padding-inline: 4px;
+}
+
+.scient-word .docx-nav__panel {
+  min-height: 130px;
+}
+
+.scient-word .docx-nav__toggle {
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+}
+
+.scient-word .docx-nav__toggle,
+.scient-word .docx-nav__close {
+  width: 32px;
+  height: 32px;
+}
+
+.scient-word .docx-nav .docx-nav__panel-shell:has([data-docx-nav-panel="goto"]:not([hidden])) {
+  max-height: 100%;
+}
+
+.scient-word .docx-nav__goto-list {
+  min-height: 36px;
+}
+
+.scient-word:has(.docx-nav--open [data-docx-nav-panel="find"]:not([hidden]))
+  .docx-editor__scroll-container::after {
+  content: "";
+  flex: none;
+  height: var(--word-find-room, 0px);
+}
+
+.scient-word:has(.docx-nav--open [data-docx-nav-panel="find"]:not([hidden]))
+  .docx-editor__page-number {
+  visibility: hidden;
+}
+
+/* Place Find in the free gutter, or across the bottom below the sentence.
+   The list keeps a whole row even when formatting and Replace are expanded. */
+.scient-word
+  .docx-nav
+  .docx-nav__panel-shell:has([data-docx-nav-panel="find"]:not([hidden])):not([data-find-beside]) {
+  inset-block: auto 0;
+  width: 100%;
+  height: auto;
+  max-height: calc(100% - 44px);
+  padding-block: 4px;
+  border-block-start: 1px solid var(--doc-border-light);
+  box-shadow: 0 -2px 8px var(--doc-shadow);
+
+  .docx-nav__title {
+    display: none;
+  }
+
+  .docx-nav__header {
+    position: absolute;
+    padding: 0;
+  }
+
+  .docx-nav__tabs {
+    width: min(264px, 100% - 36px);
+    margin-inline-start: 36px;
+    margin-block-end: 4px;
+  }
+
+  .docx-nav__tab {
+    padding-block: 5px;
+  }
+
+  [data-docx-nav-panel="find"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+    min-height: auto;
+    padding: 0;
+    align-items: center;
+  }
+
+  .docx-nav__resultbar {
+    grid-area: 1 / 2;
+  }
+
+  .docx-nav__options-row {
+    grid-column: 1 / -1;
+    gap: 4px;
+  }
+
+  .docx-nav__replace {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .docx-nav__replace-button {
+    white-space: nowrap;
+  }
+
+  .docx-nav__replace-status {
+    grid-column: 1 / -1;
+  }
+
+  .docx-nav__list {
+    grid-column: 1 / -1;
+    max-height: clamp(32px, calc(100cqh - 330px), 96px);
+  }
+
+  .docx-nav__result {
+    padding-block: 5px;
+  }
+
+  .docx-nav__result-text {
+    -webkit-line-clamp: 1;
+  }
+
+  @container word-navigation (height < 230px) {
+    .docx-nav__searchbox {
+      padding-block: 2px;
+    }
+
+    [data-docx-nav-panel="find"] {
+      row-gap: 2px;
+    }
+  }
+
+  @container word-navigation (width >= 700px) {
+    .docx-nav__options-row {
+      position: absolute;
+      inset-inline-end: 8px;
+      inset-block-start: 10px;
+      gap: 16px;
+    }
+
+    [data-docx-nav-panel="find"]:has(.docx-nav__replace) {
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+
+    .docx-nav__replace {
+      grid-column: 3;
+    }
+  }
+}
+
+.scient-word .docx-nav__result[data-deleted] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.scient-word .docx-nav__result[data-deleted]::after {
+  content: attr(data-label);
+  flex: none;
+  font-size: 12px;
+}
+
+.scient-word .docx-nav__result[data-deleted] mark {
+  text-decoration: line-through;
+}
+
+.scient-word .docx-nav__searchbox:focus-within {
+  box-shadow: none;
+}
+
+/* Follow each isolated label's first strong character. This also moves the
+   heading level indent and ellipsis to the correct end of mixed outlines. */
+.scient-word :is(.docx-nav__heading, .docx-nav__result-text):has(> bdi:dir(rtl)) {
+  direction: rtl;
+  text-align: start;
+}
+
+.scient-word :is(.docx-nav__heading, .docx-nav__result-text):has(> bdi:dir(ltr)) {
+  direction: ltr;
+  text-align: start;
+}
+
+.scient-word .docx-nav button:focus-visible {
+  outline: 1px solid var(--doc-primary);
+  outline-offset: -1px;
+}
+
+/* The document controls live in the title row, clear of the formatting tools. */
+.scient-word-session {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  font:
+    400 13px/1 -apple-system,
+    system-ui,
+    sans-serif;
+}
+
+.scient-word :has(> .scient-word-session) {
+  position: relative;
+  container: word-title / inline-size;
+  z-index: 1;
+}
+
+.scient-word :has(> .scient-word-session) > div:first-of-type > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scient-word-session .docx-toolbar__button {
+  width: 26px;
+  height: 26px;
+  color: var(--doc-text-muted);
+  background: transparent;
+}
+
+.scient-word-session .docx-toolbar__button[data-active] {
+  color: var(--doc-primary);
+  background: transparent;
+}
+
+.scient-word-session :is(.docx-toolbar__button, .docx-toolbar__picker):hover {
+  background: var(--doc-surface-hover);
+}
+
+.scient-word-session button:focus-visible {
+  outline: 1px solid var(--doc-primary);
+  outline-offset: -1px;
+}
+
+/* Keep the launcher's 44px lane when the review rail switches from
+   markers to cards. The engine otherwise removes the whole leading gutter. */
+.scient-word .docx-editor__scroll-container {
+  --docx-review-gutter-start: 44px !important;
+}
+
+@container word-title (max-width: 520px) {
+  .scient-word :has(> .scient-word-session) > [role="status"] {
+    width: 8px;
+  }
+
+  .scient-word-session .docx-toolbar__stepper-button {
+    display: none;
+  }
+
+  .scient-word-session .docx-toolbar__mode {
+    position: static;
+  }
+
+  .scient-word-session .docx-toolbar__mode-menu {
+    inset-inline-end: 12px;
+    max-width: calc(100% - 24px);
+  }
+}
+
+/* Hide the engine's original copies in both the main strip and More. */
+.scient-word [data-toolbar-fixed]:has(> .docx-menubar) > .docx-toolbar__item,
+.scient-word [data-toolbar-group="alignment"],
+.scient-word [data-toolbar-group="alignment"] + .docx-toolbar__separator,
+.scient-word [data-toolbar-group="zoom"],
+.scient-word [data-toolbar-group="zoom"] + .docx-toolbar__separator {
+  display: none;
+}
+
+.scient-word .docx-menubar {
+  flex: none;
+  flex-wrap: nowrap;
+}
+
+.scient-word .docx-menubar .docx-menubar__menu-root {
+  position: static;
+}
+
+.scient-word .docx-menubar .docx-menubar__menu-root > .docx-menubar__menu {
+  inset-inline: auto 0;
+  max-width: 100%;
+  max-height: min(75vh, 560px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.scient-word .docx-menubar .docx-menubar__trigger:focus-visible {
+  outline: 1px solid var(--doc-primary);
+  outline-offset: -1px;
+}
+
+/* Keep the localized accessible name alongside the current alignment glyph. */
+.scient-word .docx-menubar [data-menu="format"] > .docx-menubar__trigger {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0;
+  gap: 0;
+  height: 28px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.scient-word .docx-menubar [data-menu="format"] .docx-menubar__trigger-icon {
+  margin-inline-end: 0;
+}
+
+/* Both spacing menus open this same editor-owned form. Keep the native
+   fields, validation, focus handling and translated labels. */
+.scient-word .docx-dialog[data-docx-dialog="paragraph"] {
+  --doc-dialog-padding: 18px;
+  --doc-dialog-gap: 8px;
+  --doc-dialog-control-radius: 6px;
+  max-width: 610px;
+  border-radius: 12px;
+
+  .docx-dialog__header {
+    padding-block: 14px 0;
+  }
+
+  .docx-dialog__title {
+    font-size: 16px;
+  }
+
+  .docx-dialog__columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 252px), 1fr));
+    gap: 16px 24px;
+  }
+
+  .docx-dialog__section-label {
+    letter-spacing: normal;
+    text-transform: none;
+    font-size: 12px;
+  }
+
+  .docx-dialog__row {
+    position: relative;
+    gap: 6px;
+  }
+
+  .docx-dialog__label {
+    width: 92px;
+  }
+
+  .docx-dialog__input {
+    height: 28px;
+    line-height: normal;
+  }
+
+  .docx-dialog__unit {
+    position: absolute;
+    inset-inline-end: 10px;
+    min-width: 0;
+    pointer-events: none;
+  }
+
+  .docx-dialog__row:has(> .docx-dialog__unit) > .docx-dialog__input,
+  select.docx-dialog__input {
+    padding-inline-end: 28px;
+  }
+
+  select.docx-dialog__input {
+    appearance: none;
+  }
+
+  .docx-dialog__row:has(> select)::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: 12px;
+    width: 8px;
+    height: 8px;
+    border: solid var(--doc-text-muted);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+    pointer-events: none;
+  }
+
+  .docx-dialog__button {
+    min-width: 56px;
+    height: 28px;
+    padding-inline: 12px;
+  }
+
+  .docx-dialog__row--actions {
+    padding-top: 0;
+  }
+
+  .docx-dialog__row--actions .docx-dialog__button {
+    height: 26px;
+    min-width: 0;
+    padding-inline: 10px;
+    font-size: 12px;
+  }
+
+  .docx-dialog__footer {
+    border-top: 1px solid var(--doc-border);
+    padding-block: 12px;
+    margin-top: 6px;
+  }
+}
+
+.scient-word .scient-word-table > .docx-menubar__submenu-panel {
+  /* The host writes a new inline left offset for the unexpanded grid on open and scroll. */
+  left: var(--word-table-left) !important;
+  min-width: 0;
+  width: max-content;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.scient-word .scient-word-table .docx-menubar__grid {
+  padding: 6px 6px 2px;
+}
+
+.scient-word .scient-word-table .docx-menubar__grid-cell {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+}
+
+.scient-word .scient-word-table .docx-menubar__grid-cell[aria-selected="true"] {
+  border-color: color-mix(in srgb, var(--doc-primary) 55%, var(--doc-border));
+  background: var(--doc-primary-light);
+}

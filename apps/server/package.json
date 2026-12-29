@@ -68,6 +68,7 @@
     "@scientfactory/scient-cloud": "workspace:*",
     "@scientfactory/scient-document": "workspace:*",
     "@scientfactory/scient-markdown": "workspace:*",
+    "@scientfactory/scient-office": "workspace:*",
     "@scientfactory/scient-skills": "workspace:*",
     "@scientfactory/scient-sources": "workspace:*",
     "@t3tools/issue-tracker-jira": "workspace:*",

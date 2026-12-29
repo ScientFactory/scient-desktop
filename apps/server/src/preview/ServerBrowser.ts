@@ -2502,7 +2502,7 @@ const make = Effect.gen(function* () {
     chooser
       .element()
       .evaluate(
-        (element) =>
+        (element: { ownerDocument: unknown }) =>
           element.ownerDocument === (globalThis as unknown as { document: unknown }).document,
       )
       .catch(() => false);

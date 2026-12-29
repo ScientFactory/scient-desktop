@@ -132,6 +132,7 @@
     "./scientLatex": "./src/scientLatex.ts",
     "./scientMarkdown": "./src/scientMarkdown.ts",
     "./scientNotebook": "./src/scientNotebook.ts",
+    "./scientOffice": "./src/scientOffice.ts",
     "./scientOrchestrationRpcMethods": "./src/scientOrchestrationRpcMethods.ts",
     "./scientOrchestrationSnapshot": "./src/scientOrchestrationSnapshot.ts",
     "./scientOverleaf": "./src/scientOverleaf.ts",

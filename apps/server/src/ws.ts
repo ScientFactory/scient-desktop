@@ -468,6 +468,7 @@ import { ScientificRunServices } from "./scient/analysis/ScientificRunServices.t
 // SCIENT-FORK:END
 import { makeComputeConsoleNotebook } from "./scient/compute/ComputeConsoleNotebook.ts";
 import * as NotebookStore from "./scient/notebook/NotebookStore.ts";
+import * as OfficeStore from "./scient/office/OfficeStore.ts"; // SCIENT-FORK
 import {
   makeAnalysisRuntimeInspectionHandlers,
   makeScientificRpcHandlers,
@@ -6130,6 +6131,7 @@ export const layerWsRpc = (
             saveComputeOutput,
             // SCIENT-FORK:START — pass the shared notebook store to the scientific handlers.
             notebooks,
+            office: yield* OfficeStore.OfficeStore,
             // SCIENT-FORK:END
             saveConsoleNotebook,
             computeNotebookOutputs,
