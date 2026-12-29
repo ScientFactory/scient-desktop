@@ -79,12 +79,12 @@ it("keeps the second run style when replacing a whole word at a run boundary", (
   const changed = editText(parts(), first, 2, "Before שלום\n");
   const runs = shape(read(changed, first), 2).getElementsByTagNameNS(A, "t");
   expect(Array.from(runs, (run) => run.textContent)).toEqual(["Before ", "שלום"]);
+});
+it("refuses to flatten fields or remove paragraph boundaries in styled text", () => {
   const styled = parts(
     '<a:p><a:r><a:t>Title</a:t></a:r></a:p><a:p><a:pPr lvl="1"/><a:r><a:t>Body</a:t></a:r></a:p>',
   );
   expect(() => editText(styled, first, 2, "Title\nNew\nBody")).toThrow();
-});
-it("refuses to flatten fields or remove paragraph boundaries in styled text", () => {
   expect(() => editText(parts("<a:p><a:fld/></a:p>"), first, 2, "new")).toThrow();
   expect(() => editText(parts(), first, 2, "flat")).toThrow();
 });
@@ -138,28 +138,6 @@ it("blocks deleting a linked slide and duplicating a chart with private dependen
   expect(() => editSlides(deck, 0, first, "delete")).toThrow();
   expect(() => editSlides(deck, 1, "ppt/slides/slide2.xml", "duplicate")).toThrow();
 });
-it("restores pending bytes and keeps newer work when an older save completes", async () => {
-  const key = "test-project/deck.pptx";
-  const draft = {
-    id: "old",
-    revision: "original",
-    parts: parts(),
-    index: 0,
-    pending: new ArrayBuffer(16),
-  };
-  await drafts(key, { next: draft });
-  expect((await drafts(key))[0]?.pending?.byteLength).toBe(16);
-  await drafts(key, {
-    previous: "old",
-    next: { ...draft, id: "new", parts: editText(parts(), first, 2, "changed\n") },
-  });
-  await drafts(key, { previous: "old" });
-  const recovered = await drafts(key);
-  expect(recovered).toHaveLength(1);
-  expect(shapeText(shape(read(recovered[0]!.parts, first), 2))).toBe("changed\n");
-  await drafts(key, { previous: "new" });
-});
-
 it("allows large media without relaxing the XML or expanded archive bounds", async () => {
   const image = new Uint8Array(10 * 1024 * 1024);
   image[image.length - 1] = 9;
@@ -198,6 +176,11 @@ it("reconciles only the acknowledged save and offers all newer or conflicting dr
   const older = { id: "older", index: 0, revision: saved, updated: 1, parts: original };
   const stale = { ...older, id: "stale", revision: "external", updated: 500 };
   for (const next of [fresh, older, stale]) await drafts(key, { next });
+  // A delayed cleanup from the original save cannot retire newer typing.
+  await drafts(key, { previous: old.id });
+  expect((await drafts(key)).find((d) => d.id === fresh.id)?.pending?.byteLength).toBe(
+    pending.byteLength,
+  );
   const choices = await reconcileDrafts(key, saved);
   expect(choices.map((d) => d.id)).toEqual(["fresh", "older", "stale"]);
   expect(choices[0]?.pending).toBeUndefined();
