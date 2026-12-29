@@ -933,6 +933,42 @@ it("keeps a deletion under review while someone types in the neighboring word", 
   expect(strFromU8(saved["word/document.xml"]!)).toContain("gone");
 });
 
+it.each([
+  ["deletion", ""],
+  ["replacement", "new "],
+] as const)("shows the whole %s across a tagged result", async (_kind, replacement) => {
+  const deleted = (id: number, text: string) =>
+    `<w:del w:id="${id}" w:author="Ada"><w:r><w:delText xml:space="preserve">${text}</w:delText></w:r></w:del>`;
+  const start = (id: number) => `<w:customXmlDelRangeStart w:id="${id}" w:author="Ada"/>`;
+  const end = (id: number) => `<w:customXmlDelRangeEnd w:id="${id}"/>`;
+  const control = `<w:sdt><w:sdtPr><w:tag w:val="result"/><w:id w:val="8"/></w:sdtPr><w:sdtContent>${end(13)}${deleted(14, "0.087")}${start(15)}</w:sdtContent></w:sdt>`;
+  const { screen, words, word } = await openedForReview({ turn: 1 }, [
+    run("Results ") +
+      deleted(12, "mean ") +
+      start(13) +
+      control +
+      end(15) +
+      deleted(16, " units") +
+      (replacement ? proposed(replacement, 17) : "") +
+      run("here."),
+    run("Another ") + deleted(14, "0.087"),
+    run("Dose 50"),
+  ]);
+  await using _ = screen;
+  const cards = () => [...screen.container.querySelectorAll('[data-review="revision"]')];
+  const quoted = () => cards().map((card) => card.querySelector("del")?.textContent);
+  const whole = () => {
+    expect(quoted()).toEqual(["mean 0.087 units", "0.087"]);
+    expect(cards()[0]!.querySelector("ins")?.textContent ?? "").toBe(replacement);
+  };
+  await vi.waitFor(whole);
+  await userEvent.click(cards()[0]!.querySelector('button[aria-label="Accept"]')!);
+  await vi.waitFor(() => expect(quoted()).toEqual(["0.087"]));
+  expect(words(`Results ${replacement}here.`)).toBeDefined();
+  word.view().opened!.session.undo();
+  await vi.waitFor(whole);
+});
+
 it("rejects only the selected card when another paragraph reuses its revision number", async () => {
   const { screen, words } = await openedForReview({ turn: 1 }, [
     run("Dose 5") + proposed("0"),

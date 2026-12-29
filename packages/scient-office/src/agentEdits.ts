@@ -4,6 +4,13 @@ import { textHunks } from "./merge.ts";
 import { type OfficeChange, type OfficeEditor, refuseOverlaps } from "./officeDocument.ts";
 import { paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
 
+export interface OfficeAgentEditOptions {
+  readonly author: string;
+  readonly suggest?: boolean;
+  /** Also check these previously read paragraphs, even when the command leaves them alone. */
+  readonly dependsOn?: ReadonlyArray<string>;
+}
+
 /** What an agent may ask for. Paragraph IDs come from a read. */
 export type OfficeAgentEdit =
   | AgentReview
@@ -56,22 +63,28 @@ export type OfficeAgentEdit =
 export function applyAgentEdits(
   editor: OfficeEditor,
   edits: ReadonlyArray<OfficeAgentEdit>,
-  options: { readonly author: string; readonly suggest?: boolean },
+  options: OfficeAgentEditOptions,
   seen: ReadonlyMap<string, string>,
 ): { readonly edit: string | null; readonly changed: WordParagraph[] } {
   const paragraphs = new Map(editor.read().map((p) => [p.id, p]));
+  const targets = new Set(
+    edits.map((edit) =>
+      edit.op === "insert" ? ("after" in edit ? edit.after : edit.before) : edit.paragraph,
+    ),
+  );
   const paragraphOf = (id: string) => {
     const paragraph = paragraphs.get(id);
     if (paragraph === undefined)
       throw new Error(`Paragraph ${id} is not in the document. Read it again.`);
-    if (paragraph.story !== "body")
+    if (targets.has(id) && paragraph.story !== "body")
       throw new Error(
         `Paragraph ${id} is in ${paragraph.story}. The live agent tools can only edit the document body.`,
       );
     return paragraph;
   };
-  const stale = edits.flatMap((edit) => {
-    const id = edit.op === "insert" ? ("after" in edit ? edit.after : edit.before) : edit.paragraph;
+  // Read-only parts can supply evidence for a change in the body.
+  const required = new Set([...targets, ...(options.dependsOn ?? [])]);
+  const stale = [...required].flatMap((id) => {
     const [now, had] = [paragraphOf(id), seen.get(id)];
     if (had === textAndReview(now)) return [];
     return [
@@ -82,7 +95,7 @@ export function applyAgentEdits(
   });
   if (stale.length > 0)
     throw new Error(
-      `Nothing was changed. ${[...new Set(stale)].join("\n")}\nRead it with scient_word_read before you edit it.`,
+      `Nothing was changed. ${stale.join("\n")}\nReread with scient_word_read and recheck any claims against the latest text before retrying.`,
     );
   const find = (id: string, quote: string, occurrence?: number) => {
     const { text } = paragraphOf(id);
