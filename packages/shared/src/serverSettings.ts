@@ -558,6 +558,8 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval,
     backgroundActivityProfile,
     backgroundActivity,
+    // SCIENT-FORK: recording defaults are a complete selection. Automatic clears old keys.
+    recordingDefaults,
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
@@ -729,6 +731,7 @@ export function applyServerSettingsPatch(
   }
   const nextWithReplacementsBase = {
     ...next,
+    ...(recordingDefaults === undefined ? {} : { recordingDefaults }), // SCIENT-FORK
     legacyProjectSpeechWordWrites: projectWordWrites,
     transcriptionWords: editTranscriptionWord
       ? applyTranscriptionWordEdit(importedWords, editTranscriptionWord)

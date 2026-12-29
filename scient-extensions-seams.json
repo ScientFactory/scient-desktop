@@ -802,6 +802,11 @@
       "path": "apps/web/src/scient/accounts/useAgentsAccess.ts",
       "anchor": "updateConnector",
       "purpose": "Turn an account's connectors off for agents with its other ways, and back on Undo."
+    },
+    {
+      "path": "apps/server/src/transcription/speakerRecognizer.ts",
+      "anchor": "\"features.connectors\": false",
+      "purpose": "Keep connectors and MCP servers out of the Codex thread that transcribes a recording."
     }
   ]
 }

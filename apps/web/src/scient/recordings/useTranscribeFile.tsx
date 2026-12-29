@@ -26,8 +26,7 @@ import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { scientRecordingSurface } from "../rightPanel/surfaces";
-import { fileName } from "./recordingTypes";
-import { TranscribeDialog } from "./TranscribeDialog";
+import { startTranscription } from "./startTranscription";
 import { useRecordingRead } from "./useRecordingRead";
 
 export const isTranscribablePath = (path: string) =>
@@ -55,7 +54,6 @@ export function useTranscribeFile(input: {
   );
   const routeThreadRef = useThreadRouteRef();
   const threadRef = input.threadRef ?? routeThreadRef;
-  const [pending, setPending] = useState<string>();
   const available =
     project !== undefined &&
     input.environmentId === primaryEnvironmentId &&
@@ -89,20 +87,23 @@ export function useTranscribeFile(input: {
     );
   };
   const failed = () => toastManager.add({ type: "error", title: gt`Could not open the recording` });
+  /** Transcribes with the saved settings and opens the recording, which shows its progress. */
   const transcribe = async (source: string) => {
+    if (!project) return;
     try {
+      const existing = await latestTranscript(source);
+      if (existing) {
+        await openTranscript(existing);
+        return;
+      }
+      await transcriptionCommand("media-register", project.workspaceRoot, { source });
+      const outcome = await startTranscription(project.workspaceRoot, [source]);
+      input.onStarted?.();
       const latest = await latestTranscript(source);
       if (latest) await openTranscript(latest);
-      else setPending(source);
-    } catch {
-      failed();
-    }
-  };
-  const started = async (source: string) => {
-    input.onStarted?.();
-    try {
-      const latest = await latestTranscript(source);
-      if (latest) await openTranscript(latest);
+      else await router.navigate({ to: "/recordings", search: { project: project.id, source } });
+      if (outcome === "no-engine")
+        toastManager.add({ type: "info", title: gt`Choose how to transcribe on its page` });
     } catch {
       failed();
     }
@@ -113,21 +114,6 @@ export function useTranscribeFile(input: {
     latestTranscript,
     openTranscript: (recording: RecordingStatus) => openTranscript(recording).catch(failed),
     transcribe: (source: string) => void transcribe(source),
-    dialog:
-      pending && project ? (
-        <TranscribeDialog
-          key={pending}
-          project={project.workspaceRoot}
-          projectTitle={project.title}
-          source={pending}
-          title={fileName(pending)}
-          onClose={() => setPending(undefined)}
-          onStart={() => {
-            setPending(undefined);
-            void started(pending);
-          }}
-        />
-      ) : null,
   };
 }
 
@@ -160,7 +146,6 @@ export function TranscribeFileAction(props: {
       >
         {latest ? <FileTextIcon className="size-3.5" /> : <AudioLinesIcon className="size-3.5" />}
       </FileSurfaceAction>
-      {action.dialog}
     </>
   );
 }

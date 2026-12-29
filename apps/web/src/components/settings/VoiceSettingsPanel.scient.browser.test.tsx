@@ -103,7 +103,7 @@ it("keeps voice settings compact without overlapping controls or overflowing the
     screen.container.style.width = `${content}px`;
     if (desktop && width >= 400) {
       for (const control of [
-        screen.getByRole("combobox", { name: "Correction default" }),
+        screen.getByRole("combobox", { name: "Correction", exact: true }),
         screen.getByRole("switch", { name: "Notify when a transcription finishes" }),
       ]) {
         const element = control.element();

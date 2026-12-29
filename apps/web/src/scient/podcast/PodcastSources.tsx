@@ -3,7 +3,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import * as Effect from "effect/Effect";
 import { useGT } from "gt-react";
 import { FileTextIcon, FolderIcon, PlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Textarea } from "~/components/ui/textarea";
@@ -51,16 +51,25 @@ export function PodcastSources({
   initialFolder,
   value,
   change,
-  text,
+  text = "",
   changeText,
+  heading,
+  onUpload,
+  renderItemAction,
 }: {
   environmentId: EnvironmentId;
   cwd: string;
   initialFolder?: string;
   value: EpisodeSources;
   change: (next: EpisodeSources) => void;
-  text: string;
-  changeText: (text: string) => void;
+  // A session's material has no pasted text, keeps uploads in the project, and links
+  // an item to a moment of the recording.
+  text?: string;
+  changeText?: (text: string) => void;
+  heading?: string;
+  /** Takes chosen and dropped files instead of holding them in `value.files`. */
+  onUpload?: (files: File[]) => void;
+  renderItemAction?: (id: string) => ReactNode;
 }) {
   const gt = useGT();
   const input = useRef<HTMLInputElement>(null);
@@ -102,7 +111,19 @@ export function PodcastSources({
       excluded: checked ? excluded.filter((item) => item !== id) : [...excluded, id],
     });
   return (
-    <section aria-label={gt`Sources`} className="min-w-0 space-y-3 rounded-lg border bg-card p-3">
+    <section
+      aria-label={heading ?? gt`Sources`}
+      className="min-w-0 space-y-3 rounded-lg border bg-card p-3"
+      onDragOver={(event) => {
+        if (onUpload && event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (!onUpload || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onUpload([...event.dataTransfer.files].filter((file) => supported(file.name)));
+      }}
+    >
       <input
         type="file"
         multiple
@@ -110,6 +131,11 @@ export function PodcastSources({
         accept={extensions}
         ref={input}
         onChange={(event) => {
+          if (onUpload) {
+            onUpload([...(event.target.files ?? [])]);
+            event.target.value = "";
+            return;
+          }
           const next = [...value.files];
           for (const file of Array.from(event.target.files ?? [])) {
             if (
@@ -127,11 +153,12 @@ export function PodcastSources({
         }}
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{gt`Sources`}</h3>
+        {/* A page that names the list already keeps the heading for screen readers only. */}
+        <h3 className={heading ? "sr-only" : "text-sm font-medium"}>{heading ?? gt`Sources`}</h3>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger render={<Button size="xs" variant="outline" />}>
             <PlusIcon />
-            {gt`Add sources`}
+            {heading ? gt`Add` : gt`Add sources`}
           </PopoverTrigger>
           <PopoverPopup align="start" className="w-88 max-w-[calc(100vw-2rem)]">
             <div className="space-y-2">
@@ -167,19 +194,21 @@ export function PodcastSources({
                 >
                   {gt`Library`}
                 </Button>
-                <Button
-                  size="xs"
-                  aria-pressed={tab === "text"}
-                  variant={tab === "text" ? "secondary" : "ghost"}
-                  onClick={() => setTab("text")}
-                >
-                  {gt`Paste text`}
-                </Button>
+                {changeText && (
+                  <Button
+                    size="xs"
+                    aria-pressed={tab === "text"}
+                    variant={tab === "text" ? "secondary" : "ghost"}
+                    onClick={() => setTab("text")}
+                  >
+                    {gt`Paste text`}
+                  </Button>
+                )}
                 <Button size="xs" variant="ghost" onClick={() => input.current?.click()}>
                   {gt`Upload files`}
                 </Button>
               </div>
-              {tab === "text" ? (
+              {tab === "text" && changeText ? (
                 <Textarea
                   aria-label={gt`Pasted source text`}
                   dir="auto"
@@ -273,29 +302,41 @@ export function PodcastSources({
       </div>
       {!added.length && !text.trim() ? (
         <p className="text-xs text-muted-foreground">
-          {gt`Add project files, Library papers, or pasted text.`}
+          {changeText
+            ? gt`Add project files, Library papers, or pasted text.`
+            : gt`Add project files or Library papers.`}
         </p>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">{gt`${{ count }} selected`}</p>
           <div className="grid max-h-56 gap-1 overflow-auto">
-            {added.map(({ id, name }) => (
-              <Tooltip key={id}>
-                <TooltipTrigger
-                  render={
-                    <label className="flex min-w-0 cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-accent">
-                      <Checkbox
-                        checked={!excluded.includes(id)}
-                        onCheckedChange={(checked) => toggle(id, checked)}
-                      />
-                      <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{name}</span>
-                    </label>
-                  }
-                />
-                <TooltipPopup>{name}</TooltipPopup>
-              </Tooltip>
-            ))}
+            {added.map(({ id, name }) => {
+              const item = (
+                <Tooltip key={id}>
+                  <TooltipTrigger
+                    render={
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-accent">
+                        <Checkbox
+                          checked={!excluded.includes(id)}
+                          onCheckedChange={(checked) => toggle(id, checked)}
+                        />
+                        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{name}</span>
+                      </label>
+                    }
+                  />
+                  <TooltipPopup>{name}</TooltipPopup>
+                </Tooltip>
+              );
+              return renderItemAction ? (
+                <div key={id} className="group/item flex min-w-0 items-center gap-1">
+                  {item}
+                  {renderItemAction(id)}
+                </div>
+              ) : (
+                item
+              );
+            })}
             {text.trim() && (
               <div className="flex min-w-0 items-center justify-between gap-2 px-1 text-sm">
                 <label className="flex cursor-pointer items-center gap-2">

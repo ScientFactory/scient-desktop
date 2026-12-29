@@ -38,6 +38,8 @@ interface SessionRecording {
   readonly source: string;
   readonly recordingId: string;
   readonly title: string;
+  /** The person named it, so a readable name from the page does not replace it. */
+  readonly named?: boolean;
   readonly created: number;
   readonly duration: number;
   readonly transcriptOnly?: boolean;
@@ -60,6 +62,9 @@ interface SessionProject {
     revision: string,
   ) => Promise<{ transcript: string; recording: string }>;
 }
+
+/** The same "Dana: Hello" speaker prefix the transcript page reads (recordingPresentation.ts). */
+export const speakerPrefix = /^([\p{Lu}\p{Lo}][\p{Lu}\p{Lo}\p{Ll}\p{N} .'-]{0,39}):\s+/u;
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
@@ -226,7 +231,13 @@ export function makeRecordingSessions() {
         };
         return {
           sessions,
-          segments: segments.map(({ id, start, end, text }) => ({ id, start, end, text })),
+          segments: segments.map(({ id, start, end, text, speaker }) => ({
+            id,
+            start,
+            end,
+            text,
+            ...(speaker ? { speaker } : {}),
+          })),
         };
       }
       return {
@@ -273,7 +284,7 @@ export function makeRecordingSessions() {
           !session.archived &&
           session.parts.some((part) => part.source === source || part.mediaSource === source),
       );
-    async function ensure(source: string) {
+    async function ensure(source: string, title?: string) {
       const owner = findOwner(source);
       if (owner) {
         if (owner.trashed) throw invalidSession("Restore the session first.");
@@ -282,10 +293,20 @@ export function makeRecordingSessions() {
       const recording = await context.recording(source);
       const canonicalOwner = findOwner(recording.source);
       if (canonicalOwner?.trashed) throw invalidSession("Restore the session first.");
-      return canonicalOwner ?? save(newSession(recording));
+      const readable = title?.trim();
+      return (
+        canonicalOwner ??
+        save(
+          newSession(
+            readable && !recording.named
+              ? { ...recording, title: readable.slice(0, 200) }
+              : recording,
+          ),
+        )
+      );
     }
     if (command.kind === "ensure") {
-      const session = await ensure(command.source);
+      const session = await ensure(command.source, command.title);
       await flush();
       return { sessions, session };
     }
@@ -336,6 +357,9 @@ export function makeRecordingSessions() {
           ).values(),
         ],
         markers: selected.flatMap(({ markers }) => markers),
+        ...(selected.some(({ speakers }) => speakers?.length)
+          ? { speakers: selected.flatMap(({ speakers }) => speakers ?? []) }
+          : {}),
       });
       await flush();
       return { sessions, session };
@@ -361,7 +385,37 @@ export function makeRecordingSessions() {
           const filename = `${part.id}.json`;
           const { transcript, recording: lineage } = await context.revision(part.source, revision);
           recordings.add(lineage);
-          await NodeFSP.copyFile(transcript, NodePath.join(snapshotDirectory, filename));
+          const names = new Map(
+            (current.speakers ?? [])
+              .filter(({ recordingId }) => recordingId === part.recordingId)
+              .map(({ speaker, name }) => [speaker, name]),
+          );
+          if (names.size === 0)
+            await NodeFSP.copyFile(transcript, NodePath.join(snapshotDirectory, filename));
+          else {
+            // The evidence says who spoke by the names given on the page.
+            const published = JSON.parse(await NodeFSP.readFile(transcript, "utf8")) as {
+              segments: Segment[];
+            };
+            await NodeFSP.writeFile(
+              NodePath.join(snapshotDirectory, filename),
+              JSON.stringify({
+                ...published,
+                segments: published.segments.map((segment) => {
+                  if (segment.speaker)
+                    return names.has(segment.speaker)
+                      ? { ...segment, speaker: names.get(segment.speaker) }
+                      : segment;
+                  // Imported meeting transcripts write the speaker into the line.
+                  const prefix = speakerPrefix.exec(segment.text);
+                  const name = prefix && names.get(prefix[1]!);
+                  return name
+                    ? { ...segment, text: name + segment.text.slice(prefix[1]!.length) }
+                    : segment;
+                }),
+              }),
+            );
+          }
           parts.push({ ...part, revision });
           evidence.push({
             recordingId: part.recordingId,
@@ -394,6 +448,7 @@ export function makeRecordingSessions() {
           parts,
           material: current.material.filter(({ included }) => included),
           markers: current.markers,
+          ...(current.speakers?.length ? { speakers: current.speakers } : {}),
           path: `${relative}/context.json`,
         };
         await atomicWrite(
@@ -505,12 +560,15 @@ export function makeRecordingSessions() {
       case "select-revision": {
         const part = current.parts.find(({ id }) => id === command.partId);
         if (!part) throw invalidSession("The recording is no longer in this session.");
-        await context.revision(part.source, command.revision);
+        const { revision } = command;
+        if (revision) await context.revision(part.source, revision);
         next = {
           ...next,
-          parts: current.parts.map((entry) =>
-            entry.id === part.id ? { ...entry, revision: command.revision } : entry,
-          ),
+          parts: current.parts.map((entry) => {
+            if (entry.id !== part.id) return entry;
+            const { revision: _previous, ...rest } = entry;
+            return revision ? { ...rest, revision } : rest;
+          }),
         };
         break;
       }
@@ -525,6 +583,20 @@ export function makeRecordingSessions() {
             { id: NodeCrypto.randomUUID(), recordingId: part.recordingId, time: command.time },
           ],
         };
+        break;
+      }
+      case "name-speaker": {
+        if (!current.parts.some(({ recordingId }) => recordingId === command.recordingId))
+          throw invalidSession("The recording is no longer in this session.");
+        const name = command.name.trim();
+        const speakers = (current.speakers ?? []).filter(
+          ({ recordingId, speaker }) =>
+            recordingId !== command.recordingId || speaker !== command.speaker,
+        );
+        if (name)
+          speakers.push({ recordingId: command.recordingId, speaker: command.speaker, name });
+        const { speakers: _previous, ...rest } = next;
+        next = speakers.length ? { ...rest, speakers } : rest;
         break;
       }
       case "set-material": {
@@ -580,10 +652,14 @@ export function makeRecordingSessions() {
             const markers = current.markers.filter(({ recordingId }) =>
               previousParts.some((entry) => entry.recordingId === recordingId),
             );
+            const speakers = (current.speakers ?? []).filter(({ recordingId }) =>
+              previousParts.some((entry) => entry.recordingId === recordingId),
+            );
             save({
               ...previous,
               parts: previousParts,
               markers,
+              ...(speakers.length ? { speakers } : {}),
               archived: false,
               version: previous.version + 1,
             });
@@ -603,6 +679,13 @@ export function makeRecordingSessions() {
               markers: current.markers.filter(
                 ({ recordingId }) => recordingId === part.recordingId,
               ),
+              ...(current.speakers?.some(({ recordingId }) => recordingId === part.recordingId)
+                ? {
+                    speakers: current.speakers.filter(
+                      ({ recordingId }) => recordingId === part.recordingId,
+                    ),
+                  }
+                : {}),
             });
           }
         }
@@ -618,6 +701,9 @@ export function makeRecordingSessions() {
               ({ moment }) => !moment || contains(moment.recordingId),
             ),
             markers: current.markers.filter(({ recordingId }) => contains(recordingId)),
+            ...(current.speakers
+              ? { speakers: current.speakers.filter(({ recordingId }) => contains(recordingId)) }
+              : {}),
             timelineRevision: current.timelineRevision + 1,
           };
         }
