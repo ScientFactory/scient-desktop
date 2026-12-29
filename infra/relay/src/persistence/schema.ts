@@ -191,7 +191,12 @@ export const relayDeliveryAttempts = pgTable(
     apnsId: varchar("apns_id", { length: 128 }),
     transportError: text("transport_error"),
   },
-  // No other index: rows live for minutes, so pruning and account deletion scan the table.
+  // SCIENT-FORK:START — retain indexed pruning and account deletion for a full day of claims.
+  (table) => [
+    index("idx_relay_delivery_attempts_created").on(table.createdAt),
+    index("idx_relay_delivery_attempts_user").on(table.userId),
+  ],
+  // SCIENT-FORK:END
 );
 
 export const relayDpopProofs = pgTable(

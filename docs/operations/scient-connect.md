@@ -190,8 +190,15 @@ The next migration's `snapshot.json` must name the job key snapshot as its paren
 `prevIds`. Alchemy rejects out-of-order migrations. If a later migration lands first,
 stop and reconcile the unapplied migration with the new history before merging.
 
-Before merging to `main`, check the target database with authorized read-only access.
-The deploy can apply the migration before the new worker runs.
+This step changes the primary key only. Keep **24 hours** of delivery attempts and both
+lookup indexes (`created_at` for pruning and `user_id` for account deletion). Preserve
+those choices in later T3 alignments, including the Drizzle snapshot. Never replace an
+applied migration with the T3 version.
+
+Before merging, confirm the migration isn't recorded in `relay_migrations` and the
+current primary key is `id`. Verify that a recent backup can be restored in isolation,
+including claims, indexes and the migration ledger. Stop if any check is unconfirmed.
+With authorized read-only access to the target database, run:
 
 ```sql
 SELECT EXISTS (
@@ -204,15 +211,24 @@ EXISTS (
     AND indisvalid AND indisready AND indisunique
     AND indpred IS NULL AND indexprs IS NULL
     AND indnkeyatts = 1 AND pg_get_indexdef(indexrelid, 1, true) = 'source_job_id'
-) AS job_index_ready;
+) AS job_index_ready,
+(SELECT count(*) = 2 FROM pg_index
+  WHERE indrelid = 'relay_delivery_attempts'::regclass
+    AND indisvalid AND indisready AND indpred IS NULL AND indexprs IS NULL
+    AND (indexrelid, pg_get_indexdef(indexrelid, 1, true)) IN (
+      (to_regclass('idx_relay_delivery_attempts_created'), 'created_at'),
+      (to_regclass('idx_relay_delivery_attempts_user'), 'user_id')
+    )
+) AS lookup_indexes_ready;
 ```
 
-Proceed only if `missing_job_ids` is false and `job_index_ready` is true. The previous
-schema allowed missing job IDs. Preserve any such rows and investigate their origin
-before deciding how to handle them. Choose a low-traffic window. The migration reuses the
-job index and drops the creation-time and user indexes. The three-second `lock_timeout`
-limits each wait to acquire a lock. The scan for null job IDs can hold the exclusive table
-lock longer and block claims.
+Require `false, true, true`. Preserve and investigate any rows missing job IDs. Check for
+long transactions and lock contention and get approval for a low-traffic window. The
+migration reuses the job index, but checking for nulls can block claims under an exclusive
+lock. Each lock wait is limited to three seconds and each statement to five seconds,
+not the entire transaction. If a scan times out, stop and plan separate constraint validation
+rather than extending the outage. The old worker can still be serving traffic after the key
+changes; check that both lookup indexes remain valid after deployment.
 
 Any later push to `main` can retry a failed deploy. Check `relay_migrations` and the
 primary key before the next push. If the migration is absent, confirm the key is still
@@ -223,13 +239,20 @@ migration directory (SQL and snapshot) and the matching `infra/relay/src/persist
 Alchemy checks applied history, and restoring the old schema can cause Drizzle to generate
 a reverse migration on deploy. Make any schema correction in a new forward migration.
 
-Revert only the failing worker behavior. Keep the required `sourceJobId` on inserts in
-`DeliveryAttempts.ts` and the job IDs in `AccountRecords.test.ts`. If you restore one-day
-retention, update the pruning boundary test in `DeliveryAttemptsMigration.scient.test.ts`
-to match. Run the relay tests and typecheck before deploying the rollback.
+Revert only the failing worker behavior. Keep the required `sourceJobId` on inserts,
+prune by `sourceJobId` (the old `id` is no longer unique), and keep job IDs in
+`AccountRecords.test.ts`. Run the relay tests and typecheck before deploying the rollback.
 
-Delivery history expires after 30 minutes. Confirm claim retries, pruning time and account
-deletion latency after deployment. Rolling the worker back cannot restore pruned history.
+Compare equivalent busy periods before and after the change. Record table and index
+size, database CPU and write load, delivery volume, failures and retries, account deletion
+latency and the p95 duration of `relay.delivery_attempts.prune_expired`. Check the span's
+`relay.delivery_attempts_prune.deleted` and `relay.delivery_attempts_prune.caught_up`
+attributes. Empty batches alone cannot establish the cost of pruning under load.
+
+Only propose shorter retention in a separate review if the measurements justify losing
+diagnostic history. Preserve aggregate delivery outcomes first. A worker rollback cannot
+restore expired records. Evaluate any removal of lookup indexes independently against
+pruning and account deletion at the actual retained volume.
 
 ## Not yet on
 

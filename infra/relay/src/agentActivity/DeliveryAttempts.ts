@@ -69,8 +69,8 @@ export class DeliveryAttempts extends Context.Service<
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
 const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
-// Jobs expire 10 minutes after creation, so an older claim can no longer stop a repeat.
-const DELIVERY_ATTEMPT_RETENTION_MINUTES = 30;
+// SCIENT-FORK: Keep a day of delivery diagnostics independent of the claim lease.
+export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
 // Up to ~250k rows a run, so deletes stay ahead of inserts: a 20k cap let the table grow far past
 // its retention. Pauses spread the WAL; the limit ends a run before the next 5-minute cron.
@@ -229,7 +229,7 @@ const make = Effect.gen(function* () {
     }),
     pruneExpired: Effect.gen(function* () {
       const before = DateTime.formatIso(
-        DateTime.subtract(yield* DateTime.now, { minutes: DELIVERY_ATTEMPT_RETENTION_MINUTES }),
+        DateTime.subtract(yield* DateTime.now, { days: DELIVERY_ATTEMPT_RETENTION_DAYS }),
       );
       yield* Effect.annotateCurrentSpan({ "relay.delivery_attempts_prune.before": before });
       const startedMs = yield* Clock.currentTimeMillis;

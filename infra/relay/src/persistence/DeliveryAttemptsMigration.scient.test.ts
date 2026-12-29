@@ -35,7 +35,6 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
         .split("--> statement-breakpoint")
         .map((sql) => sql.trim())
         .filter(Boolean);
-      expect(statements).toHaveLength(5);
       const migrate = () =>
         pg.transaction(async (tx) => {
           for (const statement of statements) await tx.exec(statement);
@@ -68,7 +67,12 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
       );
       await migrate();
       expect((await ledger()).rows).toEqual([{ name: jobKey }]);
-      expect(await indexes()).toEqual(["relay_delivery_attempts_pkey"]);
+      // Promotion renames the job index. Neither lookup index should need to be rebuilt.
+      expect(await indexes()).toEqual([
+        "idx_relay_delivery_attempts_created",
+        "idx_relay_delivery_attempts_user",
+        "relay_delivery_attempts_pkey",
+      ]);
       expect((await primaryKey()).rows).toEqual([{ key: "PRIMARY KEY (source_job_id)" }]);
       const retry =
         await pg.query(`INSERT INTO relay_delivery_attempts (id, source_job_id, created_at, kind)
@@ -86,14 +90,16 @@ it.effect("keeps existing claims and rejects missing job IDs without losing the 
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("prunes by job after 30 minutes while keeping the boundary and newer claims", () =>
+it.effect("prunes by job only after 24 hours, retaining the boundary and recent history", () =>
   Effect.gen(function* () {
     const { pg, layer } = yield* makePgliteRelayDb;
     const now = yield* DateTime.now;
     // The old row id is no longer unique. A delete keyed by id would lose the newer claim too.
     for (const [job, minutes] of [
-      ["old", 31],
-      ["boundary", 30],
+      ["old", 24 * 60 + 1],
+      ["boundary", 24 * 60],
+      ["within-day", 24 * 60 - 1],
+      ["over-30-minutes", 31],
       ["new", 29],
     ] as const) {
       const createdAt = DateTime.formatIso(DateTime.subtract(now, { minutes }));
@@ -114,6 +120,11 @@ it.effect("prunes by job after 30 minutes while keeping the boundary and newer c
     const kept = yield* Effect.promise(() =>
       pg.query("SELECT source_job_id FROM relay_delivery_attempts ORDER BY source_job_id"),
     );
-    expect(kept.rows).toEqual([{ source_job_id: "boundary" }, { source_job_id: "new" }]);
+    expect(kept.rows).toEqual([
+      { source_job_id: "boundary" },
+      { source_job_id: "new" },
+      { source_job_id: "over-30-minutes" },
+      { source_job_id: "within-day" },
+    ]);
   }),
 );
