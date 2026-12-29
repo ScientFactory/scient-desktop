@@ -198,7 +198,7 @@ describe("LazyWorkspaceTreeController", () => {
 
   it("leaves an ignored only child for the user to open during search", async () => {
     const child = "src/node_modules";
-    const results = [{ path: child, kind: "directory", ignored: true }] as const;
+    const followChild = vi.fn(async (_parent: string, path: string) => path !== child);
     const listed: string[] = [];
     const harness = makeController(async (path) => {
       listed.push(path);
@@ -208,9 +208,10 @@ describe("LazyWorkspaceTreeController", () => {
     try {
       await harness.controller.start();
       harness.model.setSearch("src");
-      await harness.controller.openSearchDirectory("src", results);
+      await harness.controller.openSearchDirectory("src", followChild);
+      expect(followChild).toHaveBeenCalledWith("src", child);
       expect(listed).toEqual(["", "src"]);
-      await harness.controller.openSearchDirectory(child, results);
+      await harness.controller.openSearchDirectory(child, followChild);
       expect(listed).toContain(child);
     } finally {
       harness.destroy();

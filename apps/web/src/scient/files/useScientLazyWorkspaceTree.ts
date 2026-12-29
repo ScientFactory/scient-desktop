@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
 import type { FileTree, FileTreeRowDecorationRenderer } from "@pierre/trees";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectDirectoryEntry, ProjectDirectoryView } from "@t3tools/contracts/project";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -10,6 +10,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS } from "~/pierre-tree-theme";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 import type { useProjectPathSearch } from "~/state/queries";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -277,5 +278,25 @@ export function useScientLazyWorkspaceTreeLoading({
     (!hasCurrentSearch ||
       pathSearch.isPending ||
       (pathSearch.entries.length > 0 && searchResultKey !== primedSearchKey));
-  return { isSearchPending };
+  const openSearchDirectory = (directory: string, hostFolder: boolean) =>
+    treeControllerRef.current?.openSearchDirectory(directory, async (parent, child) => {
+      if (hostFolder) return true;
+      // Search hits can omit the only child and its Git status. Ask T3 about the
+      // parent before descending into a potentially large ignored directory.
+      if (pathSearch.entries.some((entry) => entry.path === parent && entry.ignored)) return true;
+      const known = pathSearch.entries.find((entry) => entry.path === child)?.ignored;
+      if (known !== undefined) return !known;
+      const result = await executeAtomQuery(
+        appAtomRegistry,
+        projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath: parent } }),
+        { refresh: true, reportFailure: false, reportDefect: false },
+      );
+      return (
+        result._tag === "Success" &&
+        result.value.entries.some(
+          (entry) => entry.path === child && entry.kind === "directory" && !entry.ignored,
+        )
+      );
+    });
+  return { isSearchPending, openSearchDirectory };
 }

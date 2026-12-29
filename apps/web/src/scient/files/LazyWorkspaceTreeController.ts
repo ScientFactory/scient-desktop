@@ -2,7 +2,6 @@ import type { FileTree, FileTreeBatchOperation } from "@pierre/trees";
 import type {
   ProjectDirectoryEntry,
   ProjectDirectoryView,
-  ProjectEntry,
   ProjectListDirectoryResult,
 } from "@t3tools/contracts/project";
 import { getMessages, msg } from "gt-react";
@@ -260,9 +259,11 @@ export class LazyWorkspaceTreeController {
     return this.#entries.has(relativePath);
   }
 
-  async openSearchDirectory(directory: string, results: readonly ProjectEntry[]): Promise<void> {
+  async openSearchDirectory(
+    directory: string,
+    followChild: (parent: string, child: string) => Promise<boolean>,
+  ): Promise<void> {
     await this.primePaths([directory]);
-    const ignored = new Set(results.filter((entry) => entry.ignored).map((entry) => entry.path));
     // Search expands ancestors of every result. Only follow a branch the user opened.
     for (let depth = 0; depth <= 16 && !this.#destroyed && this.#model.isSearchOpen(); depth++) {
       if (this.#entries.get(directory)?.kind !== "directory" || !(await this.load(directory)))
@@ -270,7 +271,8 @@ export class LazyWorkspaceTreeController {
       const children = this.#branches.get(directory)?.children;
       if (children?.size !== 1) return;
       const child = children.values().next().value;
-      if (!child || (ignored.has(child) && !ignored.has(directory))) return;
+      if (!child || this.#entries.get(child)?.kind !== "directory" || depth === 16) return;
+      if (!(await followChild(directory, child))) return;
       directory = child;
     }
   }

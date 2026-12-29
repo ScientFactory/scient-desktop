@@ -460,7 +460,7 @@ export default function FileBrowserPanel({
     setAllDirectoriesExpanded(model, loadedDirectoryPaths, !allLoadedDirectoriesExpanded);
   };
   // SCIENT-FORK:START — load the tree lazily and prime it for search results
-  const { isSearchPending } = useScientLazyWorkspaceTreeLoading({
+  const { isSearchPending, openSearchDirectory } = useScientLazyWorkspaceTreeLoading({
     model,
     environmentId,
     cwd,
@@ -791,9 +791,7 @@ export default function FileBrowserPanel({
             if (path.endsWith("/")) {
               const item = model.getItem(path);
               if (model.isSearchOpen() && item && "isExpanded" in item && !item.isExpanded()) {
-                const directory = path.slice(0, -1);
-                const tree = treeControllerRef.current;
-                if (tree) void tree.openSearchDirectory(directory, pathSearch.entries);
+                void openSearchDirectory(path.slice(0, -1), hostFolder);
               }
               return;
             }
