@@ -1,3 +1,4 @@
+import { beginUiWork } from "../../analytics/work";
 import type {
   DocumentPersistenceFailureKind,
   DocumentPersistenceOptions,
@@ -121,8 +122,11 @@ export function createMarkdownPersistenceTransport(
   let projectedRevision: string | undefined;
   let confirmedRevision: string | undefined;
   let wasPending = false;
+  // Retained across autosaves. Report only the first result and changes of state.
+  let lastWrite: "failed" | "created" | "saved" | undefined;
   const transport: MarkdownPersistenceTransport = {
     async write(intent) {
+      const report = beginUiWork(target.environmentId, "document");
       const result = await runAtomCommand(
         appAtomRegistry,
         projectEnvironment.writeFile,
@@ -139,6 +143,10 @@ export function createMarkdownPersistenceTransport(
         },
         options,
       );
+      const outcome =
+        result._tag === "Failure" ? "failed" : intent.createOnly ? "created" : "saved";
+      if (outcome !== lastWrite) report(outcome);
+      lastWrite = outcome;
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },

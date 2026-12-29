@@ -1,3 +1,6 @@
+// SCIENT-FORK: bounded local send outcomes.
+import type { Receipt } from "../../scient/voice/dictationMeasure";
+import { sent } from "../../scient/analytics/responsiveness";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
@@ -23,6 +26,7 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   acknowledgeQueueSubmission,
+  isRejectedSubmission,
   retireRejectedQueueSubmission,
   composerSubmissionMatchesDraft,
 } from "../../scient/threadQueue/submission";
@@ -602,7 +606,12 @@ export function useComposerSend(input: ComposerSendInput) {
       image: ComposerImageAttachment | null;
     },
     // SCIENT-FORK:START — explicit steer bypasses normal server admission; targetAgent skips room routing.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => {
     e?.preventDefault();
@@ -1881,6 +1890,7 @@ export function useComposerSend(input: ComposerSendInput) {
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
             const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
+            options?.admission?.("cleared");
             clearComposerDraftContent(composerDraftTarget, {
               sent: true,
               keepSavedUntil: messageSent,
@@ -1895,6 +1905,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 messageTextForSend.length,
               );
               writeToEditor(messageTextForSend, { cursor, detectTrigger: true });
+              options?.admission?.("restored");
             };
             unadmittedDraft.restore = (interrupted) => {
               // A restored draft clones its images, so the sent copies are no longer used.
@@ -2180,6 +2191,10 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
                 : undefined;
             // SCIENT-FORK:START
+            options?.admission?.("attempted");
+            const acknowledge = isCurrentRouteThread()
+              ? sent(environmentId, routeThreadKey, messageIdForSend)
+              : undefined;
             const launch = startThreadTurn(preparedPacket);
             // SCIENT-FORK:END
             const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -2218,6 +2233,12 @@ export function useComposerSend(input: ComposerSendInput) {
                   )
                 : null;
             if (startResult._tag === "Failure" && !streamed) {
+              acknowledge?.("failed");
+              options?.admission?.(
+                isRejectedSubmission(commandIdForSend, squashAtomCommandFailure(startResult))
+                  ? "rejected"
+                  : "unconfirmed",
+              );
               failure = startResult;
               // A durably rejected identity would refuse this draft forever; a new one can be
               // admitted once the user resolves the cause.
@@ -2262,6 +2283,8 @@ export function useComposerSend(input: ComposerSendInput) {
                 startResult._tag === "Success"
                   ? "queued" in startResult.value && startResult.value.queued === true
                   : streamed?.queued === true;
+              acknowledge?.(queued ? "queued" : "accepted");
+              options?.admission?.(queued ? "queued" : "accepted");
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
                 try {
@@ -2543,5 +2566,12 @@ export function useComposerSend(input: ComposerSendInput) {
     if (!sameRoute) return reportDraftChangedBeforeSend();
     return sendWithEnvironmentRefreshLatest(...args);
   };
-  return { onSend: onSendWithRouting };
+  // SCIENT-FORK:START — setup, room posts and fan-out aren't single turn acknowledgements.
+  const withReceipt = (...args: Parameters<typeof onSend>) => {
+    const receipt = args[4]?.admission;
+    const result = onSendWithRouting(...args);
+    return receipt ? result.finally(() => receipt("settled")) : result;
+  };
+  return { onSend: withReceipt };
+  // SCIENT-FORK:END
 }

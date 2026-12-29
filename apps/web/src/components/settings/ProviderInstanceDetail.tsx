@@ -300,9 +300,34 @@ export function ProviderInstanceDetail({
     (provider.installed
       ? provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
       : provider.setup?.canInstall === true);
-  const showsProblem =
+  // SCIENT-FORK:START — a missing default program is a setup step. Keep custom commands actionable.
+  const needsAttention =
     (tone === "warning" || tone === "danger") && !fixedByAccountRow && !isReinstall && !progress;
-  const missing = showsProblem ? missingProviderProgram(provider, instance.config, m) : null;
+  const missing = needsAttention ? missingProviderProgram(provider, instance.config, m) : null;
+  const runtime = provider?.connection?.runtime;
+  const canInstall = provider?.setup?.canInstall || runtime?.actions.includes("install");
+  // An unprepared registry agent has a known version. A missing runner reports an error.
+  const unpreparedAgent =
+    provider?.driver === "acpRegistry" &&
+    provider.status === "warning" &&
+    provider.version !== null;
+  const awaitingInstall =
+    provider?.installed === false &&
+    provider.availability !== "unavailable" &&
+    // The probe can see a removed system command before the runtime source is refreshed.
+    (missing
+      ? missing.isDefaultCommand && !managed && runtime?.source !== "custom"
+      : runtime
+        ? runtime.source === "missing"
+        : canInstall || unpreparedAgent);
+  const manualInstall =
+    awaitingInstall &&
+    (!canInstall || (readOnly && missing?.installCommand)) &&
+    presentation.kind === "not-installed"
+      ? missing
+      : null;
+  const showsProblem = needsAttention && !awaitingInstall;
+  // SCIENT-FORK:END
   const problemDetail = missing?.detail ?? summary.detail;
   const urlAuthAction = provider?.auth.action;
   const email = provider?.auth.email?.trim();
@@ -673,6 +698,19 @@ export function ProviderInstanceDetail({
         hideTitle
         className="has-[>[data-slot=settings-group]:empty]:hidden"
       >
+        {/* SCIENT-FORK:START — keep manual installation instructions next to setup. */}
+        {manualInstall ? (
+          <SettingsRow
+            title={gt`Installation`}
+            description={manualInstall.detail}
+            status={
+              manualInstall.installCommand ? (
+                <ManualCommand command={manualInstall.installCommand} name={name} installs />
+              ) : null
+            }
+          />
+        ) : null}
+        {/* SCIENT-FORK:END */}
         {accountRows}
         {codexCliSwitch.switchBack}
         {driverOption ? (

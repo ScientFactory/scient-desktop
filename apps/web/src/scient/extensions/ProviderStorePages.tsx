@@ -1,3 +1,4 @@
+import { useSearchAction } from "../analytics/useSearchAction";
 import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -391,6 +392,7 @@ function Store({
   const { environmentId, providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
   const [search, setSearch] = useListState("search", initialQuery);
+  const searchAction = useSearchAction("providers.search.edited");
   const query = useDebouncedValue(search.trim(), 300);
   const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
@@ -425,7 +427,11 @@ function Store({
           aria-label={gt`Search plugins`}
           placeholder={gt`Search plugins`}
           value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
+          onBlur={searchAction.blurred}
+          onChange={(event) => {
+            searchAction.changed(event.currentTarget.value);
+            setSearch(event.currentTarget.value);
+          }}
         />
         {provider ? (
           <Button

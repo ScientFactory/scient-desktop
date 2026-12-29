@@ -1,3 +1,6 @@
+// SCIENT-FORK: observe explicit sidebar navigation only.
+import { switchStarted } from "../scient/analytics/responsiveness";
+import { beginUiWork } from "../scient/analytics/work";
 import { openRecordingCapture } from "../scient/recordings/recordingCaptureStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -2055,7 +2058,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    state?: HistoryState,
+    deliberate = true,
+  ) => {
+    // SCIENT-FORK:START — count navigation intent, excluding the current row.
+    if (deliberate && readRouteThreadKey(router) !== scopedThreadKey(threadRef)) {
+      switchStarted(threadRef.environmentId, scopedThreadKey(threadRef));
+      beginUiWork(threadRef.environmentId, "navigation")("switched");
+    }
+    // SCIENT-FORK:END
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -2303,7 +2316,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !effectiveSnoozed(thread, { now })
         );
       });
-      if (nextRef) navigateToThread(nextRef);
+      if (nextRef) navigateToThread(nextRef, undefined, false); // SCIENT-FORK: skip automatic traversal.
       // SCIENT-FORK: a projectless thread has no project to start the next thread in.
       else if (shell && shell.projectId !== null)
         void handleNewThread(

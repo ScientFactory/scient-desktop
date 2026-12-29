@@ -2,19 +2,21 @@ import type { ManagedRuntimeArtifact } from "./managedRuntimeArtifact.ts";
 import { glibcArtifactKey, type ManagedRuntimeTarget } from "./target.ts";
 
 /**
- * The Oh My Pi major version Scient is qualified against. Process startup, the
+ * The highest Oh My Pi major version Scient is qualified against. Process startup, the
  * managed-runtime catalog, the update advisory, and the model-manifest policy
  * all derive their limits from this one value. Qualifying a new major means
  * raising it together with a newer, narrower manifest policy.
  */
-export const OMP_SUPPORTED_MAJOR = 18;
+export const OMP_SUPPORTED_MAJOR = 19;
 /** The oldest Oh My Pi release whose RPC v2 surface Scient is qualified against. */
 export const OMP_MINIMUM_VERSION = "18.2.8";
 
-/** True when a semver version, prerelease or not, is inside the supported major. */
+/** True when a semver version, prerelease or not, is in a supported major. */
 export function isSupportedOmpMajor(version: string): boolean {
   const match = /^v?(\d+)\.\d+\.\d+(?:[-+].*)?$/u.exec(version.trim());
-  return match !== null && Number(match[1]) === OMP_SUPPORTED_MAJOR;
+  if (!match) return false;
+  const major = Number(match[1]);
+  return major >= Number(OMP_MINIMUM_VERSION.split(".")[0]) && major <= OMP_SUPPORTED_MAJOR;
 }
 
 const VERSION = "18.2.8";

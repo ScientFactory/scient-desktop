@@ -14,6 +14,10 @@ import {
   withLockedRequiredPeers,
   type WorkspaceLockfile,
 } from "./lib/scient-stage-locked-dependencies.ts";
+import {
+  addStagedPackagesToLicenses,
+  findUnlistedShippedPackages,
+} from "./lib/scient-shipped-licenses.ts";
 // SCIENT-FORK:END
 
 import type { Rolldown } from "vite-plus/pack";
@@ -871,6 +875,8 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "wsl-runtime-invalid",
   "file-limit-exceeded",
   "component-inventory-invalid",
+  // SCIENT-FORK
+  "license-notices-missing",
 ]);
 
 export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<WindowsPackagedPayloadValidationError>()(
@@ -893,6 +899,13 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     if (this.reason === "component-inventory-invalid") {
       return `Windows payload inventory is invalid (${this.breakdown ?? ""}); missing: ${(this.missingFiles ?? []).join(", ")}; unexpected: ${(this.unexpectedFiles ?? []).join(", ")}.`;
     }
+    // SCIENT-FORK:START
+    if (this.reason === "license-notices-missing") {
+      return this.missingFiles === undefined
+        ? "The packaged open source license list could not be checked."
+        : `The packaged open source license list omits: ${this.missingFiles.join(", ")}.`;
+    }
+    // SCIENT-FORK:END
     if (this.reason === "unpacked-native-missing") {
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
     }
@@ -3583,6 +3596,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
+    // SCIENT-FORK:START — reset ZIP compression around stable files inside the signed ASAR.
+    if (target === "dmg" || target === "zip") {
+      buildConfig.artifactBuildCompleted = path.join(repoRoot, "scripts/scient/macUpdateZip.ts");
+    }
+    // SCIENT-FORK:END
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -4042,6 +4060,8 @@ export const stageWindowsServerDist = Effect.fn("stageWindowsServerDist")(functi
 
 export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(function* (input: {
   readonly stageRoot: string;
+  // SCIENT-FORK: its installed dependencies also belong in the client's license list.
+  readonly stageAppDir: string;
   readonly repoRoot: string;
   readonly serverDistDir: string;
   readonly arch: typeof BuildArch.Type;
@@ -4178,6 +4198,26 @@ export const stageWindowsServerSidecar = Effect.fn("stageWindowsServerSidecar")(
   yield* fs.remove(path.join(serverStageDir, "patches"), { recursive: true, force: true });
 
   // SCIENT-FORK:START
+  const licensed = yield* Effect.tryPromise({
+    try: () =>
+      addStagedPackagesToLicenses({
+        repoRoot: input.repoRoot,
+        serverStageDir,
+        packageManifests: [
+          { bundle: "server", path: path.join(serverStageDir, "package.json") },
+          { bundle: "desktop", path: path.join(input.stageAppDir, "package.json") },
+        ],
+      }),
+    catch: (cause) =>
+      new BuildCommandFailedError({
+        command: "complete the open source license list",
+        exitCode: 1,
+        stderrTail: String(cause),
+      }),
+  });
+  yield* Effect.log(
+    `[desktop-artifact] Added ${String(licensed.length)} staged packages to the license list: ${licensed.join(", ")}`,
+  );
   if (linuxServerBackend) {
     yield* stageWslNodePtyPrebuild({
       stageAppDir: serverStageDir,
@@ -4733,6 +4773,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles: [hasWslArchive ? WSL_RUNTIME_ARCHIVE_HASH_NAME : WSL_RUNTIME_ARCHIVE_NAME],
     });
   }
+  // SCIENT-FORK
+  let wslRuntimeMembers: ReadonlyArray<string> = [];
   if (hasWslArchive && hasWslArchiveHash) {
     const invalidWslRuntime = (cause: unknown) =>
       new WindowsPackagedPayloadValidationError({
@@ -4778,6 +4820,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
       );
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
+    // SCIENT-FORK
+    wslRuntimeMembers = members;
     const forbiddenMember = findForbiddenWslRuntimeArchiveMember(members);
     if (forbiddenMember !== undefined) {
       return yield* invalidWslRuntime(
@@ -4836,6 +4880,20 @@ export const validateWindowsPackagedPayload = Effect.fn(
       breakdown: inventory.breakdown,
     });
   }
+
+  // SCIENT-FORK:START
+  const licenseFailure = (extra: { missingFiles?: ReadonlyArray<string>; cause?: unknown }) =>
+    new WindowsPackagedPayloadValidationError({
+      reason: "license-notices-missing",
+      packagedAppDir,
+      ...extra,
+    });
+  const unlisted = yield* Effect.tryPromise({
+    try: () => findUnlistedShippedPackages({ resourcesDir, wslRuntimeMembers }),
+    catch: (cause) => licenseFailure({ cause }),
+  });
+  if (unlisted.length > 0) return yield* licenseFailure({ missingFiles: unlisted });
+  // SCIENT-FORK:END
 
   yield* verifyWindowsPackagedRuntime({
     packagedAppDir,
@@ -5583,6 +5641,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win" && windowsServerAsarPath) {
     yield* stageWindowsServerSidecar({
       stageRoot,
+      // SCIENT-FORK
+      stageAppDir,
       repoRoot,
       serverDistDir: distDirs.serverDist,
       arch: options.arch,

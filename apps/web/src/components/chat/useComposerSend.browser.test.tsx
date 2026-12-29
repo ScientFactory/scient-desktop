@@ -1343,13 +1343,26 @@ describe("mounted composer send admission owner", () => {
         });
       }),
     );
-    await fixture.send();
+    // SCIENT-FORK:START — keep attribution through a real composer restore and retry.
+    const receipt: string[] = [];
+    const options = {
+      admission: (step: string) => {
+        receipt.push(step);
+      },
+    };
+    await fixture.send(undefined, "auto", "foreground", undefined, options);
+    expect(receipt).toEqual(["cleared", "attempted", "rejected", "restored", "settled"]);
+    // SCIENT-FORK:END
     const first = fixture.command.mock.calls[0]?.[0];
     expect(first?.input.commandId).toMatch(/^composer-submission:qitem_/);
     expect(
       useComposerDraftStore.getState().getComposerDraft(fixture.input.composerDraftTarget)?.prompt,
     ).toBe("$captured Please investigate");
-    await fixture.send();
+    // SCIENT-FORK:START
+    receipt.length = 0;
+    await fixture.send(undefined, "auto", "foreground", undefined, options);
+    expect(receipt).toEqual(["cleared", "attempted", "accepted", "settled"]);
+    // SCIENT-FORK:END
     const retry = fixture.command.mock.calls[1]?.[0];
     expect(retry?.input.commandId).toMatch(/^composer-submission:qitem_/);
     expect(retry?.input.commandId).not.toBe(first?.input.commandId);

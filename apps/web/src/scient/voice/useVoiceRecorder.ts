@@ -30,6 +30,7 @@ export const MAX_RECORDING_MS = 180_000;
 const WORKLET_FLUSH_TIMEOUT_MS = 500;
 
 export interface UseVoiceRecorderOptions {
+  readonly onTrackEnded?: () => void;
   readonly onAutoStop?: (clip: VoiceWavClip | null) => void;
 }
 
@@ -251,6 +252,15 @@ export function useVoiceRecorder(options?: UseVoiceRecorderOptions): VoiceRecord
       messageHandler: null,
     };
     sessionRef.current = session;
+    for (const track of stream.getAudioTracks?.() ?? []) {
+      track.addEventListener?.(
+        "ended",
+        () => {
+          if (sessionRef.current === session) options?.onTrackEnded?.();
+        },
+        { once: true },
+      );
+    }
 
     try {
       const context = new AudioContextCtor({ sampleRate: VOICE_CLIP_SAMPLE_RATE_HZ });

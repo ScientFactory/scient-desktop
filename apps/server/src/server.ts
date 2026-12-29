@@ -739,6 +739,7 @@ const layerDevice = DeviceService.layer.pipe(
 
 // SCIENT-FORK:START — one WhatsApp link for the server: RPC routes and agent tools share it.
 const layerSpeech = SpeechService.layer.pipe(
+  Layer.provide(layerScientAnalytics),
   Layer.provide(layerServerSettings),
   Layer.provide(SpeechCleanupTagger.layer),
 );

@@ -1,3 +1,4 @@
+import { beginUiWork } from "../analytics/work";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
 import type {
@@ -287,6 +288,12 @@ export function AnalysisArtifactStrip(props: {
     return url;
   };
 
+  const artifactObservation = () =>
+    beginUiWork(
+      props.environmentId,
+      props.run.agentThreadId || props.run.longAgentThreadId ? "agent_artifact" : "artifact",
+    );
+
   const presentArtifact = async (
     artifact: AnalysisArtifact,
     representation: AnalysisArtifact["representations"][number] | null,
@@ -297,6 +304,7 @@ export function AnalysisArtifactStrip(props: {
       reportFailure(messages(msg("Figure preview is unavailable")));
       return;
     }
+    const report = artifactObservation();
     const actionKey = `${mode}:${artifact.artifactId}`;
     setPendingAction(actionKey);
     let operationFailure: { error: unknown } | null = null;
@@ -315,6 +323,7 @@ export function AnalysisArtifactStrip(props: {
           } else {
             useRightPanelStore.getState().openScientArtifact(props.threadRef, staticArtifact);
           }
+          report(mode === "pin" ? "pinned" : "opened");
           break completeOperation;
         }
         if (!isPreviewAvailableFor(props.environmentId)) {
@@ -353,6 +362,7 @@ export function AnalysisArtifactStrip(props: {
         } else {
           useRightPanelStore.getState().openBrowser(props.threadRef, result.value.tabId);
         }
+        report(mode === "pin" ? "pinned" : mode === "interactive" ? "interactive" : "opened");
       } catch (error) {
         operationFailure = { error };
       }
@@ -433,6 +443,7 @@ export function AnalysisArtifactStrip(props: {
   const downloadNative = async (artifact: AnalysisArtifact) => {
     const representation = nativeArtifactRepresentation(artifact);
     if (!representation) return;
+    const report = artifactObservation();
     const actionKey = `download:${artifact.artifactId}`;
     setPendingAction(actionKey);
     let operationFailure: { error: unknown } | null = null;
@@ -444,6 +455,7 @@ export function AnalysisArtifactStrip(props: {
         anchor.href = url;
         anchor.download = representation.fileName;
         anchor.click();
+        report("download");
       } catch (error) {
         operationFailure = { error };
       }

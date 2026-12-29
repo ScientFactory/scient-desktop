@@ -383,6 +383,77 @@ describe("Scient analytics contract", () => {
       expect(startup({ restartReadyBucket })).not.toHaveProperty("restartReadyBucket");
   });
 
+  it("allows only coarse observed intervals on the corresponding performance facts", () => {
+    const intervals = {
+      downloadElapsedBucket: "15-30s",
+      firstProgressBucket: "4-8s",
+      longestProgressGapBucket: "8-15s",
+      progressToEndBucket: "2-4s",
+      progressPattern: "counter-reset",
+    };
+    const startup = { restoreBucket: "8-15s", windowToReadyBucket: "2-4s" };
+    for (const outcome of ["completed", "failed"]) {
+      const event = normalizeInheritedEvent(
+        "app.update.outcome",
+        {
+          ...intervals,
+          ...startup,
+          step: "download",
+          outcome,
+          durationMs: 21_000,
+        },
+        context,
+      )!;
+      expect(event.properties).toMatchObject({ ...intervals, durationBucket: "under-1m" });
+      expect(event.properties).not.toHaveProperty("windowToReadyBucket");
+      expect(eventContractViolation({ ...event, consentLevel: "diagnostic" })).toBeNull();
+    }
+    for (const [step, outcome] of [
+      ["download", "started"],
+      ["check", "completed"],
+    ]) {
+      const props = normalizeInheritedEvent(
+        "app.update.outcome",
+        {
+          ...intervals,
+          step,
+          outcome,
+        },
+        context,
+      )?.properties;
+      for (const key of Object.keys(intervals)) expect(props).not.toHaveProperty(key);
+    }
+    const invalid = normalizeInheritedEvent(
+      "app.update.outcome",
+      {
+        step: "download",
+        outcome: "failed",
+        downloadElapsedBucket: 4000,
+        firstProgressBucket: "300ms",
+        longestProgressGapBucket: 35600000000,
+        progressToEndBucket: "over-60s",
+        progressPattern: "PRIVATE",
+        firstReportNanos: 1234,
+      },
+      context,
+    )?.properties;
+    for (const key of [...Object.keys(intervals), "firstReportNanos"])
+      expect(invalid).not.toHaveProperty(key);
+    const launch = normalizeInheritedEvent(
+      "app.startup.timing",
+      {
+        ...startup,
+        ...intervals,
+        launchId: "PRIVATE",
+      },
+      context,
+    )!;
+    expect(launch.properties).toMatchObject(startup);
+    expect(launch.properties).not.toHaveProperty("progressPattern");
+    expect(launch.properties).not.toHaveProperty("launchId");
+    expect(eventContractViolation({ ...launch, consentLevel: "diagnostic" })).toBeNull();
+  });
+
   it("sends background-running summaries with closed values, counts only daily and at Quit", () => {
     const daily = normalizeInheritedEvent(
       "app.background.summary",
