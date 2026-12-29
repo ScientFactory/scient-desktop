@@ -1,0 +1,84 @@
+import { expect, it } from "@effect/vitest";
+import { rankDetails, classifyDetail } from "./scientDetailSuggestions.ts";
+import type { DetailSummary } from "@t3tools/contracts/scient/accounts";
+
+const row = (
+  label: string,
+  kind: DetailSummary["kind"] = "email",
+  profiles: string[] = [],
+): DetailSummary => ({
+  label,
+  kind,
+  id: label,
+  profiles,
+  purpose: "",
+  version: "1",
+  cards: [],
+  accounts: [],
+  projects: [],
+});
+const context = { origin: "https://conference.example", profileId: "work", accounts: [] };
+it("recognizes common fields and respects the shape of the actual control", () => {
+  for (const label of ["ת.ז.", "ת״ז", "ID No.", "National ID", "מספר זהות", "رقم الهوية"])
+    expect(classifyDetail({ label })).toBe("id");
+  for (const label of ["טלפון", "מספר נייד", "Mobile number"])
+    expect(classifyDetail({ label })).toBe("phone");
+  expect(classifyDetail({ label: "Contact", type: "tel", autocomplete: "off" })).toBe("phone");
+  expect(classifyDetail({ label: "חתימה", type: "file" })).toBe("signature");
+  expect(classifyDetail({ label: "Signature", type: "text" })).toBeUndefined();
+  expect(classifyDetail({ label: "Upload a portrait", type: "file" })).toBeUndefined();
+  for (const label of ["Search", "Passcode", "Verification code", "Password", "OTP", "Card number"])
+    expect(classifyDetail({ label })).toBeUndefined();
+  expect(classifyDetail({ label: "Email", autocomplete: "username" })).toBeUndefined();
+  expect(classifyDetail({ label: "Address", autocomplete: "billing street-address" })).toBe(
+    "address",
+  );
+});
+it("offers only exact custom labels for split names, components and organizations", () => {
+  for (const label of [
+    "First name",
+    "Company name",
+    "Postal code",
+    "City",
+    "Country",
+    "Address line 1",
+  ]) {
+    const custom = row(label, "text");
+    expect(
+      rankDetails(
+        [row("Full name", "name"), row("Home", "address"), custom],
+        { label },
+        context,
+      ).map((x) => x.item),
+    ).toEqual([custom]);
+  }
+});
+it("separates field and task intent, profile, site, remembered choice and ties", () => {
+  const a = row("University"),
+    b = row("Billing", "email", ["work"]),
+    c = row("Conference");
+  const best = (label: string, task = "") => rankDetails([b, a, c], { label, task }, context)[0];
+  expect(best("Thesis correspondence email", "Invoice")?.item).toBe(a);
+  expect(best("Invoice email", "Thesis")?.item).toBe(b);
+  expect(best("Email", "Thesis")?.reason).toBe("task");
+  expect(best("Email")?.reason).toBe("profile");
+  expect(rankDetails([a, c], { label: "Email" }, context)[0]?.reason).toBe("site");
+  expect(rankDetails([a, b], { label: "Email" }, { ...context, preferred: a.id })[0]?.reason).toBe(
+    "remembered",
+  );
+  expect(
+    rankDetails([a, b], { label: "Email" }, { ...context, profileId: "home" }).map((x) => x.score),
+  ).toEqual([0, 0]);
+});
+it("never recommends the only profile-linked contact for a different role", () => {
+  for (const label of [
+    "Supervisor email",
+    "Referee name",
+    "Repository name",
+    "Next of kin phone",
+  ]) {
+    const kind = classifyDetail({ label })!;
+    expect(rankDetails([row("Mine", kind, ["work"])], { label }, context)[0]?.conflict).toBe(true);
+    expect(rankDetails([row(label, kind)], { label }, context)[0]?.conflict).toBe(false);
+  }
+});

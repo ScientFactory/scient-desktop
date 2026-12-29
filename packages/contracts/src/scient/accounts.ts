@@ -3068,7 +3068,34 @@ export type DetailSummary = typeof DetailSummary.Type;
 const DetailValue = Schema.RedactedFromValue(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(360000)),
 );
+const DetailPlace = Schema.Struct({
+  origin: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  profileId: BrowserProfileId,
+  label: Schema.String.check(Schema.isMaxLength(240)),
+  kind: DetailKind,
+});
+export type DetailPlace = typeof DetailPlace.Type;
 export const PersonalDetailsInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("suggest"), place: DetailPlace }),
+  Schema.Struct({
+    action: Schema.Literal("remember"),
+    place: DetailPlace,
+    id: Caption,
+    revision: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("release"),
+    tabId: PreviewTabId,
+    token: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("insert"),
+    tabId: PreviewTabId,
+    projectId: Schema.optional(ProjectId),
+    token: Caption,
+    id: Caption,
+    revision: Caption,
+  }),
   Schema.Struct({ action: Schema.Literal("list") }),
   Schema.Struct({
     action: Schema.Literal("save"),
@@ -3082,6 +3109,7 @@ export const PersonalDetailsInput = Schema.Union([
 ]);
 export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
 export const PersonalDetailsResult = Schema.Struct({
+  preferred: Schema.optional(Caption),
   revision: Caption,
   items: Schema.Array(DetailSummary),
   value: Schema.optional(DetailValue),

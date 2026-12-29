@@ -1,3 +1,4 @@
+import { PrivateSignIns } from "./agent/PrivateSignIns.ts";
 import { it, expect } from "@effect/vitest";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
@@ -131,7 +132,10 @@ it.effect(
         revision: saved.revision,
         fields: { ...fields, purpose: "Thesis forms" },
       });
-      const call = (input: { id?: string; query?: string }, projectId = project) =>
+      const call = (
+        input: { id?: string; query?: string; field?: string; task?: string },
+        projectId = project,
+      ) =>
         accountAgentOperations.scient_personal_details(input).pipe(
           Effect.provideService(AccountsService, service),
           Effect.provideService(AgentInvocationContext, {
@@ -151,6 +155,13 @@ it.effect(
               }),
           } as never),
         );
+      expect((yield* call({ field: "Email" })).matches[0]?.value).toBeUndefined();
+      for (const field of ["Passport number", "Signature"])
+        expect(yield* call({ field })).toEqual({ count: 0, matches: [], reason: "manual" });
+      expect((yield* call({ field: "Supervisor email" })).reason).toBe("purpose_mismatch");
+      expect((yield* call({ field: "Email" }, ProjectId.make("other"))).reason).toBe(
+        "none_shared_here",
+      );
       const ties = yield* call({ query: "my campus email" });
       expect(ties.count).toBe(2);
       expect(ties.matches[0]?.value).toBeUndefined();
@@ -163,9 +174,77 @@ it.effect(
         id: row.id,
         fields: { ...fields, projects: [] },
       });
+      expect((yield* call({ field: "Supervisor email" })).matches).toEqual([]);
+      expect((yield* call({ field: "Thesis email" })).matches[0]?.value).toBe("one@study.example");
       expect(revoked.items[1]).toEqual(second.items[1]);
       expect((yield* call({ id: row.id })).count).toBe(0);
       yield* service.setAgentAccess(false);
       expect((yield* Effect.flip(call({}))).reason).toBe("denied");
     }),
 );
+
+it.effect(
+  "preferences are scoped to site, profile and field, survive edits and never override revocation",
+  () =>
+    Effect.gen(function* () {
+      const book = (yield* makeHarness()).service.personalDetails!;
+      const place = {
+        origin: "https://register.example",
+        kind: "email" as const,
+        label: "Email",
+        profileId: "main",
+      };
+      const saved = yield* book.run(first);
+      const id = saved.items[0]!.id;
+      const remembered = yield* book.run({
+        action: "remember",
+        place,
+        id,
+        revision: saved.revision,
+      });
+      for (const override of [
+        { profileId: "work" },
+        { origin: "https://other.example" },
+        { label: "Billing email" },
+      ])
+        expect(
+          (yield* book.run({ action: "suggest", place: { ...place, ...override } })).preferred,
+        ).toBeUndefined();
+      const edited = yield* book.run({
+        ...first,
+        revision: remembered.revision,
+        id,
+        fields: { ...fields, projects: [] },
+      });
+      expect((yield* book.run({ action: "suggest", place })).preferred).toBe(id);
+      expect(
+        (yield* book.find(project, "", {
+          suggestion: { place, hint: { label: "Email" }, context: { ...place, accounts: [] } },
+        })).count,
+      ).toBe(0);
+      expect(
+        (yield* Effect.flip(
+          book.run({ action: "remember", place, id, revision: remembered.revision }),
+        )).reason,
+      ).toBe("conflict");
+      yield* book.run({ action: "remove", id, revision: edited.revision });
+      expect((yield* book.run({ action: "suggest", place })).preferred).toBeUndefined();
+    }),
+);
+it("holds ordinary viewers back until a proven no-write or close", () => {
+  const state = new PrivateSignIns();
+  const view = state.ordinaryView("tab");
+  expect(state.holdDetails("tab", "attempt")).toBe(true);
+  expect(view?.signal.aborted).toBe(true);
+  expect(state.ordinaryView("tab")).toBeUndefined();
+  state.releaseDetails("tab", "other");
+  expect(state.protected("tab")).toBe(true);
+  state.releaseDetails("tab", "attempt");
+  expect(state.protected("tab")).toBe(false);
+  state.holdDetails("tab", "first");
+  state.holdDetails("tab", "next");
+  state.releaseDetails("tab", "next");
+  expect(state.protected("tab")).toBe(true);
+  state.releaseDetails("tab");
+  expect(state.protected("tab")).toBe(false);
+});

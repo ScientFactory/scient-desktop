@@ -4,6 +4,7 @@ import {
   AccountsError,
   DetailSummary,
   privateDetail,
+  type DetailPlace,
   type PersonalDetailsInput,
   type PersonalDetailsResult,
 } from "@t3tools/contracts/scient/accounts";
@@ -19,9 +20,23 @@ import {
   encodePrivateJson,
 } from "./AccountPersistence.ts";
 
+import { normalize } from "@t3tools/shared/scientDetailField";
+import {
+  rankDetails,
+  type DetailContext,
+  type FieldHint,
+} from "@t3tools/shared/scientDetailSuggestions";
+function placeKey({ origin, profileId, label, kind }: DetailPlace) {
+  return NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([origin, profileId, kind, label.trim().toLowerCase()]))
+    .digest("hex");
+}
 const key = "personal-details-v1";
 const Book = Schema.Struct({
   format: Schema.Literal(1),
+  preferences: Schema.optional(
+    Schema.Array(Schema.Struct({ key: Schema.String, id: Schema.String })),
+  ),
   revision: Schema.String,
   items: Schema.Array(Schema.Struct({ ...DetailSummary.fields, value: Schema.String })),
 });
@@ -66,10 +81,38 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
     if (!book.items.every(valid)) return yield* invalid();
     return book;
   });
+  // Never cache values. An edit invalidates this cheap negative filter under the writer lock.
+  let customLabels: Set<string> | undefined;
   const run = (input: PersonalDetailsInput): Effect.Effect<PersonalDetailsResult, AccountsError> =>
     lock.withPermits(1)(
       Effect.gen(function* () {
+        if (input.action === "release") return { revision: "released", items: [] };
+        if (
+          input.action === "suggest" &&
+          input.place.kind === "text" &&
+          customLabels &&
+          !customLabels.has(normalize(input.place.label))
+        )
+          return { revision: "no-match", items: [] };
         const book: Book = yield* read;
+        customLabels ??= new Set(
+          book.items.filter((item) => item.kind === "text").map((item) => normalize(item.label)),
+        );
+        const preferences = book.preferences ?? [];
+        if (input.action === "suggest") {
+          const preferred = preferences.find((row) => row.key === placeKey(input.place))?.id;
+          return {
+            revision: book.revision,
+            items: book.items
+              .filter(
+                (item) =>
+                  item.kind === input.place.kind &&
+                  (item.kind !== "text" || normalize(item.label) === normalize(input.place.label)),
+              )
+              .map(summary),
+            ...(preferred ? { preferred } : {}),
+          };
+        }
         if (input.action === "list")
           return { revision: book.revision, items: book.items.map(summary) };
 
@@ -80,14 +123,33 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
         )
           return yield* conflict();
         if (input.id !== undefined && !prior) return yield* conflict();
-        if (input.action === "show" && prior)
+        if (
+          (input.action === "show" || input.action === "insert") &&
+          prior &&
+          (input.action === "show" || prior.kind !== "private")
+        )
           return {
             revision: book.revision,
             items: book.items.map(summary),
             value: Redacted.make(prior.value),
           };
         const items = [...book.items];
-        if (input.action === "save") {
+        let kept =
+          input.action === "remove"
+            ? preferences.filter((row) => row.id !== input.id)
+            : preferences;
+        if (
+          input.action === "remember" &&
+          prior &&
+          prior.kind === input.place.kind &&
+          !privateDetail(prior.kind)
+        ) {
+          const fingerprint = placeKey(input.place);
+          kept = [
+            { id: prior.id, key: fingerprint },
+            ...preferences.filter((row) => row.key !== fingerprint),
+          ].slice(0, 256);
+        } else if (input.action === "save") {
           // Never reclassify an existing private value through metadata edits.
           const value = input.value ? Redacted.value(input.value) : prior?.value;
           const row = {
@@ -103,9 +165,15 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
           else items.push(row);
         } else if (input.action === "remove" && prior) items.splice(items.indexOf(prior), 1);
         else return yield* invalid();
-        const next: Book = { format: 1, revision: NodeCrypto.randomUUID(), items };
+        const next: Book = {
+          format: 1,
+          preferences: kept,
+          revision: NodeCrypto.randomUUID(),
+          items,
+        };
         const bytes = yield* encodePrivateJson(Book, next);
         if (Redacted.value(bytes).length > 4000000 || items.length > 1000) return yield* invalid();
+        customLabels = undefined;
         yield* Effect.uninterruptible(store.write(key, bytes));
         return { revision: next.revision, items: items.map(summary) };
       }),
@@ -116,6 +184,9 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
     query: string,
     options: {
       id?: string | undefined;
+      suggestion?:
+        | { hint: FieldHint; context: DetailContext; place?: DetailPlace | undefined }
+        | undefined;
       offset?: number | undefined;
       accountId?: string | undefined;
       profileId?: string | undefined;
@@ -127,7 +198,7 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
         const offset = options.offset ?? 0;
         const book: Book = yield* read;
         // A missing qualifier must not silently fall back to a different role.
-        const best = book.items.filter((row) => {
+        let best = book.items.filter((row) => {
           if (privateDetail(row.kind) || !row.projects.includes(projectId)) return false;
           if (options.id && row.id !== options.id) return false;
           if (options.accountId && !row.accounts.some((id) => id === options.accountId))
@@ -137,7 +208,22 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
           const tags = new Set(words([row.kind, row.label, ...row.cards, row.purpose].join(" ")));
           return [...terms].every((word) => tags.has(word));
         });
+        const suggestion = options.suggestion;
+        let reason: string | undefined = best.length ? undefined : "none_shared_here";
+        if (suggestion) {
+          const { place, hint, context } = suggestion;
+          const preferred = place
+            ? book.preferences?.find((row) => row.key === placeKey(place))?.id
+            : undefined;
+          const ranked = rankDetails(best, hint, { ...context, preferred }).filter(
+            (row) => !row.conflict,
+          );
+          const top = ranked[0];
+          best = ranked.filter((row) => row.score === top?.score).map((row) => row.item);
+          reason = top?.reason ?? reason ?? "purpose_mismatch";
+        }
         return {
+          ...(reason ? { reason } : {}),
           count: best.length,
           matches: best.slice(offset, offset + 8).map((row) => ({
             id: row.id,
@@ -145,7 +231,9 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             label: row.label,
             cards: row.cards,
             purpose: row.purpose,
-            ...(best.length === 1 && (options.id || terms.size) ? { value: row.value } : {}),
+            ...(best.length === 1 && (options.id || terms.size || suggestion)
+              ? { value: row.value }
+              : {}),
           })),
         };
       }),

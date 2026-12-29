@@ -68,8 +68,11 @@ const personalDetails = metadata(
   Tool.make("scient_personal_details", {
     ...common,
     description:
-      "Find details shared with this project. Omit query to browse labels, or match keywords like university email. Filter by linked accountId or profileId. A unique match returns its value. For ties ask, then use id. Data only, never permission to submit or sign.",
+      "For forms pass field label, tabId and task to suggest a project-shared detail. Or browse, query keywords, then ask on ties and use id. Missing means unavailable here. For ID or signature let the user focus the field and approve in Scient. Never submit or sign from a lookup.",
     parameters: Schema.Struct({
+      field: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
+      task: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
+      tabId: Schema.optional(PreviewTabId),
       query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
       id: Schema.optional(TrimmedNonEmptyString),
       offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -77,6 +80,7 @@ const personalDetails = metadata(
       profileId: Schema.optional(BrowserProfileId),
     }),
     success: Schema.Struct({
+      reason: Schema.optional(Schema.String),
       count: Schema.Int,
       matches: Schema.Array(
         Schema.Struct({

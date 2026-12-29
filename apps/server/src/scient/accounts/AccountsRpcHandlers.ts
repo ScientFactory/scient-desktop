@@ -823,7 +823,30 @@ export const makeAccountsRpcHandlers = ({
       observe(
         WS_METHODS.accountsDetails,
         caller?.subject === "desktop-bootstrap" && accounts.personalDetails
-          ? accounts.personalDetails.run(input)
+          ? feature(
+              "accounts.personal_details",
+              input.action,
+            )(
+              accounts.personalDetails.run(input).pipe(
+                Effect.tap((result) =>
+                  Effect.gen(function* () {
+                    if (input.action !== "insert" && input.action !== "release") return;
+                    const { privateSignIns } = yield* accounts.signInAttempts;
+                    if (input.action === "release") {
+                      privateSignIns.releaseDetails(input.tabId, input.token);
+                      return;
+                    }
+                    const item = result.items.find((row) => row.id === input.id);
+                    if (input.projectId && item?.projects.includes(input.projectId)) return;
+                    if (!privateSignIns.holdDetails(input.tabId, input.token))
+                      return yield* new AccountsError({
+                        reason: "denied",
+                        message: "Finish signing in before filling this field.",
+                      });
+                  }),
+                ),
+              ),
+            )
           : Effect.fail(
               new AccountsError({
                 reason: "denied",
