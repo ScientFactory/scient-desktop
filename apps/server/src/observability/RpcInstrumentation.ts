@@ -498,6 +498,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsImportPasswords]: "accounts",
   [WS_METHODS.accountsFillValues]: "accounts",
   [WS_METHODS.accountsRememberHujiId]: "accounts",
+  [WS_METHODS.accountsDetails]: "accounts",
   [WS_METHODS.accountsReveal]: "accounts",
   [WS_METHODS.accountsUsePassword]: "accounts",
   [WS_METHODS.accountsRemovePasswordVersion]: "accounts",

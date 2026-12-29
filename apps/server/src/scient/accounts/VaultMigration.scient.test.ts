@@ -42,6 +42,7 @@ describe("Keychain migration at exclusive startup", () => {
     "none",
     "cancel",
     "corrupt",
+    "broken-details",
     "duplicate",
     "readback",
   ])("recovers after %s", (stop) =>
@@ -61,6 +62,7 @@ describe("Keychain migration at exclusive startup", () => {
         const names = [
           "accounts-state",
           "accounts-activity",
+          "personal-details-v1",
           "accounts-model-escrow-v1-test",
           "secret-request-" + "a".repeat(32),
           "future-record",
@@ -74,6 +76,7 @@ describe("Keychain migration at exclusive startup", () => {
         }
         write("unrelated", Buffer.from([255, 1, 2, 3]));
         if (stop === "corrupt") write("accounts-state", Buffer.from([1, 2]));
+        if (stop === "broken-details") write("personal-details-v1", Buffer.from([1, 2]));
         let reached = false;
         const open: OpenMacVault =
           stop === "cancel"
@@ -98,7 +101,9 @@ describe("Keychain migration at exclusive startup", () => {
           }),
         );
         expect(result._tag).toBe(stop === "none" ? "Success" : "Failure");
-        if (!["none", "cancel", "corrupt", "duplicate", "readback"].includes(stop))
+        if (
+          !["none", "cancel", "corrupt", "broken-details", "duplicate", "readback"].includes(stop)
+        )
           expect(reached).toBe(true);
         recoverMove(dir);
         recoverMove(dir);
@@ -109,6 +114,7 @@ describe("Keychain migration at exclusive startup", () => {
         expect(read("unrelated")).toEqual(Buffer.from([255, 1, 2, 3]));
         for (const name of names) {
           if (stop === "corrupt" && name === "accounts-state") continue;
+          if (stop === "broken-details" && name === "personal-details-v1") continue;
           const b = read(name).subarray(name.startsWith("secret-request") ? 1 : 0);
           const decrypted = yield* decryptBlob(moved ? fresh : old, name, b);
           expect(Buffer.from(Redacted.value(decrypted))).toEqual(Redacted.value(value));

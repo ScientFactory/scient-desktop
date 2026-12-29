@@ -971,6 +971,22 @@ new tab while it still has control. If the connection is lost, the page can
 remain open. Turning off access or excluding the current project in Accounts
 ends live Desktop control immediately and leaves the page open.
 
+## Personal details
+
+The desktop bootstrap session with settings write access manages its local book through
+`accounts.details`. The encrypted `personal-details-v1` record uses AccountPersistence.
+The migration and missing-key checks recognize it. Development identity copying excludes it.
+Accounts snapshots omit it. A list response contains metadata and revision tokens. Only a
+single-item show returns the value to the desktop. The write lock serializes requests, stale
+writes fail, and an unchanged item version lets a draft survive an edit to a different row.
+
+`scient_personal_details` derives the project from the invoking thread. It checks the global
+Accounts switch and the detail's explicit project list on each call. Omit the query to
+browse shared metadata, eight at a time using offset. A unique keyword match or an explicit
+record ID can return text. A tie returns choices. Links are optional filters and confer no
+authority. IDs, private notes and signature images cannot be shared. A task's approval to
+submit or sign never follows from a successful lookup. There is no automatic form injection.
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by

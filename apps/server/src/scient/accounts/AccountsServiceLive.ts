@@ -1,3 +1,4 @@
+import { makePersonalDetails } from "./personalDetails.ts";
 import type { SignInFactor } from "./signInCodes.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
@@ -5844,6 +5845,7 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
+      personalDetails: makePersonalDetails(persistence),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
       summaryOf: Effect.fn("AccountsService.summaryOf")((accountId: AccountId) =>
         Effect.sync(() => findAccount(accountId)?.summary),

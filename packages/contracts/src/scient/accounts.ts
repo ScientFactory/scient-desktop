@@ -3027,3 +3027,58 @@ export const AccountBrowserSessions = Schema.Array(
   }),
 );
 export type AccountBrowserSessions = typeof AccountBrowserSessions.Type;
+
+// One value may belong to several cards. A card, login or browser link never grants access.
+export const DetailKind = Schema.Literals([
+  "name",
+  "email",
+  "phone",
+  "address",
+  "text",
+  "id",
+  "private",
+  "signature",
+]);
+export type DetailKind = typeof DetailKind.Type;
+export function privateDetail(kind: DetailKind) {
+  return kind === "id" || kind === "signature" || kind === "private";
+}
+const Caption = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const DetailFields = Schema.Struct({
+  kind: DetailKind,
+  label: Caption,
+  cards: Schema.Array(Caption).check(Schema.isMaxLength(32)),
+  purpose: Schema.String.check(Schema.isMaxLength(320)),
+  accounts: Schema.Array(AccountId).check(Schema.isMaxLength(64)),
+  profiles: Schema.Array(BrowserProfileId).check(Schema.isMaxLength(64)),
+  projects: Schema.Array(ProjectId).check(Schema.isMaxLength(128)),
+});
+export type DetailFields = typeof DetailFields.Type;
+export const DetailSummary = Schema.Struct({
+  id: Caption,
+  version: Caption,
+  ...DetailFields.fields,
+});
+export type DetailSummary = typeof DetailSummary.Type;
+const DetailValue = Schema.RedactedFromValue(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(360000)),
+);
+export const PersonalDetailsInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list") }),
+  Schema.Struct({
+    action: Schema.Literal("save"),
+    revision: Caption,
+    id: Schema.optional(Caption),
+    version: Schema.optional(Caption),
+    fields: DetailFields,
+    value: Schema.optional(DetailValue),
+  }),
+  Schema.Struct({ action: Schema.Literals(["remove", "show"]), revision: Caption, id: Caption }),
+]);
+export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
+export const PersonalDetailsResult = Schema.Struct({
+  revision: Caption,
+  items: Schema.Array(DetailSummary),
+  value: Schema.optional(DetailValue),
+});
+export type PersonalDetailsResult = typeof PersonalDetailsResult.Type;

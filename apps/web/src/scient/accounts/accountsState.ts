@@ -212,6 +212,7 @@ export const accountsState = {
   fillValues: command("fillValues", WS_METHODS.accountsFillValues),
   rememberHujiId: command("rememberHujiId", WS_METHODS.accountsRememberHujiId),
   neverAsk: command("neverAsk", WS_METHODS.accountsNeverAsk),
+  details: command("details", WS_METHODS.accountsDetails),
   reveal: command("reveal", WS_METHODS.accountsReveal),
   putBackPassword: command("usePassword", WS_METHODS.accountsUsePassword),
   removePasswordVersion: command("removePasswordVersion", WS_METHODS.accountsRemovePasswordVersion),

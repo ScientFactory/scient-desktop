@@ -5,6 +5,7 @@ import {
   AccountId,
   AccountsError,
   defaultAccountControls,
+  type PersonalDetailsInput,
   type AccountControls,
   type AccountSetControlsInput,
   type AccountSummary,
@@ -281,9 +282,37 @@ it("sorts, turns off and runs a task as an account, each with a way back", async
 
 it("opens Personal details from the ordinary Accounts list and returns to it", async () => {
   using _server = accountsServer([]);
+  let saved: Extract<PersonalDetailsInput, { action: "save" }> | undefined;
+  using _details = answerRpc(WS_METHODS.accountsDetails, (input: PersonalDetailsInput) =>
+    Effect.sync(() => {
+      if (input.action === "save") saved = input;
+      if (input.action === "remove") saved = undefined;
+      return {
+        revision: "sample",
+        items: saved ? [{ ...saved.fields, id: "entry" }] : [],
+        ...(input.action === "show" ? { value: saved?.value } : {}),
+      };
+    }),
+  );
   await using _app = await openApp("/settings/accounts");
   await page.getByRole("button", { name: "Personal details", exact: true }).click();
   await expect.element(page.getByRole("heading", { name: "Personal details" })).toBeVisible();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Add detail").click();
+  await button("Email").click();
+  await page.getByRole("textbox", { name: "Label", exact: true }).fill("Campus");
+  await page.getByRole("textbox", { name: "Value", exact: true }).fill("contact@campus.example");
+  await page.getByRole("textbox", { name: /Cards .*commas/ }).fill("University, Work");
+  await button("Save").click();
+  await button("Work").click();
+  await expect.element(page.getByText("Campus", { exact: true })).toBeVisible();
+  await button("University").click();
+  await button("Show").click();
+  await expect.element(page.getByText("contact@campus.example", { exact: true })).toBeVisible();
+  await button("Edit").click();
+  await button("Remove detail").click();
+  await button("Remove everywhere").click();
+  await expect.element(page.getByText("No details yet")).toBeVisible();
   await page.getByRole("button", { name: "Back to Accounts" }).click();
   await expect
     .element(page.getByRole("button", { name: "Personal details", exact: true }))

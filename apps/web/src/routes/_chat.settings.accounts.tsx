@@ -3,31 +3,25 @@ import { lazy, Suspense } from "react";
 import { AccountsPage } from "../scient/accounts/AccountsPage";
 import { accountsSearch } from "../scient/accounts/accountsLink";
 
-const PersonalDetails = import.meta.env.DEV
-  ? lazy(() => import("../scient/accounts/personalDetails/PersonalDetails"))
-  : null;
-
+const SavedDetails = lazy(() => import("../scient/accounts/personalDetails/SavedDetails"));
 function SettingsAccountsRoute() {
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
-  if (PersonalDetails && search.personalDetails === "demo") {
+  if (search.personalDetails === "saved")
     return (
       <Suspense fallback={null}>
-        <PersonalDetails
-          onBack={() => void navigate({ search: ({ personalDetails: _demo, ...rest }) => rest })}
+        <SavedDetails
+          onBack={() => void navigate({ search: ({ personalDetails: _saved, ...rest }) => rest })}
         />
       </Suspense>
     );
-  }
   return <AccountsPage link={search} />;
 }
 
 export const Route = createFileRoute("/_chat/settings/accounts")({
   validateSearch: (raw) => ({
     ...accountsSearch(raw),
-    ...(import.meta.env.DEV && raw.personalDetails === "demo"
-      ? { personalDetails: "demo" as const }
-      : {}),
+    ...(raw.personalDetails === "saved" ? { personalDetails: "saved" as const } : {}),
   }),
   component: SettingsAccountsRoute,
 });

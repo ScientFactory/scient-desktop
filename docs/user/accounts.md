@@ -9,6 +9,14 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Personal details
+
+On the desktop, open **Accounts & secrets → Personal details → Add detail**. Save a value once. Give it a short label and describe when to use it. A card groups details by a name you choose. Enter several card names separated by commas to reuse one entry. For example, put the same email on University and Research, then add another one for Finance. Changing the first address updates both cards.
+
+Use **Custom text** for a sign-off or a membership reference. Use **Private note**, **ID number** or **Signature image** for something agents should never look up. An image is saved as a resized PNG. Choose **Show** to see it and download a copy. This does not sign a document. Keep website passwords in Accounts. Link a login or a browser profile under **Edit** to help identify the right detail. A link does not sign you in or grant permission.
+
+Everything starts private on this computer. In **Agent access** you can let agents in specific projects read an ordinary detail, including its value, label, cards and use instructions. That includes scheduled tasks and subagents in those projects. Information returned to a model can appear in chat history. Removing access stops future lookups. It cannot recall earlier answers. Never put a password in a shareable field.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter

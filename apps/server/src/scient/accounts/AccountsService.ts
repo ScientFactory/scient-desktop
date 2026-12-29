@@ -310,6 +310,7 @@ export const fail = (reason: AccountsError["reason"], message: string) =>
   new AccountsError({ reason, message });
 
 export interface AccountsServiceShape {
+  readonly personalDetails?: import("./personalDetails.ts").PersonalDetailsStore;
   readonly setHandoff: (
     handoff: AccountHandoff,
     reveal?: Effect.Effect<void, AccountsError>,

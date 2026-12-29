@@ -190,6 +190,31 @@ export const accountAgentOperations = {
     manageAccount(input, (accountId) => checkOne({ accountId })),
   scient_browser_profiles: manageBrowserProfiles,
   scient_account_check: checkOne,
+  scient_personal_details: Effect.fn("AccountsAgent.details")(function* (input: {
+    query?: string | undefined;
+    id?: string | undefined;
+    offset?: number | undefined;
+    accountId?: string | undefined;
+    profileId?: string | undefined;
+  }) {
+    const scope = yield* accountSessionScope();
+    const accounts = yield* AccountsService;
+    if (!scope.projectId || !accounts.personalDetails)
+      return yield* fail("denied", "Open a project to use shared personal details.");
+    const session = yield* accounts.forSession(scope);
+    if (!session.agentAccess)
+      return yield* fail("denied", "Agent access to Accounts is turned off.");
+    if (
+      (input.accountId &&
+        !session.accounts.some(
+          (a) => a.accountId === input.accountId && a.controls.access !== "off",
+        )) ||
+      (input.profileId &&
+        !session.profiles.some((p) => p.profileId === input.profileId && p.access !== "off"))
+    )
+      return yield* fail("denied", "That linked account or profile is unavailable.");
+    return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", input);
+  }),
   scient_accounts_list: Effect.fn("AccountsAgent.list")(function* () {
     const accounts = yield* AccountsService;
     const scope = yield* accountSessionScope();

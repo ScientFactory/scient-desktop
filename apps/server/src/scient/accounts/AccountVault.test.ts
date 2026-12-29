@@ -36,6 +36,18 @@ const key = () =>
 const material = () => Redacted.make(new TextEncoder().encode(syntheticValue()));
 
 describe("AccountVault", () => {
+  it.effect("will not replace a lost vault key when only personal details remain", () =>
+    Effect.gen(function* () {
+      const { store, blobs } = memoryStore();
+      blobs.set(
+        "personal-details-v1",
+        yield* encryptBlob(key(), "personal-details-v1", material()),
+      );
+      const vault = yield* makeAccountVault(store, "/synthetic/check", noKeychain);
+      yield* Effect.flip(vault.protection);
+      expect(blobs.has("accounts-master-key")).toBe(false);
+    }),
+  );
   it.effect("checks the open vault again without creating, repairing or reading any password", () =>
     Effect.gen(function* () {
       const { store, blobs } = memoryStore();

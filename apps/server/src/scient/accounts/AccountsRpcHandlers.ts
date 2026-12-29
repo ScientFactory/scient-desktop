@@ -819,6 +819,18 @@ export const makeAccountsRpcHandlers = ({
       observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
       observeEmpty(WS_METHODS.accountsNeverAsk, accounts.neverAsk(input)),
+    [WS_METHODS.accountsDetails]: (input) =>
+      observe(
+        WS_METHODS.accountsDetails,
+        caller?.subject === "desktop-bootstrap" && accounts.personalDetails
+          ? accounts.personalDetails.run(input)
+          : Effect.fail(
+              new AccountsError({
+                reason: "denied",
+                message: "Open Personal details in the desktop app on this computer.",
+              }),
+            ),
+      ),
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,

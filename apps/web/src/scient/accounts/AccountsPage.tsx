@@ -2046,8 +2046,14 @@ function AccountsContent({
         ]
       : []),
   ];
-  const demoTitle = import.meta.env.DEV ? gt`Personal details` : null;
-  const demoMatches = demoTitle && demoTitle.toLowerCase().includes(query);
+  const primaryDetails = usePrimaryEnvironmentId();
+  const detailsTitle =
+    canWrite &&
+    (window.desktopBridge || import.meta.env.MODE === "test") &&
+    environmentId === primaryDetails
+      ? gt`Personal details`
+      : null;
+  const detailsMatch = detailsTitle && detailsTitle.toLowerCase().includes(query);
   const codesMatch =
     supportsCodes &&
     canWrite &&
@@ -2186,23 +2192,23 @@ function AccountsContent({
         !matchingLogins.length &&
         !matchingKeys.length &&
         !servicesFound.length &&
-        !demoMatches &&
+        !detailsMatch &&
         !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
-        {demoMatches && (
+        {detailsMatch && (
           <ListRow
             icon={<ContactRoundIcon />}
-            title={demoTitle}
-            openLabel={demoTitle}
-            detail={gt`Prototype`}
+            title={detailsTitle}
+            openLabel={detailsTitle}
+            detail={gt`On this computer`}
             onOpen={() =>
               void navigate({
                 to: "/settings/accounts",
-                search: (prev) => ({ ...prev, personalDetails: "demo" as const }),
+                search: (prev) => ({ ...prev, personalDetails: "saved" as const }),
               })
             }
           />

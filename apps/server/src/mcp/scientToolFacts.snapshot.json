@@ -1097,6 +1097,15 @@
     "openWorld": true,
     "destructive": true
   },
+  "scient_personal_details": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "scient_podcast_cancel": {
     "effect": "workspace-write",
     "approval": "ask",

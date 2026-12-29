@@ -225,7 +225,9 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
   ) {
     const names = store.listNames ? yield* store.listNames.pipe(Effect.mapError(unavailable)) : [];
     for (const name of new Set(["accounts-state", "accounts-activity", ...names])) {
-      const direct = /^accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)/u.test(name);
+      const direct =
+        name === "personal-details-v1" ||
+        /^accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)/u.test(name);
       const connector = /^connector-[a-f0-9-]{36}$/u.test(name);
       if (!direct && !connector && !/^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u.test(name))
         continue;

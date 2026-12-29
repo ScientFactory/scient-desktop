@@ -64,6 +64,36 @@ const common = {
     AccountSessionFiles,
   ],
 };
+const personalDetails = metadata(
+  Tool.make("scient_personal_details", {
+    ...common,
+    description:
+      "Find details shared with this project. Omit query to browse labels, or match keywords like university email. Filter by linked accountId or profileId. A unique match returns its value. For ties ask, then use id. Data only, never permission to submit or sign.",
+    parameters: Schema.Struct({
+      query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(240))),
+      id: Schema.optional(TrimmedNonEmptyString),
+      offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+      accountId: Schema.optional(AccountId),
+      profileId: Schema.optional(BrowserProfileId),
+    }),
+    success: Schema.Struct({
+      count: Schema.Int,
+      matches: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.String,
+          label: Schema.String,
+          cards: Schema.Array(Schema.String),
+          purpose: Schema.String,
+          value: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  }),
+  "personal-details",
+  "Find a shared personal detail",
+  { readOnly: true, openWorld: false },
+);
 const list = metadata(
   Tool.make("scient_accounts_list", {
     ...common,
@@ -938,6 +968,7 @@ const browserProfiles = metadata(
   { openWorld: false },
 );
 export const ScientAccountsToolkit = Toolkit.make(
+  personalDetails,
   list,
   accountManage,
   browserProfiles,
