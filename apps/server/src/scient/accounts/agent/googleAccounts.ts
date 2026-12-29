@@ -91,7 +91,8 @@ export const googleDetectionScript = String.raw`(() => {
   const addresses = buttons.length === 1
     ? buttons[0].getAttribute("aria-label").match(/[^\s()<>@]+@[^\s()<>@]+\.[^\s()<>@]+/g)
     : undefined;
-  return { ...page, identity: addresses?.length === 1 ? addresses[0] : undefined };
+  const unique = new Set(addresses?.map(address => address.toLowerCase()));
+  return { ...page, identity: unique.size === 1 ? addresses[0] : undefined };
 })()`;
 
 export function showsGoogleAccount(requested: URL, page: ProfileDetection, email: string) {

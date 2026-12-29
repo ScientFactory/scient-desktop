@@ -17,7 +17,10 @@ export type GoogleAnswer = readonly DesktopGoogleSession[] | null;
 // Only Google's address rows have this meaning. A browser's owner and a saved
 // password say nothing about which Google accounts are active in the profile.
 export function googleAddresses(accounts: readonly AccountSummary[], profileId: string) {
-  const rows = new Map<string, { email: string; state: "signed-in" | "signed-out" | "unknown" }>();
+  const rows = new Map<
+    string,
+    { email: string; state: "signed-in" | "signed-out" | "pending" | "unknown" }
+  >();
   for (const { details, secrets, signIn } of accounts) {
     if (
       details.kind !== "website" ||
@@ -38,7 +41,9 @@ export function googleAddresses(accounts: readonly AccountSummary[], profileId: 
           ? "signed-in"
           : signIn?.state === "signed-out"
             ? "signed-out"
-            : "unknown",
+            : signIn?.googlePending
+              ? "pending"
+              : "unknown",
     });
   }
   return [...rows.values()];
