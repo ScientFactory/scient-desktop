@@ -1020,7 +1020,7 @@ export class SheetDocument {
   }
 
   /** How a save ended that was sent before the file was opened here. These edits may go on from what it holds. */
-  private async hears(revision: string, failed: Failed | undefined, message?: SheetMessage) {
+  async hears(revision: string, failed: Failed | undefined, message?: SheetMessage) {
     await this.loading?.catch(() => undefined);
     if (!failed) {
       this.noticed(revision, true);
@@ -1050,7 +1050,7 @@ export class SheetDocument {
   }
 
   /** After the last save of the file: one closed during it can be at rest now. */
-  private async rested(): Promise<void> {
+  async rested(): Promise<void> {
     await closing.get(this.key);
     if (!this.closed || this.underWay) return;
     await this.rest();
