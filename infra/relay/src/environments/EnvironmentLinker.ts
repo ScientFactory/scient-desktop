@@ -25,6 +25,10 @@ import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as RelayConfiguration from "../Config.ts";
 
+// SCIENT-FORK:START link-supersession
+import * as LinkSupersession from "./LinkSupersession.ts";
+// SCIENT-FORK:END link-supersession
+
 // Matches `verifyRelayJwt`, which accepts a challenge for this long past its expiry.
 const LINK_CHALLENGE_CLOCK_TOLERANCE_SECONDS = 60;
 
@@ -145,6 +149,9 @@ function isLoopbackManagedTunnelOrigin(
 }
 
 const make = Effect.gen(function* () {
+  // SCIENT-FORK:START link-supersession
+  const supersession = yield* LinkSupersession.LinkSupersession;
+  // SCIENT-FORK:END link-supersession
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const transactions = yield* RelayDb.RelayTransactions;
   const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
@@ -327,6 +334,9 @@ const make = Effect.gen(function* () {
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
+        // SCIENT-FORK:START link-supersession — recovery may have left the old inbox behind.
+        if (allocated !== null) yield* supersession.clearUnusedInbox(allocated);
+        // SCIENT-FORK:END link-supersession
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
           target: allocated,
@@ -376,9 +386,32 @@ const make = Effect.gen(function* () {
               ...input,
               proof: verified,
               endpoint,
-              renews: renewOnly ? existing?.linkedAt : undefined,
+              // SCIENT-FORK:START link-supersession
+              // Even an explicit refresh must not revive a link revoked during provisioning.
+              // A fresh request after removal still creates a new link.
+              renews: existing?.linkedAt,
+              // SCIENT-FORK:END link-supersession
             })
             .pipe(
+              // SCIENT-FORK:START link-supersession
+              // Upsert serializes switches for this identity. A different account may
+              // have removed the provisioned tunnel before we acquired that lock.
+              Effect.tap((saved) =>
+                Effect.gen(function* () {
+                  const tunnelId = provisioned?.runtime.tunnelId;
+                  if (!saved || tunnelId === undefined) return;
+                  const current = yield* managedEndpointProvider.prepareDeprovision(key);
+                  if (current?.tunnelId !== tunnelId || current.tunnelReleasedAt !== null) {
+                    return yield* new ManagedEndpointProvider.ManagedEndpointProvisioningFailed({
+                      ...key,
+                      stage: "verify-tunnel",
+                      reason: "claim-lost",
+                      tunnelId,
+                    });
+                  }
+                }),
+              ),
+              // SCIENT-FORK:END link-supersession
               Effect.flatMap((saved) =>
                 saved
                   ? credentials.create({
@@ -409,6 +442,9 @@ const make = Effect.gen(function* () {
           unused.tunnelId === provisioned?.runtime.tunnelId &&
           (yield* links.getForUser(key))?.endpoint.providerKind !== "cloudflare_tunnel"
         ) {
+          // SCIENT-FORK:START link-supersession — cleanup may have skipped our locked tunnel.
+          yield* supersession.clearUnusedInbox(unused);
+          // SCIENT-FORK:END link-supersession
           yield* managedEndpointProvider.deprovision({
             ...key,
             target: unused,
@@ -417,6 +453,13 @@ const make = Effect.gen(function* () {
         }
         return yield* linkRemoved;
       }
+      // SCIENT-FORK:START link-supersession — direct and host-approved links share this commit.
+      yield* supersession.cleanup({
+        userId: input.userId,
+        environmentId: verified.environmentId,
+        environmentPublicKey: verified.environmentPublicKey,
+      });
+      // SCIENT-FORK:END link-supersession
       return {
         environmentId: verified.environmentId,
         endpoint,
