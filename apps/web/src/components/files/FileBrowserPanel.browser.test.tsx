@@ -9,6 +9,8 @@ import type {
   ProjectListDirectoryInput,
 } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { projectEnvironment } from "~/state/projects";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
@@ -331,8 +333,19 @@ describe("FileBrowserPanel", () => {
       "packages/app/dist": [entry("packages/app/dist/assets", "directory")],
       "packages/app/dist/assets": [],
     };
+    // Only directory listings carry Git status. The path index does not.
+    using _list = vi.spyOn(projectEnvironment, "listEntries").mockImplementation(({ input }) => {
+      const entries = (files.directories[input.directoryPath ?? ""] ?? []).map(
+        ({ relativePath: path }) => ({
+          path,
+          kind: "directory" as const,
+          ignored: path.startsWith("packages/app/dist"),
+        }),
+      );
+      return Atom.make(AsyncResult.success({ entries, truncated: false }));
+    });
     await using screen = await renderPanel({ cwd: "/repo-open-in-search" });
-    files.searchEntries = [{ path: "packages/app/dist", kind: "directory", ignored: true }];
+    files.searchEntries = [{ path: "packages/app/dist", kind: "directory" }];
     await screen.search("dist");
     const folder = "packages/app/dist/";
     const listed = () =>
@@ -347,11 +360,6 @@ describe("FileBrowserPanel", () => {
         expect.arrayContaining(["packages", "packages/app", "packages/app/dist"]),
       ),
     );
-    files.searchEntries = [
-      ...files.searchEntries,
-      { path: "packages/app/dist/assets", kind: "directory", ignored: true },
-    ];
-    await screen.rerender();
     await vi.waitFor(() => expect(listed()).toContain("packages/app/dist/assets"));
     expect(screen.searchInput().value).toBe("dist");
   });

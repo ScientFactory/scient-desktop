@@ -278,25 +278,15 @@ export function useScientLazyWorkspaceTreeLoading({
     (!hasCurrentSearch ||
       pathSearch.isPending ||
       (pathSearch.entries.length > 0 && searchResultKey !== primedSearchKey));
+  const listEntries = async (directoryPath: string) => {
+    const result = await executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } }),
+      { refresh: true, reportFailure: false, reportDefect: false },
+    );
+    return result._tag === "Success" ? result.value.entries : [];
+  };
   const openSearchDirectory = (directory: string, hostFolder: boolean) =>
-    treeControllerRef.current?.openSearchDirectory(directory, async (parent, child) => {
-      if (hostFolder) return true;
-      // Search hits can omit the only child and its Git status. Ask T3 about the
-      // parent before descending into a potentially large ignored directory.
-      if (pathSearch.entries.some((entry) => entry.path === parent && entry.ignored)) return true;
-      const known = pathSearch.entries.find((entry) => entry.path === child)?.ignored;
-      if (known !== undefined) return !known;
-      const result = await executeAtomQuery(
-        appAtomRegistry,
-        projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath: parent } }),
-        { refresh: true, reportFailure: false, reportDefect: false },
-      );
-      return (
-        result._tag === "Success" &&
-        result.value.entries.some(
-          (entry) => entry.path === child && entry.kind === "directory" && !entry.ignored,
-        )
-      );
-    });
+    treeControllerRef.current?.openSearchDirectory(directory, hostFolder ? null : listEntries);
   return { isSearchPending, openSearchDirectory };
 }
