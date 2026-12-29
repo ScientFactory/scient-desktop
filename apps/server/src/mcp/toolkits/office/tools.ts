@@ -129,7 +129,7 @@ const Done = {
 };
 
 const ScientWordContextTool = Tool.make("scient_word_context", {
-  description: "Open DOCX files and selection here. Recheck pending or selectionStale.",
+  description: "Find open DOCX files and the visible selection.handle. Recheck pending or stale.",
   parameters: Schema.Struct({ path: Schema.optionalKey(DocxPath) }),
   success: WordContextResult,
   failure: ScientOfficeToolError,
@@ -333,9 +333,10 @@ const Edit = Schema.Union([
 
 const ScientWordEditTool = Tool.make("scient_word_edit", {
   description:
-    "Live DOCX. Replace exact text with paragraph ID, old, new OR send atomic edits. Read IDs first. Include source paragraph IDs in dependsOn to guard claims. Reread stale sources and targets. Retry lost replies identically. Check saved. Never script open drafts. Only on request, suggest or send one review alone without suggest.",
+    "To replace selected text, prefer just selection (scient_word_context handle) and new. Otherwise read IDs first, send path with paragraph, old, new or atomic edits. Guard sources via dependsOn. Reread stale IDs. Retry identically. Check saved. Never script open drafts. Suggest or review only on request. Review alone.",
   parameters: Schema.Struct({
-    path: DocxPath,
+    selection: Schema.optionalKey(NonEmpty),
+    path: Schema.optionalKey(DocxPath),
     paragraph: Schema.optionalKey(NonEmpty),
     old: Schema.optionalKey(LiteralText),
     new: Schema.optionalKey(Schema.String),
@@ -347,6 +348,7 @@ const ScientWordEditTool = Tool.make("scient_word_edit", {
     suggest: Schema.optionalKey(Schema.Boolean),
   }),
   success: Schema.Struct({
+    path: Schema.optionalKey(Schema.String),
     edit: Schema.optionalKey(
       Schema.String.annotate({ description: "For scient_word_undo. Absent if nothing changed." }),
     ),
@@ -363,7 +365,7 @@ const ScientWordEditTool = Tool.make("scient_word_edit", {
   .annotate(ScientOperation, operation("office.word.edit"));
 
 const ScientWordUndoTool = Tool.make("scient_word_undo", {
-  description: "Undo your DOCX edit by scient_word_edit ID. On conflict reread before reversing.",
+  description: "Undo your scient_word_edit ID. Reread on conflict.",
   parameters: Schema.Struct({ path: DocxPath, edit: NonEmpty }),
   success: Schema.Struct(Done),
   failure: ScientOfficeToolError,

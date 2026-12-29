@@ -2,13 +2,77 @@ import type { AgentReview } from "./agentReview.ts";
 import type { OfficeStep } from "./merge.ts";
 import { textHunks } from "./merge.ts";
 import { type OfficeChange, type OfficeEditor, refuseOverlaps } from "./officeDocument.ts";
-import { paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
+import { OBJECT, paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
 
 export interface OfficeAgentEditOptions {
   readonly author: string;
   readonly suggest?: boolean;
   /** Also check these previously read paragraphs, even when the command leaves them alone. */
   readonly dependsOn?: ReadonlyArray<string>;
+}
+
+interface Point {
+  readonly paragraph: string;
+  readonly offset: number;
+}
+export interface SelectedText {
+  readonly from: Point;
+  readonly to: Point;
+  readonly text: string;
+}
+
+/** A visible quote can include fields, pending suggestions or parts of a number. */
+export function canReplaceSelection(p: WordParagraph, { from, to, text }: SelectedText) {
+  return (
+    p.story === "body" &&
+    p.id === from.paragraph &&
+    p.id === to.paragraph &&
+    from.offset >= 0 &&
+    from.offset < to.offset &&
+    to.offset <= p.text.length &&
+    text === p.text.slice(from.offset, to.offset) &&
+    text.isWellFormed() &&
+    !text.includes(OBJECT) &&
+    ![...p.within.keys()].some((offset) => from.offset <= offset && offset <= to.offset) &&
+    numberAcross(p.text, from.offset) === null &&
+    numberAcross(p.text, to.offset) === null &&
+    !p.revisions.some(
+      ({ kind, start, proposed }) =>
+        kind !== "format" && start < to.offset && start + proposed.length > from.offset,
+    )
+  );
+}
+
+// Change only differing words, so formatting and cursors beside them stay in place.
+function replaceAt(paragraph: string, start: number, old: string, replacement: string) {
+  return textHunks(old, replacement).map((hunk): OfficeStep => ({
+    op: "replace",
+    paragraph,
+    start: start + hunk.start,
+    end: start + hunk.end,
+    text: hunk.text,
+  }));
+}
+
+/** A verified selection is its own read. It never authorizes a search or a larger edit. */
+export function applySelectionEdit(
+  editor: OfficeEditor,
+  selection: SelectedText,
+  replacement: string,
+) {
+  const { from, to, text } = selection;
+  const [p, other] = editor.read().filter(({ id }) => id === from.paragraph);
+  if (!p || other || !canReplaceSelection(p, selection))
+    throw new Error("This request made no new edit. The selected text cannot be replaced here.");
+  if (replacement === text) return { edit: null, changed: [] };
+  if (/[\r\n\uFFFC]/u.test(replacement))
+    throw new Error("This request made no new edit. Use plain text within one paragraph.");
+  const expected = p.text.slice(0, from.offset) + replacement + p.text.slice(to.offset);
+  const edit = editor.edit(replaceAt(p.id, from.offset, text, replacement), {
+    author: "Scient agent",
+    expectedText: { paragraph: p.id, text: expected },
+  });
+  return { edit, changed: editor.read().filter(({ id }) => id === p.id) };
 }
 
 /** What an agent may ask for. Paragraph IDs come from a read. */
@@ -130,14 +194,7 @@ export function applyAgentEdits(
         return [];
       case "replace": {
         const at = find(edit.paragraph, edit.old, edit.occurrence);
-        // Only the words that differ, so formatting and someone's cursor beside them stay.
-        return textHunks(edit.old, edit.new).map((hunk): OfficeStep => ({
-          op: "replace",
-          paragraph: at.paragraph,
-          start: at.start + hunk.start,
-          end: at.start + hunk.end,
-          text: hunk.text,
-        }));
+        return replaceAt(at.paragraph, at.start, edit.old, edit.new);
       }
       case "insert":
         return [

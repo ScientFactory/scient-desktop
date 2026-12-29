@@ -165,6 +165,13 @@ function styleName(pkg: WordPackage, style: string): string {
 
 export type { WordParagraph };
 
+interface EditOptions {
+  readonly author: string;
+  readonly suggest?: boolean;
+  /** For a selected range, only this paragraph's text may change, to exactly this value. */
+  readonly expectedText?: { readonly paragraph: string; readonly text: string };
+}
+
 /** What can be done to the document during a turn. */
 export interface OfficeEditor {
   read(): WordParagraph[];
@@ -173,10 +180,7 @@ export interface OfficeEditor {
    * Makes every change or none, as one step that can be undone alone, by the name that comes back.
    * Null when nothing is different by it.
    */
-  edit(
-    changes: ReadonlyArray<OfficeChange>,
-    options: { readonly author: string; readonly suggest?: boolean },
-  ): string | null;
+  edit(changes: ReadonlyArray<OfficeChange>, options: EditOptions): string | null;
 }
 
 interface Job {
@@ -445,7 +449,7 @@ export class OfficeDocument {
     hand: Hand,
     actor: OfficeActor,
     changes: ReadonlyArray<OfficeChange>,
-    options: { readonly author: string; readonly suggest?: boolean },
+    options: EditOptions,
   ): string | null {
     refuseOverlaps(changes);
     for (const change of changes) {
@@ -632,6 +636,20 @@ export class OfficeDocument {
           }
         }
         keepPending(pkg, view.pkg, own);
+      }
+      // Verify the proposed result before the room, journal or any collaborator sees it.
+      const expected = options.expectedText;
+      if (expected) {
+        const after = paragraphsIn(view.pkg);
+        if (
+          now.length !== after.length ||
+          now.some(
+            ({ id, text }, i) =>
+              id !== after[i]!.id ||
+              after[i]!.text !== (id === expected.paragraph ? expected.text : text),
+          )
+        )
+          throw new Error("Could not replace just the selected text. Nothing was changed.");
       }
       return result;
     });

@@ -9,7 +9,13 @@ Deliver a Word file that preserves the source features the task depends on. Veri
 
 ## Existing project documents
 
-When the user means the open document or selected text, use `scient_word_context` if available. Check visibility, path and version. Wait for pending typing to settle. If the target is ambiguous or the selection is stale, resolve it before editing.
+When the user means the open document or selected text, call `scient_word_context` without a path. Check visibility, path and version. Wait for pending typing to settle.
+
+For a direct replacement of selected text, prefer just two fields in `scient_word_edit`. Copy the visible editor's `selection.handle` string into `selection` and put the replacement string in `new`. Omit the path. No separate read is needed. Check the path, changed paragraph and saved status in the edit receipt. A `saved` flag from context describes the document when you checked it. It cannot confirm a later edit.
+
+If the handle is missing or refused, refresh `scient_word_context` without a path. Check whether two Word editors are visible, including two views of one file. Confirm the same selection before retrying. Ask the user to clarify or reselect if the target changed, spans paragraphs or remains ambiguous. Never fall back to search, count duplicates or rewrite a paragraph to target selected text.
+
+The handle supports direct replacements only. To suggest a change, format or comment on selected text, read the live paragraph and verify the version and exact selected range. Use the ordinary edit form only if the selected text is unique in that paragraph. Use `suggest: true` for a suggested replacement, or a `format` or `comment` operation as requested. Never make a direct change when the user asked for a suggestion. If the text repeats, ask for a unique selection. For broader requests use ordinary edits even when text is selected.
 
 For a trusted project DOCX, prefer `scient_word_read` when available. It includes edits that may be missing on disk. Use `query` with a distinctive phrase or an array of phrases to find any of them in one read. A string is always literal. For long passages, `compact: true` gives literal `[id, text]` rows with an optional third item for context, comments, revisions and read-only status. Check the actual wording and location of each match. Check for missing targets and truncated results before editing.
 
