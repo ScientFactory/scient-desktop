@@ -12,7 +12,7 @@ import {
   useLatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { pagedLayoutSettled, latexPagedKey } from "./latexPagedGeometry";
-import { mathReadingPreviewReady } from "./mathReadingPreview";
+import { installMathReadingPreview, mathReadingPreviewReady } from "./mathReadingPreview";
 import { openingMathPending } from "./latexOpeningReady";
 import { latexEquationReferencesKey } from "./latexEquationReferences";
 import { batch, click, press } from "./latexCdpInput.testkit";
@@ -25,6 +25,23 @@ function openingPreview() {
   host.attachShadow({ mode: "open" }).append(content);
   return { host, content };
 }
+
+it("keeps a normal text line at its final height while an inline formula is pending", () => {
+  const line = document.createElement("p");
+  line.style.cssText = "font: 16px/1.2 serif";
+  const preview = document.createElement("span");
+  preview.className = "scient-latex-math-preview";
+  const shadow = installMathReadingPreview(preview);
+  line.append("Value ", preview, " follows.");
+  document.body.append(line);
+  try {
+    const pending = line.getBoundingClientRect().height;
+    shadow.querySelector("[data-math-preview-content]")!.textContent = "x";
+    expect(line.getBoundingClientRect().height).toBe(pending);
+  } finally {
+    line.remove();
+  }
+});
 
 it("waits for every preview through retries, replacements and parked hosts before opening", () => {
   const root = document.createElement("div");

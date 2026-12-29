@@ -169,6 +169,11 @@ opening, scroll, typing and source checks for the candidate being reviewed.
 
 ## What made it slow, and must not return
 
+Keep notice state on the scroller. A workspace-wide `:has()` selector for
+the notice made Chromium recalculate styles throughout a long paper when
+the heading toolbar disappeared, even with no notice visible. Reading the
+writing line then forced that work into the first keystroke.
+
 Editing now validates paragraph splits, joins, deletion and source-history
 inverses against the changed source window and its adjacent blocks. Exact source
 patch checks and semantic round-trip checks remain mandatory. Setup changes,

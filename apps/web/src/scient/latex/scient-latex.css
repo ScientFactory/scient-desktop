@@ -170,7 +170,9 @@
     --scient-latex-visual-notice-height: 44px;
   }
 }
-.scient-latex-visual-workspace:has(> .scient-latex-visual-notice) .scient-latex-visual-scroll {
+/* Keep this state on the scroller. Testing the workspace with :has() makes
+   toolbar changes invalidate layout throughout long papers in Chromium. */
+.scient-latex-visual-scroll[data-latex-notice] {
   padding-bottom: calc(72px - var(--scient-latex-visual-notice-height));
 }
 .scient-latex-visual-notice {

@@ -2231,14 +2231,20 @@ and guide space rather than imposing a fixed field height.
 
 For stable opening, `latexOpeningReady.ts` reveals the first screen once the
 pane has width and the visible formula previews are drawn. It does not wait
-for distant formulas. The separate settled signal waits for full loading, a
+for distant formulas. Empty previews use a text baseline so a pending inline
+formula does not add extra space above an ordinary line. Tall or wide formulas
+can still change line breaks and page counts as they arrive.
+The separate settled signal waits for full loading, a
 settled page plan, fonts, formula and image previews, and stable layout across
 two more paints. Images still pending after five seconds get a retry placeholder.
 
 The entire document remains mounted after progressive loading; reading does not
 swap blocks for placeholder models. `latexProgressiveLoading.ts` begins around a
 remembered reading block with an approximately 8,000-character JSON budget, then
-adds slices above/below after animation frames. Its time estimate and minimum
+adds slices above/below after animation frames. While the paper is covered,
+browsers with idle callbacks give visible previews priority over the next
+slice, with a 32 ms timeout. Once revealed, slices use the usual timer.
+The time estimate and minimum
 fraction of loaded content bound the number of slices. Loading transactions do
 not enter source publication/history and editing remains disabled until the
 full projection is installed. A key, `beforeinput`, paste or drop on the

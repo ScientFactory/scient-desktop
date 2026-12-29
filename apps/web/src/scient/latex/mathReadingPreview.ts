@@ -18,6 +18,9 @@ function previewTemplate(doc: Document) {
   const style = doc.createElement("style");
   // Every formula uses the same CSS. Strip global font declarations once.
   style.textContent = `${staticMathStyles.replace(/@font-face\s*\{[^}]*\}/gu, "")}
+    /* An empty inline block sits entirely above the baseline. Give it a text
+       baseline while waiting for the worker so ordinary lines don't shrink. */
+    [data-math-preview-content]:empty::before { content: "\\200b"; }
     ::selection { background: transparent; color: inherit; }
     ${mathLanguageStyles}
   `;

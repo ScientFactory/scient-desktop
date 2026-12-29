@@ -14009,6 +14009,114 @@ function LatexVisualEditorReady(
       {editor && !readOnly ? <LatexListControls editor={editor} /> : null}
     </LatexContextTools>
   );
+  const visualNotice =
+    (props.sourceError ?? notice) !== null ? (
+      <LatexVisualNotice message={props.sourceError ?? notice}>
+        <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+        {!unsynced && !props.sourceError && (
+          <Button size="icon-xs" variant="ghost" onClick={() => setNotice(null)}>
+            <XIcon aria-hidden />
+            <span className="sr-only">
+              <T>Dismiss</T>
+            </span>
+          </Button>
+        )}
+        {unsynced ? (
+          <>
+            <Button
+              size="xs"
+              variant="ghost"
+              data-notice-overflow
+              onClick={() =>
+                setNotice(gt`Your draft is kept locally and has not replaced the file.`)
+              }
+            >
+              <T>Keep draft</T>
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              data-notice-overflow
+              onClick={() => {
+                cancelTyping.current?.();
+                cancelSourcePublish.current?.();
+                cancelConversion.current?.();
+                cancelConversion.current = null;
+                pendingTyping.current = null;
+                pendingTypingEvents.current = [];
+                pendingSourceEdit.current = null;
+                reportDraft("ordinary-text", false);
+                reportDraft("source-publication", false);
+                discardOwnTyping();
+                const snapshot = ownedSnapshots.current.has(props.sourceSnapshot.id)
+                  ? currentSnapshot.current
+                  : props.sourceSnapshot;
+                currentSnapshot.current = snapshot;
+                currentSource.current = snapshot.source;
+                currentSetupSource.current = snapshot.setupSource;
+                processingContext.current = {
+                  rootSource: snapshot.rootSource ?? null,
+                  setupSource: snapshot.setupSource,
+                  allowRootUpdates: props.canEditRoot === true,
+                };
+                deferredSource.current = false;
+                accepted.current = null;
+                acceptedProjectionRepair.current = null;
+                ownedSnapshots.current.clear();
+                ownedSnapshots.current.add(snapshot.id);
+                sourceHistory.current = new WeakMap();
+                queuedSourceHistory.current = [];
+                installProjection(
+                  projectLatexVisualDocument(snapshot.source, 0, snapshot.setupSource),
+                  true,
+                );
+                if (editor)
+                  editor.view.updateState(
+                    EditorState.create({
+                      schema: editor.schema,
+                      doc: editor.state.doc,
+                      selection: editor.state.selection,
+                      plugins: editor.state.plugins,
+                    }),
+                  );
+                setUnsynced(false);
+                setNotice(null);
+              }}
+            >
+              <T>Discard draft</T>
+            </Button>
+          </>
+        ) : null}
+      </LatexVisualNotice>
+    ) : props.missingPreambleInput ? (
+      <LatexVisualNotice
+        message={gt`Visual could not find ${{ file: props.missingPreambleInput }} in this project. Restore the file or check its path to enable editing.`}
+      >
+        <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+      </LatexVisualNotice>
+    ) : sourceOnly ? (
+      <LatexVisualNotice
+        message={gt`Visual could not safely interpret this document. Edit the source or check the compiled PDF for the full layout.`}
+      >
+        <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+      </LatexVisualNotice>
+    ) : documentLanguage.issues.length > 0 ? (
+      <LatexVisualNotice
+        message={gt`${{
+          issues: documentLanguage.issues.map((issue) => messages(issue)).join(" "),
+        }} Compare with PDF for the resolved language and direction.`}
+      >
+        <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
+          <T>Open Source</T>
+        </Button>
+      </LatexVisualNotice>
+    ) : null;
   const readerControls = (
     <>
       {recovery === null ? null : (
@@ -14584,6 +14692,7 @@ function LatexVisualEditorReady(
                                 ) : null}
                                 <div
                                   className="scient-latex-visual-scroll"
+                                  data-latex-notice={visualNotice ? "" : undefined}
                                   ref={visualScroll}
                                   tabIndex={-1}
                                   style={
@@ -14723,127 +14832,7 @@ function LatexVisualEditorReady(
                               >
                                 {localPanel}
                               </div>
-                              {(props.sourceError ?? notice) !== null ? (
-                                <LatexVisualNotice message={props.sourceError ?? notice}>
-                                  <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                    <T>Open Source</T>
-                                  </Button>
-                                  {!unsynced && !props.sourceError && (
-                                    <Button
-                                      size="icon-xs"
-                                      variant="ghost"
-                                      onClick={() => setNotice(null)}
-                                    >
-                                      <XIcon aria-hidden />
-                                      <span className="sr-only">
-                                        <T>Dismiss</T>
-                                      </span>
-                                    </Button>
-                                  )}
-                                  {unsynced ? (
-                                    <>
-                                      <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        data-notice-overflow
-                                        onClick={() =>
-                                          setNotice(
-                                            gt`Your draft is kept locally and has not replaced the file.`,
-                                          )
-                                        }
-                                      >
-                                        <T>Keep draft</T>
-                                      </Button>
-                                      <Button
-                                        size="xs"
-                                        variant="ghost"
-                                        data-notice-overflow
-                                        onClick={() => {
-                                          cancelTyping.current?.();
-                                          cancelSourcePublish.current?.();
-                                          cancelConversion.current?.();
-                                          cancelConversion.current = null;
-                                          pendingTyping.current = null;
-                                          pendingTypingEvents.current = [];
-                                          pendingSourceEdit.current = null;
-                                          reportDraft("ordinary-text", false);
-                                          reportDraft("source-publication", false);
-                                          discardOwnTyping();
-                                          const snapshot = ownedSnapshots.current.has(
-                                            props.sourceSnapshot.id,
-                                          )
-                                            ? currentSnapshot.current
-                                            : props.sourceSnapshot;
-                                          currentSnapshot.current = snapshot;
-                                          currentSource.current = snapshot.source;
-                                          currentSetupSource.current = snapshot.setupSource;
-                                          processingContext.current = {
-                                            rootSource: snapshot.rootSource ?? null,
-                                            setupSource: snapshot.setupSource,
-                                            allowRootUpdates: props.canEditRoot === true,
-                                          };
-                                          deferredSource.current = false;
-                                          accepted.current = null;
-                                          acceptedProjectionRepair.current = null;
-                                          ownedSnapshots.current.clear();
-                                          ownedSnapshots.current.add(snapshot.id);
-                                          sourceHistory.current = new WeakMap();
-                                          queuedSourceHistory.current = [];
-                                          installProjection(
-                                            projectLatexVisualDocument(
-                                              snapshot.source,
-                                              0,
-                                              snapshot.setupSource,
-                                            ),
-                                            true,
-                                          );
-                                          if (editor)
-                                            editor.view.updateState(
-                                              EditorState.create({
-                                                schema: editor.schema,
-                                                doc: editor.state.doc,
-                                                selection: editor.state.selection,
-                                                plugins: editor.state.plugins,
-                                              }),
-                                            );
-                                          setUnsynced(false);
-                                          setNotice(null);
-                                        }}
-                                      >
-                                        <T>Discard draft</T>
-                                      </Button>
-                                    </>
-                                  ) : null}
-                                </LatexVisualNotice>
-                              ) : props.missingPreambleInput ? (
-                                <LatexVisualNotice
-                                  message={gt`Visual could not find ${{ file: props.missingPreambleInput }} in this project. Restore the file or check its path to enable editing.`}
-                                >
-                                  <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                    <T>Open Source</T>
-                                  </Button>
-                                </LatexVisualNotice>
-                              ) : sourceOnly ? (
-                                <LatexVisualNotice
-                                  message={gt`Visual could not safely interpret this document. Edit the source or check the compiled PDF for the full layout.`}
-                                >
-                                  <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                    <T>Open Source</T>
-                                  </Button>
-                                </LatexVisualNotice>
-                              ) : documentLanguage.issues.length > 0 ? (
-                                <LatexVisualNotice
-                                  message={gt`${{
-                                    issues: documentLanguage.issues
-                                      .map((issue) => messages(issue))
-                                      .join(" "),
-                                  }} Compare with PDF for the resolved language and direction.`}
-                                >
-                                  <Button size="xs" variant="ghost" onClick={props.onOpenSource}>
-                                    <T>Open Source</T>
-                                  </Button>
-                                </LatexVisualNotice>
-                              ) : null}
+                              {visualNotice}
                               {readerHost ? null : searchBar}
                               {readerHost ? (
                                 <DocumentFooter

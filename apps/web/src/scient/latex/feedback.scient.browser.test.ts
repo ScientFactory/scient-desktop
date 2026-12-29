@@ -16,8 +16,8 @@ it("yields to adjacent input but completes once before editing and releases its 
   const done = vi.fn();
   try {
     editor.view.dom.setAttribute("data-stable-opening", "");
-    // Without scheduler.yield the opening waits for frames, which the fake timers drive.
-    vi.stubGlobal("scheduler", undefined);
+    const workspace = document.createElement("div");
+    workspace.append(editor.view.dom);
     using _timers = fakeTimers();
     using listen = vi.spyOn(document, "addEventListener");
     const loader = loadLatexVisualDocument(editor, plan, { onDone: done });
@@ -34,7 +34,14 @@ it("yields to adjacent input but completes once before editing and releases its 
     adjacent();
     vi.advanceTimersByTime(60);
     expect(editor.state.doc.childCount).toBe(plan.end + 1);
+    // Input can arrive while a covered pane is waiting to load its next slice.
+    workspace.setAttribute("data-latex-staging", "");
+    const cancelIdle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", () => 42);
+    vi.stubGlobal("cancelIdleCallback", cancelIdle);
+    vi.advanceTimersToNextFrame();
     expect(loader.complete()).not.toBeNull();
+    expect(cancelIdle).toHaveBeenCalledExactlyOnceWith(42);
     expect(signal?.aborted).toBe(true);
     expect(editor.state.doc.eq(editor.schema.nodeFromJSON(plan.document))).toBe(true);
     expect(loader.complete()).toBeNull();

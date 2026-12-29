@@ -105,8 +105,10 @@ export function loadLatexVisualDocument(
   let forward = true;
   let cancelled = false;
   let frame = 0;
+  let idle: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const budget = editor.view.dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
+  const dom = editor.view.dom;
+  const budget = dom.hasAttribute("data-stable-opening") ? openingBudget() : null;
   const listeners = new AbortController();
   const finish = (complete: boolean) => {
     listeners.abort();
@@ -172,7 +174,11 @@ export function loadLatexVisualDocument(
   };
   const schedule = () => {
     frame = requestAnimationFrame(() => {
-      timer = setTimeout(step, 0);
+      // Give visible formula replies and the first paint priority over growing
+      // the hidden document. Bound the wait even if the renderer stays busy.
+      if (typeof requestIdleCallback === "function" && dom.closest("[data-latex-staging]"))
+        idle = requestIdleCallback(step, { timeout: 32 });
+      else timer = setTimeout(step, 0);
     });
   };
   if (plan.start <= 0 && plan.end >= blocks.length) {
@@ -181,7 +187,6 @@ export function loadLatexVisualDocument(
     });
   } else {
     if (budget) {
-      const dom = editor.view.dom;
       const notify = (event: Event) => {
         if (!dom.contains(event.target as Node)) budget.notify(performance.now());
       };
@@ -198,6 +203,7 @@ export function loadLatexVisualDocument(
     listeners.abort();
     cancelled = true;
     cancelAnimationFrame(frame);
+    if (idle !== undefined) cancelIdleCallback(idle);
     clearTimeout(timer);
   };
   // Input must not wait for slices: the blocks still missing arrive in one
