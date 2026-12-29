@@ -54,7 +54,7 @@ function lettersOf(root: WordElement): Letter[] {
   go(root, []);
   return row;
 }
-const textOf = (nodes: ReadonlyArray<WordElement>) =>
+export const textOf = (nodes: ReadonlyArray<WordElement>) =>
   nodes
     .flatMap(lettersOf)
     .map(({ char }) => char)

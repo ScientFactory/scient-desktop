@@ -7,7 +7,11 @@ import {
   useEditorState,
   useReviewGutter,
 } from "@docx-editor.dev/react";
-import type { OrderedSession, WordDraft } from "@scientfactory/scient-office/session";
+import {
+  type OrderedSession,
+  reviewCards,
+  type WordDraft,
+} from "@scientfactory/scient-office/session";
 import { useGT } from "gt-react";
 import { Check, Copy, MessageSquare, MessageSquarePlus, PencilLine, Reply, X } from "lucide-react";
 import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -178,8 +182,10 @@ function usePlace(
   return place;
 }
 
-const itemsIn = (editor: WordEditor | null) =>
-  (editor?.getReviewItems() ?? []).filter((item): item is Item => item.kind !== "custom");
+const itemsIn = (editor: WordEditor | null, session: OrderedSession) =>
+  reviewCards(editor?.getReviewItems() ?? [], session.window).filter(
+    (item): item is Item => item.kind !== "custom",
+  );
 const isReply = (item: Item) =>
   item.kind === "comment" && (item.parentId !== undefined || item.parentRevisionId !== undefined);
 const isThread = (item: Item) => !isReply(item) && item.anchorY !== null;
@@ -197,7 +203,7 @@ function useOpenForNew(
     if (editor !== null && !open && count > last.current) {
       // What was just typed may be a draft instead. It is no suggestion then.
       session.flushPendingJournals();
-      if (itemsIn(editor).filter(isThread).length <= last.current) return;
+      if (itemsIn(editor, session).filter(isThread).length <= last.current) return;
       editor.exec({ type: "toggleReviewPane" });
     }
     last.current = count;
@@ -393,7 +399,7 @@ export function WordReviewCards(props: {
   };
   useCommentDraftRequest(startDraft);
 
-  const items = itemsIn(editor);
+  const items = itemsIn(editor, session);
   const threads = items.filter(isThread);
   useOpenForNew(editor, session, open, threads.length);
   const active = draft !== null ? DRAFT : (threads.find((item) => item.isActive)?.key ?? "");
