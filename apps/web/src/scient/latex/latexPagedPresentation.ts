@@ -10,7 +10,7 @@ import {
   resetNaturalMeasurement,
   withVisibleBlocks,
 } from "./latexNaturalMeasurement";
-import { openingFlowCache, planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
+import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
 import {
   latexVisualLayoutProfile,
   CSS_PIXELS_PER_INCH,
@@ -72,8 +72,6 @@ import {
   type Presentation,
 } from "./latexPagedGeometry";
 export { latexPagedKey, visualPageAt } from "./latexPagedGeometry";
-
-const openFlow = openingFlowCache();
 
 function readsInPlace(node: DocumentNode, view: EditorView) {
   return (
@@ -1112,13 +1110,14 @@ export const LatexPagedPresentation = Extension.create<{
                 notes.push({ row, band, height, index });
               });
             }
-            const virtualPlan = yield* previousPlan
-              ? planPagedFlow(units, dimensions, previousPlan)
-              : openFlow(units, dimensions);
+            const virtualPlan = yield* planPagedFlow(units, dimensions, previousPlan);
             const landscape = new Set<number>();
+            const titlePages = new Set<number>();
             owners.forEach((owner, index) => {
               // A screen page shows a landscape region upright on a page of its own.
-              if (screenPage() === null && owner?.entry.node.attrs.layout?.kind === "landscape")
+              const kind = owner?.entry.node.attrs.layout?.kind;
+              if (kind === "titlepage") titlePages.add(virtualPlan.placements[index]!.page);
+              if (screenPage() === null && kind === "landscape")
                 landscape.add(virtualPlan.placements[index]!.page);
             });
             const settings = documentLayoutSettings(setup);
@@ -1146,21 +1145,36 @@ export const LatexPagedPresentation = Extension.create<{
             const presentation = latexPagedKey.getState(view.state);
             // A same-size title edit can keep every placement but change a running mark.
             const references = latexEquationReferencesKey.getState(view.state);
+            // Each running mark depends on the page of its heading. An earlier
+            // keystroke can move every source offset without changing any page.
+            let cursor = 0;
+            const headings = (references?.contents ?? []).map(
+              ({ title, level, position }, i, all) => {
+                if (i && position < all[i - 1]!.position) cursor = 0;
+                while (cursor < owners.length) {
+                  const owner = owners[cursor];
+                  if (owner && owner.entry.position + owner.part.from >= position) break;
+                  cursor++;
+                }
+                return { title, level, page: plan.placements[cursor]?.page ?? 0 };
+              },
+            );
             const marks = JSON.stringify([
               references?.titlePage,
               doc.firstChild?.attrs.kind === "title",
-              references?.contents.map(({ title, level, position }) => [title, level, position]),
+              headings,
               numbering.labels,
               numbering.numbers,
               [...numbering.styles],
               [...landscape],
+              [...titlePages],
             ]);
             if (
               previousPlan &&
               flowChangedFrom === Infinity &&
               publishedMarks === marks &&
               publishedPreamble === setup.slice(0, latexPreambleEnd(setup)) &&
-              virtualPlan.placements === previousPlan.placements
+              virtualPlan === previousPlan
             ) {
               let partIndex = 0;
               const unchanged = owners.every((owner, index) => {
@@ -1267,7 +1281,9 @@ export const LatexPagedPresentation = Extension.create<{
                   },
                   {
                     side: -1,
-                    key: `page-gap:${position}:${height}`,
+                    // ProseMirror maps the widget position. Only its local offset
+                    // and height affect the DOM when text before it changes.
+                    key: `page-gap:${offset}:${height}`,
                     pagedHeight: height,
                     ignoreSelection: true,
                   },
@@ -1756,11 +1772,6 @@ export const LatexPagedPresentation = Extension.create<{
               `${plan.sheets!.at(-1)!.top + plan.sheets!.at(-1)!.height}px`,
             );
             const running = latexRunningPageStyle(setup);
-            // Use the same reference snapshot as the reuse check.
-            const headings = (references?.contents ?? []).map((heading) => ({
-              ...heading,
-              page: geometry.find((part) => part.from >= heading.position)?.page ?? 0,
-            }));
             let headingIndex = 0,
               left = "",
               right = "";
@@ -1773,14 +1784,9 @@ export const LatexPagedPresentation = Extension.create<{
               }
               const firstStyle =
                 settings.firstPageStyle === "same" ? running.style : settings.firstPageStyle;
-              const titlePage = owners.some(
-                (owner, index) =>
-                  owner?.entry.node.attrs.layout?.kind === "titlepage" &&
-                  plan.placements[index]?.page === page,
-              );
               const style =
                 numbering.styles.get(page) ??
-                (titlePage
+                (titlePages.has(page)
                   ? "empty"
                   : page === 0 && firstStyle !== "default"
                     ? firstStyle

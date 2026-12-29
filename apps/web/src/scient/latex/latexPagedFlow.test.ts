@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { openingFlowCache, planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
+import { planPagedFlow, type PagedPlan, type PagedUnit } from "./latexPagedFlow";
 
 const dimensions = { height: 100, top: 10, bottom: 10, gap: 20 };
 const unit = (height: number, rest: Partial<PagedUnit> = {}): PagedUnit => ({
@@ -8,34 +8,23 @@ const unit = (height: number, rest: Partial<PagedUnit> = {}): PagedUnit => ({
   gap: 0,
   ...rest,
 });
-function plan(units: readonly PagedUnit[], previous?: PagedPlan) {
-  const iterator = planPagedFlow(units, dimensions, previous);
+function plan(units: readonly PagedUnit[], previous?: PagedPlan, page = dimensions) {
+  const iterator = planPagedFlow(units, page, previous);
   let result = iterator.next();
   while (!result.done) result = iterator.next();
   return result.value;
 }
 
-it("reuses only fully matched opening placements and binds fresh owners", () => {
-  const open = openingFlowCache();
-  const run = (lines: PagedUnit[], page = dimensions) => {
-    const iterator = open(lines, page);
-    let result = iterator.next();
-    while (!result.done) result = iterator.next();
-    return result.value;
-  };
+it("reuses unchanged lines and replans equal-sized replacements", () => {
   const lines = Array.from({ length: 180 }, (_, i) =>
-    unit(10 + (i % 3), {
-      gap: 4,
-      gapShrink: i % 3,
-      noteHeight: i % 7,
-    }),
+    unit(10 + (i % 3), { gap: 4, gapShrink: i % 3, noteHeight: i % 7 }),
   );
-  const first = run(lines);
-  expect(first.visited).toBe(lines.length);
+  const first = plan(lines);
+  expect(plan([...lines], first)).toBe(first);
   const fresh = lines.map((line) => ({ ...line, key: {} }));
-  const second = run(fresh);
-  expect(second.visited).toBe(0);
-  expect(second.placements).toBe(first.placements);
+  const second = plan(fresh, first);
+  expect(second).not.toBe(first);
+  expect(second.placements).toEqual(first.placements);
   expect(second.units).toBe(fresh);
   for (const change of [
     { depth: 1 },
@@ -44,10 +33,14 @@ it("reuses only fully matched opening placements and binds fresh owners", () => 
     { columns: 2 as const },
   ]) {
     const changed = fresh.with(89, { ...fresh[89]!, ...change });
-    expect(run(changed)).toEqual(plan(changed));
-    expect(run(fresh)).toEqual(first);
+    expect(plan(changed, second)).toEqual(plan(changed));
   }
-  expect(run(fresh, { ...dimensions, gap: 21 }).visited).toBe(lines.length);
+  const split = fresh.toSpliced(89, 1, unit(5), unit(5));
+  expect(plan(split, second)).toEqual(plan(split));
+  expect(plan(fresh, plan(split))).toEqual(plan(fresh));
+  expect(plan(fresh, second, { ...dimensions, gap: 21 })).toEqual(
+    plan(fresh, undefined, { ...dimensions, gap: 21 }),
+  );
 });
 
 describe("page and column flow", () => {

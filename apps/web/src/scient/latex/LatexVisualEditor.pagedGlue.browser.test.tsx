@@ -75,6 +75,24 @@ describe("an equation after a paragraph that interword shrink shortens", () => {
   );
 });
 
+it("updates the spacing of a line that still fits after typing", async () => {
+  await using visual = await mount(
+    source("word ".repeat(10), "m").replace("\\end{document}", "\\section{Later}\n\\end{document}"),
+  );
+  const { editor } = visual;
+  await stableLayout(editor);
+  const line = editor.view.dom.querySelector<HTMLElement>("p[data-paged-glue]")!;
+  const before = line.style.wordSpacing;
+  const at = editor.view.posAtDOM(line, 0) + 1;
+  editor.view.dispatch(editor.state.tr.insertText("i", at));
+  await stableLayout(editor);
+  const typed = line.style.wordSpacing;
+  await compareFresh(editor);
+  expect(typed).not.toBe("");
+  expect(typed).not.toBe(before);
+  expect(typed).toBe(line.style.wordSpacing);
+});
+
 it("keeps a display's measured height even near the end of a long paper", async () => {
   await using visual = await mount(doc("\\[x=1\\]"));
   const { editor, container } = visual;
@@ -445,7 +463,7 @@ it("matches full reflow through spill, split, join and late invalidation", async
       i === 60
         ? "\\begin{equation}x=2\\end{equation}"
         : "Head " + i + " reads a sentence on this page.",
-    ).join("\n\n"),
+    ).join("\n\n") + "\n\n\\section{Later heading}",
   );
   await using visual = await mount(text);
   const { editor } = visual;
@@ -464,7 +482,11 @@ it("matches full reflow through spill, split, join and late invalidation", async
   expect(typed.revision).toBe(opened.revision);
   expect(typed.plan).toBe(opened.plan);
   expect(typed.geometry.at(-1)!.from).toBe(opened.geometry.at(-1)!.from + 1);
+  // A forced reflow must retain the mapped spacer when its block did not change.
+  const gap = root.querySelector(".scient-latex-pagination-gap");
+  expect(gap).not.toBeNull();
   await compareFresh(editor);
+  expect(root.querySelector(".scient-latex-pagination-gap")).toBe(gap);
   const state = latexPagedKey.getState(editor.state)!;
   const i = state.geometry.findIndex((g) => g.page === 1);
   expect(i).toBeGreaterThan(2);
