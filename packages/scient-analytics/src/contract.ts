@@ -54,6 +54,8 @@ export const ANALYTICS_EVENT_NAMES = [
   "provider.turn.completed",
   "provider.turn.failed",
   "provider.turn.stopped",
+  "work.observed",
+  "perf.signal",
   "provider.turn.interrupted",
   "provider.request.responded",
   "provider.conversation.rolled_back",
@@ -2030,6 +2032,7 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       toolCount: "count",
       otherToolCalls: "count",
       otherToolFailures: "count",
+      otherToolRecovered: "count",
       otherToolCancelled: "count",
     }),
     ...(Array.isArray(buckets) &&
@@ -2041,7 +2044,7 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       input,
       "tools",
       (value) => (isIdentifier(value) ? value : undefined),
-      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      ["toolCalls", "toolFailures", "toolRecovered", "toolCancelled", "toolMs", "toolMaxMs"],
       MAX_TOOL_SUMMARY_ITEMS,
     ),
   };
@@ -3562,6 +3565,96 @@ function normalizeEvent(
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
+    case "perf.signal": {
+      if (property(input, "kind") !== "event_loop_stall") return event(name, "product", "core", {});
+      closedEvent(input);
+      const utilization = property(input, "utilization");
+      return event(name, "product", "core", {
+        kind: "event_loop_stall",
+        ...(typeof utilization === "number" && Number.isFinite(utilization) ? { utilization } : {}),
+        ...optionalProperties(input, { delayMaxMs: "count", rssMb: "count", databaseMb: "count" }),
+      });
+    }
+    case "work.observed": {
+      closedEvent(input);
+      const parent = property(input, "parentRef");
+      const previous = property(input, "previousProvider");
+      return event(name, "product", "core", {
+        signal: closedCategory(property(input, "signal"), [
+          "terminal",
+          "drained",
+          "startup",
+          "shutdown",
+          "voice",
+          "document",
+          "navigation",
+          "attention",
+          "redirect",
+        ]),
+        ...optionalClosed(input, "workOrigin", [
+          "direct",
+          "agent",
+          "system",
+          "delivery",
+          "monitor",
+          "notification",
+          "scheduled",
+          "answer",
+          "fork",
+          "restart",
+          "manual",
+          "limit",
+          "delegated",
+          "unknown",
+        ]),
+        ...optionalClosed(input, "result", [
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted",
+          "rolled_back",
+          "submitted",
+          "edited",
+          "opened",
+          "saved",
+          "exported",
+          "created",
+          "switched",
+          "inserted",
+          "download",
+        ]),
+        ...(input.provider === undefined ? {} : { provider }),
+        ...(previous === undefined ? {} : { previousProvider: normalizedProvider(previous) }),
+        ...turnRunProperties(input),
+        ...(typeof parent === "string" && /^[0-9a-f]{16}$/u.test(parent)
+          ? { parentRef: parent }
+          : {}),
+        ...optionalProperties(input, {
+          children: "count",
+          pending: "count",
+          unsuccessful: "count",
+          overlap: "count",
+          queued: "boolean",
+          steer: "boolean",
+          truncated: "boolean",
+          started: "boolean",
+          afterStop: "boolean",
+          samples: "count",
+          visible: "count",
+          focused: "count",
+          recent: "count",
+          queueMs: "count",
+          elapsedMs: "count",
+          firstProgressMs: "count",
+          longestGapMs: "count",
+          terminalizedRuns: "count",
+          stoppedSessions: "count",
+          closedRequests: "count",
+          retiredEffects: "count",
+          requeuedEffects: "count",
+        }),
+      });
+    }
     case "provider.turn.stopped":
       return event(name, "product", "core", {
         provider,

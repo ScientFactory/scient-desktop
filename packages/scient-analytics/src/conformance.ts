@@ -271,6 +271,32 @@ function representativeInput(
   name: string,
   overrides: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
+  if (name === "perf.signal")
+    return {
+      kind: "event_loop_stall",
+      delayMaxMs: 5200,
+      rssMb: 512,
+      databaseMb: 3072,
+      utilization: 0.95,
+    };
+  if (name === "work.observed")
+    return {
+      signal: "terminal",
+      workOrigin: "direct",
+      result: "completed",
+      provider: "codex",
+      runRef: "0123456789abcdef",
+      children: 2,
+      pending: 1,
+      unsuccessful: 0,
+      queued: true,
+      started: true,
+      overlap: 3,
+      queueMs: 5,
+      firstProgressMs: 750,
+      elapsedMs: 8400,
+      longestGapMs: 3000,
+    };
   const sample: Record<string, unknown> = { ...representativeProperties, ...overrides };
   const used = normalizedKeys(name, sample, context);
   return {

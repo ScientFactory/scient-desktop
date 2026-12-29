@@ -6,6 +6,8 @@ import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+// SCIENT-FORK: coarse database scale alongside event-loop stall readings.
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
@@ -155,11 +157,22 @@ export interface StallLogOptions {
 const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings>, never, Scope.Scope>,
   stallLog: StallLogOptions,
+  dbPath?: string, // SCIENT-FORK: only a size is recorded.
 ) =>
   Layer.effect(
     EventLoopMonitor,
     Effect.gen(function* () {
       const sample = yield* makeSampler;
+      // SCIENT-FORK:START — sample file metadata only on severe stalls.
+      const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+      const size =
+        Option.isSome(fs) && dbPath !== undefined
+          ? fs.value.stat(dbPath).pipe(
+              Effect.map((stat) => Math.round(Number(stat.size) / 1048576)),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : Effect.undefined;
+      // SCIENT-FORK:END
       const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
@@ -219,6 +232,8 @@ const layerWith = (
             delayMaxMs,
             utilization: attributes.utilization,
             rssMb: attributes.rssMb,
+            // SCIENT-FORK: no database query on this path.
+            ...(delayMaxMs >= 5000 ? { databaseMb: yield* size } : {}),
           });
         }
         if (stallSink !== undefined) {
@@ -255,11 +270,15 @@ const layerWith = (
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const { serverTracePath } = yield* ServerConfig.ServerConfig;
+    const { serverTracePath, dbPath } = yield* ServerConfig.ServerConfig; // SCIENT-FORK: database scale
     const path = yield* Path.Path;
-    return layerWith(makeNodeSampler, {
-      filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
-      maxBytes: STALL_LOG_MAX_BYTES,
-    });
+    return layerWith(
+      makeNodeSampler,
+      {
+        filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
+        maxBytes: STALL_LOG_MAX_BYTES,
+      },
+      dbPath,
+    ); // SCIENT-FORK: database scale
   }),
 );

@@ -1,3 +1,4 @@
+import { beginUiWork } from "../../analytics/work";
 import type {
   DocumentPersistenceFailureKind,
   DocumentPersistenceOptions,
@@ -123,6 +124,7 @@ export function createMarkdownPersistenceTransport(
   let wasPending = false;
   const transport: MarkdownPersistenceTransport = {
     async write(intent) {
+      const report = beginUiWork(target.environmentId, "document");
       const result = await runAtomCommand(
         appAtomRegistry,
         projectEnvironment.writeFile,
@@ -139,6 +141,7 @@ export function createMarkdownPersistenceTransport(
         },
         options,
       );
+      report(result._tag === "Failure" ? "failed" : intent.createOnly ? "created" : "saved");
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },

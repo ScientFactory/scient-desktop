@@ -824,6 +824,71 @@
       }
     },
     {
+      "case": "work.observed:fallbacks",
+      "name": "work.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "signal": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "work.observed:representative",
+      "name": "work.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "signal": "terminal",
+        "workOrigin": "direct",
+        "result": "completed",
+        "provider": "codex",
+        "runRef": "0123456789abcdef",
+        "children": 2,
+        "pending": 1,
+        "unsuccessful": 0,
+        "overlap": 3,
+        "queued": true,
+        "started": true,
+        "queueMs": 5,
+        "elapsedMs": 8400,
+        "firstProgressMs": 750,
+        "longestGapMs": 3000,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "perf.signal:fallbacks",
+      "name": "perf.signal",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "perf.signal:representative",
+      "name": "perf.signal",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "kind": "event_loop_stall",
+        "utilization": 0.95,
+        "delayMaxMs": 5200,
+        "rssMb": 512,
+        "databaseMb": 3072,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "provider.turn.interrupted:fallbacks",
       "name": "provider.turn.interrupted",
       "privacyLevel": "product",

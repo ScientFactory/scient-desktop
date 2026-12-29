@@ -1,3 +1,5 @@
+// SCIENT-FORK: measure voice insertions that reach local dispatch.
+import { beginUiWork } from "../../scient/analytics/work";
 import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
@@ -1000,6 +1002,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
   ]);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
+  // SCIENT-FORK:START — only the last accepted insertion in the same draft.
+  const voiceMarker = useRef<{
+    key: string;
+    environment: string;
+    edited: boolean;
+    report: ReturnType<typeof beginUiWork>;
+  } | null>(null);
+  // SCIENT-FORK:END
   // Reject async imports after a draft switch.
   const attachmentTargetKeyRef = useRef(attachmentTargetKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed attachment target key to a ref so async imports reject after a draft switch
@@ -2208,6 +2218,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor(cursor);
       resetComposerTrigger(trigger);
     }
+    // SCIENT-FORK: cleared or replaced draft cannot credit a later send.
+    if (!prompt) voiceMarker.current = null;
     promptRef.current = prompt;
   }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
   if (!activePendingProgress) {
@@ -2448,6 +2460,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     onTypingGuardDraftChange();
+    // SCIENT-FORK:START — track editing without retaining the text.
+    if (textChanged && voiceMarker.current) {
+      if (!nextPrompt) voiceMarker.current = null;
+      else voiceMarker.current.edited = true;
+    }
+    // SCIENT-FORK:END
     if (textChanged) props.onPromptEdit();
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
@@ -3388,6 +3406,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // SCIENT-FORK:END
     if (!submission.didDispatch) return false;
+    // SCIENT-FORK:START — dispatch is local, not a provider acknowledgment.
+    const marker = voiceMarker.current;
+    voiceMarker.current = null;
+    if (
+      marker &&
+      marker.key === composerTargetKey(composerDraftTarget) &&
+      marker.environment === environmentId
+    )
+      marker.report(marker.edited ? "edited" : "submitted");
+    // SCIENT-FORK:END
     onTypingGuardSend();
     if (!hasPreparingImages && shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3407,9 +3435,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const focusEditorAfterReplace =
       (active !== null && composerFormRef.current?.contains(active) === true) ||
       shouldRefocusComposerOnWindowFocus(active, ownerDocument.getSelection());
-    return applyVoiceTranscript(promptRef.current, text, (rangeStart, rangeEnd, replacement) =>
-      applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
+    const inserted = applyVoiceTranscript(
+      promptRef.current,
+      text,
+      (rangeStart, rangeEnd, replacement) =>
+        applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
     );
+    if (inserted) {
+      const report = beginUiWork(environmentId, "voice");
+      report("inserted");
+      voiceMarker.current = {
+        key: composerTargetKey(composerDraftTarget),
+        environment: environmentId,
+        edited: false,
+        report,
+      };
+    }
+    return inserted;
   };
   const voiceDraftAccepted = !isComposerApprovalState && pendingUserInputs.length === 0;
   const voiceDraftOrigin = useScientVoiceDraftOrigin({

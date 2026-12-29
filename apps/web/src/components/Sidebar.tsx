@@ -1,3 +1,5 @@
+// SCIENT-FORK: observe explicit sidebar navigation only.
+import { beginUiWork } from "../scient/analytics/work";
 import { openRecordingCapture } from "../scient/recordings/recordingCaptureStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -2056,6 +2058,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
+    // SCIENT-FORK:START — count navigation intent, excluding the current row.
+    if (readRouteThreadKey(router) !== scopedThreadKey(threadRef))
+      beginUiWork(threadRef.environmentId, "navigation")("switched");
+    // SCIENT-FORK:END
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
