@@ -96,6 +96,8 @@ export function createWorkObserver() {
         ...(m.delegatedCompletion ? { parent: m.delegatedCompletion.parentRunId } : {}),
       };
       rememberBounded(messages, m.id, info, 4096);
+      const state = m.runId && traces.get(m.runId);
+      if (state && state.message === m.id) Object.assign(state, info);
       const prior = cancelled.get(m.id);
       if (prior && m.runId && m.runId !== prior.run) {
         cancelled.delete(m.id);
@@ -111,8 +113,6 @@ export function createWorkObserver() {
             },
           ];
       }
-      const state = m.runId && traces.get(m.runId);
-      if (state && state.message === m.id) Object.assign(state, info);
       return [];
     }
     if (e.type === "turn-item.updated") {
@@ -196,16 +196,14 @@ export function createWorkObserver() {
     if (driver) state.driver = driver;
     if (r.startedAt !== null && state.start === undefined) {
       state.start = millis(r.startedAt);
-      {
-        const other = new Set<string>();
-        for (const live of traces.values())
-          if (live.start !== undefined && live.ended === undefined && live.thread !== state.thread)
-            other.add(live.thread);
-        state.overlap = other.size;
-        const prior = previous.get(r.threadId);
-        if (prior && state.driver && prior !== state.driver) state.previous = prior;
-        if (state.driver) rememberBounded(previous, r.threadId, state.driver, 2048);
-      }
+      const other = new Set<string>();
+      for (const live of traces.values())
+        if (live.start !== undefined && live.ended === undefined && live.thread !== state.thread)
+          other.add(live.thread);
+      state.overlap = other.size;
+      const prior = previous.get(r.threadId);
+      if (prior && state.driver && prior !== state.driver) state.previous = prior;
+      if (state.driver) rememberBounded(previous, r.threadId, state.driver, 2048);
     }
     if (["preparing", "queued", "starting", "running", "waiting"].includes(r.status)) return [];
     rememberBounded(ended, r.id, true, 8192);

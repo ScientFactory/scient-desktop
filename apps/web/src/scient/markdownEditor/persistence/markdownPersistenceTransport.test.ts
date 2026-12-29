@@ -13,12 +13,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const mocks = vi.hoisted(() => ({
   run: vi.fn(),
+  observed: vi.fn(),
   project: vi.fn(),
   confirm: vi.fn(),
   registry: { subscribe: vi.fn() },
   write: Symbol("write"),
   read: Symbol("ordered-read"),
 }));
+vi.mock("../../analytics/work", () => ({ beginUiWork: () => mocks.observed }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({ runAtomCommand: mocks.run }));
 vi.mock("~/components/files/projectFilesQueryState", () => ({
   confirmProjectFileQueryData: mocks.confirm,
@@ -76,6 +78,7 @@ describe("Markdown persistence transport", () => {
       }),
     ).rejects.toBe(cause);
     await expect(transport.read()).rejects.toBe(cause);
+    expect(mocks.observed).toHaveBeenCalledWith("failed");
     expect(mocks.run.mock.calls.map((call) => call[1])).toEqual([mocks.write, mocks.read]);
     expect(classifyMarkdownPersistenceFailure(cause)).toBe("terminal");
   });

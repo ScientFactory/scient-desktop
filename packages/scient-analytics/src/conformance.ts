@@ -1676,6 +1676,7 @@ export function buildAnalyticsConformanceFixture() {
       tools: ["scient_compute_run", "scient_theme_set", "request_secret"],
       toolCalls: [3, 2, 1],
       toolFailures: [1, 1, 0],
+      toolRecovered: [1, 0, 0],
       toolCancelled: [0, 0, 0],
       toolMs: [9_000, 400, 30_000],
       toolMaxMs: [6_000, 300, 30_000],
