@@ -23,6 +23,8 @@
     "speech:catalog:sync": "node scripts/sync-speech-catalog.ts",
     "speech:catalog:check": "node scripts/sync-speech-catalog.ts --check",
     "test": "vp test run",
+    "measure:dictation": "node scripts/benchmark-dictation.mjs",
+    "test:dictation-benchmark": "node --test scripts/benchmark-dictation.check.mjs",
     "measure:sources-scale": "node scripts/measureSourcesScale.ts",
     "measure:zotero-import": "node scripts/measureZoteroImport.ts",
     "test:performance": "vp test bench --run --fileParallelism=false --maxWorkers=1 src/scient/conversationImport/ConversationImportNotices.bench.ts src/scient/conversationImport/ConversationImportBenchmark.bench.ts src/scient/operations/AgentCapabilityBudget.bench.ts src/orchestration-v2/scient-fork/NativeForkHeavy.bench.ts src/orchestration-v2/scient-fork/stress/Scale.native.bench.ts src/scient/compute/ManagedPythonProduct.bench.ts src/provider/omp/OmpCustomModels.barrier.bench.ts src/scient/extensions/connectors/ConnectorRedaction.bench.ts src/scient/browser/NetworkMasking.bench.ts src/scient/overleaf/OverleafSync.bench.ts",

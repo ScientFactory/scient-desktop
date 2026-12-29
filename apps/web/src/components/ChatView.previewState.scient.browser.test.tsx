@@ -6,6 +6,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
 } from "@t3tools/contracts/baseSchemas";
+import type { BrowserCitation } from "@t3tools/contracts/fileCitations";
 import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -37,7 +38,12 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { openApp } from "../../test/openApp";
+import { act, render } from "../../test/render";
+import { readComposerDraftPrompt } from "~/composerDraftStore";
+import { formatCitationForComposer } from "~/composer-logic";
+import { useRightPanelStore } from "~/rightPanelStore";
+import { useCiteInSideChat } from "~/scient/chat/sideChatCitation";
 // Hover and hit tests need the real stylesheet.
 import "../index.css";
 
@@ -350,4 +356,43 @@ it("offers Scroll to end for covered actions without moving the reader", async (
     y: box.bottom - 15,
   });
   await vi.waitFor(() => expectReachable(row()));
+});
+
+it("inserts waiting quotes together and leaves the next keystroke for the question", async () => {
+  await page.viewport(1400, 900);
+  const main = threadWithHistory("parent-quote", 1);
+  const chat = { ...threadWithHistory("side-quote", 1), sideChatOf: main.id };
+  const parent = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const side = scopeThreadRef(ENVIRONMENT_ID, chat.id);
+  using _env = installFakeEnvironment([main, chat], { acceptCommands: true });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${main.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${main.id}.`)).toBeVisible();
+  const quote: BrowserCitation = {
+    ...parent,
+    kind: "browser",
+    version: 1,
+    source: "https://example.org/",
+    tabId: "tab",
+    title: "Example",
+    text: "First passage",
+  };
+  const second = { ...quote, text: "Second passage", comment: "Check this" };
+  function Sender() {
+    const send = useCiteInSideChat(parent, async () => {
+      await Promise.resolve();
+      useRightPanelStore.getState().openThread(parent, side.threadId);
+      return true;
+    });
+    return <button onClick={() => void Promise.all([send(quote), send(second)])}>Quote</button>;
+  }
+  await using sender = await render(<Sender />, { router: false });
+  await act(async () => sender.container.querySelector("button")!.click());
+  const editor = page.getByTestId("side-thread-pane").getByTestId("composer-editor");
+  const expected =
+    formatCitationForComposer(quote) + formatCitationForComposer(second, second.comment);
+  await expect.element(editor).toBeVisible();
+  await expect.poll(() => readComposerDraftPrompt(side)).toBe(expected);
+  await expect.element(editor).toHaveFocus();
+  await cdp().send("Input.insertText", { text: "Why?" });
+  await expect.poll(() => readComposerDraftPrompt(side)).toBe(expected + "Why?");
 });

@@ -41,6 +41,7 @@ const buttonVariants = cva(
         // SCIENT-FORK:END
         "icon-header":
           "size-5.5 rounded-xs not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
+        "icon-pill": "size-9 rounded-full before:rounded-full sm:size-8",
         "icon-lg": "size-10 sm:size-9",
         "icon-micro":
           "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",

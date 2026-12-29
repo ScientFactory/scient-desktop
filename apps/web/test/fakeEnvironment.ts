@@ -256,6 +256,7 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
+  readonly pendingBackgroundTasks?: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
@@ -313,6 +314,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
+    ...(thread.pendingBackgroundTasks === undefined
+      ? {}
+      : { pendingBackgroundTasks: thread.pendingBackgroundTasks }),
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
     lineage: {
@@ -368,6 +372,8 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       branch: shell.branch,
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
+      // SCIENT-FORK: Match live projections, where watches survive a foreground run.
+      ...(shell.pullRequests === undefined ? {} : { pullRequests: shell.pullRequests }),
       lineage: shell.lineage,
       forkedFrom: null,
       ...(shell.linkOrigin === undefined ? {} : { linkOrigin: shell.linkOrigin }),

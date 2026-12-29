@@ -83,12 +83,15 @@ export function retireRejectedQueueSubmission(
   commandId: string,
   error: unknown,
 ) {
-  if (
+  if (isRejectedSubmission(commandId, error)) acknowledgeQueueSubmission(targetKey, id);
+}
+
+export function isRejectedSubmission(commandId: string, error: unknown) {
+  return (
     isDispatchCommandError(error) &&
     error.commandDisposition === "rejected" &&
     error.commandId === commandId
-  )
-    acknowledgeQueueSubmission(targetKey, id);
+  );
 }
 
 export function acknowledgeQueueSubmission(targetKey: string, id: string) {

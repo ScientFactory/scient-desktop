@@ -1008,7 +1008,7 @@ async function discoverPi(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderD
 const OMP_RELEASES_URL = "https://api.github.com/repos/can1357/oh-my-pi/releases?per_page=20";
 
 /**
- * The newest stable release inside the supported major, not the `latest` pointer: every client
+ * The newest stable release in a supported major, not the `latest` pointer: every client
  * refuses a next major, and once published it would block every later supported patch, so it
  * waits for qualification while supported patches keep flowing.
  */
@@ -1042,7 +1042,7 @@ async function latestSupportedOmpRelease(
   }
   if (unsupported !== undefined) {
     report(
-      `Oh My Pi ${unsupported} is outside the supported major ${OMP_SUPPORTED_MAJOR}; it is not published until the new major is qualified.`,
+      `Oh My Pi ${unsupported} exceeds the highest supported major ${OMP_SUPPORTED_MAJOR}; it is not published until the new major is qualified.`,
     );
   }
   return newest;
@@ -1051,9 +1051,7 @@ async function latestSupportedOmpRelease(
 async function discoverOmp(fetch_: Fetch): Promise<ManagedRuntimeCatalogProviderData> {
   const latest = await latestSupportedOmpRelease(fetch_);
   if (latest === undefined) {
-    throw new Error(
-      `Oh My Pi has no stable release in the supported major ${OMP_SUPPORTED_MAJOR}.`,
-    );
+    throw new Error(`Oh My Pi has no stable release through major ${OMP_SUPPORTED_MAJOR}.`);
   }
   const { release, version } = latest;
   if (!Array.isArray(release.assets)) throw new Error("Oh My Pi release assets are missing.");

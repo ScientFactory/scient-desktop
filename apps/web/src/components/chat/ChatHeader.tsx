@@ -202,7 +202,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes can resize the text without resizing the observed list.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
     activeProjectName,
     activeThreadTitle,
     originTitle,
@@ -370,6 +370,9 @@ export const ChatHeader = memo(function ChatHeader({
                     <button
                       type="button"
                       aria-label={gt`New thread in ${{ project: activeProjectName }}`}
+                      // SCIENT-FORK:START — restart readiness checks the restored project's control.
+                      data-workspace-project-id={activeProject.id}
+                      // SCIENT-FORK:END
                       onClick={onNewThreadInProject}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       data-abandons-rename

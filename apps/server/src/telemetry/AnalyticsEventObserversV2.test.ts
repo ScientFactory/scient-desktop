@@ -34,11 +34,12 @@ import { ToolCallLedger } from "./ToolTurnAnalytics.ts";
 import { INVENTORY_INTERVAL_MS } from "./ExtensionAnalytics.ts";
 import { CredentialAnalytics, createCredentialLedger } from "./CredentialAnalytics.ts";
 import { ProviderSignOuts, recordProviderSignOut } from "./ProviderCredentialAnalytics.ts";
-import { analyticsRunRef } from "./AnalyticsRunRef.ts";
+import { analyticsRunRef, conversationDigest } from "./AnalyticsRunRef.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { makeThread } from "../../testkit/PersistenceFixtures.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const now = DateTime.makeUnsafe("2026-10-04T10:00:00Z");
@@ -223,7 +224,18 @@ describe("native V2 analytics", () => {
               Layer.mock(ProviderInstanceRegistry)({
                 getInstance: () => Effect.undefined,
               }),
-              Layer.mock(ProjectionStoreV2)({}),
+              Layer.mock(ProjectionStoreV2)({
+                findThread: (id) =>
+                  Effect.succeed(
+                    makeThread(id, now, {
+                      historyOrigin: "scient_fork",
+                      forkLineage: {
+                        originThreadId: ThreadId.make("parent-before-restart"),
+                        baselineAssistantMessageId: null,
+                      },
+                    }),
+                  ),
+              }),
             ),
           ),
         );
@@ -240,7 +252,15 @@ describe("native V2 analytics", () => {
           });
         }
         yield* Deferred.await(recorded);
-        expect(fixture.events).toMatchObject([{ name: "provider.turn.sent" }]);
+        expect(fixture.events).toMatchObject([
+          {
+            name: "provider.turn.sent",
+            properties: {
+              conversationRef: conversationDigest(threadId),
+              parentConversationRef: conversationDigest("parent-before-restart"),
+            },
+          },
+        ]);
         expect(fixture.events).toHaveLength(1);
       }),
     ),
@@ -267,6 +287,9 @@ describe("native V2 analytics", () => {
           name: "provider.turn.sent",
           properties: {
             provider: kind,
+            submissionKind: "initial",
+            runRef: analyticsRunRef(runId),
+            conversationRef: conversationDigest(threadId),
             model: "gpt-6",
             runtimeMode: "full-access",
             interactionMode: "plan",
@@ -280,7 +303,7 @@ describe("native V2 analytics", () => {
       expect(mapper.event(steer, context)).toMatchObject([
         {
           name: "provider.turn.sent",
-          properties: { provider: kind },
+          properties: { provider: kind, submissionKind: "steer", runRef: analyticsRunRef(runId) },
         },
       ]);
       expect(mapper.event(steer, context)).toEqual([]);
@@ -377,6 +400,7 @@ describe("native V2 analytics", () => {
           provider: "codex",
           model: "gpt-6",
           runRef: analyticsRunRef(runId),
+          conversationRef: conversationDigest(threadId),
           durationMs: 5000,
           usedTools: true,
           hasAttachment: false,
@@ -472,6 +496,7 @@ describe("native V2 analytics", () => {
             provider: "codex",
             model: "gpt-6",
             runRef: analyticsRunRef(runId),
+            conversationRef: conversationDigest(threadId),
             durationMs: 5000,
             failureClass: "provider_error",
             started: true,

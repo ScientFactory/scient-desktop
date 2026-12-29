@@ -103,6 +103,7 @@ it.effect.each(["waiting"])(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            validateRestore: () => Effect.void,
             restore,
             discardRepositorySnapshots: () => Effect.void,
           }),
@@ -273,6 +274,7 @@ it.effect.each([
             },
           }),
           Layer.mock(GitWorkflow.GitWorkflowService)({
+            findSavedWorktreeHead: () => Effect.succeed(null),
             pruneWorktrees: (input) =>
               Effect.sync(() => {
                 assert.deepEqual(input, { cwd: workspaceRoot, path: worktreePath, branch });
@@ -295,6 +297,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            validateRestore: () => Effect.void,
             discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
@@ -549,6 +552,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             layerNoTaskFolders,
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
+              validateRestore: () => Effect.void,
               discardRepositorySnapshots: () => Effect.void,
               restore: () =>
                 Deferred.succeed(restoreEntered, undefined).pipe(
@@ -889,6 +893,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(CheckpointService.CheckpointServiceV2)({
+          validateRestore: () => Effect.void,
           restore: ({ targets }) =>
             Effect.sync(() => {
               restored.push(

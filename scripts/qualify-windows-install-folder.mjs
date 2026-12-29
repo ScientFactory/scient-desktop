@@ -4,6 +4,7 @@
 // (protected, then uninstalled), a shared one and a link (both left as they were).
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -106,10 +107,75 @@ const identity = (path) => String(NodeFS.statSync(path, { bigint: true }).ino);
 
 function install(installer, directory) {
   const result = NodeChildProcess.spawnSync(installer, ["/S", `/D=${directory}`], {
+    env: windowsPowerShellEnv,
     timeout: 10 * 60_000,
   });
   NodeAssert.equal(result.status, 0, `Installing into ${directory} exited ${result.status}`);
   NodeAssert.ok(NodeFS.existsSync(NodePath.join(directory, "Scient.exe")), "Scient.exe missing");
+}
+
+// Use the same helper name inside and outside the install. A name-only fallback misses the
+// helper, and a raw prefix match also closes the sibling. Neither may silently pass.
+async function checkUninstall(fresh) {
+  const children = [];
+  async function helper(folder) {
+    const path = NodePath.join(folder, "fixture-helper.exe");
+    NodeFS.copyFileSync(process.execPath, path);
+    const child = NodeChildProcess.spawn(path, ["-e", "process.stdin.pipe(process.stdout)"], {
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    await NodeEvents.once(child, "spawn");
+    children.push(child);
+    const ready = NodeEvents.once(child.stdout, "data", { signal: AbortSignal.timeout(30_000) });
+    child.stdin.write("ready");
+    await ready;
+    return child;
+  }
+
+  const sibling = `${fresh}-tools`;
+  NodeFS.mkdirSync(sibling);
+  const failures = [];
+  try {
+    const inside = await helper(fresh);
+    const outside = await helper(sibling);
+    const uninstall = NodeChildProcess.spawnSync(
+      NodePath.join(fresh, "Uninstall Scient.exe"),
+      ["/S"],
+      {
+        env: windowsPowerShellEnv,
+        timeout: 5 * 60_000,
+      },
+    );
+    NodeAssert.equal(uninstall.status, 0, `Uninstalling exited ${uninstall.status}`);
+    // The uninstaller copies itself out before removing the folder.
+    for (let wait = 0; NodeFS.existsSync(fresh) && wait < 240; wait++)
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    NodeAssert.equal(NodeFS.existsSync(fresh), false, "Uninstall left the protected folder");
+    if (inside.exitCode === null && inside.signalCode === null) {
+      await NodeEvents.once(inside, "exit", { signal: AbortSignal.timeout(10_000) });
+    }
+    NodeAssert.equal(outside.exitCode, null, "Uninstall killed a sibling's helper");
+    NodeAssert.equal(outside.signalCode, null);
+  } catch (error) {
+    failures.push(error);
+  }
+  // Wait for the executable handles to close. A cleanup failure must not hide the probe failure.
+  const stopped = await Promise.allSettled(
+    children.map(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill();
+      await NodeEvents.once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+    }),
+  );
+  for (const result of stopped) {
+    if (result.status === "rejected") failures.push(result.reason);
+  }
+  try {
+    NodeFS.rmSync(sibling, { recursive: true, maxRetries: 20, retryDelay: 500 });
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length > 0) throw new AggregateError(failures, "Uninstall qualification failed");
 }
 
 if (command === "writable") {
@@ -128,24 +194,12 @@ if (command === "writable") {
     NodePath.join(`${process.env.SystemDrive}\\`, "scient-fixtures-"),
   );
   // A fresh, empty folder that Users may add to is protected before anything lands.
-  const fresh = NodePath.join(root, "fresh");
+  const fresh = NodePath.join(root, "user's-app");
   NodeFS.mkdirSync(fresh);
   assertWritableByOthers(fresh);
   install(target, fresh);
   const count = assertProtected(fresh);
-  // A protected install still uninstalls: the uninstaller copies itself out, then removes the
-  // folder itself.
-  const uninstall = NodeChildProcess.spawnSync(
-    NodePath.join(fresh, "Uninstall Scient.exe"),
-    ["/S"],
-    {
-      timeout: 5 * 60_000,
-    },
-  );
-  NodeAssert.equal(uninstall.status, 0, `Uninstalling exited ${uninstall.status}`);
-  for (let wait = 0; NodeFS.existsSync(fresh) && wait < 240; wait++)
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  NodeAssert.equal(NodeFS.existsSync(fresh), false, "Uninstall left the protected folder");
+  await checkUninstall(fresh);
   // A folder already holding someone's files keeps its own permissions.
   const shared = NodePath.join(root, "shared");
   NodeFS.mkdirSync(shared);

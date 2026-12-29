@@ -290,13 +290,16 @@ memory for the app (`scient/automaticUpdates/launchActivation.ts`, noted by the 
 queue, `DesktopWebLinks.receive` and the provider sign-in handoff), checked before it starts and
 at each save barrier, the last just before the handoff. Its skip facts are forked, so startup
 never waits on the facts journal.
-Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
-and 45 seconds; past any of them the app starts as usual. The check is forked into the
+The feed check waits up to 10 seconds and the download up to 15 seconds. On Mac a known
+local archive without transfer progress gets up to 45 seconds for hashing and copying.
+After those checks the single launch attempt gives Squirrel.Mac up to two minutes for local preparation.
+It stops waiting if a file or link arrives. Other platforms keep their 45-second limit.
+Past any deadline the app starts as usual. The check is forked into the
 updater's scope, so one that outlasts the wait keeps its reservation and records its own
 outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
 handler of its own. `DesktopApp` (through `scient/automaticUpdates/installAtLaunch.ts`) passes it
 the `DesktopShutdown` request, and that request (from a Quit, a signal or a relaunch) is the only
-thing that stops it. The request ends the waits and native preparation. One that arrives later
+thing that stops startup. The request ends the waits, not Squirrel's work. One that arrives later
 makes the installer leave Scient closed, decided with nothing left to await before the installer
 starts. Once shutdown is requested, `quitting` is the lifecycle's: no postponed, failed or
 interrupted install clears it, and startup returns right after the launch install
@@ -321,7 +324,9 @@ Ordinary Quit waits at most five seconds for a new native preparation and never 
 for a pending one. Quit can take over a manual or idle wait. Both saves still apply. A failed save requires
 explicit confirmation before continuing ordinary Quit without an install record. Only a matching
 native readiness event permits an install record. An unfinished preparation can still complete
-during shutdown. A retry rejoins that native operation. A terminal native error invalidates the
+during shutdown. If it does not, the existing ready record lets the next eligible launch
+recheck and install once. An unconfirmed Quit is not a handoff and does not spend that attempt.
+A retry in the same process rejoins that native operation. A terminal native error invalidates the
 download's install eligibility; retry refreshes the feed before reusing cached bytes and
 uses the normal download retry schedule. Preparing again requires fresh explicit consent.
 The install reservation spans `preparing`, both all-window save acknowledgements
@@ -343,8 +348,11 @@ carry only marked calls into them. The four-hour poller contains an unexpected f
 iteration instead of ending; keep that when aligning upstream's poller.
 Runtime Stable and Beta feeds use Scient's download mirror; Nightly keeps GitHub. A check the
 mirror cannot answer runs again against GitHub, and a failed mirror download keeps the rest of the
-run on GitHub. Outcome source attribution follows the selected feed when recorded, including
-after channel changes; an administrator's feed remains `administrator`. The build-time publisher stays GitHub so older
+run on GitHub. Download outcomes and fallback follow the provider of the last offer, which
+electron-updater retains across failed rechecks. A check starts on the intended feed and ends
+on the feed that answered or failed last. Installation uses the downloaded archive's provider
+when known, not a later poll's feed. An administrator's feed remains `administrator`.
+The build-time publisher stays GitHub so older
 clients and the published `app-update.yml` keep their release compatibility.
 The update pill shows only this app's own update. Other machines' servers and apps, provider CLIs
 and Scient-managed runtimes appear in a Scient-owned circle and card
@@ -814,6 +822,15 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`e90402d94a61df5e6acc55b696880f258803380a` is recorded in
+[the 2026-12-29 alignment receipt](docs/internals/t3-upstream-sync-20261229-ff429606325.md), Scient PR #1717.
+Literal merges `b3675be78571422a08f3aac974c22b88b243f4e6` and
+`696f529968e0c41e1105f03d8a23b415d4ae918c` retain all 276 official commits after
+`e997bff3967` from owned base `1ea0760230331321a6a94f86165ef550648d6a02`.
+Merge `6409f675e24` brings owned main through `a05342945cc` into the alignment.
+The delivery job key and shorter retention from T3 #67629 have a separate rollout review.
+
+The previous committed alignment through
 `e997bff3967abd43c18c7dc85274932c00d932f2` is recorded in
 [the 2026-12-28 e997bff3967 receipt](docs/internals/t3-upstream-sync-20261228-e997bff3967.md), Scient PR #1695.
 Literal merge `7e63bb38ac62bc5e48f93c13335d3113fdaffd0d` retains the 236 official commits after
@@ -2947,9 +2964,36 @@ every other paste and all typing alone. Drop the seam if upstream fixes this in 
 
 Scient attributes a download to the last person or agent to act in that tab. An agent's
 navigation or press can start a slow export. Reading a page does not claim its downloads.
+The main-frame preload cannot see a press inside an embedded viewer. The browser host also
+listens for native mouse presses, touch starts and activation keys. The same guard filters out
+the agent's own input.
 Only the person's downloads go to ~/Downloads. Keep the guest's input reports asynchronous
 and test the native PDF viewer separately, since the guest preload does not run inside its
 out-of-process frame.
+
+The person's downloads are listed in the browser toolbar ([Help](docs/user/browser-downloads.md)).
+T3 shows each one in Finder instead. `apps/desktop/src/scient/browser/downloadList.ts` owns the
+rows, the saving and the history; marked blocks in upstream files connect it:
+
+- **A person's file never arrives in Playwright's folder.** Playwright deletes that folder when the
+  tab's connection ends, while Chromium keeps downloading and still reports success, so the file
+  was lost without a word. `DesktopBrowserHost.placeDownload` takes a `stagedPath` in the desktop's
+  own state folder and then hands Playwright a link or copy, for an agent waiting on the same file.
+  An agent's own download still goes straight to Playwright's folder.
+- `Manager.ts` passes each partition to `BrowserDownloads.follow`. A row belongs to its partition,
+  so a cleared profile starts an empty list and undoing that brings the old one back.
+- `DownloadCopy.ts` shortens names a disk would refuse and creates a missing Downloads folder.
+- `PreviewChromeRow.tsx` and `PreviewView.tsx` place the arrow and the **Downloads** item in More.
+- `BrowserDownloads.tsx` asks for a verified local path only on an explicit preview. `PreviewView`
+  opens a kept file tab for the local environment. A remote project never receives a local path.
+  Files and Downloads share the native app lookup and launcher in `packages/shared/src/hostOpenWith.ts`.
+- `downloadOpenPolicy.ts` uses the viewer's `filePreviewKind` for dedicated previews. It excludes
+  active content and restricts the generic text fallback to known text and data formats. The list
+  of types that can launch another app stays separate, even when Scient adds a viewer.
+  Electron 44 sets no quarantine mark on macOS, so a downloaded program would run without
+  Gatekeeper asking.
+
+`apps/desktop/scripts/browser-download-smoke.mjs` runs this in real Electron on all three systems.
 
 Two marked focus seams keep the caret where the person is typing:
 

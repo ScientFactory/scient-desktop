@@ -139,6 +139,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import {
   combinePullRequestWatchWakes,
   pullRequestWatchChecksRunning,
+  combineQueuedCheckNotice,
   type PullRequestWatchWake,
 } from "./pullRequestWatch.ts";
 import { outputRequestProblem, wasCutOwingOutput } from "./runOutput.ts";
@@ -428,7 +429,6 @@ import { FilingCatalog, withFilingCatalog } from "../scient/threadSections/setti
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import { ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES } from "@t3tools/contracts/orchestrationV2";
-import { extendQueuedApproval } from "./pullRequestWatch.ts";
 import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Deferred from "effect/Deferred";
 
@@ -1193,7 +1193,8 @@ function pendingThreadTitleGenerationEffect(
 
 // Clients seed a new thread with its first message, and empty threads start as "New thread" or
 // an agent's placeholder. Any other title on a thread without messages was chosen on purpose.
-// A fork or side chat starts with a title its first message replaces, so only a rename keeps it.
+// A fork or side chat starts with a title its first message replaces, unless it was renamed or an
+// agent named the fork.
 function hasTitleSetBeforeFirstMessage(
   thread: OrchestrationV2AppThread,
   titleSeed: string | undefined,
@@ -7818,6 +7819,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ...(existing.endedWatch && {
                         headSha: existing.endedWatch.headSha,
                         failedChecks: existing.endedWatch.failedChecks,
+                        failedAttemptIds: existing.endedWatch.failedAttemptIds,
                         passed: existing.endedWatch.passed,
                         passedChecks: existing.endedWatch.passedChecks,
                         conflicting: existing.endedWatch.conflicting,
@@ -10258,8 +10260,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedDestination =
       command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
     // The client chose this /compact from its own copy of the thread, which can be behind while
-    // it syncs. The message it sends next goes out as it is.
+    // it syncs. The message it sends next goes out as it is. A /compact retried after a restart
+    // already passed this check, and that message now waits behind it.
     if (
+      command.restartContinuationOfRunId === undefined &&
       command.idleCompaction === "onReturn" &&
       isStaleReturnCompaction(projection, DateTime.toEpochMillis(yield* DateTime.now))
     ) {
@@ -10703,8 +10707,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
     }
     // SCIENT-FORK:END
-    // While Stop is in flight the run still reads as running. Queue user sends
-    // and composer steers behind it. Target-run and agent steers still fail below.
+
+    // Stop leaves the run reading as running until its provider stops. A plain send, user
+    // composer steer or async answer in that window queues behind the stopped queue, or the
+    // agent never receives it. Like any user send it releases the hold, except an answer.
+    // Target-run and agent steers still fail below.
     const sentByUserFromClient =
       command.steerFollowUpOfRunId === undefined &&
       command.createdBy === "user" &&
@@ -10714,6 +10721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let runWithoutStop: RunId | undefined;
     if (
       (command.deliveryIntent === "auto" ||
+        options?.preserveQueueHold ||
         (command.deliveryIntent === "steer" &&
           command.dispatchMode.type !== "steer_active" &&
           sentByUserFromClient)) &&
@@ -11003,7 +11011,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.creationSource === "server" &&
       (noticeKind === "command" ||
         (command.notification?.source.kind === "monitor" &&
-          command.notification.source.pullRequest !== undefined));
+          command.notification.source.pullRequest !== undefined &&
+          !command.notification.source.failureBatch));
     if (
       !freshContext &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
@@ -11269,8 +11278,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} has a pending merge-back transfer; queued merge-back consumption is not implemented yet.`,
         });
       }
-      if (notification?.source.kind === "monitor" && notification.source.approvalBatch) {
-        const combined = extendQueuedApproval(projection, notification.source);
+      if (notification?.source.kind === "monitor") {
+        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=

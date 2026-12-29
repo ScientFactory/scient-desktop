@@ -211,6 +211,7 @@ export function ProviderInstanceDetail({
   projectOverride,
   secretSources,
   account,
+  codexCliSwitch,
   managedRuntime,
   acpProjects = NO_PROJECTS,
   hiddenModels,
@@ -243,6 +244,8 @@ export function ProviderInstanceDetail({
     /** Shown in place of the account while a key is used instead. */
     readonly keyRow: ReactNode;
   }) => ReactNode;
+  /** Moves Codex between its ChatGPT connection and the CLI's sign-in; null where neither applies. */
+  readonly codexCliSwitch: { readonly notice: ReactNode; readonly switchBack: ReactNode };
   /** Replaces the launch fields where Scient manages the runtime itself. */
   readonly managedRuntime: ReactNode;
   readonly acpProjects?: typeof NO_PROJECTS | undefined;
@@ -297,9 +300,34 @@ export function ProviderInstanceDetail({
     (provider.installed
       ? provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
       : provider.setup?.canInstall === true);
-  const showsProblem =
+  // SCIENT-FORK:START — a missing default program is a setup step. Keep custom commands actionable.
+  const needsAttention =
     (tone === "warning" || tone === "danger") && !fixedByAccountRow && !isReinstall && !progress;
-  const missing = showsProblem ? missingProviderProgram(provider, instance.config, m) : null;
+  const missing = needsAttention ? missingProviderProgram(provider, instance.config, m) : null;
+  const runtime = provider?.connection?.runtime;
+  const canInstall = provider?.setup?.canInstall || runtime?.actions.includes("install");
+  // An unprepared registry agent has a known version. A missing runner reports an error.
+  const unpreparedAgent =
+    provider?.driver === "acpRegistry" &&
+    provider.status === "warning" &&
+    provider.version !== null;
+  const awaitingInstall =
+    provider?.installed === false &&
+    provider.availability !== "unavailable" &&
+    // The probe can see a removed system command before the runtime source is refreshed.
+    (missing
+      ? missing.isDefaultCommand && !managed && runtime?.source !== "custom"
+      : runtime
+        ? runtime.source === "missing"
+        : canInstall || unpreparedAgent);
+  const manualInstall =
+    awaitingInstall &&
+    (!canInstall || (readOnly && missing?.installCommand)) &&
+    presentation.kind === "not-installed"
+      ? missing
+      : null;
+  const showsProblem = needsAttention && !awaitingInstall;
+  // SCIENT-FORK:END
   const problemDetail = missing?.detail ?? summary.detail;
   const urlAuthAction = provider?.auth.action;
   const email = provider?.auth.email?.trim();
@@ -516,10 +544,12 @@ export function ProviderInstanceDetail({
         {projectOverride ? (
           <p className="text-xs text-muted-foreground">
             <T>
-              The switch applies to this project. Everything below applies to the whole environment.
+              Turning it on or off applies to this project. Everything below applies to the whole
+              environment.
             </T>
           </p>
         ) : null}
+        {codexCliSwitch.notice}
 
         {projectOverride && accountRows && !resolveProviderInstanceEnabled(instance) ? (
           <Alert variant="info" role="note">
@@ -668,7 +698,21 @@ export function ProviderInstanceDetail({
         hideTitle
         className="has-[>[data-slot=settings-group]:empty]:hidden"
       >
+        {/* SCIENT-FORK:START — keep manual installation instructions next to setup. */}
+        {manualInstall ? (
+          <SettingsRow
+            title={gt`Installation`}
+            description={manualInstall.detail}
+            status={
+              manualInstall.installCommand ? (
+                <ManualCommand command={manualInstall.installCommand} name={name} installs />
+              ) : null
+            }
+          />
+        ) : null}
+        {/* SCIENT-FORK:END */}
         {accountRows}
+        {codexCliSwitch.switchBack}
         {driverOption ? (
           <div {...inertWhenReadOnly} className={cn("empty:hidden", inertWhenReadOnly.className)}>
             <ProviderSettingsForm

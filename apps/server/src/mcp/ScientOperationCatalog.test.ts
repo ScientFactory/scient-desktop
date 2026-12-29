@@ -1,7 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { hasOperationCapabilities, makeOperationRegistry } from "@scientfactory/operations";
 import * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 
 import { makeScientOperationCatalog, scientOperationCatalog } from "./ScientOperationCatalog.ts";
@@ -48,7 +47,7 @@ it("rejects ambiguous IDs, duplicate transport names and tools without operation
   expect(() => makeScientOperationCatalog([ScientSourcesListTool, ScientSourcesListTool])).toThrow(
     "Duplicate Scient tool",
   );
-  const unowned = Tool.make("unowned", { parameters: Schema.Struct({}) });
+  const unowned = Tool.make("unowned", { parameters: Tool.EmptyParams });
   expect(() => makeScientOperationCatalog([unowned])).toThrow(
     "Missing Scient operation definition",
   );

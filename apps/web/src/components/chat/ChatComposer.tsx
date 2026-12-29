@@ -1,3 +1,7 @@
+// SCIENT-FORK: measure voice insertions that reach local dispatch.
+import { DictatedDraft, type Dictation, type Receipt } from "../../scient/voice/dictationMeasure";
+import { inputPaint, useComposerReadiness } from "../../scient/analytics/responsiveness";
+import { beginUiWork } from "../../scient/analytics/work";
 import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
@@ -45,9 +49,11 @@ import { createComposerModelPickerFork } from "./composerModelPickerFork";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { RawAudioControl } from "../../scient/voice/RawAudioControl";
 import { useRawAudioChoice } from "../../speech/voiceConsent";
 import { recordingFile } from "../files/voiceWaveform";
+import { attachStoredVoiceRecording } from "./attachStoredVoiceRecording";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -232,6 +238,7 @@ import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
   composerOtherFilesForPresentation,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   fileFitsUploadLimit,
@@ -287,6 +294,7 @@ import {
   inlineContextReferenceReplacement,
   leadingBoundary,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { endsWithDividerOrClosedCodeBlock } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
@@ -550,6 +558,7 @@ export interface ChatComposerHandle {
     expandedCursor: number;
     contextIds: string[];
   };
+  clearPendingAnswer: () => void;
   resetCursorState: (options?: {
     cursor?: number;
     prompt?: string;
@@ -717,7 +726,12 @@ export interface ChatComposerProps {
     },
     // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
     // targetAgent routes explicitly to the agent instead of room participants.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => void;
   onResume: () => void;
@@ -995,6 +1009,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
   ]);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
+  // SCIENT-FORK:START — only the last accepted insertion in the same draft.
+  const dictated = useRef<DictatedDraft | null>(null);
+  const voiceMarker = useRef<{
+    key: string;
+    environment: string;
+    edited: boolean;
+    report: ReturnType<typeof beginUiWork>;
+  } | null>(null);
+  // SCIENT-FORK:END
   // Reject async imports after a draft switch.
   const attachmentTargetKeyRef = useRef(attachmentTargetKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed attachment target key to a ref so async imports reject after a draft switch
@@ -1992,6 +2015,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable &&
     !draftRoutesToRoom &&
     !(needsModelSetupToSend && !isEditingQueuedMessage);
+  // SCIENT-FORK: first mounted, enabled composer after a deliberate switch.
+  useComposerReadiness(
+    environmentId,
+    scopedThreadKey(routeThreadRef),
+    environmentUnavailable === null && !isSendBusy && !isSendDisabled && !composerSendHeld,
+  );
   const collapsedComposerPrimaryActionDisabled =
     isSendBusy ||
     composerSendHeld ||
@@ -2203,8 +2232,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor(cursor);
       resetComposerTrigger(trigger);
     }
+    // SCIENT-FORK: cleared or replaced draft cannot credit a later send.
+    if (!prompt) voiceMarker.current = null;
+    if (
+      dictated.current &&
+      (!prompt || !dictated.current.matches(composerDraftTargetKey, environmentId))
+    ) {
+      dictated.current.close(
+        !prompt && dictated.current.matches(composerDraftTargetKey, environmentId)
+          ? "discarded"
+          : "expired",
+      );
+      dictated.current = null;
+    }
     promptRef.current = prompt;
-  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
+  }, [
+    answeringPendingQuestion,
+    isLiteralPendingAnswer,
+    prompt,
+    promptRef,
+    resetComposerTrigger,
+    composerDraftTargetKey,
+    environmentId,
+  ]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -2443,6 +2493,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     onTypingGuardDraftChange();
+    // SCIENT-FORK:START — track editing without retaining the text.
+    if (textChanged) {
+      inputPaint(environmentId);
+      if (dictated.current?.matches(composerDraftTargetKey, environmentId)) {
+        dictated.current.change(promptRef.current, nextPrompt);
+        if (!nextPrompt) {
+          dictated.current.close("discarded");
+          dictated.current = null;
+        }
+      }
+    }
+    if (textChanged && voiceMarker.current) {
+      if (!nextPrompt) voiceMarker.current = null;
+      else voiceMarker.current.edited = true;
+    }
+    // SCIENT-FORK:END
     if (textChanged) props.onPromptEdit();
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
@@ -2594,7 +2660,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       focusEditorAfterReplace?: boolean;
       citationComment?: {
         start: number;
-        sourceAnchor: AssistantCitationSourceAnchor;
+        sourceAnchor: AssistantCitationSourceAnchor | undefined;
         insertedSpaces: ComposerCitationCommentRequest["insertedSpaces"];
       };
     },
@@ -2709,6 +2775,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerApprovalState ||
     activePendingIsResponding ||
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
+  const openDraftRoute = () =>
+    void (routeKind === "draft" && typeof composerDraftTarget === "string"
+      ? navigate({
+          to: "/draft/$draftId",
+          params: buildDraftThreadRouteParams(composerDraftTarget),
+        })
+      : navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(routeThreadRef),
+        }));
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
   const submissionBlocked = isComposerSubmissionBlocked({
     submissionTarget,
@@ -3172,6 +3248,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
+  // SCIENT-FORK:START — draft ownership across admission and restoration.
+  // Detach only when this specific draft leaves the editor. A restoration callback can
+  // run much later, so read the latest destination and never replace a newer attribution.
+  const updateDictationOwner = useStableCallback((draft: DictatedDraft, attached: boolean) => {
+    if (!attached) {
+      if (dictated.current === draft) dictated.current = null;
+    } else if (
+      !dictated.current &&
+      composerMountedRef.current &&
+      draft.matches(composerDraftTargetKey, environmentId)
+    ) {
+      dictated.current = draft;
+    }
+  });
+  // SCIENT-FORK:END
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -3353,7 +3444,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(sendEvent, effectiveDispatchMode, sendIntent, undefined, effectiveOptions);
+        // SCIENT-FORK:START — carry the local receipt through asynchronous queue admission.
+        const pending = dictated.current;
+        const admission =
+          pending?.matches(composerDraftTargetKey, environmentId) && !activePendingProgress
+            ? pending.dispatch(promptBeforeMode.length, updateDictationOwner)
+            : undefined;
+        onSend(
+          sendEvent,
+          effectiveDispatchMode,
+          sendIntent,
+          undefined,
+          admission ? { ...effectiveOptions, admission } : effectiveOptions,
+        );
+        // SCIENT-FORK:END
         return !providerInputRejectedRef.current;
       },
     });
@@ -3373,6 +3477,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // SCIENT-FORK:END
     if (!submission.didDispatch) return false;
+    // SCIENT-FORK:START — dispatch is local, not a provider acknowledgment.
+    const marker = voiceMarker.current;
+    voiceMarker.current = null;
+    if (
+      marker &&
+      marker.key === composerTargetKey(composerDraftTarget) &&
+      marker.environment === environmentId
+    )
+      marker.report(marker.edited ? "edited" : "submitted");
+    // SCIENT-FORK:END
     onTypingGuardSend();
     if (!hasPreparingImages && shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3384,7 +3498,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:START committed voice dictation outlives the composer.
   // A transcript lands seconds after recording stops. It takes the caret only if the person has
   // not moved on to type somewhere else, such as a browser page or a document.
-  const insertVoiceTranscript = (text: string) => {
+  const insertVoiceTranscript = (text: string, measure?: Dictation) => {
+    const before = promptRef.current.length;
     voiceBusyRef.current = false;
     // A thread pop-out's composer has its own window, focus and selection.
     const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
@@ -3392,9 +3507,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const focusEditorAfterReplace =
       (active !== null && composerFormRef.current?.contains(active) === true) ||
       shouldRefocusComposerOnWindowFocus(active, ownerDocument.getSelection());
-    return applyVoiceTranscript(promptRef.current, text, (rangeStart, rangeEnd, replacement) =>
-      applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
+    const inserted = applyVoiceTranscript(
+      promptRef.current,
+      text,
+      (rangeStart, rangeEnd, replacement) =>
+        applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
     );
+    if (inserted && !isComposerApprovalState && pendingUserInputs.length === 0) {
+      const report = beginUiWork(environmentId, "voice");
+      report("inserted");
+      if (measure) {
+        const draft = dictated.current?.matches(composerDraftTargetKey, environmentId, measure)
+          ? dictated.current
+          : new DictatedDraft(composerDraftTargetKey, environmentId);
+        draft.append(before, promptRef.current.length, text.trim().length, measure);
+        dictated.current = draft;
+      } else dictated.current = null;
+      voiceMarker.current = {
+        key: composerTargetKey(composerDraftTarget),
+        environment: environmentId,
+        edited: false,
+        report,
+      };
+    }
+    return inserted;
   };
   const voiceDraftAccepted = !isComposerApprovalState && pendingUserInputs.length === 0;
   const voiceDraftOrigin = useScientVoiceDraftOrigin({
@@ -3423,7 +3559,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
-  }, [submitComposerStable]);
+  }, [submitComposerStable, submitComposerRef]);
   const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     const running = phase === "running" || phase === "connecting";
@@ -3936,7 +4072,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     position: "cursor" | "end" | number,
     options?: {
       ensureLeadingBoundary?: boolean;
-      citationCommentAnchor?: AssistantCitationSourceAnchor;
+      /** Without an anchor the comment box opens at the quote's chip. */
+      citationComment?: { sourceAnchor: AssistantCitationSourceAnchor | undefined };
       reservedDraftKey?: string;
       clipboardPaste?: PastedComposerClipboard;
       focus?: boolean;
@@ -3945,7 +4082,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       text.length === 0 ||
       !canInsertComposerText ||
-      (options?.citationCommentAnchor && !composerEditorRef.current)
+      (options?.citationComment && !composerEditorRef.current)
     ) {
       return false;
     }
@@ -3959,17 +4096,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : position === "end"
           ? prompt.length
           : position;
-    const boundary = options?.ensureLeadingBoundary ? leadingBoundary(prompt, cursor) : "";
+    const continuesOnNewLine =
+      cursor === prompt.length &&
+      settings.composerRichTextEnabled &&
+      !isLiteralPendingAnswer &&
+      !/^\r?\n/.test(text) &&
+      endsWithDividerOrClosedCodeBlock(prompt);
+    const boundary = options?.ensureLeadingBoundary
+      ? leadingBoundary(prompt, cursor)
+      : continuesOnNewLine
+        ? "\n"
+        : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
       rangeEnd,
       `${boundary}${text}`,
-      options?.citationCommentAnchor
+      options?.citationComment
         ? {
             citationComment: {
               start: cursor + boundary.length,
-              sourceAnchor: options.citationCommentAnchor,
+              sourceAnchor: options.citationComment.sourceAnchor,
               insertedSpaces: { before: boundary !== "", after: rangeEnd === cursor },
             },
             focusEditorAfterReplace: false,
@@ -4944,7 +5091,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       "cursor",
       {
         ensureLeadingBoundary: true,
-        ...(sourceAnchor ? { citationCommentAnchor: sourceAnchor } : {}),
+        citationComment: { sourceAnchor },
       },
     );
     if (inserted && isComposerCollapsedMobile) expandMobileComposer();
@@ -4952,7 +5099,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const citeTextStable = useStableCallback(citeText);
   // SCIENT-FORK:START — quotes sent here from the main chat's Ask in side chat.
-  useSideChatCitationInbox(routeThreadRef, citeTextStable);
+  useSideChatCitationInbox(
+    routeThreadRef,
+    insertComposerTextStable,
+    isComposerCollapsedMobile ? expandMobileComposerStable : undefined,
+  );
   // SCIENT-FORK:END
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
@@ -5127,6 +5278,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       readSnapshot: () => {
         return readComposerSnapshotStable();
+      },
+      clearPendingAnswer: () => {
+        if (activePendingProgress?.activeQuestion) {
+          applyPromptReplacementStable(0, promptRef.current.length, "", {
+            focusEditorAfterReplace: false,
+          });
+        }
       },
       resetCursorState: (options?: {
         cursor?: number;
@@ -5974,6 +6132,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         modelPickerOpen: isComposerModelPickerOpen,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
+                      persistentDraft={
+                        questionAttachmentTarget
+                          ? undefined
+                          : {
+                              readStoredText: () => readComposerDraftPrompt(composerDraftTarget),
+                              attachStoredAudio: (wav, addition) => {
+                                // The original editor may be gone, so read the limit now instead of from its last render.
+                                const config = appAtomRegistry.get(
+                                  serverEnvironment.configValueAtom(environmentId),
+                                );
+                                const attached = attachStoredVoiceRecording({
+                                  target: composerDraftTarget,
+                                  wav,
+                                  addition,
+                                  fileStagingLimit: fileAttachmentStagingLimit({
+                                    attachmentUploadsCapabilityKnown: config !== null,
+                                    supportsAttachmentUploads: config !== null,
+                                    ...environmentFileUploadLimit(
+                                      config,
+                                      readPreparedConnection(environmentId),
+                                    ),
+                                  }),
+                                  pendingImports: pendingThreadImportsRef.current,
+                                });
+                                if (!attached)
+                                  throw new Error(gt`Could not finish voice recording.`);
+                              },
+                              commitStoredText: (text) => {
+                                const live = resolveLiveComposerDraftTarget(composerDraftTarget);
+                                if (live !== null) setComposerDraftPrompt(live, text);
+                              },
+                              // The route, not the draft target: a queued-message edit has a draft id but no route.
+                              open: openDraftRoute,
+                            }
+                      }
                       attachAudio={async (wav, addition) => {
                         const file = recordingFile(wav);
                         const { staged } = await stageComposerAttachments([file], { addition });

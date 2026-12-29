@@ -1,3 +1,9 @@
+// SCIENT-FORK: measure actual visible assistant rows and connection availability.
+import {
+  leaveThread,
+  observeResponse,
+  useConnectionTiming,
+} from "../scient/analytics/responsiveness";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -217,6 +223,7 @@ import {
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   formatModelSelectionEffort,
+  makeBackgroundWorkTurnItemsSelector,
   presentProviderStarting,
   pendingProviderStartup,
   limitRecoveryOwnsSnooze,
@@ -454,7 +461,6 @@ import {
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
-  useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
   useQuietThreadVisibleTurnItems,
@@ -596,6 +602,7 @@ import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/st
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useReadingFollow } from "./chat/useReadingFollow";
 import { useQueuedRunsInView } from "./chat/queuedRunsInView";
+import { useCodexCliNotice } from "./chat/useCodexCliNotice";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -655,7 +662,6 @@ import {
 } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
-const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
@@ -834,6 +840,7 @@ function ChatViewContent(props: ChatViewProps) {
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
     return () => {
+      leaveThread(routeThreadKey);
       currentRouteThreadKeyRef.current = null;
     };
   }, [routeThreadKey]);
@@ -1968,9 +1975,16 @@ function ChatViewContent(props: ChatViewProps) {
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsQuestionAttachments = attachmentEnvironmentConfig !== null;
   const supportsAttachmentUploads = attachmentEnvironmentConfig !== null;
+  // SCIENT-FORK: reuse the existing prepared connection observation.
+  const activeConnection = Option.getOrNull(usePreparedConnection(environmentId));
+  useConnectionTiming(
+    environmentId,
+    activeConnection !== null &&
+      environmentById.get(environmentId)?.connection.phase === "connected",
+  );
   const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     attachmentEnvironmentConfig,
-    Option.getOrNull(usePreparedConnection(environmentId)),
+    activeConnection,
   );
   const hasSecuredKeys = useComposerDraftStore(
     (store) =>
@@ -2282,10 +2296,10 @@ function ChatViewContent(props: ChatViewProps) {
     selectPendingBackgroundTasks,
   );
   const pendingBackgroundTasks = shellBackgroundTasks ?? projectedBackgroundTasks;
-  // The background work line shows each task's own item, so it follows the items while it shows.
-  const backgroundWorkTurnItems =
-    useQuietThreadProjection(pendingBackgroundTasks.length > 0 ? routeThreadDetailRef : null)
-      ?.projection.turnItems ?? EMPTY_TURN_ITEMS;
+  const backgroundWorkTurnItems = useThreadStructureValue(
+    pendingBackgroundTasks.length > 0 ? routeThreadDetailRef : null,
+    makeBackgroundWorkTurnItemsSelector(pendingBackgroundTasks),
+  );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -2408,6 +2422,12 @@ function ChatViewContent(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  // SCIENT-FORK:START — correlate locally using message and run identities, never wire them.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach a viewport observer to the first assistant row after the server commits the turn
+  useEffect(() => {
+    if (serverProjection) observeResponse(environmentId, serverProjection.runs, timelineMessages);
+  }, [environmentId, serverProjection, timelineMessages]);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — a fork opened from the fork dialog shows once, in place.
   const forkLanding = useForkLanding(routeThreadKey);
   // SCIENT-FORK:END
@@ -4104,6 +4124,13 @@ function ChatViewContent(props: ChatViewProps) {
   const cloudMovedBanner = cloudThread.moved;
   // SCIENT-FORK:END
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const codexCliNotice = useCodexCliNotice({
+    environmentId,
+    provider: activeProviderStatus,
+    config: serverConfig,
+    onOpenProviderSetup: (instanceId) =>
+      void navigate({ to: "/settings/providers", search: { environmentId, instanceId } }),
+  });
   const composerBannerItems = (() => {
     // SCIENT-FORK:START — the imported-conversation and token-limit notices.
     const conversationImportItems = [conversationImportBanner, cloudMovedBanner].filter(
@@ -4156,6 +4183,10 @@ function ChatViewContent(props: ChatViewProps) {
           ]
         : [];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
+    const codexCliItems =
+      codexCliNotice === null || limitRecoveryBanner !== null || activePendingApproval !== null
+        ? []
+        : [codexCliNotice];
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );
@@ -4180,6 +4211,7 @@ function ChatViewContent(props: ChatViewProps) {
       : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...codexCliItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -4197,6 +4229,7 @@ function ChatViewContent(props: ChatViewProps) {
     }
     return [
       ...conversationImportItems,
+      ...codexCliItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
@@ -4486,11 +4519,6 @@ function ChatViewContent(props: ChatViewProps) {
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
     embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
-  // A maximized panel covers the terminal drawer the command runs in.
-  const runSideChatShellCommandStable = useStableCallback((command: string) => {
-    if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
-    runShellCommandStable(command);
-  });
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
   const sideChatDisabledReason =
     activeThread?.lineage.sideChat === true
@@ -5071,7 +5099,7 @@ function ChatViewContent(props: ChatViewProps) {
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
-    runShellCommand: runSideChatShellCommandStable,
+    runShellCommand: runShellCommandStable,
   };
 
   if (!activeThread) {
@@ -5401,6 +5429,13 @@ function ChatViewContent(props: ChatViewProps) {
               }
               threadErrorCode={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
+              }
+              // SCIENT-FORK: feedback uses this desktop's analytics installation only.
+              failedRunId={
+                threadErrorIsServerRuntimeError &&
+                activeThread.environmentId === primaryEnvironment?.environmentId
+                  ? (serverRuntime?.lastErrorRunId ?? null)
+                  : null
               }
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}

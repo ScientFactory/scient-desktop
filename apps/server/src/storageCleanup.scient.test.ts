@@ -620,6 +620,22 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
 });
 
 describe("checkpoint ref cleanup (Scient)", () => {
+  it.live("prunes other deleted threads when one fork contains malformed JSON", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
+        const damaged = yield* addThread("damaged", { deleted: true, forkSnapshot: null });
+        yield* addThread("deleted", { deleted: true });
+        const active = yield* addThread("active");
+        yield* sql`UPDATE scient_conversation_forks SET fork_json = '{bad' WHERE thread_id = 'damaged'`;
+        yield* service.runNow;
+        expect((yield* listRefs()).filter((ref) => !damaged.includes(ref))).toEqual(
+          active.toSorted(),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("prunes a deleted fork's recorded snapshot and only that one", () =>
     runCleanupTest(
       Effect.gen(function* () {

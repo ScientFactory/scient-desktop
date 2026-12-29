@@ -112,8 +112,21 @@ const reportReady = (restartConfirmedAt?: number) =>
   });
 
 describe("DesktopInstallTiming", () => {
-  it.effect("touches nothing before readiness, then deletes the file and reports it once", () => {
-    const f = fixture();
+  it.effect("waits for readiness, deletes the file and reports only public buckets once", () => {
+    const f = fixture({
+      text: JSON.stringify({
+        ...JSON.parse(written()),
+        localProcessProbe: "powershell",
+        localMs: {
+          processCheck: "315",
+          uninstall: "7030",
+          archiveCopy: "518",
+          decompress: "28763",
+          payloadCopy: "29385",
+          installerCopy: "3906",
+        },
+      }),
+    });
     return Effect.gen(function* () {
       yield* DesktopInstallTiming.DesktopInstallTiming;
       yield* Effect.yieldNow;

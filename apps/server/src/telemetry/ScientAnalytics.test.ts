@@ -44,6 +44,9 @@ it("drops what T3 reserves for its Full tier and keeps Scient's own fields", () 
     }),
     { provider: "codex", mainModel: "gpt-6-sol" },
   );
+  assert.equal(withoutFullTier("perf.signal", { kind: "event_loop_stall" }), undefined);
+  const stall = { signal: "event_loop_stall", delayMaxMs: 5500, rssMb: 900, databaseMb: 1800 };
+  assert.deepEqual(withoutFullTier("work.observed", stall), stall);
   assert.deepEqual(withoutFullTier("skill.used", { skill: "podcast" }), { skill: "podcast" });
 });
 

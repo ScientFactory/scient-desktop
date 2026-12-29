@@ -24,12 +24,37 @@ const args = process.argv.slice(2);
 const file = NodePath.join(process.env.LOCALAPPDATA, WINDOWS_INSTALL_TIMING_FILE);
 
 /** The times the installer of this version left for the app, which must be able to read them. */
-function writtenTimes(appVersion) {
+function writtenTimes(appVersion, expectedProbe) {
   const text = NodeFS.readFileSync(file, "utf8");
   console.log(`The installer wrote ${text}`);
   const times = Option.getOrUndefined(decodeInstallerTimes(text));
   NodeAssert.ok(times, "The app cannot read the installer's file");
   NodeAssert.equal(times.appVersion, appVersion);
+
+  // Check the actual NSIS output, not a second encoding. The app must consume this file
+  // but its analytics input must not include the local breakdown.
+  const { localMs, localProcessProbe } = JSON.parse(text);
+  NodeAssert.ok(!("localMs" in times) && !("localProcessProbe" in times));
+  NodeAssert.ok(["powershell", "tasklist"].includes(localProcessProbe), "Invalid process probe");
+  if (expectedProbe) NodeAssert.equal(localProcessProbe, expectedProbe);
+  let total = 0;
+  for (const name of [
+    "processCheck",
+    "uninstall",
+    "archiveCopy",
+    "decompress",
+    "payloadCopy",
+    "installerCopy",
+  ]) {
+    NodeAssert.match(localMs[name], /^\d+$/u, `Missing or invalid time for ${name}`);
+    total += Number(localMs[name]);
+  }
+  // Registration can point to a deleted app; an empty uninstall can take less than one tick.
+  NodeAssert.ok(Number(localMs.decompress) > 0 && Number(localMs.payloadCopy) > 0);
+  NodeAssert.ok(
+    total <= Number(times.endedAt) - Number(times.startedAt) + 100,
+    "Overlapping phases",
+  );
   return times;
 }
 
@@ -87,15 +112,22 @@ const root = NodeFS.mkdtempSync(
 const target = NodePath.join(root, "app");
 
 /** Installs, then requires the file this run wrote: an earlier one is gone, and its times are ours. */
-function install(flags, expected) {
+function install(flags, expected, probe) {
   NodeFS.rmSync(file, { force: true });
+  // A pwsh step's module path can keep Windows PowerShell from loading its own CIM cmdlets.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) => !["PSMODULEPATH", "PSEXECUTIONPOLICYPREFERENCE"].includes(name.toUpperCase()),
+    ),
+  );
+  if (probe === "tasklist") env.PSExecutionPolicyPreference = "Restricted";
   const startedAt = Date.now();
-  const result = NodeChildProcess.spawnSync(installer, flags, { timeout: INSTALL_LIMIT_MS });
+  const result = NodeChildProcess.spawnSync(installer, flags, { env, timeout: INSTALL_LIMIT_MS });
   const endedAt = Date.now();
   NodeAssert.equal(result.status, 0, `The installer exited ${result.status} ${result.error ?? ""}`);
   NodeAssert.ok(NodeFS.existsSync(NodePath.join(target, "Scient.exe")), "Scient.exe missing");
   console.log(`Ran the installer with ${flags.join(" ")}`);
-  const { startedAt: from, endedAt: to, ...rest } = writtenTimes(appVersion);
+  const { startedAt: from, endedAt: to, ...rest } = writtenTimes(appVersion, probe);
   NodeAssert.deepEqual(rest, { version: 1, appVersion, ...expected });
   // Date.now() and the installer's clock can differ by a tick.
   NodeAssert.ok(Number(from) >= startedAt - 100, "The install started before this run");
@@ -106,7 +138,7 @@ function install(flags, expected) {
 // Its registration stays, as when someone deletes the folder by hand.
 NodeAssert.ok(NodeFS.existsSync(NodePath.join(registered, "Scient.exe")), "Nothing registered");
 NodeFS.rmSync(registered, { recursive: true, maxRetries: 20, retryDelay: 500 });
-install(["/S", `/D=${target}`], { kind: "fresh", fromUpdater: false });
+install(["/S", `/D=${target}`], { kind: "fresh", fromUpdater: false }, "tasklist");
 // No /D=: an update finds the registered install itself.
-install(["--updated", "/S"], { kind: "update", fromUpdater: true });
+install(["--updated", "/S"], { kind: "update", fromUpdater: true }, "powershell");
 await requireConsumed(target);

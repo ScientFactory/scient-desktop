@@ -110,6 +110,7 @@ const helperFields = {
   workflowRun: "reset",
   githubRuns: "reset",
   group: "reset",
+  movedFrom: "reset",
   movedSubagentBranches: "reset",
 } as const satisfies Record<keyof OrchestrationV2AppThread, "inherited" | "reset" | "set">;
 

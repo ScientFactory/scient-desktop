@@ -254,8 +254,9 @@ export function renderWindowsInstallFolderMacros() {
     "",
     // After the user agreed to close a running app, so cancelling that changes nothing.
     "!macro customCheckAppRunning",
-    "  !insertmacro IS_POWERSHELL_AVAILABLE",
+    "  !insertmacro customInstallPhase start",
     "  !insertmacro _CHECK_APP_RUNNING",
+    "  !insertmacro customInstallPhase processCheck",
     "  Call scientProtectInstallFolder",
     "!macroend",
     "",

@@ -61,7 +61,8 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
-import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+// SCIENT-FORK: only the archived relationships of this thread.
+import { useArchivedRelationships } from "../../scient/chat/useArchivedRelationships";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { readLinkedThreadOpen, useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -566,10 +567,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
-  const archived = useArchivedThreadSnapshots([props.environmentId]);
-  const archivedShells = archived.snapshots.find(
-    (entry) => entry.environmentId === props.environmentId,
-  )?.snapshot.threads;
+  // SCIENT-FORK: targeted lookup, falling back to the shared archive on older peers.
+  const archivedShells = useArchivedRelationships(ref);
   const currentThread =
     projection?.thread ??
     relationshipShells.find((thread) => thread.id === props.threadId) ??

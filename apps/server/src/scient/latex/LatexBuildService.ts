@@ -56,7 +56,12 @@ import { resolveLatexDocument } from "./LatexProjectIndex.ts";
 import { LatexToolchain, latexDriverBinDirectory, latexDriverLabel } from "./LatexToolchain.ts";
 import { LatexSyncTex } from "./LatexSyncTex.ts";
 import { latexTexDirectory } from "./latexTexDirectory.ts";
-import { parseLatexRecorderManifest, parseTectonicMakefileRules } from "./flsManifest.ts";
+import {
+  parseLatexmkSources,
+  parseLatexRecorderManifest,
+  parseTectonicMakefileRules,
+  type LatexRecorderManifest,
+} from "./flsManifest.ts";
 import {
   EMPTY_EVIDENCE_MARKS,
   collectLatexBuildEvidence,
@@ -72,7 +77,12 @@ import {
   type LatexBuildEvidence,
   type LatexEvidenceMarks,
 } from "./latexBuildEvidence.ts";
-import { buildLatexInvocation, latexEngineEnvironment } from "./latexCommand.ts";
+import {
+  buildLatexInvocation,
+  latexEngineEnvironment,
+  type LatexEngine,
+  type LatexInvocation,
+} from "./latexCommand.ts";
 import { selectLatexBuildEngine } from "./latexEngineGate.ts";
 import {
   latexErrorClass,
@@ -1103,8 +1113,10 @@ export const make = Effect.gen(function* () {
       const sourceStillAdmitted = Effect.gen(function* () {
         if (yield* isSuperseded(input.key, input.generation)) return false;
         if (
-          (yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot })) ===
-          input.mutationEpoch
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: input.workspaceRoot,
+            scope: "declared",
+          })) === input.mutationEpoch
         )
           return true;
         yield* recordFailure({
@@ -1272,6 +1284,34 @@ export const make = Effect.gen(function* () {
   );
 
   /**
+   * Every file the finished run read, or `null` when that can't be known. The recorder names what
+   * TeX opened and latexmk's database what BibTeX or Biber did. Neither reliably records
+   * fonts XeTeX loads by path or files Lua reads directly.
+   */
+  const filesRead = Effect.fn("LatexBuildService.filesRead")(function* (input: {
+    readonly manifest: LatexRecorderManifest | null;
+    readonly workspaceRoot: string;
+    readonly rootRelativePath: string;
+    readonly engine: LatexEngine;
+    readonly compileDirectory: string;
+    readonly workDirectory: string;
+    readonly dependencyManifest: LatexInvocation["dependencyManifest"];
+  }) {
+    const inputs = input.manifest?.inputs ?? null;
+    if (inputs === null || input.dependencyManifest.format === "makefile") return inputs;
+    if (input.engine !== "pdflatex") return null;
+    return yield* fileSystem
+      .readFileString(input.dependencyManifest.path.replace(/\.fls$/u, ".fdb_latexmk"))
+      .pipe(
+        Effect.map((contents) => {
+          const sources = parseLatexmkSources({ ...input, contents });
+          return sources === null ? null : [...inputs, ...sources];
+        }),
+        Effect.orElseSucceed(() => null),
+      );
+  });
+
+  /**
    * Collect inputs immediately after engine exit, before publishing succeeded state. Polling
    * succeeded without evidence would trigger another rebuild on every build, so artifact-store
    * round trips must not precede collection.
@@ -1283,38 +1323,24 @@ export const make = Effect.gen(function* () {
       readonly rootRelativePath: string;
       readonly compileDirectory: string;
       readonly workDirectory: string;
-      readonly dependencyManifest: {
-        readonly path: string;
-        readonly format: "fls" | "makefile";
-      };
+      readonly engine: LatexEngine;
+      readonly dependencyManifest: LatexInvocation["dependencyManifest"];
     }) {
+      const parse =
+        input.dependencyManifest.format === "fls"
+          ? parseLatexRecorderManifest
+          : parseTectonicMakefileRules;
       const parsedManifest = yield* fileSystem.readFileString(input.dependencyManifest.path).pipe(
-        Effect.map((contents) =>
-          input.dependencyManifest.format === "fls"
-            ? parseLatexRecorderManifest({
-                contents,
-                workspaceRoot: input.workspaceRoot,
-                compileDirectory: input.compileDirectory,
-                workDirectory: input.workDirectory,
-              })
-            : parseTectonicMakefileRules({
-                contents,
-                workspaceRoot: input.workspaceRoot,
-                compileDirectory: input.compileDirectory,
-                workDirectory: input.workDirectory,
-              }),
-        ),
+        Effect.map((contents) => parse({ ...input, contents })),
         Effect.orElseSucceed(() => null),
       );
-      // A complete recorder must name the root that was compiled. Empty,
-      // malformed, truncated, or root-less output cannot prove what this PDF
-      // read, even if it happens to name another workspace file.
-      const manifest =
-        parsedManifest !== null &&
-        !parsedManifest.truncated &&
-        parsedManifest.dependencies.includes(input.rootRelativePath)
-          ? parsedManifest
-          : null;
+      // The parser verifies root membership before applying the evidence cap.
+      // A complete oversized recorder still provides the inventory of reads.
+      const manifest = parsedManifest?.truncated ? null : parsedManifest;
+      const read = yield* filesRead({
+        ...input,
+        manifest: parsedManifest,
+      });
       const nowEpochMs = yield* Clock.currentTimeMillis;
       const collected = yield* withPlatform(
         collectLatexBuildEvidence({
@@ -1343,7 +1369,7 @@ export const make = Effect.gen(function* () {
           reverifiedUnverifiedPaths: stillUnverified,
         });
       });
-      return collected.evidence;
+      return { evidence: collected.evidence, read };
     },
   );
 
@@ -1592,7 +1618,7 @@ export const make = Effect.gen(function* () {
       // time spent queued or coalesced behind another build.
       const mutationEpoch = entry.mutationEpoch;
       const admissionEpoch = yield* workspaceFiles
-        .getMutationEpoch({ cwd: entry.workspaceRoot })
+        .getMutationEpoch({ cwd: entry.workspaceRoot, scope: "declared" })
         .pipe(
           Effect.catch((error) =>
             Effect.gen(function* () {
@@ -1616,6 +1642,9 @@ export const make = Effect.gen(function* () {
         yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
         return;
       }
+      // A linked preamble may be in another project. Cover engine selection,
+      // package installation and all retries with the same observation.
+      const outsideReads = yield* workspaceFiles.watchOutsideReads({ cwd: entry.workspaceRoot });
       const preamble = yield* readPreambleHeads(rootAbsolutePath);
       const selection = selectLatexBuildEngine(preamble ?? { rootText: "" }, defaultToolchain.kind);
       const requiredCompiler = selection.driver ?? selection.engine;
@@ -1732,7 +1761,10 @@ export const make = Effect.gen(function* () {
         );
         if (yield* isSuperseded(key, generation)) return;
         if (
-          (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: entry.workspaceRoot,
+            scope: "declared",
+          })) !== mutationEpoch
         ) {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY);
           return;
@@ -1866,20 +1898,27 @@ export const make = Effect.gen(function* () {
         // A build already replaced or cancelled must not stamp its own
         // evidence over the one the winner has recorded for its own PDF.
         if (yield* isSuperseded(key, generation)) return;
-        const evidence = yield* collectBuildEvidence({
+        const { evidence, read } = yield* collectBuildEvidence({
           key,
           workspaceRoot: entry.workspaceRoot,
           rootRelativePath: entry.rootRelativePath,
           compileDirectory,
           workDirectory,
+          engine: compiler.engine,
           dependencyManifest: invocation.dependencyManifest,
         });
         // Evidence collection hashes workspace files and can take long enough
         // for a cancel or replacement build to win. Never let the superseded
         // fiber qualify another compile or publish after that boundary.
         if (yield* isSuperseded(key, generation)) return;
+        // Settled first: from then on the epoch covers what the engine read outside too.
+        const outsideUnchanged = yield* outsideReads.settle(read);
         if (
-          (yield* workspaceFiles.getMutationEpoch({ cwd: entry.workspaceRoot })) !== mutationEpoch
+          !outsideUnchanged ||
+          (yield* workspaceFiles.getMutationEpoch({
+            cwd: entry.workspaceRoot,
+            scope: "declared",
+          })) !== mutationEpoch
         ) {
           yield* fail("sources_changed", SOURCES_CHANGED_DURING_BUILD_SUMMARY, diagnostics);
           return;
@@ -2125,7 +2164,10 @@ export const make = Effect.gen(function* () {
       observe: () => Effect.Effect<A, LatexBuildError>,
       expectedMutationEpoch?: string,
     ) {
-      const mutationEpoch = yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot });
+      const mutationEpoch = yield* workspaceFiles.getMutationEpoch({
+        cwd: input.workspaceRoot,
+        scope: "declared",
+      });
       const changed = () =>
         new LatexBuildError({
           operation,
@@ -2147,7 +2189,12 @@ export const make = Effect.gen(function* () {
                 }),
               ),
       );
-      if ((yield* workspaceFiles.getMutationEpoch({ cwd: input.workspaceRoot })) !== mutationEpoch)
+      if (
+        (yield* workspaceFiles.getMutationEpoch({
+          cwd: input.workspaceRoot,
+          scope: "declared",
+        })) !== mutationEpoch
+      )
         return yield* changed();
       return { value, mutationEpoch };
     },

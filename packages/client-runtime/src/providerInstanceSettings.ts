@@ -636,6 +636,7 @@ export function missingProviderProgram(
   const command = `\`${configured}\``;
   const usualCommand = `\`${usual}\``;
   return {
+    isDefaultCommand: isUsual, // SCIENT-FORK: distinguish first setup from a broken override.
     title: resolve(msg`Can't start ${{ command }}`),
     detail: isUsual
       ? resolve(msg`Install ${{ provider: definition.label }}, or enter the full path to it.`)

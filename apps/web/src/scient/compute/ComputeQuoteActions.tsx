@@ -101,7 +101,7 @@ function quoteAnchor(
   source: HTMLElement,
   viewport: HTMLElement,
   range: Range,
-): AssistantCitationSourceAnchor {
+): AssistantCitationSourceAnchor & { range: Range } {
   return {
     source,
     range,

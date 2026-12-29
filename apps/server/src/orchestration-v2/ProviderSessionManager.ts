@@ -2736,7 +2736,7 @@ export const layerWithOptions = (
               captured = existing;
               owner.entry = existing;
               // Queryable ownership is installed in the short generation handoff,
-              // before logical removal and before restoring waiter interruption.
+              // before logical removal and before other waiters can join.
               closingSessions.set(key, owner);
               releasingRuntimes.add(existing.runtime);
               return [true, current] as const;
@@ -2825,7 +2825,9 @@ export const layerWithOptions = (
                 reason: input.reason,
                 cause: invalidation.cause,
               });
-            return yield* restore(awaitClosingEntry(owner, owner.firstRecordsAttempt));
+            // As in T3, an interrupted release waits for its own bounded close.
+            // Other callers can still detach from an already owned retirement.
+            return yield* awaitClosingEntry(owner, owner.firstRecordsAttempt);
           }),
         );
 
@@ -2948,8 +2950,6 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
-            // The session has left the live map, so a Stop here would leave its process running.
-            Effect.uninterruptible,
           );
         },
       );
@@ -3503,6 +3503,15 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          // The task record of a child from a linked environment is there, and its result is read
+          // from the projection here, so only its own work decides.
+          if (thread.delegatedFrom != null) {
+            const status = runs.at(-1)?.status;
+            return status === undefined ||
+              (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
+              ? "ready"
+              : undefined;
+          }
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
             runs.at(-1)?.delegatedTaskId ??

@@ -574,6 +574,11 @@ export function deriveThreadStructureRuntime(
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
     lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
+    // SCIENT-FORK: never assign a session-only error to the latest run by timing.
+    ...(failureItem !== null &&
+    (sessionError === null || sessionError === failureItem.failure.message)
+      ? { lastErrorRunId: failureItem.runId }
+      : {}),
   };
 }
 
@@ -994,6 +999,40 @@ export function deriveThreadPendingBackgroundTasks(
     pullRequests: projection.thread.pullRequests,
     githubRuns: projection.thread.githubRuns, // SCIENT-FORK
   });
+}
+
+const noBackgroundWorkItems = (): ThreadStructure["turnItems"] => [];
+
+// Each client's activity line and details choose their last match differently, so this keeps
+// every row any of them can match, in projection order.
+export function makeBackgroundWorkTurnItemsSelector(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+) {
+  if (tasks.length === 0) return noBackgroundWorkItems;
+  const itemKeys = new Set<string>();
+  const subagentIds = new Set<string>();
+  for (const task of tasks) {
+    itemKeys.add(task.nativeItemId ?? task.taskId);
+    if (task.itemId !== undefined) itemKeys.add(task.itemId);
+    else subagentIds.add(task.taskId);
+  }
+
+  let previous: ThreadStructure["turnItems"] | undefined;
+  let matches: ThreadStructure["turnItems"] = [];
+  return (structure: ThreadStructure | null) => {
+    const items = structure?.turnItems;
+    if (items !== previous) {
+      previous = items;
+      matches =
+        items?.filter(
+          (item) =>
+            itemKeys.has(item.id) ||
+            (item.nativeItemRef?.nativeId != null && itemKeys.has(item.nativeItemRef.nativeId)) ||
+            (item.type === "subagent" && subagentIds.has(item.subagentId)),
+        ) ?? [];
+    }
+    return matches;
+  };
 }
 
 export function presentPendingBackgroundWork(
