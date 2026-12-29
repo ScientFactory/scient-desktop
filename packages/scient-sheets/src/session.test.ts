@@ -470,6 +470,42 @@ describe("copying cells", () => {
   });
 });
 
+describe("undo", () => {
+  const box = (name: string) => parseBox(name) ?? { top: 0, left: 0, bottom: 0, right: 0 };
+  const nothing = {
+    "a fill from empty cells": {
+      kind: "fill",
+      sheet: 0,
+      from: box("M2:M3"),
+      to: box("M4:M9"),
+    },
+    "the size a column has": { kind: "size", sheet: 0, axis: "column", index: 7, size: 12 },
+  } as const;
+  it.each(Object.keys(nothing) as (keyof typeof nothing)[])(
+    "of a step that changed nothing leaves the one before it: %s",
+    (name) => {
+      const { session, type, value } = open();
+      type("D2", "77");
+      const step = session.run(nothing[name]);
+      expect(step.ok).toBe(true);
+      const depth = session.workbook.historyState().undoDepth;
+      session.run({ kind: "undo" });
+      expect([value("D2"), value("G2")]).toEqual([77, 154]);
+      const saved = session.save();
+      if (!saved.ok) throw new Error(JSON.stringify(saved.problems));
+      const again = open(saved.bytes);
+      expect([again.value("D2"), again.value("G2")]).toEqual([77, 154]);
+      session.run({ kind: "redo" });
+      expect(session.workbook.historyState().undoDepth).toBe(depth);
+      session.run({ kind: "undo" });
+      session.run({ kind: "undo" });
+      expect([value("D2"), session.edited]).toEqual([30, false]);
+      session.run({ kind: "redo" });
+      expect(value("D2")).toBe(77);
+    },
+  );
+});
+
 describe("find and replace", () => {
   it("text stays text, numbers are read again", () => {
     const book = open();

@@ -222,6 +222,8 @@ interface Change {
   readonly readings: ReadonlyMap<string, { readonly at: CellPoint; readonly reading: Reading }>;
   /** What was waiting before and after it. */
   readonly waited: readonly [Waiting, Waiting];
+  /** Whether the engine has it as a step of its own. It keeps none of what changed nothing. */
+  readonly stepped: boolean;
 }
 
 /** The engine captures the mark for text typed with an apostrophe and the lock, though its types leave them out. */
@@ -910,7 +912,7 @@ export class SheetSession {
     if (runs.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
     if (this.locksOf(sheet)?.guarded)
       return refusal([{ cell: boxName(box), reason: "The file protects this sheet" }]);
-    this.workbook.applyOps(
+    const stepped = this.apply(
       runs.map((run) => ({
         type: "applyRangeFormat",
         sheet,
@@ -934,7 +936,7 @@ export class SheetSession {
           }),
           style: marked({ row, col }).index,
         });
-    this.remember({ sheet, box, after, readings: new Map() });
+    this.remember({ sheet, box, after, readings: new Map(), stepped });
     return { ok: true, sheet, box, notes: [] };
   }
 
@@ -963,14 +965,14 @@ export class SheetSession {
   }
 
   private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
-    this.workbook.applyOps([
+    const stepped = this.apply([
       axis === "column"
         ? { type: "setColWidth", sheet, col: index, width: size }
         : { type: "setRowHeight", sheet, row: index, height: size },
     ]);
     const at = axis === "column" ? { row: 0, col: index } : { row: index, col: 0 };
-    // One step of the engine's own history, so it has to be one here as well.
-    this.remember({ sheet, box: boxOf(at), after: new Map(), readings: new Map() });
+    // A step of the engine's own history, so it has to be one here as well.
+    this.remember({ sheet, box: boxOf(at), after: new Map(), readings: new Map(), stepped });
     return { ok: true as const, sheet, box: undefined, notes: [] };
   }
 
@@ -979,8 +981,8 @@ export class SheetSession {
     if (!change) return { ok: true, sheet: 0, box: undefined, notes: [] };
     const back = from === this.done;
     this.waiting = change.waited[back ? 0 : 1];
-    if (back) this.workbook.undo();
-    else this.workbook.redo();
+    if (change.stepped && back) this.workbook.undo();
+    else if (change.stepped) this.workbook.redo();
     to.push(change);
     for (const [cell, state] of back ? change.before : change.after) {
       const key = `${change.sheet}!${cell}`;
@@ -988,6 +990,13 @@ export class SheetSession {
       else this.written.delete(key);
     }
     return { ok: true, sheet: change.sheet, box: change.box, notes: [] };
+  }
+
+  /** Tells whether the engine made a step to undo of it. */
+  private apply(ops: unknown[]): boolean {
+    const { undoDepth } = this.workbook.historyState();
+    this.workbook.applyOps(ops);
+    return this.workbook.historyState().undoDepth > undoDepth;
   }
 
   private remember(change: Omit<Change, "before" | "waited">, waiting = this.waiting): void {
@@ -1070,7 +1079,7 @@ export class SheetSession {
       sheet,
       new Map(placed.map(({ at, reading: { value } }) => [cellName(at), { value, style: null }])),
     );
-    this.workbook.applyOps([
+    const stepped = this.apply([
       ...this.emptied(waiting),
       ...placed.map(({ at, reading: { value }, style }) => ({
         type: "setCell",
@@ -1119,7 +1128,7 @@ export class SheetSession {
       ]),
     );
     const stopped = [...waiting.keys()].filter((key) => !this.waiting.has(key));
-    this.remember({ sheet, box, after, readings }, waiting);
+    this.remember({ sheet, box, after, readings, stepped }, waiting);
     return {
       ok: true,
       sheet,
