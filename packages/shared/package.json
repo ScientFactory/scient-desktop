@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./scientSymbolPath": "./src/scientSymbolPath.ts",
+    "./scientAnalyticsRunRef": "./src/scientAnalyticsRunRef.ts",
     "./scientFeedbackInstallation": "./src/scientFeedbackInstallation.ts",
     "./podcastDocument": "./src/podcastDocument.ts",
     "./podcastDialogue": "./src/podcastDialogue.ts",

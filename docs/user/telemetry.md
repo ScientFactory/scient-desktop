@@ -13,8 +13,21 @@ it.
   includes Scient's own features, whether you use them or an agent does: Compute
   and the language you run, notebooks, LaTeX, Overleaf sync, the Library, papers,
   Accounts, extensions, skills, exports and the thread queue.
-- Which providers and models you use, by name, how long turns take, and how they
-  end.
+- Which providers and models you use at each step, when they change, how long
+  turns take and how they end. This includes the reasoning setting you chose
+  and the level the provider confirms when available. Scient collects no
+  reasoning text through these measurements.
+- Which turns belong to the same conversation and which conversation a fork
+  came from. Scient uses a code specific to this installation that stays the
+  same when you reopen the app. It lets the team see whether a later turn
+  worked in the original conversation or in a fork. The code contains no
+  conversation title, messages or local conversation ID.
+- Whether a fork became ready or had trouble starting, and roughly where it
+  branched. How full the context was, in ranges, whether the conversation hit
+  a limit, what triggered compaction and whether it finished. When context
+  moves between conversations or providers, Scient records how it was handed
+  over and whether delivery was recorded. These measurements exclude the
+  history and summary themselves.
 - Token counts reported by your providers, with how many model requests a turn
   made, how long they took and the provider's cost estimate. Missing counts stay
   unknown.

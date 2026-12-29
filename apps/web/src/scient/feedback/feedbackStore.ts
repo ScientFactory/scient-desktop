@@ -10,6 +10,7 @@ export interface FeedbackRequest {
   readonly source: FeedbackSource;
   /** The error the person pressed Report on; attached until they remove it. */
   readonly error?: FeedbackErrorContext;
+  readonly failedRunId?: string;
   /** The conversation the report may be about; otherwise the one on screen. */
   readonly threadRef?: ScopedThreadRef;
   /** Words typed after `/feedback`; they replace the saved draft text. */
@@ -28,6 +29,7 @@ export interface FeedbackDraft {
   readonly source: FeedbackSource;
   readonly threadRef: ScopedThreadRef | null;
   readonly error: FeedbackErrorContext | null;
+  readonly failedRunId: string | null;
   readonly message: string;
   readonly email: string;
   readonly screenshot: AttachedScreenshot | null;
@@ -51,6 +53,7 @@ export const useFeedbackDraft = create<FeedbackDraft>(() => ({
   source: "sidebar",
   threadRef: null,
   error: null,
+  failedRunId: null,
   message: "",
   email: "",
   ...EMPTY_ATTACHMENTS,
@@ -74,6 +77,7 @@ export function requestFeedback(request: FeedbackRequest): void {
       source: request.source,
       threadRef: request.threadRef ?? null,
       error: request.error ?? null,
+      failedRunId: request.failedRunId ?? null,
       ...(request.message ? { message: request.message } : {}),
       ...EMPTY_ATTACHMENTS,
     };
@@ -117,6 +121,13 @@ export function setFeedbackScreenshot(screenshot: FeedbackScreenshot | null): vo
 export function clearSentFeedback(): void {
   useFeedbackDraft.setState((draft) => {
     revokeScreenshot(draft.screenshot);
-    return { open: false, capturing: false, message: "", error: null, ...EMPTY_ATTACHMENTS };
+    return {
+      open: false,
+      capturing: false,
+      message: "",
+      error: null,
+      failedRunId: null,
+      ...EMPTY_ATTACHMENTS,
+    };
   });
 }

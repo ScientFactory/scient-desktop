@@ -115,6 +115,55 @@ describe("Send feedback to Scient", () => {
     );
   });
 
+  it.each([true, false])(
+    "discloses and forwards the failed turn only with installation sharing (%s)",
+    async (enabled) => {
+      using fixture = installBridge(enabled);
+      await using _screen = await render(<FeedbackDialogHost />);
+      await act(async () =>
+        requestFeedback({
+          source: "turn-error",
+          error: { message: "Stopped" },
+          failedRunId: "private-failed-run",
+        }),
+      );
+      await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+      await press("What's sent");
+      expect(document.body.textContent?.includes("reference to this failed turn")).toBe(enabled);
+      expect(document.body.textContent).not.toContain("private-failed-run");
+      await press("Send");
+      expect(fixture.bridge.submit).toHaveBeenCalledWith(
+        enabled
+          ? expect.objectContaining({ failedRunId: "private-failed-run" })
+          : expect.not.objectContaining({ failedRunId: expect.anything() }),
+      );
+    },
+  );
+
+  it("removing the error also removes the reference from the preview and submission", async () => {
+    using fixture = installBridge(true);
+    await using _screen = await render(<FeedbackDialogHost />);
+    await act(async () =>
+      requestFeedback({
+        source: "turn-error",
+        error: { message: "Stopped" },
+        failedRunId: "private-failed-run",
+        message: "Test report",
+      }),
+    );
+    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove error"]')!.click(),
+    );
+    await press("What's sent");
+    expect(document.body.textContent).not.toContain("reference to this failed turn");
+    await press("Send");
+    expect(fixture.bridge.submit).toHaveBeenCalledWith(expect.objectContaining({ error: null }));
+    expect(fixture.bridge.submit).not.toHaveBeenCalledWith(
+      expect.objectContaining({ failedRunId: expect.anything() }),
+    );
+  });
+
   it("keeps the words when the report could not be saved", async () => {
     using fixture = installBridge();
     const { bridge } = fixture;
