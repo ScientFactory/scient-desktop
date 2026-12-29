@@ -31,11 +31,29 @@ describe("UI operation collection context", () => {
       };
       expect((yield* ui.record(event)).accepted).toBe(false);
       expect((yield* ui.record({ ...event, collectionContext })).accepted).toBe(true);
-      for (const signal of ["terminal", "drained", "startup", "event_loop_stall", "redirect"])
+      for (const signal of [
+        "checkpoint",
+        "speech",
+        "machine",
+        "terminal",
+        "drained",
+        "startup",
+        "event_loop_stall",
+        "redirect",
+      ])
         expect(
           (yield* ui.record({ ...event, collectionContext, properties: { signal } })).accepted,
         ).toBe(false);
       expect(f.events).toEqual([event]);
+      for (const signal of ["experience", "dictation"]) {
+        const action = {
+          ...event,
+          properties: { signal, step: signal === "dictation" ? "recording" : "switch_ready" },
+        };
+        expect((yield* ui.record({ ...action, collectionContext: "stale" })).accepted).toBe(false);
+        expect((yield* ui.record({ ...action, collectionContext })).accepted).toBe(true);
+        expect(f.events.at(-1)).toEqual(action);
+      }
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
   it.effect("fences all voice stages across a server restart without exporting the context", () =>

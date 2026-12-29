@@ -1,4 +1,6 @@
 // SCIENT-FORK: measure voice insertions that reach local dispatch.
+import { DictatedDraft, type Dictation, type Receipt } from "../../scient/voice/dictationMeasure";
+import { inputPaint, useComposerReadiness } from "../../scient/analytics/responsiveness";
 import { beginUiWork } from "../../scient/analytics/work";
 import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
@@ -724,7 +726,12 @@ export interface ChatComposerProps {
     },
     // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
     // targetAgent routes explicitly to the agent instead of room participants.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => void;
   onResume: () => void;
@@ -1003,6 +1010,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
   // SCIENT-FORK:START — only the last accepted insertion in the same draft.
+  const dictated = useRef<DictatedDraft | null>(null);
   const voiceMarker = useRef<{
     key: string;
     environment: string;
@@ -2007,6 +2015,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable &&
     !draftRoutesToRoom &&
     !(needsModelSetupToSend && !isEditingQueuedMessage);
+  // SCIENT-FORK: first mounted, enabled composer after a deliberate switch.
+  useComposerReadiness(
+    environmentId,
+    scopedThreadKey(routeThreadRef),
+    environmentUnavailable === null && !isSendBusy && !isSendDisabled && !composerSendHeld,
+  );
   const collapsedComposerPrimaryActionDisabled =
     isSendBusy ||
     composerSendHeld ||
@@ -2220,8 +2234,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // SCIENT-FORK: cleared or replaced draft cannot credit a later send.
     if (!prompt) voiceMarker.current = null;
+    if (
+      dictated.current &&
+      (!prompt || !dictated.current.matches(composerDraftTargetKey, environmentId))
+    ) {
+      dictated.current.close(
+        !prompt && dictated.current.matches(composerDraftTargetKey, environmentId)
+          ? "discarded"
+          : "expired",
+      );
+      dictated.current = null;
+    }
     promptRef.current = prompt;
-  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
+  }, [
+    answeringPendingQuestion,
+    isLiteralPendingAnswer,
+    prompt,
+    promptRef,
+    resetComposerTrigger,
+    composerDraftTargetKey,
+    environmentId,
+  ]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -2461,6 +2494,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     onTypingGuardDraftChange();
     // SCIENT-FORK:START — track editing without retaining the text.
+    if (textChanged) {
+      inputPaint(environmentId);
+      if (dictated.current?.matches(composerDraftTargetKey, environmentId)) {
+        dictated.current.change(promptRef.current, nextPrompt);
+        if (!nextPrompt) {
+          dictated.current.close("discarded");
+          dictated.current = null;
+        }
+      }
+    }
     if (textChanged && voiceMarker.current) {
       if (!nextPrompt) voiceMarker.current = null;
       else voiceMarker.current.edited = true;
@@ -3386,7 +3429,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(sendEvent, effectiveDispatchMode, sendIntent, undefined, effectiveOptions);
+        // SCIENT-FORK:START — carry the local receipt through asynchronous queue admission.
+        const pending = dictated.current;
+        const admission =
+          pending?.matches(composerDraftTargetKey, environmentId) && !activePendingProgress
+            ? pending.dispatch(promptBeforeMode.length)
+            : undefined;
+        onSend(
+          sendEvent,
+          effectiveDispatchMode,
+          sendIntent,
+          undefined,
+          admission ? { ...effectiveOptions, admission } : effectiveOptions,
+        );
+        if (admission && !providerInputRejectedRef.current) dictated.current = null;
+        // SCIENT-FORK:END
         return !providerInputRejectedRef.current;
       },
     });
@@ -3427,7 +3484,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:START committed voice dictation outlives the composer.
   // A transcript lands seconds after recording stops. It takes the caret only if the person has
   // not moved on to type somewhere else, such as a browser page or a document.
-  const insertVoiceTranscript = (text: string) => {
+  const insertVoiceTranscript = (text: string, measure?: Dictation) => {
+    const before = promptRef.current.length;
     voiceBusyRef.current = false;
     // A thread pop-out's composer has its own window, focus and selection.
     const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
@@ -3444,6 +3502,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (inserted && !isComposerApprovalState && pendingUserInputs.length === 0) {
       const report = beginUiWork(environmentId, "voice");
       report("inserted");
+      if (measure) {
+        const draft = dictated.current?.matches(composerDraftTargetKey, environmentId, measure)
+          ? dictated.current
+          : new DictatedDraft(composerDraftTargetKey, environmentId);
+        draft.append(before, promptRef.current.length, text.trim().length, measure);
+        dictated.current = draft;
+      } else dictated.current = null;
       voiceMarker.current = {
         key: composerTargetKey(composerDraftTarget),
         environment: environmentId,

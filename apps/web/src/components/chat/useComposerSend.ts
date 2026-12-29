@@ -1,3 +1,6 @@
+// SCIENT-FORK: bounded local send outcomes.
+import type { Receipt } from "../../scient/voice/dictationMeasure";
+import { sent } from "../../scient/analytics/responsiveness";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
@@ -23,6 +26,7 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   acknowledgeQueueSubmission,
+  isRejectedSubmission,
   retireRejectedQueueSubmission,
   composerSubmissionMatchesDraft,
 } from "../../scient/threadQueue/submission";
@@ -602,7 +606,12 @@ export function useComposerSend(input: ComposerSendInput) {
       image: ComposerImageAttachment | null;
     },
     // SCIENT-FORK:START — explicit steer bypasses normal server admission; targetAgent skips room routing.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => {
     e?.preventDefault();
@@ -1889,6 +1898,7 @@ export function useComposerSend(input: ComposerSendInput) {
             draftClearedForSend = true;
             const putDraftBack = () => {
               restoreComposerDraft(composerDraftTarget, sendSnapshot);
+              options?.admission?.("restored");
               if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
               const cursor = collapseExpandedComposerCursor(
                 messageTextForSend,
@@ -2180,6 +2190,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
                 : undefined;
             // SCIENT-FORK:START
+            const acknowledge = sent(environmentId, messageIdForSend);
             const launch = startThreadTurn(preparedPacket);
             // SCIENT-FORK:END
             const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -2217,7 +2228,13 @@ export function useComposerSend(input: ComposerSendInput) {
                     messageIdForSend,
                   )
                 : null;
+            acknowledge?.(startResult._tag === "Success" || !!streamed);
             if (startResult._tag === "Failure" && !streamed) {
+              options?.admission?.(
+                isRejectedSubmission(commandIdForSend, squashAtomCommandFailure(startResult))
+                  ? "rejected"
+                  : "unconfirmed",
+              );
               failure = startResult;
               // A durably rejected identity would refuse this draft forever; a new one can be
               // admitted once the user resolves the cause.
@@ -2262,6 +2279,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 startResult._tag === "Success"
                   ? "queued" in startResult.value && startResult.value.queued === true
                   : streamed?.queued === true;
+              options?.admission?.(queued ? "queued" : "accepted");
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
                 try {
@@ -2543,5 +2561,14 @@ export function useComposerSend(input: ComposerSendInput) {
     if (!sameRoute) return reportDraftChangedBeforeSend();
     return sendWithEnvironmentRefreshLatest(...args);
   };
-  return { onSend: onSendWithRouting };
+  // SCIENT-FORK:START — setup, room posts and fan-out aren't single turn acknowledgements.
+  const withReceipt = async (...args: Parameters<typeof onSend>) => {
+    try {
+      return await onSendWithRouting(...args);
+    } finally {
+      args[4]?.admission?.("unconfirmed");
+    }
+  };
+  return { onSend: withReceipt };
+  // SCIENT-FORK:END
 }

@@ -1,4 +1,5 @@
 // SCIENT-FORK: observe explicit sidebar navigation only.
+import { switchStarted } from "../scient/analytics/responsiveness";
 import { beginUiWork } from "../scient/analytics/work";
 import { openRecordingCapture } from "../scient/recordings/recordingCaptureStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -2063,8 +2064,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     deliberate = true,
   ) => {
     // SCIENT-FORK:START — count navigation intent, excluding the current row.
-    if (deliberate && readRouteThreadKey(router) !== scopedThreadKey(threadRef))
+    if (deliberate && readRouteThreadKey(router) !== scopedThreadKey(threadRef)) {
+      switchStarted(threadRef.environmentId, scopedThreadKey(threadRef));
       beginUiWork(threadRef.environmentId, "navigation")("switched");
+    }
     // SCIENT-FORK:END
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();

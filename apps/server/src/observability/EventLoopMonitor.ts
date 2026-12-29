@@ -191,10 +191,61 @@ const layerWith = (
           }).pipe(Effect.as(undefined)),
         ),
       );
+      // SCIENT-FORK:START — bounded, low-frequency comparison samples and matching pressure at delays.
+      const healthScope = yield* Effect.scope;
+      let nextHealth = 0;
+      // SCIENT-FORK:END
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
+        // SCIENT-FORK:START — stat latency includes scheduling. Never sample paths or process names.
+        const sampleNow = NodePerfHooks.performance.now();
+        if (Option.isSome(analytics) && (delayMaxMs !== undefined || sampleNow >= nextHealth)) {
+          const periodic = sampleNow >= nextHealth;
+          if (periodic) nextHealth = sampleNow + 300_000;
+          const service = analytics.value;
+          yield* Effect.gen(function* () {
+            const gib = 2 ** 30;
+            const free = NodeOS.freemem() / gib;
+            const memory = NodeOS.totalmem() / gib;
+            const start = NodePerfHooks.performance.now();
+            const databaseMb = yield* size;
+            const diskMs =
+              databaseMb === undefined
+                ? undefined
+                : Math.round(NodePerfHooks.performance.now() - start);
+            const cores = readings.cpuCount;
+            const utilization =
+              (readings.usage.userCPUTime + readings.usage.systemCPUTime) /
+              1000 /
+              Math.max(1, readings.elapsedMs);
+            const fields = {
+              memoryTier:
+                memory <= 8 ? "le8" : memory <= 16 ? "le16" : memory <= 32 ? "le32" : "gt32",
+              cores: cores <= 4 ? "le4" : cores <= 8 ? "le8" : cores <= 16 ? "le16" : "gt16",
+              available: free < 0.5 ? "critical" : free < 1 ? "low" : "normal",
+              load: utilization < 0.25 ? "light" : utilization < 0.8 ? "moderate" : "busy",
+              rssMb: Math.round(readings.rssBytes / 1048576),
+              databaseMb,
+              diskMs,
+            };
+            if (periodic)
+              yield* service.record("work.observed", {
+                signal: "machine",
+                step: "sample",
+                ...fields,
+              });
+            if (delayMaxMs !== undefined)
+              yield* service.record("work.observed", {
+                signal: "machine",
+                step: "stall",
+                lagMs: delayMaxMs,
+                ...fields,
+              });
+          }).pipe(Effect.ignoreCause, Effect.forkIn(healthScope));
+        }
+        // SCIENT-FORK:END
         if (delayMaxMs === undefined) return;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;

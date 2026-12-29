@@ -230,6 +230,20 @@ export const recordStartupHeartbeat = Effect.gen(function* () {
     ),
   );
 
+  // SCIENT-FORK:START — database preparation only, with the same Scient availability fence.
+  if (
+    (yield* ScientAnalyticsAvailability).available &&
+    SqlitePersistence.lastSetup.durationMs !== undefined
+  ) {
+    yield* analytics
+      .record("work.observed", {
+        signal: "machine",
+        step: "startup",
+        databaseMs: SqlitePersistence.lastSetup.durationMs,
+      })
+      .pipe(Effect.ignoreCause);
+  }
+  // SCIENT-FORK:END
   yield* analytics.record("server.boot.heartbeat", {
     threadCount,
     projectCount,

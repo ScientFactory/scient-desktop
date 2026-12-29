@@ -116,12 +116,20 @@ const makeStartupTiming = (input: {
       const uiReadyMs = yield* input.sinceProcessStart;
       // The restart clock is sampled before either measurement logs or performs I/O.
       const startup = yield* WindowsStartup;
+      const requested = startup.backendRequestedMs?.();
       return (restartReadyMs) => {
         const record = input.record({
           launchKind: input.launchKind,
           platform: analyticsPlatform(input.platform),
           architecture: analyticsArchitecture(input.architecture),
           uiReadyBucket: startupBucket(uiReadyMs),
+          ...(requested === undefined ? {} : { shellBucket: startupBucket(requested) }),
+          ...(requested !== undefined && backendReadyMs !== undefined && backendReadyMs >= requested
+            ? { backendWaitBucket: startupBucket(backendReadyMs - requested) }
+            : {}),
+          ...(backendReadyMs !== undefined && uiReadyMs >= backendReadyMs
+            ? { restoreBucket: startupBucket(uiReadyMs - backendReadyMs) }
+            : {}),
           ...(backendReadyMs === undefined
             ? {}
             : { backendReadyBucket: startupBucket(backendReadyMs) }),

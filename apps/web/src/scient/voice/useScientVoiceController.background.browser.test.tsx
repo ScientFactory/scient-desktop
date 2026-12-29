@@ -40,6 +40,7 @@ vi.mock("./useVoiceRecorder.ts", () => ({
   useVoiceRecorder: (_options: UseVoiceRecorderOptions) => recorder,
 }));
 vi.mock("../analytics/client.ts", () => ({
+  useScientAnalyticsView: vi.fn(),
   useRecordScientAnalytics: () => analytics,
   useBeginVoiceAnalytics: () => () => analytics,
 }));

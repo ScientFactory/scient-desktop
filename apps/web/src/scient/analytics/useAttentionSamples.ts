@@ -1,3 +1,6 @@
+import { observation } from "./experience";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentThreadShells } from "../../state/threads";
 import { useEffect } from "react";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "./client";
@@ -15,6 +18,53 @@ export function useAttentionSamples() {
     function input(event: Event) {
       if (context && event.isTrusted) lastInput = Date.now();
     }
+    // A foreground delayed timer is a responsiveness signal. Sleep, hiding, and
+    // resuming must not turn into a fabricated multi-hour renderer freeze.
+    let baseline = 0;
+    let nextSample = 0;
+    function workload() {
+      try {
+        if (!environmentId) return {};
+        const overlapping = appAtomRegistry
+          .get(environmentThreadShells.environmentThreadsAtom(environmentId))
+          .filter(
+            (t) => t.status === "running" || t.status === "starting" || t.status === "preparing",
+          ).length;
+        return { overlapping };
+      } catch {
+        return {};
+      }
+    }
+    const reset = () => {
+      baseline = 0;
+    };
+    const pulse = () => {
+      const now = performance.now();
+      const gap = now - baseline - 2000;
+      if (!document.hasFocus() || document.visibilityState !== "visible") {
+        reset();
+        return;
+      }
+      if (
+        baseline &&
+        ((gap >= 500 && gap < 60_000) || now >= nextSample) &&
+        context &&
+        context === scientAnalyticsProductContext(environmentId)
+      ) {
+        const observe = observation(environmentId, "experience");
+        const fields = { ...workload(), active: Date.now() - lastInput < 60_000 };
+        if (now >= nextSample) {
+          observe?.("renderer_sample", fields);
+          nextSample = now + 300_000;
+        }
+        if (gap >= 500 && gap < 60_000)
+          observe?.("renderer_gap", { ...fields, elapsedMs: Math.round(gap) });
+      }
+      baseline = now;
+    };
+    const timerPulse = window.setInterval(pulse, 2000);
+    document.addEventListener("visibilitychange", reset);
+    window.addEventListener("blur", reset);
     const tick = () => {
       const next = scientAnalyticsProductContext(environmentId);
       if (next !== context) {
@@ -48,6 +98,9 @@ export function useAttentionSamples() {
     const timer = window.setInterval(tick, 15_000);
     return () => {
       for (const name of events) window.removeEventListener(name, input, true);
+      window.clearInterval(timerPulse);
+      window.removeEventListener("blur", reset);
+      document.removeEventListener("visibilitychange", reset);
       window.clearInterval(timer);
     };
   }, [environmentId]);

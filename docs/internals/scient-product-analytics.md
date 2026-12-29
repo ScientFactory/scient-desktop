@@ -1753,3 +1753,29 @@ Revision 12 accepts additive product events. The closed `work.observed` event us
 
 - Delegation reports include a separate one-way task reference and, if known, the parent run reference. They support counting repeated reports without collecting thread identifiers or assuming every repeat is an error.
 - Compute figure actions report opening, pinning, opening interactively and initiating a download. `agent_artifact` requires a local agent-origin marker. Other origins are grouped as `artifact`. No artifact name, path, URL, content or identifier is included. Counts are actions and cannot be read as a unique adoption rate.
+
+### Dictation, responsiveness and delivery checks
+
+These additions use the existing revision 12 `work.observed` envelope on enabled installations. The UI sends reports in the original environment's collection context. The server checks it again. All new fields pass through a closed normalizer. Models contribute size categories. The language is a setting, never a guess from speech. The execution host contributes a memory tier. Hardware measurements for a linked environment describe that host, which may differ from the client and from the microphone device.
+
+**Dictation.** A visible mounted control can report exposure. An activation can lead to setup, cancellation or a microphone request. Permission denial, missing devices, busy devices, unsupported capture and unknown errors are distinct. Track endings and unmounts can interrupt recording. A second request on the same control within 60 seconds is a retry candidate. A clip can be a deliberate addition. The PCM check samples every sixteenth frame of a 24 kHz clip. Quiet means RMS below 100 PCM16 units and clipping means at least 1% of sampled amplitudes reach 32700. These are level warnings. Speech presence and intelligibility remain unknown.
+
+The recording clock ends at stop. The next clock starts there and includes the final audio flush, vocabulary preparation, transcription, optional correction and delivery. A stored draft has different evidence from a mounted insertion. Local speech reports its own wait, load, inference, acceleration and CPU retry measurements on explicit-model jobs. The category `other` covers the catalog cloud path. Spell changes compare the returned text to the renderer's local spelling pass, so changes already made in the engine are invisible.
+
+An ordinary mounted composer tracks only offsets and totals for up to 32 clips. A range crossed by an edit, an unobserved length mismatch or a very long prompt makes edit effort unknown. Edits before or after a dictated range count as mixed typing. Punctuation-only changes are separate. Minor lexical changes affect up to 20% of original UTF-16 units cumulatively. Repeated edits count repeatedly. An expired or unmounted draft can lose attribution. The attribution window is 30 minutes from the latest insertion. Accepted and queued require command or streamed admission. Only a matching durable rejection proves rejection. Other routes and ambiguous responses remain unconfirmed. A restoration is separate. No audio, transcript, vocabulary, per-keystroke event, device label, model identifier or draft identifier enters these summaries.
+
+**Responsiveness.** Measure the first visible ready composer in each renderer and explicit sidebar switches after two animation frames. Sample input paint at most once per 30 seconds. Command round trip includes server processing. First visible requires an assistant element for the corresponding run in the viewport. Match keys stay in a bounded renderer map. Missing rows, a hidden window or navigation can censor a wait. Report disconnection and reconnection together once the same context is available again. A permanent disconnection or server restart can leave no report.
+
+Workspace launch reports separate time to backend request, backend wait and time from backend readiness to a usable workspace when these milestones exist. Database setup time is separate and may overlap. Compare five-minute server samples with long event-loop delays. Use process CPU relative to one core, system free memory, database file size and metadata read latency as context. Compare late foreground timers with the number of active thread shells at regular samples. Neither a timer delay nor a slow file stat isolates the cause.
+
+**Delivery.** Before enqueue, each live terminal observation for a started run or failure increments its session counter for that outcome. A cumulative checkpoint is attempted after 25 additional eligible endings, on the next periodic machine sample and on orderly shutdown when dirty. Compare only sessions with a delivered start. Deduplicate sequence numbers and count through the most recent checkpoint. Separately reconcile individual terminal observations and provider outcomes by installation and run reference. Missing whole sessions, failures before local observation and tail loss after the last checkpoint remain possible. Nothing here backfills past records.
+
+#### Offline accuracy benchmark
+
+Use only a specifically consented set of reference pairs and an installed native speech model. From the Desktop checkout run
+
+```sh
+node apps/server/scripts/benchmark-dictation.mjs --consented MODEL WAV REFERENCE.txt
+```
+
+Supply more WAV and UTF-8 text pairs in the same order on each machine. Use 16 kHz mono PCM16, up to three minutes per clip. Run the same model, corpus and order per comparison. The runner reads explicit inputs only. It reports model load, elapsed time, real-time factor and word errors for first and warm passes. The first pass includes one first inference. Scoring lowercases NFC text, separates words on punctuation and counts substitutions, deletions and insertions. Word segmentation is limited for languages without spaces. This is a local model benchmark. No automatic correction, server queue or microphone is involved. No analytics client is initialized.

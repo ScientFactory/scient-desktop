@@ -13,7 +13,9 @@ import {
 import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { runCheckpoint } from "./RunCheckpoint.ts";
 import * as NodeProcess from "node:process";
 import * as NodeSea from "node:sea";
 import * as Config from "effect/Config";
@@ -165,6 +167,13 @@ export const make = Effect.gen(function* () {
   // Like T3, analytics is on for everyone; SCIENT_ANALYTICS_ENABLED=false is the off switch.
   const sessionStartedAt = yield* Clock.currentTimeMillis;
 
+  const tally = runCheckpoint();
+  const checkpoint = (target: AnalyticsRuntime, force: boolean) => {
+    const totals = tally.snapshot(force);
+    if (totals) target.record("work.observed", totals);
+  };
+  const gib = NodeOS.totalmem() / 2 ** 30;
+  const memoryTier = gib <= 8 ? "le8" : gib <= 16 ? "le16" : gib <= 32 ? "le32" : "gt32";
   const createRuntime = () => {
     const endpoint = localAnalyticsTestEndpoint(analyticsConfig.testEndpoint);
     return createAnalyticsRuntime({
@@ -191,6 +200,7 @@ export const make = Effect.gen(function* () {
     (activeRuntime) =>
       Effect.gen(function* () {
         const sessionEndedAt = yield* Clock.currentTimeMillis;
+        checkpoint(activeRuntime, true);
         activeRuntime.record("app.session.ended", {
           durationMs: sessionEndedAt - sessionStartedAt,
           shutdownClass: "graceful",
@@ -221,7 +231,21 @@ export const make = Effect.gen(function* () {
     return sent === undefined || event === "agent.feedback"
       ? Effect.succeed(false)
       : Effect.try({
-          try: () => runtime.record(event, sent),
+          try: () => {
+            if (event !== "work.observed") return runtime.record(event, sent);
+            const ordinal = tally.count(sent);
+            const signal = sent.signal;
+            const enriched =
+              signal === "speech" || signal === "experience" || signal === "dictation"
+                ? { ...sent, memoryTier }
+                : ordinal
+                  ? { ...sent, localOrdinal: ordinal }
+                  : sent;
+            const queued = runtime.record(event, enriched);
+            if (ordinal || (signal === "machine" && sent.step === "sample"))
+              checkpoint(runtime, !ordinal);
+            return queued;
+          },
           catch: () => "analytics-record-failed" as const,
         }).pipe(
           Effect.catch(() =>
