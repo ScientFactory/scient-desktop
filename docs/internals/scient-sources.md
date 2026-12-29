@@ -4243,6 +4243,18 @@ Without a sync file (sources imported before this
 existed), every difference counts as a Zotero change. The citation key is never
 changed by a refresh.
 
+From Zotero 10, the local API counts versions in its own database, unrelated to
+zotero.org's, and names the database in `Zotero-Server-ID`. Earlier Zotero
+reports zotero.org's versions and sends no such header. The link and the base
+keep the ID as `zoteroServerId`, and versions are ordered only within one
+database. Each database may also lag behind the others until Zotero syncs, so
+the base's `versionsRead` holds the item's version when last read or written in
+each (`syncLag`). One still at that version, with other details than Scient last
+read, has not synced yet: Refresh reports the source as stale and asks to sync
+Zotero, rather than take the older values back. When only Zotero's
+`dateModified` says a copy is older, or it is the same on both, the item is read
+on the other side too: two that hold the same have synced, whatever their dates.
+
 The note has its own rule, because the text here is a conversion of Zotero's
 HTML. The base holds `note`, the text Scient last wrote from Zotero, and
 `notes`, the digest of each of Zotero's notes. The note is untouched when it
@@ -4263,6 +4275,12 @@ the source note as a child note, and the source is linked to the new item. A
 linked source is patched with only the fields that differ, using the item's
 own field set and `If-Unmodified-Since-Version`; if the item changed in Zotero
 since Scient last read it, nothing is sent and the user is asked to refresh.
+What Scient last read is the link's `zoteroDigest`, a digest of the item's
+details, not its version, and it is read again just before the write in case a
+refresh moved it. A link saved before digests were kept may hold a version of
+any database, so the user is asked to refresh once first; a second library's
+link, which Refresh does not read, still goes by its version. A Send leaves the
+item's own `citationKey` field and the types of its tags as they are.
 The base then moves only by what the Send wrote: to Zotero's item as read back
 when it is still at the version the write left it at (else the earlier base
 stays and the link keeps that version, so Zotero's change is seen by the next

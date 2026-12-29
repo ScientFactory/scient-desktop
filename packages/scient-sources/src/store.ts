@@ -4203,7 +4203,7 @@ export async function writeScientSourceZoteroSync(
   });
 }
 
-/** A Zotero link whose version is older than the one the source has for the same item. */
+/** A Zotero link whose version is older than the one the source has from the same database. */
 function olderZoteroLink(
   current: ReadonlyArray<ScientSourceExternalReference>,
   next: ReadonlyArray<ScientSourceExternalReference>,
@@ -4215,6 +4215,9 @@ function olderZoteroLink(
         known.system === "zotero" &&
         known.libraryId === entry.libraryId &&
         known.itemKey === entry.itemKey &&
+        known.zoteroServerId === entry.zoteroServerId &&
+        // One saved before digests were kept may have its version from any database.
+        (known.zoteroDigest !== undefined || entry.zoteroDigest === undefined) &&
         (known.itemVersion ?? 0) > (entry.itemVersion ?? 0),
     ),
   );
@@ -4294,6 +4297,8 @@ export async function commitScientSourceZoteroSync(input: {
       if (
         saved?.itemKey === input.base.itemKey &&
         saved.libraryId === input.base.libraryId &&
+        saved.zoteroServerId === input.base.zoteroServerId &&
+        (saved.versionsRead !== undefined || input.base.versionsRead === undefined) &&
         saved.itemVersion > input.base.itemVersion
       ) {
         return refused("stale");

@@ -7,10 +7,12 @@ import * as NodePath from "node:path";
 import { initializeScientProject } from "@scientfactory/project-init";
 import {
   editableMetadataFromRecord,
+  normalizeScientSourceEditableMetadata,
   type ScientSourceCandidate,
 } from "@scientfactory/scient-sources";
 import {
   attachScientSourcePdf,
+  commitScientSourceZoteroSync,
   importScientSource,
   readScientSourceRecord,
   readScientSourceZoteroSync,
@@ -23,7 +25,7 @@ import { vi } from "vite-plus/test";
 
 import { fakeZoteroTransport, zoteroItem } from "./Zotero.testkit.ts";
 import type { ZoteroAccess } from "./ZoteroConnections.ts";
-import type { ZoteroRawItem } from "./ZoteroItems.ts";
+import { zoteroItemMaterial, type ZoteroRawItem } from "./ZoteroItems.ts";
 import { refreshZoteroSources, sendSourcesToZotero } from "./ZoteroSync.ts";
 import type { ZoteroWebHttp, ZoteroWebRequest } from "./ZoteroWebAdapter.ts";
 import { zoteroPatchFor } from "./ZoteroWrite.ts";
@@ -154,6 +156,8 @@ function zoteroOrg(
   const writes: ZoteroWebRequest[] = [];
   const requests: ZoteroWebRequest[] = [];
   let version = 10;
+  /** Zotero dates an item's last change; here one minute for each version. */
+  const modifiedAt = () => `2026-01-01T00:${String(version).padStart(2, "0")}:00Z`;
   let keyCount = 0;
   const nextKey = () => `NEW${"ABCDEFGHIJKLMNOP"[keyCount++] ?? "Z"}2345`;
   const md5 = (bytes: Buffer) => NodeCrypto.createHash("md5").update(bytes).digest("hex");
@@ -228,7 +232,12 @@ function zoteroOrg(
             library: options.groupId
               ? { type: "group", id: Number(options.groupId) }
               : { type: "user", id: USER },
-            data: { ...(entry as ZoteroRawItem["data"]), key, version },
+            data: {
+              ...(entry as ZoteroRawItem["data"]),
+              dateModified: modifiedAt(),
+              key,
+              version,
+            },
           };
           items.set(key, createdItem);
           successful[String(index)] = createdItem;
@@ -319,7 +328,12 @@ function zoteroOrg(
         items.set(item.key, {
           ...item,
           version,
-          data: { ...item.data, ...(JSON.parse(request.body ?? "{}") as object), version },
+          data: {
+            ...item.data,
+            dateModified: modifiedAt(),
+            ...(JSON.parse(request.body ?? "{}") as object),
+            version,
+          },
         });
         return { status: 204, headers: { "last-modified-version": String(version) }, body: "" };
       }
@@ -406,7 +420,21 @@ async function sourceInScient(fields: Partial<ScientSourceCandidate> = {}) {
   return { root, sourceId: imported.record.sourceId };
 }
 
-async function editHere(root: string, sourceId: string, change: { readonly title: string }) {
+/** The details a base has after reading this Zotero item. */
+function detailsOf(item: ZoteroRawItem) {
+  const { candidate: read } = zoteroItemMaterial(item, []);
+  return normalizeScientSourceEditableMetadata({ ...read, customType: read.customType ?? null });
+}
+
+/** What a link says the item held when Scient read it. */
+const digestOf = (item: ZoteroRawItem) =>
+  zoteroItemMaterial(item, []).candidate.externalReferences[0]!.zoteroDigest!;
+
+async function editHere(
+  root: string,
+  sourceId: string,
+  change: { readonly title?: string; readonly tags?: ReadonlyArray<string> },
+) {
   const record = await readScientSourceRecord(root, sourceId);
   if (!record) throw new Error("missing");
   await updateScientSourceMetadata({
@@ -607,6 +635,380 @@ describe("Send to Zotero", () => {
     ]);
   });
 
+  describe("after a refresh from Zotero 10, whose versions are its own", () => {
+    /** A source on zotero.org at version 11, last read from this computer at `localVersion`. */
+    async function readFromZotero10(localVersion: number) {
+      const { root, sourceId } = await sourceInScient();
+      const org = zoteroOrg();
+      const send = () =>
+        sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: org.zotero });
+      await send();
+      const itemKey = "NEWA2345";
+      const refresh = async (
+        version: number,
+        item = org.items.get(itemKey)!,
+        serverId = "databaseA",
+      ) => {
+        const local = fakeZoteroTransport({
+          items: new Map([
+            [
+              itemKey,
+              { item: { ...item, version, data: { ...item.data, version } }, children: [] },
+            ],
+          ]),
+          serverId,
+        });
+        const result = await refreshZoteroSources({
+          root,
+          actor: "user",
+          zotero: {
+            ...org.zotero,
+            local,
+            inspectLocal: async () => ({ state: "ready", apiVersion: 3, message: "Ready." }),
+          },
+        });
+        return result.items[0];
+      };
+      expect(await refresh(localVersion)).toMatchObject({ conflicts: [], message: null });
+      return { root, sourceId, org, send, refresh, itemKey };
+    }
+
+    it.each([3, 5000])("sends an edit made here (local version %i)", async (localVersion) => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(localVersion);
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
+      expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
+    });
+
+    it("leaves a change made on zotero.org alone, even when the two versions are equal", async () => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(20);
+      const item = org.items.get(itemKey)!;
+      org.items.set(itemKey, {
+        ...item,
+        version: 20,
+        data: { ...item.data, title: "Changed there", version: 20 },
+      });
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)?.data.title).toBe("Changed there");
+    });
+
+    it("waits for Zotero to sync before it reads back what was sent, or sends over its edit", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const before = org.items.get(itemKey)!;
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      await send();
+      const sent = org.items.get(itemKey)!;
+
+      const behind = await refresh(3, before);
+      expect(behind).toMatchObject({ outcome: "stale", conflicts: [] });
+      expect(behind?.message).toContain("Sync Zotero");
+      expect(await refresh(4, sent)).toMatchObject({ outcome: "unchanged", message: null });
+
+      // An edit made in Zotero on this computer that zotero.org does not have yet.
+      const data = {
+        ...sent.data,
+        publicationTitle: "Edited in Zotero",
+        dateModified: "2031-01-01T00:00:00Z",
+      };
+      await refresh(5, { ...sent, data });
+      const held = (await send()).items[0];
+      expect(held).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(held?.message).toContain("Sync Zotero");
+      expect(org.items.get(itemKey)?.data).toEqual(sent.data);
+    });
+
+    it("leaves a citation key corrected on zotero.org alone", async () => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(3);
+      const extra = org.items
+        .get(itemKey)!
+        .data.extra!.replace(/^Citation Key: .*$/mu, "Citation Key: Corrected2026");
+      expect(extra).toContain("Corrected2026");
+      org.editInZotero(itemKey, { extra });
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)?.data.extra).toBe(extra);
+    });
+
+    it("does not send over an edit in Zotero that clashes with one here and is not synced yet", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const before = org.items.get(itemKey)!;
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      const clash = await refresh(4, {
+        ...before,
+        data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
+      });
+      expect(clash?.conflicts.map((conflict) => conflict.field)).toEqual(["title"]);
+
+      const held = (await send()).items[0];
+      expect(held).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(held?.message).toContain("Sync Zotero");
+      expect(org.items.get(itemKey)).toEqual(before);
+    });
+
+    it("does not undo a change a refresh brings in while Send reads zotero.org", async () => {
+      const { root, sourceId, org, refresh, itemKey } = await readFromZotero10(3);
+      org.editInZotero(itemKey, { title: "Changed by a colleague" });
+      const changed = org.items.get(itemKey)!;
+      let raced = false;
+      const racing = afterEachRequest(org, async (request) => {
+        if (raced || !request.url.pathname.endsWith(`/items/${itemKey}`)) return;
+        raced = true;
+        await refresh(4, {
+          ...changed,
+          data: { ...changed.data, dateModified: "2031-01-01T00:00:00Z" },
+        });
+      });
+      const result = await sendSourcesToZotero({
+        root,
+        sourceIds: [sourceId],
+        actor: "user",
+        zotero: racing,
+      });
+
+      expect(raced).toBe(true);
+      expect(result.items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)).toEqual(changed);
+      expect((await readScientSourceRecord(root, sourceId))?.title).toBe("Changed by a colleague");
+    });
+
+    it.each(["databaseA", "databaseB"])(
+      "keeps a tag it sent until %s has synced it, though Zotero dates neither later",
+      async (serverId) => {
+        const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+        const before = org.items.get(itemKey)!;
+        await editHere(root, sourceId, { tags: ["engine", "added here"] });
+        await send();
+        const sent = org.items.get(itemKey)!;
+        const { dateModified } = sent.data;
+        const unsynced = { ...before, data: { ...before.data, dateModified: dateModified! } };
+
+        expect(await refresh(3, unsynced, serverId)).toMatchObject({ outcome: "stale" });
+        const tags = async () => (await readScientSourceRecord(root, sourceId))?.tags;
+        expect(await tags()).toEqual(["engine", "added here"]);
+        expect(await refresh(4, sent, serverId)).toMatchObject({ outcome: "unchanged" });
+        expect(await tags()).toEqual(["engine", "added here"]);
+      },
+    );
+
+    it("does not send over a change made right after an earlier Send", async () => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(3);
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      let edited = false;
+      const during = afterEachRequest(org, (request) => {
+        if (edited || request.method !== "PATCH") return;
+        edited = true;
+        org.editInZotero(itemKey, { title: "Changed right after" });
+      });
+      const input = { root, sourceIds: [sourceId], actor: "user" as const };
+      await sendSourcesToZotero({ ...input, zotero: during });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)?.data.title).toBe("Changed right after");
+    });
+
+    /** Refreshes from zotero.org, with Zotero on this computer closed. */
+    const refreshFromWeb = async (
+      { root, org }: Awaited<ReturnType<typeof readFromZotero10>>,
+      sourceId: string,
+    ) =>
+      (
+        await refreshZoteroSources({
+          root,
+          sourceIds: [sourceId],
+          connection: "web",
+          actor: "user",
+          zotero: org.zotero,
+        })
+      ).items[0];
+
+    it("keeps a newer edit in Zotero when zotero.org moved on but does not have it", async () => {
+      const setUp = await readFromZotero10(3);
+      const { root, sourceId, org, send, refresh, itemKey } = setUp;
+      const titled = (title: string, day: number) => {
+        const item = org.items.get(itemKey)!;
+        return {
+          ...item,
+          data: { ...item.data, title, dateModified: `2031-01-0${day}T00:00:00Z` },
+        };
+      };
+      org.editInZotero(itemKey, titled("B", 1).data);
+      await refresh(4);
+      await refresh(5, titled("C", 2));
+
+      expect(await refreshFromWeb(setUp, sourceId)).toMatchObject({ outcome: "stale" });
+      expect((await readScientSourceRecord(root, sourceId))?.title).toBe("C");
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+
+      // Zotero syncs, and its date is what zotero.org then has.
+      org.editInZotero(itemKey, titled("C", 2).data);
+      expect(await refreshFromWeb(setUp, sourceId)).toMatchObject({ outcome: "unchanged" });
+      expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
+    });
+
+    it("keeps an unsynced clash that a refresh finds while Send reads zotero.org", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const before = org.items.get(itemKey)!;
+      const inZotero = {
+        ...before,
+        data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
+      };
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      const during = (method: string) => {
+        let raced = false;
+        return afterEachRequest(org, async (request) => {
+          if (raced || request.method !== method || !request.url.pathname.includes(itemKey)) return;
+          raced = true;
+          await refresh(4, inZotero);
+        });
+      };
+      const input = { root, sourceIds: [sourceId], actor: "user" as const };
+      const early = await sendSourcesToZotero({ ...input, zotero: during("GET") });
+      expect(early.items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)).toEqual(before);
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+    });
+
+    it("does not lose sight of an unsynced clash that a refresh finds as Send writes", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const before = org.items.get(itemKey)!;
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      let raced = false;
+      const during = afterEachRequest(org, async (request) => {
+        if (raced || request.method !== "PATCH") return;
+        raced = true;
+        await refresh(4, {
+          ...before,
+          data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
+        });
+      });
+      await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: during });
+      await editHere(root, sourceId, { title: "Edited again" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
+    });
+
+    it("takes a change both sides hold, though Zotero did not date it", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const { dateModified } = org.items.get(itemKey)!.data;
+      org.editInZotero(itemKey, { tags: [{ tag: "renamed" }], dateModified: dateModified! });
+
+      expect(await refresh(7, undefined, "databaseB")).toMatchObject({ outcome: "updated" });
+      expect((await readScientSourceRecord(root, sourceId))?.tags).toEqual(["renamed"]);
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+    });
+
+    it("refuses an old answer from a Zotero after reading zotero.org", async () => {
+      const setUp = await readFromZotero10(3);
+      const { root, sourceId, org, refresh, itemKey } = setUp;
+      const before = org.items.get(itemKey)!;
+      org.editInZotero(itemKey, { title: "New title", dateModified: "2030-01-01T00:00:00Z" });
+      await refresh(4);
+      await refreshFromWeb(setUp, sourceId);
+      const old = { ...before, data: { ...before.data, dateModified: "2031-01-01T00:00:00Z" } };
+
+      expect(await refresh(3, old)).toMatchObject({ outcome: "stale" });
+      expect((await readScientSourceRecord(root, sourceId))?.title).toBe("New title");
+    });
+
+    it("never writes over Zotero's own citation key, or a tag's type", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      org.editInZotero(itemKey, {
+        citationKey: "NativeOne",
+        extra: "Citation Key: older1843",
+        tags: [{ tag: "engine", type: 1 }],
+        dateModified: "2030-01-01T00:00:00Z",
+      });
+      await refresh(4);
+      org.editInZotero(itemKey, { citationKey: "NativeTwo" });
+      await editHere(root, sourceId, { title: "Edited", tags: ["engine", "added here"] });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+      expect(org.items.get(itemKey)?.data).toMatchObject({
+        title: "Edited",
+        citationKey: "NativeTwo",
+        tags: [{ tag: "engine", type: 1 }, { tag: "added here" }],
+      });
+    });
+
+    it("sees a change that only moves a line of Extra", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const extra = org.items.get(itemKey)!.data.extra!;
+      const dated = { dateModified: "2030-01-01T00:00:00Z" };
+      org.editInZotero(itemKey, { extra: `${extra}\nRead with\nOriginal Date: 1842`, ...dated });
+      await refresh(4);
+      const joined = `${extra}\nRead with Original Date: 1842`;
+      org.editInZotero(itemKey, { extra: joined });
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)?.data.extra).toBe(joined);
+    });
+
+    it("still sends to My Library after the source was sent to a group", async () => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(3);
+      const lab = zoteroOrg({ groupId: "77", groups: { "77": { library: true, write: true } } });
+      const toGroup = await sendSourcesToZotero({
+        root,
+        sourceIds: [sourceId],
+        groupId: "77",
+        actor: "user",
+        zotero: lab.zotero,
+      });
+      expect(toGroup.items[0]).toMatchObject({ outcome: "created" });
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated", itemKey });
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
+    });
+
+    it("does not trust an equal version saved before Scient told the databases apart", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const item = org.items.get(itemKey)!;
+      org.items.set(itemKey, {
+        ...item,
+        version: 20,
+        data: { ...item.data, title: "Changed there", version: 20 },
+      });
+      // As an earlier Scient saved a read of Zotero 10 at version 20: with no sign of its database.
+      const {
+        versionsRead: _read,
+        itemModifiedAt: _at,
+        zoteroServerId: _id,
+        ...base
+      } = (await readScientSourceZoteroSync(root, sourceId))!;
+      await commitScientSourceZoteroSync({
+        root,
+        sourceId,
+        replacing: await readScientSourceZoteroSync(root, sourceId),
+        base: { ...base, itemVersion: 20 },
+        externalReferences: (references) =>
+          references.map(({ zoteroServerId: _server, zoteroDigest: _digest, ...reference }) => ({
+            ...reference,
+            itemVersion: 20,
+          })),
+      });
+      await editHere(root, sourceId, { tags: ["engine", "added here"] });
+
+      const held = (await send()).items[0];
+      expect(held).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(held?.message).toContain("Refresh this source from Zotero once");
+      expect(org.items.get(itemKey)?.data.title).toBe("Changed there");
+      expect(await refresh(5)).toMatchObject({ outcome: "updated", conflicts: [] });
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+      expect(org.items.get(itemKey)?.data).toMatchObject({
+        title: "Changed there",
+        tags: [{ tag: "engine" }, { tag: "added here" }],
+      });
+    });
+  });
+
   it("keeps the note base a refresh saved while an earlier whole refresh was passing the paper by", async () => {
     const { root, sourceId } = await sourceInScient();
     const org = zoteroOrg();
@@ -733,17 +1135,17 @@ describe("Send to Zotero", () => {
   ])(
     "corroborates legacy work $sameWork with owner $localOwner or stored binding $boundOwner",
     async ({ localOwner, sameWork, boundOwner, outcome, verified }) => {
+      const current = zoteroItem("SAME2345", { version: 10, title: "Before sending" }, USER);
       const legacy = {
         system: "zotero",
         libraryId: "0",
         itemKey: "SAME2345",
         itemVersion: 10,
         rawItemType: "journalArticle",
+        zoteroDigest: digestOf(current),
       };
       const { root, sourceId } = await sourceInScient({ externalReferences: [legacy] });
       if (boundOwner !== null) {
-        const record = await readScientSourceRecord(root, sourceId);
-        if (!record) throw new Error("The fixture source was not added.");
         await writeScientSourceZoteroSync(root, {
           formatVersion: 1,
           sourceId,
@@ -752,13 +1154,12 @@ describe("Send to Zotero", () => {
           itemKey: legacy.itemKey,
           itemVersion: legacy.itemVersion,
           syncedAt: "2026-11-15T10:00:00.000Z",
-          metadata: editableMetadataFromRecord(record),
+          metadata: detailsOf(current),
           note: null,
           attachmentKeys: [],
         });
       }
       const org = zoteroOrg();
-      const current = zoteroItem("SAME2345", { version: 10, title: "Before sending" }, USER);
       org.items.set(current.key, current);
       const local = fakeZoteroTransport({
         items: new Map([
@@ -810,12 +1211,18 @@ describe("Send to Zotero", () => {
   );
 
   it("keeps the legacy note baseline when Zotero changes after a verified Send", async () => {
+    const item = zoteroItem(
+      "SAME2345",
+      { version: 10, title: "Before sending", DOI: "10.1000/notes" },
+      USER,
+    );
     const legacy = {
       system: "zotero",
       libraryId: "0",
       itemKey: "SAME2345",
       itemVersion: 10,
       rawItemType: "journalArticle",
+      zoteroDigest: digestOf(item),
     };
     const { root, sourceId } = await sourceInScient({ externalReferences: [legacy] });
     const record = (await readScientSourceRecord(root, sourceId))!;
@@ -826,7 +1233,7 @@ describe("Send to Zotero", () => {
       itemKey: legacy.itemKey,
       itemVersion: legacy.itemVersion,
       syncedAt: "2026-11-15T10:00:00.000Z",
-      metadata: editableMetadataFromRecord(record),
+      metadata: detailsOf(item),
       note: record.note ?? null,
       importOperationId: record.origin!.operationId,
       importOmittedOriginalNoteHtml: false,
@@ -845,11 +1252,6 @@ describe("Send to Zotero", () => {
     expect(before?.notes?.[0]?.html).toHaveLength(note.html.length);
 
     const org = zoteroOrg();
-    const item = zoteroItem(
-      legacy.itemKey,
-      { version: 10, title: "Before sending", DOI: "10.1000/notes" },
-      USER,
-    );
     org.items.set(item.key, item);
     org.items.set(
       note.itemKey,
@@ -1519,19 +1921,18 @@ describe("Send to Zotero", () => {
   });
 
   it("reports a note on an existing item Scient never read once a Send updates that item", async () => {
+    const inZotero = zoteroItem("MINE2345", { version: 10, title: "Titled in Zotero" }, USER);
     const mine = {
       system: "zotero",
       libraryId: String(USER),
       itemKey: "MINE2345",
       itemVersion: 10,
       rawItemType: "journalArticle",
+      zoteroDigest: digestOf(inZotero),
     };
     const { root, sourceId } = await sourceInScient({ externalReferences: [mine] });
     const org = zoteroOrg();
-    org.items.set(
-      "MINE2345",
-      zoteroItem("MINE2345", { version: 10, title: "Titled in Zotero" }, USER),
-    );
+    org.items.set("MINE2345", inZotero);
     org.items.set(
       "MEMO2345",
       zoteroItem(
@@ -1555,12 +1956,14 @@ describe("Send to Zotero", () => {
   });
 
   it("keeps the recorded import omission decision when Send rewrites the sync base", async () => {
+    const inZotero = zoteroItem("MINE2345", { version: 10, title: "Titled in Zotero" }, USER);
     const mine = {
       system: "zotero",
       libraryId: String(USER),
       itemKey: "MINE2345",
       itemVersion: 10,
       rawItemType: "journalArticle",
+      zoteroDigest: digestOf(inZotero),
     };
     const { root, sourceId } = await sourceInScient({ externalReferences: [mine] });
     const record = (await readScientSourceRecord(root, sourceId))!;
@@ -1571,7 +1974,7 @@ describe("Send to Zotero", () => {
       itemKey: "MINE2345",
       itemVersion: 10,
       syncedAt: "2026-11-15T10:00:00.000Z",
-      metadata: editableMetadataFromRecord(record),
+      metadata: detailsOf(inZotero),
       note: null,
       notes: [],
       importOmittedOriginalNoteHtml: true,
@@ -1581,10 +1984,7 @@ describe("Send to Zotero", () => {
       attachmentKeys: [],
     });
     const org = zoteroOrg();
-    org.items.set(
-      "MINE2345",
-      zoteroItem("MINE2345", { version: 10, title: "Titled in Zotero" }, USER),
-    );
+    org.items.set("MINE2345", inZotero);
 
     const sent = await sendSourcesToZotero({
       root,
@@ -1600,12 +2000,14 @@ describe("Send to Zotero", () => {
   });
 
   it("reports a link-only note on an existing item after switching from another saved Zotero base", async () => {
+    const inZotero = zoteroItem("DEST2345", { version: 10, title: "Titled in Zotero" }, USER);
     const mine = {
       system: "zotero",
       libraryId: String(USER),
       itemKey: "DEST2345",
       itemVersion: 10,
       rawItemType: "journalArticle",
+      zoteroDigest: digestOf(inZotero),
     };
     const { root, sourceId } = await sourceInScient({ externalReferences: [mine] });
     const record = (await readScientSourceRecord(root, sourceId))!;
@@ -1623,10 +2025,7 @@ describe("Send to Zotero", () => {
       attachmentKeys: [],
     });
     const org = zoteroOrg();
-    org.items.set(
-      "DEST2345",
-      zoteroItem("DEST2345", { version: 10, title: "Titled in Zotero" }, USER),
-    );
+    org.items.set("DEST2345", inZotero);
     // Anchor without visible text: legacy plain-text conversion is null, Markdown keeps the URL.
     org.items.set(
       "LINK2345",

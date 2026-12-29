@@ -182,13 +182,21 @@ export function zoteroDataFromRecord(input: {
       );
     if (!placed) extraFromMore.push(`${name}: ${value}`);
   }
-  // Lines kept as written: one that names a field this type has goes back to that field.
+  // Lines kept as written: one that names a field this type has goes back to that field, but
+  // never over Zotero's own citation key.
   for (const { line, name, value } of zoteroExtraLines(record.more?.extra)) {
     const field =
       name === undefined
         ? undefined
         : [...fields].find((entry) => entry.toLowerCase() === name.replace(/[\s_-]+/gu, ""));
-    if (field && field !== "extra" && data[field] === undefined && value) data[field] = value;
+    if (
+      field &&
+      field !== "extra" &&
+      (input.creating || field !== "citationKey") &&
+      data[field] === undefined &&
+      value
+    )
+      data[field] = value;
     else extraFromMore.push(line);
   }
 
@@ -305,6 +313,11 @@ export function zoteroPatchFor(input: {
     creating: false,
     creatorsKept: keepCreators,
   });
+  // Zotero replaces the whole list, so a tag it holds goes back with its type.
+  if (Array.isArray(data.tags)) {
+    const held = new Map(input.current.data.tags?.map((entry) => [entry.tag, entry]));
+    data.tags = data.tags.map((entry: { readonly tag: string }) => held.get(entry.tag) ?? entry);
+  }
   const patch: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(data)) {
     if (field === "creators" && keepCreators) continue;

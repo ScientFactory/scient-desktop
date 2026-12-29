@@ -56,6 +56,7 @@ import {
   readZoteroItemMaterial,
   readZoteroLibraryVersion,
   readZoteroParents,
+  zoteroItemFrom,
   type ZoteroTransport,
 } from "./ZoteroLibraryReader.ts";
 import { zoteroNotesMarkdown } from "./ZoteroNoteMarkdown.ts";
@@ -210,6 +211,10 @@ export async function verifyZoteroItemOwner(input: {
   return verifiedLocalOwner;
 }
 
+/** Which Zotero database a version counts in, as `versionsRead` names it. */
+const zoteroDatabase = (read: Pick<ScientSourceExternalReference, "zoteroServerId">): string =>
+  read.zoteroServerId ?? "zotero.org";
+
 interface ZoteroSyncFrom {
   readonly record: ScientSourceRecord;
   readonly material: ZoteroItemMaterial;
@@ -218,6 +223,8 @@ interface ZoteroSyncFrom {
   readonly annotationLibraryId?: string;
   /** The notes of an earlier base, kept when what was written to Zotero had none. */
   readonly notes?: Pick<ScientSourceZoteroSync, "note" | "zoteroNote" | "notes">;
+  /** The versions an earlier base of the same item has, of every database. */
+  readonly versionsRead?: ScientSourceZoteroSync["versionsRead"];
 }
 
 /** The base for what Zotero holds now, or null for an item without a Zotero link. */
@@ -239,6 +246,9 @@ function zoteroSyncFrom(input: ZoteroSyncFrom): ScientSourceZoteroSync | null {
       : {}),
     itemKey: reference.itemKey,
     itemVersion: reference.itemVersion,
+    ...(reference.zoteroServerId ? { zoteroServerId: reference.zoteroServerId } : {}),
+    ...(input.material.modifiedAt ? { itemModifiedAt: input.material.modifiedAt } : {}),
+    versionsRead: { ...input.versionsRead, [zoteroDatabase(reference)]: reference.itemVersion },
     syncedAt: new Date().toISOString(),
     metadata,
     note: notes.note,
@@ -381,10 +391,49 @@ async function zoteroPdfsHere(input: {
   return pdfs;
 }
 
+/**
+ * Whether this Zotero database has yet to sync what Scient last read of the item from another.
+ * "behind": it is at a version Scient read there before. "older" and "same-date": only Zotero's
+ * dates say so, and those come from the clocks of different computers and miss some changes.
+ */
+function syncLag(
+  base: ScientSourceZoteroSync | null,
+  lastRead: ScientSourceExternalReference,
+  current: ScientSourceExternalReference,
+  modifiedAt: string | null,
+): "behind" | "older" | "same-date" | null {
+  if (!base || base.zoteroServerId === current.zoteroServerId) return null;
+  const versionRead = base.versionsRead?.[zoteroDatabase(current)] ?? -1;
+  if (current.itemVersion < versionRead) return "behind";
+  if (lastRead.zoteroDigest === current.zoteroDigest) return null;
+  if (current.itemVersion === versionRead) return "behind";
+  if (base.itemModifiedAt === undefined || modifiedAt === null) return null;
+  const later = Date.parse(modifiedAt) - Date.parse(base.itemModifiedAt);
+  return later < 0 ? "older" : later === 0 ? "same-date" : null;
+}
+
+/**
+ * What the item holds on the other side: on zotero.org for a refresh from this computer, and
+ * the reverse. Null when Scient has no way to ask there.
+ */
+async function digestElsewhere(
+  access: ZoteroAccess,
+  from: ZoteroTransport["connection"],
+  reference: ScientSourceExternalReference,
+): Promise<string | undefined | null> {
+  const groupId = zoteroGroupIdOfLibrary(reference.libraryId) ?? undefined;
+  if (from === "local" && !(await access.webKey())) return null;
+  if (from === "web" && (await inspectZotero(access, "local")).state !== "ready") return null;
+  const elsewhere = await zoteroTransport(access, from === "local" ? "web" : "local", groupId);
+  const item = await readTransportItem(elsewhere, reference.itemKey);
+  return item ? zoteroReference(zoteroItemMaterial(item, []).candidate)?.zoteroDigest : undefined;
+}
+
 async function refreshOne(input: {
   readonly root: ScientSourceStoreLocation;
   readonly record: ScientSourceRecord;
   readonly transport: ZoteroTransport;
+  readonly zotero: ZoteroAccess;
   readonly actor: ScientSourceActor;
   readonly libraryId?: string;
   readonly verifiedLocalOwner?: string | undefined;
@@ -449,6 +498,26 @@ async function refreshOne(input: {
     (sameZoteroLibrary(savedBase.libraryId, currentLibraryId, verifiedLocalOwner) || legacyOwnBase)
       ? savedBase
       : null;
+  // Zotero that has not synced what a Send wrote still has the older values: not a change.
+  const lag = syncLag(base, reference, currentReference!, material.modifiedAt);
+  let behind = lag === "behind";
+  if (lag === "older" || lag === "same-date") {
+    // The two sides holding the same have synced, whatever the dates say.
+    const elsewhere = await digestElsewhere(
+      input.zotero,
+      input.transport.connection,
+      currentReference!,
+    ).catch(() => undefined);
+    behind = elsewhere === null ? lag === "older" : elsewhere !== currentReference!.zoteroDigest;
+  }
+  if (behind) {
+    return {
+      ...summary,
+      ...empty,
+      outcome: "stale",
+      message: "Zotero does not have this source's latest version yet. Sync Zotero, then refresh.",
+    };
+  }
   const annotationLibraryId = base?.annotationLibraryId ?? base?.libraryId ?? reference.libraryId;
   const plan = planZoteroRefresh({
     record: input.record,
@@ -460,7 +529,10 @@ async function refreshOne(input: {
   // The link names the Zotero version read; written with the details when they change.
   const linkedReference =
     current &&
-    (current.itemVersion !== reference.itemVersion || current.libraryId !== reference.libraryId)
+    (current.itemVersion !== reference.itemVersion ||
+      current.zoteroServerId !== reference.zoteroServerId ||
+      current.zoteroDigest !== reference.zoteroDigest ||
+      current.libraryId !== reference.libraryId)
       ? // Publish the proof with the link so an interrupted sync write can reuse the exact legacy base.
         legacyBaselineSha256 !== undefined &&
         (legacyOwnBase || (reference.libraryId === "0" && verifiedLocalOwner === current.libraryId))
@@ -499,7 +571,15 @@ async function refreshOne(input: {
       libraryId: currentLibraryId,
       ...(annotationLibraryId !== currentLibraryId ? { annotationLibraryId } : {}),
       itemKey: reference.itemKey,
-      itemVersion: current?.itemVersion ?? reference.itemVersion,
+      itemVersion: currentReference!.itemVersion,
+      ...(currentReference!.zoteroServerId
+        ? { zoteroServerId: currentReference!.zoteroServerId }
+        : {}),
+      ...(material.modifiedAt ? { itemModifiedAt: material.modifiedAt } : {}),
+      versionsRead: {
+        ...base?.versionsRead,
+        [zoteroDatabase(currentReference!)]: currentReference!.itemVersion,
+      },
       syncedAt: new Date().toISOString(),
       metadata: plan.base.metadata,
       note: plan.base.note,
@@ -631,6 +711,8 @@ async function zoteroUnchangedSince(input: {
       const reference = zoteroReference(record);
       return base?.libraryVersion !== undefined &&
         reference?.libraryId === input.libraryId &&
+        // Read again once, so a later Send can tell what Zotero held.
+        reference.zoteroDigest !== undefined &&
         base.libraryId === input.libraryId &&
         base.itemKey === reference.itemKey
         ? [{ sourceId: record.sourceId, base, since: base.libraryVersion }]
@@ -811,6 +893,7 @@ export async function refreshZoteroSources(input: {
           await refreshOne({
             root: input.root,
             record,
+            zotero: input.zotero,
             ...(await transportFor(record)),
             verifiedLocalOwner:
               connection === "web" && zoteroReference(record)
@@ -862,6 +945,12 @@ export async function refreshZoteroSources(input: {
 const CHANGED_IN_ZOTERO =
   "This item changed in Zotero since Scient last read it. Refresh from Zotero, then send again.";
 
+const NOT_READ_YET =
+  "Refresh this source from Zotero once, so Scient knows what Zotero holds. Then send again.";
+
+const NOT_SYNCED_TO_ZOTERO_ORG =
+  "zotero.org does not have the change Scient read from Zotero yet. Sync Zotero, then send again.";
+
 async function readTransportItem(
   transport: ZoteroTransport,
   itemKey: string,
@@ -869,7 +958,7 @@ async function readTransportItem(
   const response = await transport.get(`/items/${itemKey}?format=json`);
   if (response.status === 404) return null;
   if (response.status !== 200) throw new Error(`zotero.org returned HTTP ${response.status}.`);
-  return decodeZoteroRawItem(JSON.parse(response.body));
+  return zoteroItemFrom(response, decodeZoteroRawItem(JSON.parse(response.body)));
 }
 
 function writeToken(record: ScientSourceRecord, purpose: string): string {
@@ -919,9 +1008,14 @@ async function syncAfterSend(input: {
       legacyBaselineSha256 = input.reference.zoteroLegacyBaselineSha256;
     }
   }
+  const { zoteroDigest, ...link } = fresh;
   const linked = {
-    ...fresh,
+    ...link,
     itemVersion: input.sentVersion,
+    // Zotero moved past the Send: what it holds now is for Refresh to read, not for a Send to replace.
+    ...(zoteroDigest !== undefined && fresh.itemVersion === input.sentVersion
+      ? { zoteroDigest }
+      : {}),
     ...(legacyBaselineSha256 !== undefined
       ? { zoteroLegacyBaselineSha256: legacyBaselineSha256 }
       : {}),
@@ -949,6 +1043,8 @@ async function syncAfterSend(input: {
         ...(annotationLibraryId !== fresh.libraryId ? { annotationLibraryId } : {}),
         itemKey: fresh.itemKey,
         itemVersion: input.sentVersion,
+        ...(fresh.zoteroServerId ? { zoteroServerId: fresh.zoteroServerId } : {}),
+        versionsRead: { [zoteroDatabase(fresh)]: input.sentVersion },
         syncedAt: new Date().toISOString(),
         metadata,
         note: input.created.notes.note,
@@ -976,6 +1072,7 @@ async function syncAfterSend(input: {
         ? (previous.annotationLibraryId ?? previous.libraryId)
         : (input.reference?.libraryId ?? fresh.libraryId),
       notes: same ? previous : (input.created?.notes ?? { note: null, notes: [] }),
+      versionsRead: same ? previous.versionsRead : undefined,
     });
   };
   // The link, on the links the source has then, and the base it belongs with, in one write; a
@@ -983,18 +1080,22 @@ async function syncAfterSend(input: {
   for (let attempt = 1; ; attempt += 1) {
     const previous = await readScientSourceZoteroSync(input.root, record.sourceId);
     const now = await readScientSourceRecord(input.root, record.sourceId);
-    const newer = (version: number | undefined) => (version ?? 0) > input.sentVersion;
+    const newer = (known: Pick<ScientSourceExternalReference, "itemVersion" | "zoteroServerId">) =>
+      known.zoteroServerId === fresh.zoteroServerId && known.itemVersion > input.sentVersion;
     // A refresh already saved a later version of this item, which holds what this Send wrote.
     if (
       (previous?.itemKey === fresh.itemKey &&
         sameZoteroLibrary(previous.libraryId, fresh.libraryId, input.verifiedLocalOwner) &&
-        newer(previous.itemVersion)) ||
+        newer(previous)) ||
       now?.externalReferences.some(
         (entry) =>
           entry.system === "zotero" &&
           entry.itemKey === fresh.itemKey &&
           entry.libraryId === fresh.libraryId &&
-          newer(entry.itemVersion),
+          // Or one read in Zotero on this computer what this Send did not know of.
+          (newer(entry) ||
+            (entry.zoteroServerId !== fresh.zoteroServerId &&
+              entry.zoteroDigest !== input.reference?.zoteroDigest)),
       )
     ) {
       return;
@@ -1177,21 +1278,36 @@ async function sendOne(input: {
   const current = reference ? await readTransportItem(library.transport, reference.itemKey) : null;
   if (reference && current) {
     const base = await readScientSourceZoteroSync(input.root, record.sourceId);
-    const lastRead =
+    const ownBase =
       base?.itemKey === reference.itemKey &&
       sameZoteroLibrary(base.libraryId, libraryId, verifiedLocalOwner)
-        ? base.itemVersion
-        : reference.itemVersion;
-    if (current.version !== lastRead) {
-      return {
-        ...summary,
-        outcome: "changed-in-zotero",
-        itemKey: current.key,
-        message: CHANGED_IN_ZOTERO,
-      };
-    }
+        ? base
+        : null;
+    const { candidate, modifiedAt } = zoteroItemMaterial(current, []);
+    const held = zoteroReference(candidate)!;
     const patch = zoteroPatchFor({ record, current });
-    if (Object.keys(patch).length === 0) {
+    const nothingToSend = Object.keys(patch).length === 0;
+    const leftAlone = (message: string): ScientSourceZoteroSendItem => ({
+      ...summary,
+      outcome: "changed-in-zotero",
+      itemKey: current.key,
+      message,
+    });
+    if (reference.zoteroDigest !== undefined) {
+      if (reference.zoteroDigest !== held.zoteroDigest) {
+        const lag = syncLag(ownBase, reference, held, modifiedAt);
+        return leftAlone(
+          lag === "behind" || lag === "older" ? NOT_SYNCED_TO_ZOTERO_ORG : CHANGED_IN_ZOTERO,
+        );
+      }
+    } else if ((ownBase ?? reference).itemVersion !== current.version) {
+      return leftAlone(CHANGED_IN_ZOTERO);
+    } else if (!nothingToSend && reference === zoteroReference(record)) {
+      // Read before digests were kept, perhaps from Zotero 10: the version may be of another
+      // database. A refresh reads only the first link, so another link goes by its version.
+      return leftAlone(NOT_READ_YET);
+    }
+    if (nothingToSend) {
       if (reference !== zoteroReference(record) || reference.libraryId === "0") {
         await syncAfterSend({
           ...input,
@@ -1203,15 +1319,21 @@ async function sendOne(input: {
       }
       return { ...summary, outcome: "unchanged", itemKey: current.key, message: null };
     }
-    const result = await library.updateItem(current.key, current.version, patch);
-    if (result.outcome === "changed") {
-      return {
-        ...summary,
-        outcome: "changed-in-zotero",
-        itemKey: current.key,
-        message: CHANGED_IN_ZOTERO,
-      };
+    // A refresh meanwhile may have read a change that this patch would undo.
+    const now = await readScientSourceRecord(input.root, record.sourceId);
+    if (
+      !now?.externalReferences.some(
+        (entry) =>
+          entry.system === "zotero" &&
+          entry.libraryId === reference.libraryId &&
+          entry.itemKey === reference.itemKey &&
+          entry.zoteroDigest === reference.zoteroDigest,
+      )
+    ) {
+      return leftAlone(CHANGED_IN_ZOTERO);
     }
+    const result = await library.updateItem(current.key, current.version, patch);
+    if (result.outcome === "changed") return leftAlone(CHANGED_IN_ZOTERO);
     await syncAfterSend({
       ...input,
       reference,

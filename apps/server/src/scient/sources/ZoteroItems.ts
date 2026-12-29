@@ -124,6 +124,8 @@ export const ZoteroRawItem = Schema.Struct({
   fields: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Every field the item's type has, empty ones too: what Zotero accepts back for it. */
   fieldNames: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** The database `version` counts in, from the answer's headers; the reader fills it in. */
+  serverId: Schema.optionalKey(Schema.String),
 });
 export type ZoteroRawItem = typeof ZoteroRawItem.Type;
 
@@ -461,6 +463,33 @@ function provenance(
   ];
 }
 
+/** Text fields that are not the item's details, or that Better BibTeX may add on one side only. */
+const NOT_DETAILS = new Set(["key", "parentItem", "dateAdded", "dateModified", "citationKey"]);
+
+/** The item's details as Zotero holds them, the same from zotero.org and from any computer. */
+function zoteroItemDigest(raw: ZoteroRawItem): string {
+  const { creators, tags } = raw.data;
+  // Zotero tidies white space when it saves, so the two may differ in it; Extra is read by line.
+  const tidy = (value = "") => value.replace(/\s+/gu, " ").trim();
+  const details = [
+    Object.entries(fieldsOf(raw))
+      .filter(([name]) => !NOT_DETAILS.has(name))
+      .map(([name, value]) => [
+        name,
+        name === "extra" ? value.trim().split(/\r?\n/u).map(tidy).join("\n") : tidy(value),
+      ])
+      .toSorted(([a], [b]) => (a! < b! ? -1 : 1)),
+    (creators ?? []).map((entry) => [
+      entry.creatorType ?? "",
+      tidy(entry.name),
+      tidy(entry.firstName),
+      tidy(entry.lastName),
+    ]),
+    (tags ?? []).map((entry) => `${entry.type ?? 0} ${tidy(entry.tag)}`).toSorted(),
+  ];
+  return NodeCrypto.createHash("sha256").update(JSON.stringify(details)).digest("hex").slice(0, 32);
+}
+
 export function zoteroItemToCandidate(raw: ZoteroRawItem): ScientSourceCandidate {
   const data = raw.data;
   const type = scientSourceTypeFromZotero(data.itemType);
@@ -502,6 +531,8 @@ export function zoteroItemToCandidate(raw: ZoteroRawItem): ScientSourceCandidate
         itemKey: raw.key,
         itemVersion: raw.version,
         rawItemType: data.itemType,
+        ...(raw.serverId ? { zoteroServerId: raw.serverId } : {}),
+        zoteroDigest: zoteroItemDigest(raw),
       },
     ],
     fieldProvenance: provenance(data, from),
@@ -800,6 +831,8 @@ function zoteroNotBrought(
 /** Everything one Zotero item brings: its metadata, notes, PDFs, citation key and collections. */
 export interface ZoteroItemMaterial {
   readonly candidate: ScientSourceCandidate;
+  /** When Zotero says the item last changed. */
+  readonly modifiedAt: string | null;
   /** The item's notes as one Markdown note. */
   readonly note: string | null;
   /** The same notes as Zotero wrote them. */
@@ -840,6 +873,7 @@ export function zoteroItemMaterial(
       pdfFileName: primaryPdf ? text(primaryPdf.data.filename) : null,
       pdfAttachmentCount: pdfs.length,
     },
+    modifiedAt: text(item.data.dateModified),
     note: notes.markdown,
     notes: notes.originals,
     legacyNote: legacyZoteroNotesText(children),

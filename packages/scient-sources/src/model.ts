@@ -335,6 +335,17 @@ export const ScientSourceExternalReference = Schema.Struct({
   itemKey: NonEmptyString,
   itemVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   rawItemType: NonEmptyString,
+  /**
+   * The Zotero database `itemVersion` counts in, as Zotero 10 names itself. Absent for
+   * zotero.org and for an earlier Zotero, which reports zotero.org's versions. Versions of two
+   * databases say nothing about each other.
+   */
+  zoteroServerId: Schema.optionalKey(NonEmptyString),
+  /**
+   * What the item held when Scient last read or wrote it, whichever database that was: a Send
+   * writes only over this. Absent when last read before it was kept.
+   */
+  zoteroDigest: Schema.optionalKey(NonEmptyString),
   /** The legacy Zotero baseline verified when this concrete owner link was published. */
   zoteroLegacyBaselineSha256: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),
@@ -634,6 +645,17 @@ export const ScientSourceZoteroSync = Schema.Struct({
   annotationLibraryId: Schema.optionalKey(NonEmptyString),
   itemKey: NonEmptyString,
   itemVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The Zotero database `itemVersion` counts in, as in `ScientSourceExternalReference`. */
+  zoteroServerId: Schema.optionalKey(NonEmptyString),
+  /** When Zotero says the item last changed; the one order two databases share. */
+  itemModifiedAt: Schema.optionalKey(NonEmptyString),
+  /**
+   * The item's version when last read or written in each Zotero database, by its ID or
+   * "zotero.org". One still at that version has not synced what Scient has seen elsewhere since.
+   */
+  versionsRead: Schema.optionalKey(
+    Schema.Record(NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
   /**
    * zotero.org's library version before the last read that left nothing open: while nothing of
    * the item changes after it, a refresh may pass the item by. Absent for Zotero on this computer.
