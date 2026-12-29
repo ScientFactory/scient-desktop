@@ -2567,12 +2567,10 @@ export function useComposerSend(input: ComposerSendInput) {
     return sendWithEnvironmentRefreshLatest(...args);
   };
   // SCIENT-FORK:START — setup, room posts and fan-out aren't single turn acknowledgements.
-  const withReceipt = async (...args: Parameters<typeof onSend>) => {
-    try {
-      return await onSendWithRouting(...args);
-    } finally {
-      args[4]?.admission?.("settled");
-    }
+  const withReceipt = (...args: Parameters<typeof onSend>) => {
+    const receipt = args[4]?.admission;
+    const result = onSendWithRouting(...args);
+    return receipt ? result.finally(() => receipt("settled")) : result;
   };
   return { onSend: withReceipt };
   // SCIENT-FORK:END
