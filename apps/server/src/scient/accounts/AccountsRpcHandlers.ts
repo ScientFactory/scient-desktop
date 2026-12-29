@@ -1,3 +1,4 @@
+import { handoffDetail, ordinaryDetailAction } from "./detailHandoff.ts";
 import { pinTask, saveTaskAs } from "./pinTask.ts";
 import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
 import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
@@ -819,41 +820,29 @@ export const makeAccountsRpcHandlers = ({
       observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
       observeEmpty(WS_METHODS.accountsNeverAsk, accounts.neverAsk(input)),
-    [WS_METHODS.accountsDetails]: (input) =>
-      observe(
-        WS_METHODS.accountsDetails,
+    [WS_METHODS.accountsDetails]: (input) => {
+      const action =
         caller?.subject === "desktop-bootstrap" && accounts.personalDetails
-          ? feature(
-              "accounts.personal_details",
-              input.action,
-            )(
-              accounts.personalDetails.run(input).pipe(
-                Effect.tap((result) =>
-                  Effect.gen(function* () {
-                    if (input.action !== "insert" && input.action !== "release") return;
-                    const { privateSignIns } = yield* accounts.signInAttempts;
-                    if (input.action === "release") {
-                      privateSignIns.releaseDetails(input.tabId, input.token);
-                      return;
-                    }
-                    const item = result.items.find((row) => row.id === input.id);
-                    if (input.projectId && item?.projects.includes(input.projectId)) return;
-                    if (!privateSignIns.holdDetails(input.tabId, input.token))
-                      return yield* new AccountsError({
-                        reason: "denied",
-                        message: "Finish signing in before filling this field.",
-                      });
-                  }),
+          ? accounts.personalDetails
+              .run(input)
+              .pipe(
+                Effect.flatMap((result) =>
+                  handoffDetail(input, result, pageSealKey, accounts.signInAttempts),
                 ),
-              ),
-            )
+              )
           : Effect.fail(
               new AccountsError({
                 reason: "denied",
                 message: "Open Personal details in the desktop app on this computer.",
               }),
-            ),
-      ),
+            );
+      return observe(
+        WS_METHODS.accountsDetails,
+        ordinaryDetailAction(input)
+          ? feature("accounts.personal_details", input.action)(action)
+          : action,
+      );
+    },
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,

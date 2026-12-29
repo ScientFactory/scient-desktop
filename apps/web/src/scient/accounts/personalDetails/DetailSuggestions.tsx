@@ -83,26 +83,33 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
     }
     if (!field || event !== "focus" || document.hidden) return;
     dismiss();
-    if (recording) {
-      beginAccountBrowserObservation(environmentId).record("accounts.autofill", {
-        kind: privateDetail(field.kind) ? "protected" : field.kind,
-        stage: "failed",
-        outcome: "recording",
+    // Even a count of protected suggestions could disclose that a private item exists.
+    const observation = privateDetail(field.kind)
+      ? undefined
+      : beginAccountBrowserObservation(environmentId);
+    const record: Offer["record"] = (stage, more) =>
+      observation?.record("accounts.autofill", {
+        kind: field.kind,
+        required: field.required,
+        stage,
+        ...more,
       });
+    if (recording) {
+      record("failed", { outcome: "recording" });
       return;
     }
     current.current = token;
     const started = performance.now();
-    const observation = beginAccountBrowserObservation(environmentId);
-    const base = {
-      kind: privateDetail(field.kind) ? "protected" : field.kind,
-      required: field.required,
-    };
-    const record: Offer["record"] = (stage, more) =>
-      observation.record("accounts.autofill", { ...base, stage, ...more });
     if (field.kind !== "text") record("detected");
 
-    const place = { kind: field.kind, label: field.label, origin, profileId };
+    const place = {
+      kind: field.kind,
+      label: field.label,
+      origin,
+      profileId,
+      task: field.task ?? "",
+      ...(projectId ? { projectId } : {}),
+    };
     try {
       const result = await runQuietly(appAtomRegistry, accountsState.details, environmentId, {
         action: "suggest",
@@ -127,7 +134,7 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
       const choices = rankDetails(items, field, {
         origin,
         profileId,
-        preferred,
+        preferred: field.ambiguous ? undefined : preferred,
         accounts: snapshot?._tag === "Success" ? snapshot.value.accounts : [],
       });
       const first = choices[0];
@@ -208,8 +215,10 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
   const { token, origin, profileId } = message;
   const sensitive = privateDetail(place.kind);
   const signature = place.kind === "signature";
+  const canRemember = !sensitive && !message.field?.ambiguous;
   const choose = async (item: DetailSummary) => {
     if (busy || current.current !== token || document.hidden) return;
+    if (place.projectId !== projectId) return close();
     const position = item === choices[0]?.item ? "first" : "other";
     const selected = choices.find((option) => option.item === item);
     const chosenBasis = selected?.conflict ? "conflict" : (selected?.reason ?? "type");
@@ -239,56 +248,47 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
     };
     record(confirm ? "confirmed" : "selected", { position, chosenBasis });
     try {
-      const result = await runQuietly(
-        appAtomRegistry,
-        accountsState.details,
-        environmentId,
-        preview
-          ? { action: "show", id: item.id, revision }
-          : {
-              action: "insert",
-              id: item.id,
-              revision,
-              tabId,
-              token,
-              ...(projectId ? { projectId } : {}),
-            },
-      );
+      const insert = window.desktopBridge?.accounts?.insertDetail;
+      if (!insert) return fail("bridge");
+      const result = await runQuietly(appAtomRegistry, accountsState.details, environmentId, {
+        action: "insert",
+        id: item.id,
+        revision,
+        tabId,
+        token,
+        target: { runtime, origin, profileId, kind: item.kind, review: preview },
+        ...(projectId ? { projectId } : {}),
+      });
       if (current.current !== token || document.hidden) {
         if (!preview && result._tag === "Success") await release();
         record("failed", { outcome: "stale" });
         return;
       }
-      if (result._tag !== "Success" || !result.value.value) {
-        fail("vault");
-        return;
-      }
-      const value = Redacted.value(result.value.value);
-      if (preview) {
-        setConfirm({
-          item,
-          preview: signature ? value : "•••• " + value.slice(Math.max(1, value.length - 3)),
-        });
-        setBusy(false);
-        return;
-      }
-      const status = await window.desktopBridge?.accounts?.insertDetail?.({
+      if (result._tag !== "Success" || !result.value.delivery) return fail("vault");
+      const status = await insert({
         tabId: runtime,
         origin,
         profileId,
         token,
-        value,
+        delivery: Redacted.value(result.value.delivery),
+        review: preview,
       });
+      if (typeof status === "object") {
+        if (!preview || current.current !== token || document.hidden) return;
+        setConfirm({ item, preview: status.preview });
+        setBusy(false);
+        return;
+      }
       if (status !== "filled") {
-        if (status === "stale" || status === "invalid") await release();
-        fail(status ?? "bridge");
+        if (!preview && (status === "stale" || status === "invalid")) await release();
+        fail(status);
         return;
       }
       record("filled", { position, chosenBasis, speed: speed(started) });
       if (edited.current.size >= 32) edited.current.clear();
       edited.current.set(token, record);
       if (current.current === token) close();
-      if (remember && !sensitive) {
+      if (remember && canRemember) {
         const saved = await runQuietly(appAtomRegistry, accountsState.details, environmentId, {
           action: "remember",
           id: item.id,
@@ -308,7 +308,7 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
       fail("bridge");
     }
   };
-  const height = confirm ? (signature ? 320 : 240) : Math.min(325, 120 + choices.length * 55);
+  const height = confirm ? (signature ? 320 : 240) : Math.min(325, 135 + choices.length * 76);
   const left = Math.max(8, Math.min(innerWidth - 328, offer.left));
   const top = Math.max(
     8,
@@ -413,11 +413,16 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
                       .filter(Boolean)
                       .join(" · ") || (sensitive ? gt`Review before filling` : gt`Use once`)}
                   </span>
+                  {!sensitive && (!projectId || !item.projects.includes(projectId)) && (
+                    <span className="block whitespace-normal text-xs text-muted-foreground">
+                      {gt`You take over this tab until it closes.`}
+                    </span>
+                  )}
                 </span>
               </Button>
             ))}
           </div>
-          {!sensitive && (
+          {canRemember && (
             <label className="flex items-center gap-2 px-1 py-1 text-xs">
               <Checkbox checked={remember} onCheckedChange={(v) => setRemember(v === true)} />
               {gt`Remember for this field and profile`}
@@ -426,7 +431,7 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
           <p className="px-1 text-xs text-muted-foreground">
             {sensitive
               ? gt`Review before sharing with this site.`
-              : gt`Filling a private detail hands this tab to you.`}
+              : gt`This site can read the value as soon as you fill it.`}
           </p>
         </>
       )}

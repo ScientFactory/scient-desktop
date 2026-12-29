@@ -3069,6 +3069,8 @@ const DetailValue = Schema.RedactedFromValue(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(360000)),
 );
 const DetailPlace = Schema.Struct({
+  task: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+  projectId: Schema.optional(ProjectId),
   origin: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
   profileId: BrowserProfileId,
   label: Schema.String.check(Schema.isMaxLength(240)),
@@ -3077,6 +3079,13 @@ const DetailPlace = Schema.Struct({
 export type DetailPlace = typeof DetailPlace.Type;
 export const PersonalDetailsInput = Schema.Union([
   Schema.Struct({ action: Schema.Literal("suggest"), place: DetailPlace }),
+  Schema.Struct({
+    action: Schema.Literal("renameCard"),
+    from: Caption,
+    to: Schema.String.check(Schema.isMaxLength(100)),
+    revision: Caption,
+  }),
+  Schema.Struct({ action: Schema.Literal("forget"), id: Caption, revision: Caption }),
   Schema.Struct({
     action: Schema.Literal("remember"),
     place: DetailPlace,
@@ -3091,6 +3100,13 @@ export const PersonalDetailsInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("insert"),
     tabId: PreviewTabId,
+    target: Schema.Struct({
+      runtime: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+      origin: DetailPlace.fields.origin,
+      profileId: BrowserProfileId,
+      kind: DetailKind,
+      review: Schema.Boolean,
+    }),
     projectId: Schema.optional(ProjectId),
     token: Caption,
     id: Caption,
@@ -3109,6 +3125,11 @@ export const PersonalDetailsInput = Schema.Union([
 ]);
 export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
 export const PersonalDetailsResult = Schema.Struct({
+  remembered: Schema.optional(Schema.Array(Caption)),
+  // Bound to the original field. Only the local desktop can open this delivery.
+  delivery: Schema.optional(
+    Schema.RedactedFromValue(Schema.String.check(Schema.isMaxLength(500000))),
+  ),
   preferred: Schema.optional(Caption),
   revision: Caption,
   items: Schema.Array(DetailSummary),

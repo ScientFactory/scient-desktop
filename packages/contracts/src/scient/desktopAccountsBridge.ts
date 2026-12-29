@@ -355,6 +355,8 @@ export type DetailFocus = {
   event: "focus" | "dismiss" | "edited";
   field?: {
     kind: import("./accounts.ts").DetailKind;
+    /** This label occurs more than once in its section. Never reuse a field preference. */
+    ambiguous?: boolean;
     label: string;
     type: string;
     autocomplete: string;
@@ -370,8 +372,13 @@ export type DetailFocus = {
 export interface DesktopAccountsBridge {
   readonly onDetailFocus?: (listener: (message: DetailFocus) => void) => () => void;
   readonly insertDetail?: (
-    input: Pick<DetailFocus, "tabId" | "origin" | "profileId" | "token"> & { value: string },
-  ) => Promise<"stale" | "invalid" | "changed" | "filled" | "unknown" | "timeout">;
+    input: Pick<DetailFocus, "tabId" | "origin" | "profileId" | "token"> & {
+      delivery: string;
+      review: boolean;
+    },
+  ) => Promise<
+    { preview: string } | "stale" | "invalid" | "changed" | "filled" | "unknown" | "timeout"
+  >;
   /** Set only when fill enforces expectedOrigin in the native guest before applying values. */
   readonly originBoundFill?: true;
   /**

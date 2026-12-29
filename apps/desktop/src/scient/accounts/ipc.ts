@@ -1,3 +1,4 @@
+import { makeDetailDelivery, signatureThumbnail } from "./detailDelivery.ts";
 import {
   Enrollment,
   enrollHuji,
@@ -1221,6 +1222,7 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           !isCaptureGuest(event)
         )
           return;
+        detailDelivery.focus(event.sender, raw);
         owner.value.webContents.send(Channels.DETAIL_FOCUS, {
           ...raw,
           tabId,
@@ -1673,13 +1675,15 @@ function deliverDetail(wc: Electron.WebContents, token: string, value: string) {
     }
   });
 }
+const detailDelivery = makeDetailDelivery((data) => signatureThumbnail(Electron.nativeImage, data));
 const decodeInsert = Schema.decodeUnknownOption(
   Schema.Struct({
     tabId: DesktopPreviewTabInputSchema.fields.tabId,
     origin: Schema.String,
     profileId: Schema.String,
     token: Schema.String,
-    value: Schema.String.check(Schema.isMaxLength(360000)),
+    delivery: Schema.String.check(Schema.isMaxLength(500000)),
+    review: Schema.Boolean,
   }),
 );
 const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
@@ -1688,9 +1692,13 @@ const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
 ) {
   const decoded = decodeInsert(raw);
   if (Option.isNone(decoded) || !event || !(yield* appWindowSender(event))) return "stale";
-  const { tabId, origin, profileId, token, value } = decoded.value;
+  const { tabId, origin, profileId } = decoded.value;
   const manager = yield* PreviewManager;
   return yield* Effect.gen(function* () {
+    const backend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
+    const config = yield* backend.currentConfig;
+    const secret = Option.isSome(config) ? config.value.bootstrap.desktopPageSealSecret : undefined;
+    if (!secret) return "stale";
     const wc = yield* manager.accountsWebContents(tabId);
     if (wc.isDestroyed()) return "stale";
     const owner = previewOwner(wc);
@@ -1703,6 +1711,13 @@ const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
       return "stale";
     const identity = accountsSessionIdentity(wc.session);
     if (!identity?.persistent || identity.profileId !== profileId) return "stale";
-    return yield* Effect.promise(() => deliverDetail(wc, token, value));
+    const now = yield* Clock.currentTimeMillis;
+    const delivery = yield* Effect.try({
+      try: () => detailDelivery.open(wc, decoded.value, pageSealKey(secret), now),
+      catch: unavailable,
+    });
+    if (!delivery) return "stale";
+    if (delivery.preview !== undefined) return { preview: delivery.preview };
+    return yield* Effect.promise(() => deliverDetail(wc, decoded.value.token, delivery.value));
   }).pipe(Effect.orElseSucceed(() => "stale"));
 });
