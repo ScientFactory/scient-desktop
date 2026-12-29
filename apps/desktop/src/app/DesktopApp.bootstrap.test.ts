@@ -269,6 +269,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.succeed(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
         linux: null,
         linuxPasswordStoreCommandLine: null,
+        completeForwardedLaunch: Effect.void,
       }),
       // Keep the app's complete typed context. An unexpected use of any service
       // captured by a mocked registrar fails loudly rather than being a no-op.

@@ -2760,6 +2760,7 @@ const make = Effect.gen(function* () {
                 root: taskFolder.root,
                 force: false,
                 forget: deleted,
+                resumeBranch: deleted ? undefined : thread.branch,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 inspect: (checkout, phase) =>
                   worktreeAdminDir(checkout.worktreePath).pipe(
@@ -3212,7 +3213,7 @@ const make = Effect.gen(function* () {
               const repository = yield* worktreeRepository(worktreePath);
               // `git worktree move` keeps the admin directory, so a failed removal can record it.
               const adminDir = yield* worktreeAdminDir(worktreePath);
-              const isolationChanges = yield* removeGuardedWorktree(
+              const removal = removeGuardedWorktree(
                 checkoutBarrier,
                 worktreePath,
                 removeIsolatedWorktree(
@@ -3223,6 +3224,23 @@ const make = Effect.gen(function* () {
                   mergedHead,
                 ),
               ).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+              const isolationChanges = yield* deleted
+                ? removal
+                : git
+                    .removeKeepingHead(
+                      { path: worktreePath, branch: thread.branch },
+                      // A retained checkout must also discard the saved ref.
+                      removal.pipe(
+                        Effect.flatMap((reason) =>
+                          reason === null
+                            ? Effect.succeed(null)
+                            : Effect.fail({ _tag: "CheckoutKept" as const, reason }),
+                        ),
+                      ),
+                    )
+                    .pipe(
+                      Effect.catchTags({ CheckoutKept: ({ reason }) => Effect.succeed(reason) }),
+                    );
               if (isolationChanges !== null) return keep(isolationChanges);
               // SCIENT-FORK:END preserve-racing-worktree-files
               entries.push({

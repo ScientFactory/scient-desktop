@@ -1,9 +1,27 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import * as DateTime from "effect/DateTime";
+import * as EventSink from "./EventSink.ts";
+import {
+  makeMessage,
+  makeProviderThread,
+  makeRun,
+  messageUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -140,6 +158,58 @@ function dispatchUserMessage(input: {
   });
 }
 
+function recordRun(input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly ordinal: number;
+  readonly user: string;
+  readonly assistant: string;
+  readonly status?: "completed" | "rolled_back";
+}) {
+  return Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const providerThreadId = ProviderThreadId.make(`${input.threadId}:provider`);
+    const message = (role: "user" | "assistant", text: string) =>
+      messageUpdatedEvent(
+        `${input.runId}:${role}`,
+        makeMessage(input.threadId, MessageId.make(`${input.runId}:${role}`), now, {
+          runId: input.runId,
+          role,
+          text,
+          createdBy: "user",
+          creationSource: "web",
+        }),
+      );
+    yield* eventSink.write({
+      events: [
+        runEvent(
+          `${input.runId}:created`,
+          "run.created",
+          makeRun(input.threadId, input.runId, now, {
+            ordinal: input.ordinal,
+            modelSelection,
+            providerThreadId,
+            userMessageId: MessageId.make(`${input.runId}:user`),
+            status: input.status ?? "completed",
+            completedAt: now,
+          }),
+        ),
+        providerThreadUpdatedEvent(
+          `${input.runId}:provider-thread`,
+          makeProviderThread(input.threadId, providerThreadId, now, {
+            driver: adapter.driver,
+            nativeThreadRef: { driver: adapter.driver, nativeId: "native", strength: "strong" },
+            lastRunOrdinal: input.ordinal,
+          }),
+        ),
+        message("user", input.user),
+        message("assistant", input.assistant),
+      ],
+    });
+  });
+}
+
 function armRegeneration(input: { readonly command: string; readonly threadId: ThreadId }) {
   return Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
@@ -151,6 +221,52 @@ function armRegeneration(input: { readonly command: string; readonly threadId: T
       regenerateTitle: true,
     });
     return requestId;
+  });
+}
+
+function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = true) {
+  return Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sourceThreadId = yield* createThread({
+      command: `${prefix}:create`,
+      thread: `${prefix}:source`,
+    });
+    yield* recordRun({
+      threadId: sourceThreadId,
+      runId: RunId.make(`${prefix}:run:0`),
+      ordinal: 1,
+      user: "Rolled back attempt",
+      assistant: "Discarded.",
+      status: rollbackPriorRun ? "rolled_back" : "completed",
+    });
+    yield* TestClock.adjust(1);
+    const forkRunId = RunId.make(`${prefix}:run:1`);
+    yield* recordRun({
+      threadId: sourceThreadId,
+      runId: forkRunId,
+      ordinal: 2,
+      user: "Move session storage from Redis to Postgres",
+      assistant: "Sessions now persist in the Postgres sessions table.",
+    });
+    yield* recordRun({
+      threadId: sourceThreadId,
+      runId: RunId.make(`${prefix}:run:2`),
+      ordinal: 3,
+      user: "Later work the fork never saw",
+      assistant: "Done.",
+    });
+    const forkThreadId = ThreadId.make(`${prefix}:target`);
+    yield* threads.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make(`${prefix}:fork`),
+      sourceThreadId,
+      targetThreadId: forkThreadId,
+      sourcePoint: { type: "run", runId: forkRunId },
+      sideChat,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    return { sourceThreadId, forkRunId, forkThreadId };
   });
 }
 
@@ -328,8 +444,62 @@ describe("ThreadTitleRegenerationService", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  // SCIENT-FORK: upstream's fork-title case is removed: Scient does not title a fork from its
-  // first message (no title generation runs), so the case cannot pass here.
+  // SCIENT-FORK:START — inherited messages count in Scient, so neither fork needs a new title.
+  it.effect("keeps inherited-history fork titles and marks only an agent's choice as renamed", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const { sourceThreadId, forkRunId } = yield* forkSeededSource("thread:title:named-fork");
+        const seed = "Investigate storage cleanup";
+        for (const [key, createdBy, title, renamed] of [
+          ["named by an agent", "agent", "Disk space audit", true],
+          ["forked in the app", "user", "Seed title fork", false],
+        ] as const) {
+          const threadId = ThreadId.make(`thread:title:named-fork:${key}`);
+          yield* threads.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`command:title:named-fork:${key}`),
+            sourceThreadId,
+            targetThreadId: threadId,
+            sourcePoint: { type: "run", runId: forkRunId },
+            title,
+            createdBy,
+            creationSource: createdBy === "agent" ? "mcp" : "web",
+          });
+          const requestId = CommandId.make(`command:title:named-fork:${key}:message`);
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId,
+            messageId: MessageId.make(`command:title:named-fork:${key}:message:message`),
+            text: seed,
+            titleSeed: seed,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const settled = yield* threads.getThreadProjection(threadId);
+          assert.equal(settled.thread.title, title, key);
+          assert.equal(settled.thread.titleRenamed, renamed, key);
+          assert.equal(
+            (yield* outbox.listByCommandId(requestId)).some(
+              (effect) => effect.request.type === "thread-title.generate",
+            ),
+            false,
+            key,
+          );
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  // SCIENT-FORK:END
+
   it.effect("clears the marker and keeps the title when generation fails", () =>
     Effect.gen(function* () {
       const harness = makeHarness({

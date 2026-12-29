@@ -178,7 +178,6 @@ async function renderSetup(
   options: {
     readOnly: boolean;
     autoStart?: boolean;
-    mode?: "managed" | "existing";
     onAutoStartConsumed?: () => void;
   },
 ) {
@@ -190,14 +189,12 @@ async function renderSetup(
       environmentId={environmentId}
       instanceId={instanceId}
       provider={provider}
-      mode={options.mode ?? "managed"}
       enabled
       readOnly={options.readOnly}
       {...(options.autoStart === undefined ? {} : { autoStart: options.autoStart })}
       {...(options.onAutoStartConsumed === undefined
         ? {}
         : { onAutoStartConsumed: options.onAutoStartConsumed })}
-      onModeChange={vi.fn()}
     />,
   );
 }
@@ -316,35 +313,6 @@ describe("CodexSetupSection provider-management scope", () => {
     await act(async () => submit());
 
     expect(state.commands.completeProviderAuth).not.toHaveBeenCalled();
-  });
-
-  it("disables the existing-CLI choice when read-only and guards its callback", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const onModeChange = vi.fn();
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: _fixture.container, router: false }),
-      );
-      await _fixture.root0.rerender(
-        <CodexSetupSection
-          environmentId={environmentId}
-          instanceId={instanceId}
-          provider={provider}
-          mode="managed"
-          enabled
-          readOnly
-          onModeChange={onModeChange}
-        />,
-      );
-    });
-
-    const useExisting = button(_fixture, "Use existing CLI");
-    expect(useExisting.disabled).toBe(true);
-    await act(async () => retainedClick(_fixture, useExisting)());
-    expect(onModeChange).not.toHaveBeenCalled();
   });
 });
 
