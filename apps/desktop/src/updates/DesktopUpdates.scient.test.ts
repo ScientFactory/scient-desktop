@@ -1492,6 +1492,133 @@ describe("DesktopUpdates install at launch", () => {
     return { fiber, requestShutdown: Deferred.succeed(shutdown, undefined) };
   });
 
+  it.effect("a slow Mac Quit leaves the verified update for one longer launch attempt", () => {
+    const first = recordingHarness({ platform: "darwin", prepareUpdate: () => Effect.never });
+    return Effect.gen(function* () {
+      const record = yield* Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        first.harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+        yield* Stream.runHead(changes);
+        const quit = yield* updates
+          .installPrepared("1.2.4", {
+            automatic: { reason: "quit", safe: Effect.succeed(true) },
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue((yield* Fiber.join(quit)).accepted);
+        assert.equal(first.harness.quitAndInstalls(), 0);
+        assert.equal(first.harness.installRecords.size, 0);
+        const record = first.harness.readyRecord();
+        assert.isDefined(record);
+        return record;
+      }).pipe(Effect.scoped, Effect.provide(first.layer));
+
+      const second = launch({
+        platform: "darwin",
+        readyRecord: record,
+        // On Intel, even a cache hit can spend over 15 seconds hashing and copying the ZIP.
+        downloadUpdate: Effect.sleep("25 seconds").pipe(
+          Effect.map(() =>
+            second.harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE }),
+          ),
+        ),
+        prepareUpdate: () => Effect.sleep("86 seconds"),
+      });
+      yield* Effect.gen(function* () {
+        const { fiber } = yield* startLaunch;
+        yield* TestClock.adjust("105 seconds");
+        assert.isTrue(yield* (yield* DesktopUpdates.DesktopUpdates).isActionActive);
+        assert.equal(second.harness.quitAndInstalls(), 0);
+        yield* TestClock.adjust("8 seconds");
+        assert.equal(yield* Fiber.join(fiber), "handed-off");
+        assert.deepEqual(second.harness.relaunches, [true]);
+        assert.isTrue(JSON.parse(second.harness.readyRecord() ?? "{}").launchAttempted);
+      }).pipe(Effect.scoped, Effect.provide(second.layer));
+    });
+  });
+
+  it.effect.each(["timeout", "link", "quit", "windows", "transfer"] as const)(
+    "a slow archive check releases startup on %s without spending the install attempt",
+    (reason) => {
+      const { harness, layer } = launch({
+        platform: reason === "windows" ? "win32" : "darwin",
+        downloadUpdate: Effect.never,
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const stop = yield* Deferred.make<void>();
+          let opened = false;
+          const fiber = yield* updates
+            .installReadyUpdateAtLaunch({
+              onAttempt: Effect.void,
+              shutdown: { awaitRequest: Deferred.await(stop), isRequested: Deferred.isDone(stop) },
+              activationPending: Effect.sync(() => opened),
+            })
+            .pipe(Effect.forkChild);
+          yield* TestClock.adjust("2 seconds");
+          if (reason === "link") opened = true;
+          if (reason === "quit") yield* Deferred.succeed(stop, undefined);
+          if (reason === "transfer") harness.emit("download-progress", { percent: 25 });
+          if (reason === "timeout") {
+            yield* TestClock.adjust("42 seconds");
+            assert.isUndefined(fiber.pollUnsafe());
+            yield* TestClock.adjust("2 seconds");
+          } else {
+            yield* TestClock.adjust(
+              reason === "windows" || reason === "transfer" ? "14 seconds" : "1 second",
+            );
+          }
+          assert.isDefined(fiber.pollUnsafe());
+          assert.equal(yield* Fiber.join(fiber), "skipped");
+          assert.isUndefined(JSON.parse(harness.readyRecord() ?? "{}").launchAttempted);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each(["timeout", "quit", "link"] as const)(
+    "a slow Mac launch preparation yields to %s and never restarts later",
+    (reason) => {
+      const preparing = gate();
+      let opened = false;
+      const { harness, layer } = launch({
+        platform: "darwin",
+        prepareUpdate: () => preparing.wait.pipe(Effect.asVoid),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const stop = yield* Deferred.make<void>();
+          const fiber = yield* updates
+            .installReadyUpdateAtLaunch({
+              onAttempt: Effect.void,
+              shutdown: { awaitRequest: Deferred.await(stop), isRequested: Deferred.isDone(stop) },
+              activationPending: Effect.sync(() => opened),
+            })
+            .pipe(Effect.forkChild);
+          yield* TestClock.adjust("85 seconds");
+          assert.isTrue(yield* updates.isActionActive);
+          if (reason === "quit") yield* Deferred.succeed(stop, undefined);
+          if (reason === "link") opened = true;
+          yield* TestClock.adjust(reason === "timeout" ? "36 seconds" : "1 second");
+          assert.isFalse(yield* updates.isActionActive);
+          assert.equal(yield* Fiber.join(fiber), "skipped");
+          preparing.open();
+          yield* TestClock.adjust("1 second");
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.equal(harness.installRecords.size, 0);
+          assert.isTrue(JSON.parse(harness.readyRecord() ?? "{}").launchAttempted);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("a shutdown while the update prepares stops it, and leaves `quitting` set", () => {
     const preparing = gate();
     const { harness, layer } = launch({ prepareUpdate: () => preparing.wait.pipe(Effect.asVoid) });

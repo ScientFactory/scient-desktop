@@ -290,13 +290,16 @@ memory for the app (`scient/automaticUpdates/launchActivation.ts`, noted by the 
 queue, `DesktopWebLinks.receive` and the provider sign-in handoff), checked before it starts and
 at each save barrier, the last just before the handoff. Its skip facts are forked, so startup
 never waits on the facts journal.
-Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
-and 45 seconds; past any of them the app starts as usual. The check is forked into the
+The feed check waits up to 10 seconds and the download up to 15 seconds. On Mac a known
+local archive without transfer progress gets up to 45 seconds for hashing and copying.
+After those checks the single launch attempt gives Squirrel.Mac up to two minutes for local preparation.
+It stops waiting if a file or link arrives. Other platforms keep their 45-second limit.
+Past any deadline the app starts as usual. The check is forked into the
 updater's scope, so one that outlasts the wait keeps its reservation and records its own
 outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
 handler of its own. `DesktopApp` (through `scient/automaticUpdates/installAtLaunch.ts`) passes it
 the `DesktopShutdown` request, and that request (from a Quit, a signal or a relaunch) is the only
-thing that stops it. The request ends the waits and native preparation. One that arrives later
+thing that stops startup. The request ends the waits, not Squirrel's work. One that arrives later
 makes the installer leave Scient closed, decided with nothing left to await before the installer
 starts. Once shutdown is requested, `quitting` is the lifecycle's: no postponed, failed or
 interrupted install clears it, and startup returns right after the launch install
@@ -321,7 +324,9 @@ Ordinary Quit waits at most five seconds for a new native preparation and never 
 for a pending one. Quit can take over a manual or idle wait. Both saves still apply. A failed save requires
 explicit confirmation before continuing ordinary Quit without an install record. Only a matching
 native readiness event permits an install record. An unfinished preparation can still complete
-during shutdown. A retry rejoins that native operation. A terminal native error invalidates the
+during shutdown. If it does not, the existing ready record lets the next eligible launch
+recheck and install once. An unconfirmed Quit is not a handoff and does not spend that attempt.
+A retry in the same process rejoins that native operation. A terminal native error invalidates the
 download's install eligibility; retry refreshes the feed before reusing cached bytes and
 uses the normal download retry schedule. Preparing again requires fresh explicit consent.
 The install reservation spans `preparing`, both all-window save acknowledgements
