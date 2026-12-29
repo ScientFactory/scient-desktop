@@ -20,14 +20,55 @@ const intents = [
 const negative =
   /\b(?:never|avoid|exclude|not|don['’]?t|except|without|no)\b|(?:^|\s)(?:לא|אסור|מלבד)(?:\s|$)/iu;
 const otherPerson =
-  /\b(?:co[ -]?author|supervisor|referee|dependent|parent|guardian|spouse|beneficiary|applicant's representative|next of kin|emergency contact|recipient|second author|guest)\b|מנחה|מחבר נוסף|איש קשר לשעת חירום/iu;
+  /\b(?:co[ -]?author|supervisor|referee|dependent|parent|guardian|spouse|beneficiary|applicant's representative|next of kin|emergency contact|recipient|second author|third author|author [2-9]|advis[oe]r|client|student|guest)\b|מנחה|מחבר נוסף|איש קשר לשעת חירום/iu;
+const intentWord = (word: string) =>
+  /^[לבמהכ]/u.test(word) &&
+  !intents.some((group) => group.has(word)) &&
+  intents.some((group) => group.has(word.slice(1)))
+    ? word.slice(1)
+    : word;
 const words = (text: string) =>
   new Set(
     normalize(text)
       .split(" ")
-      .filter((word) => word.length > 1),
+      .filter((word) => word.length > 1)
+      .map(intentWord),
   );
 const shares = (a: Set<string>, b: Set<string>) => [...a].some((word) => b.has(word));
+function purposeWords(item: DetailSummary) {
+  const notes = item.purpose.split(
+    /[.,;!\n]|\s+(?=never\b|avoid\b|exclude\b|not\b|don['’]?t\b|except\b|without\b|no\b|(?:לא|אסור|מלבד)\s)/iu,
+  );
+  return {
+    positive: [item.label, ...item.cards, ...notes.filter((line) => !negative.test(line))].join(
+      " ",
+    ),
+    denied: words(notes.filter((line) => negative.test(line)).join(" ")),
+  };
+}
+
+// Keep keyword searches literal, but respect warnings even when a card or
+// label repeats the excluded purpose, or the query uses a synonym.
+export function detailQuery(query: string) {
+  const terms = normalize(query)
+    .split(" ")
+    .filter((word) => word && !["my", "for", "the"].includes(word))
+    .map(intentWord);
+  if (!terms.length) return;
+  const groups = intents.filter((group) => terms.some((word) => group.has(word)));
+  return (item: DetailSummary) => {
+    const { positive, denied } = purposeWords(item);
+    const tags = new Set(
+      normalize(item.kind + " " + positive)
+        .split(" ")
+        .map(intentWord),
+    );
+    return (
+      !groups.some((group) => shares(group, denied)) &&
+      terms.every((word) => tags.has(word) && !denied.has(word))
+    );
+  };
+}
 export type DetailContext = {
   origin: string;
   profileId: string;
@@ -59,7 +100,10 @@ export function rankDetails<T extends DetailSummary>(
   const headingSubject = otherPerson.exec(hint.task ?? "")?.[0];
   const subject =
     otherPerson.exec(hint.label)?.[0] ??
-    (headingSubject?.toLowerCase() === "guest" ? undefined : headingSubject);
+    (headingSubject?.toLowerCase() === "guest" ||
+    (headingSubject?.toLowerCase() === "student" && normalize(hint.task ?? "") !== "student")
+      ? undefined
+      : headingSubject);
   const section = normalize(hint.autocomplete ?? "").split(" ");
   const use = section.find((token) => token === "billing" || token === "shipping");
   const fieldIntent = purpose.length
@@ -87,15 +131,11 @@ export function rankDetails<T extends DetailSummary>(
     .flatMap((item) => {
       if (item.kind !== kind) return [];
       const name = normalize(item.label);
-      const notes = item.purpose.split(
-        /[.,;!\n]|\s+(?=never\b|avoid\b|exclude\b|not\b|don['’]?t\b|except\b|without\b|לא\s)/iu,
-      );
-      const tags = words(
-        [item.label, ...item.cards, ...notes.filter((line) => !negative.test(line))].join(" "),
-      );
-      const excluded = notes.some(
-        (line) => negative.test(line) && requested.some((group) => shares(group, words(line))),
-      );
+      const { positive, denied } = purposeWords(item);
+      const tags = words(positive);
+      const excluded =
+        requested.some((group) => shares(group, denied)) ||
+        qualifiers.some((word) => denied.has(word));
       const exact = name === normalize(hint.label);
       if (kind === "text" && !exact) return [];
       const specific =
@@ -109,9 +149,10 @@ export function rankDetails<T extends DetailSummary>(
         !!subject && !normalize([item.label, ...item.cards].join(" ")).includes(normalize(subject));
       const wrongTask =
         !fieldIntent.length &&
-        required.length > 0 &&
-        !required.some((group) => shares(group, tags)) &&
-        intents.some((group) => shares(group, tags));
+        (required.some((group) => group.has("billing") && !shares(group, tags)) ||
+          (required.length > 0 &&
+            !required.some((group) => shares(group, tags)) &&
+            intents.some((group) => shares(group, tags))));
       const byAccount = !!account && item.accounts.includes(account);
       const byProfile = item.profiles.some((id) => id === context.profileId);
       const bySite = [...host].some((word) => word.length >= 4 && tags.has(word));

@@ -53,7 +53,7 @@ import { accountGrant, profileGrant } from "../accessChanges.ts";
 import { AccountSessionFiles, credentialContents, shellQuote } from "./sessionFiles.ts";
 import { accountRequest } from "./request.ts";
 import { classifyDetail } from "@t3tools/shared/scientDetailSuggestions";
-import { authorizePreviewTab } from "./previewProfileAccess.ts";
+import { authorizePreviewTab, profileIds } from "./previewProfileAccess.ts";
 import { AnalyticsService } from "../../../telemetry/AnalyticsService.ts";
 import { observeFeature } from "../../extensions/connectors/observedFeature.ts";
 import { accountSessionScope } from "./scope.ts";
@@ -221,7 +221,26 @@ export const accountAgentOperations = {
         const accounts = yield* AccountsService;
         if (!scope.projectId || !accounts.personalDetails)
           return yield* fail("denied", "Open a project to use shared personal details.");
-        const session = yield* accounts.forSession(scope);
+        const invocation = yield* AgentInvocationContext;
+        const tabId = input.field ? input.tabId : undefined;
+        if (tabId && !invocation.capabilities.has("preview"))
+          return yield* fail("denied", "Browser access required.");
+        const broker = invocation.capabilities.has("preview")
+          ? Option.getOrUndefined(yield* Effect.serviceOption(PreviewAutomationBroker))
+          : undefined;
+        const status = broker
+          ? yield* broker
+              .invoke<PreviewAutomationStatus>({
+                scope: invocation,
+                operation: "status",
+                input: {},
+                ...(tabId ? { tabId } : {}),
+                updateCurrentTab: false,
+              })
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+        if (tabId && !status) return yield* fail("unavailable", "Cannot check the active tab.");
+        const session = yield* accounts.forSession(scope, status ? profileIds(status) : undefined);
         if (!session.agentAccess)
           return yield* fail("denied", "Agent access to Accounts is turned off.");
         const visibleProfiles = new Set<string>(
@@ -255,23 +274,7 @@ export const accountAgentOperations = {
             };
           let origin = "",
             profileId: string = input.profileId ?? "";
-          if (input.tabId) {
-            const invocation = yield* AgentInvocationContext;
-            if (!invocation.capabilities.has("preview"))
-              return yield* fail("denied", "Browser access required.");
-            const broker = Option.getOrUndefined(
-              yield* Effect.serviceOption(PreviewAutomationBroker),
-            );
-            if (!broker) return yield* fail("unavailable", "The browser is unavailable.");
-            const status = yield* broker
-              .invoke<PreviewAutomationStatus>({
-                scope: invocation,
-                operation: "status",
-                input: {},
-                tabId: input.tabId,
-                updateCurrentTab: false,
-              })
-              .pipe(Effect.mapError(() => fail("unavailable", "Cannot check the active tab.")));
+          if (input.tabId && status) {
             const tab = yield* authorizePreviewTab(scope, status, input.tabId);
             origin = URL.parse(tab.url ?? "")?.origin ?? "";
             profileId = tab.profileId ?? DEFAULT_BROWSER_PROFILE_ID;

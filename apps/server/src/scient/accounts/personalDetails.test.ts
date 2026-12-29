@@ -1,3 +1,4 @@
+import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { PrivateSignIns } from "./agent/PrivateSignIns.ts";
 import { it, expect } from "@effect/vitest";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
@@ -133,7 +134,7 @@ it.effect(
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       const store = service.personalDetails!;
-      const saved = yield* store.run(first);
+      const saved = yield* store.run({ ...first, fields: { ...fields, profiles: ["custom"] } });
       const row = saved.items[0]!;
       const second = yield* store.run({
         ...first,
@@ -141,7 +142,7 @@ it.effect(
         fields: { ...fields, purpose: "Thesis forms" },
       });
       const call = (
-        input: { id?: string; query?: string; field?: string; task?: string },
+        input: { profileId?: string; id?: string; query?: string; field?: string; task?: string },
         projectId = project,
       ) =>
         accountAgentOperations.scient_personal_details(input).pipe(
@@ -151,9 +152,12 @@ it.effect(
             threadId: ThreadId.make("example"),
             providerSessionId: "example",
             providerInstanceId: ProviderInstanceId.make("codex"),
-            capabilities: new Set(["accounts"] as const),
+            capabilities: new Set(["accounts", "preview"] as const),
             issuedAt: 0,
           }),
+          Effect.provideService(PreviewAutomationBroker, {
+            invoke: () => Effect.succeed({ profiles: [{ id: "custom", name: "Additional" }] }),
+          } as never),
           Effect.provideService(ProjectionStoreV2, {
             getThreadRecords: () =>
               Effect.succeed({
@@ -177,6 +181,11 @@ it.effect(
       expect((yield* call({ field: "Email" }, ProjectId.make("other"))).reason).toBe(
         "none_shared_here",
       );
+      const linked = yield* call({ profileId: "custom", field: "Email" });
+      expect(linked.matches).toMatchObject([
+        { browserProfileIds: ["custom"], value: "one@study.example" },
+      ]);
+      expect((yield* Effect.flip(call({ profileId: "missing" }))).reason).toBe("denied");
       const ties = yield* call({ query: "my campus email" });
       expect(ties.count).toBe(2);
       expect(ties.matches[0]?.value).toBeUndefined();
@@ -444,5 +453,20 @@ it.effect("removing a role keeps the parent and an unreadable cleanup record can
     });
     expect(next.items[0]?.cards).toEqual(["HUJI"]);
     expect((yield* book.find(project, "huji")).count).toBe(1);
+  }),
+);
+
+it.effect("does not treat a negative note as a keyword or let the label override it", () =>
+  Effect.gen(function* () {
+    const book = (yield* makeHarness()).service.personalDetails!;
+    yield* book.run({
+      ...first,
+      fields: { ...fields, label: "Personal billing", purpose: "Personal only no invoices" },
+    });
+    for (const query of ["invoices email", "billing email"])
+      expect((yield* book.find(project, query)).count).toBe(0);
+    expect((yield* book.find(project, "personal email")).matches[0]?.value).toBe(
+      "one@study.example",
+    );
   }),
 );

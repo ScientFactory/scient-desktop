@@ -31,7 +31,7 @@ import {
   type SessionAccounts,
 } from "../AccountsService.ts";
 
-const profileIds = (status: PreviewAutomationStatus) => [
+export const profileIds = (status: PreviewAutomationStatus) => [
   ...new Set([
     ...(status.profiles?.map((profile) => profile.id) ?? []),
     ...(status.tabs?.flatMap((tab) => (tab.profileId ? [tab.profileId] : [])) ?? []),

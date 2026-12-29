@@ -25,6 +25,7 @@ import {
 import { normalize } from "@t3tools/shared/scientDetailField";
 import {
   rankDetails,
+  detailQuery,
   type DetailContext,
   type FieldHint,
 } from "@t3tools/shared/scientDetailSuggestions";
@@ -57,13 +58,6 @@ function view(book: Book) {
     ...(remembered.length ? { remembered } : {}),
   };
 }
-const words = (s: string) =>
-  s
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-
 export function makePersonalDetails(store: AccountPersistence["Service"]) {
   // Share the same serialized read/modify/write across sockets and agent lookups.
   const lock = Semaphore.makeUnsafe(1);
@@ -216,7 +210,7 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
   ) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
-        const terms = new Set(words(query).filter((term) => !["my", "for", "the"].includes(term)));
+        const matchesQuery = detailQuery(query);
         const offset = options.offset ?? 0;
         const book: Book = yield* read;
         // A missing qualifier must not silently fall back to a different role.
@@ -236,8 +230,7 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             return false;
           if (options.profileId && !row.profiles.some((id) => id === options.profileId))
             return false;
-          const tags = new Set(words([row.kind, row.label, ...row.cards, row.purpose].join(" ")));
-          return [...terms].every((word) => tags.has(word));
+          return matchesQuery?.(row) ?? true;
         });
         const suggestion = options.suggestion;
         let reason: string | undefined = best.length ? undefined : "none_shared_here";
@@ -255,7 +248,7 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
           reason = top?.reason ?? reason ?? "purpose_mismatch";
         }
         const only =
-          best.length === 1 && offset === 0 && (options.id || terms.size || suggestion)
+          best.length === 1 && offset === 0 && (options.id || matchesQuery || suggestion)
             ? best[0]
             : undefined;
         const value = only ? yield* loadValue(only) : undefined;

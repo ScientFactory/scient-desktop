@@ -132,3 +132,20 @@ it("distinguishes a specific use from an event and remembers a manual choice amo
     rankDetails([staff, student], { label: "Email", task: "HUJI research" }, context)[0]?.item,
   ).toBe(student);
 });
+
+it("keeps exclusions in both languages and needs evidence for billing and other people", () => {
+  for (const purpose of [
+    "Personal only no invoices",
+    "Personal לא לחשבוניות",
+    "Personal אסור לחיוב",
+    "Personal מלבד חשבוניות",
+  ]) {
+    const candidate = { ...row("Billing"), purpose };
+    expect(rankDetails([candidate], { label: "Invoice email" }, context)[0]?.conflict).toBe(true);
+    expect(rankDetails([candidate], { label: "Personal email" }, context)[0]?.conflict).toBe(false);
+  }
+  for (const task of ["Invoice", "Advisor", "Student", "Third author", "Client"])
+    expect(rankDetails([row("Main email")], { label: "Email", task }, context)[0]?.conflict).toBe(
+      true,
+    );
+});
