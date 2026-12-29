@@ -299,8 +299,11 @@ it("opens Personal details from the ordinary Accounts list and returns to it", a
   await expect.element(page.getByRole("heading", { name: "Personal details" })).toBeVisible();
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Add detail").click();
+  await expect.element(button("By type")).not.toBeInTheDocument();
   await button("Email").click();
-  await page.getByRole("textbox", { name: "Label", exact: true }).fill("Campus");
+  const label = page.getByRole("textbox", { name: "Label", exact: true });
+  await expect.element(label).toHaveFocus();
+  await label.fill("Campus");
   await page.getByRole("textbox", { name: "Value", exact: true }).fill("contact@campus.example");
   for (const profile of ["University", "Work"]) {
     await button("Add to profile").click();
@@ -318,11 +321,19 @@ it("opens Personal details from the ordinary Accounts list and returns to it", a
   await button("University").click();
   await button("Teaching").click();
   await button("By type").click();
-  await button("Filter by ID number").click();
-  await expect.element(page.getByText("No matching details")).toBeVisible();
+  await expect.element(button("Filter by ID number")).not.toBeInTheDocument();
   await button("Filter by Email").click();
   await button("Show").click();
   await expect.element(page.getByText("contact@campus.example", { exact: true })).toBeVisible();
+  await button("Edit").click();
+  await expect.element(button("Edit")).not.toBeInTheDocument();
+  await expect.element(button("Show")).not.toBeInTheDocument();
+  await expect.element(label).toHaveValue("Campus");
+  await button("Cancel").click();
+  await expect.element(button("Filter by Email")).toHaveAttribute("aria-pressed", "true");
+  await expect
+    .element(page.getByText("contact@campus.example", { exact: true }))
+    .not.toBeInTheDocument();
   await button("Edit").click();
   await button("Remove detail").click();
   await button("Remove everywhere").click();
@@ -398,6 +409,9 @@ it("adds an existing ID to a role without reading the value or changing access",
   await using _app = await openApp("/settings/accounts");
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   await button("Personal details").click();
+  await button("Filter by ID number").click();
+  await expect.element(page.getByText("National ID", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Researcher", { exact: true })).not.toBeInTheDocument();
   await button("By profile").click();
   await button("University").click();
   await button("Research").click();

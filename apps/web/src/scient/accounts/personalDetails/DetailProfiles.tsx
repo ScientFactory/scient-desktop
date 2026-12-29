@@ -1,7 +1,7 @@
 import type { DetailKind, DetailSummary } from "@t3tools/contracts/scient/accounts";
 import { useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Input } from "~/components/ui/input";
 import { Button } from "~/components/ui/button";
@@ -14,6 +14,7 @@ import {
 } from "./profileMembership";
 
 export function DetailFilters({
+  children,
   kinds,
   items,
   paths,
@@ -24,6 +25,7 @@ export function DetailFilters({
   managing,
   setManaging,
 }: {
+  children: ReactNode;
   kinds: Record<DetailKind, string>;
   items: readonly DetailSummary[];
   paths: readonly string[];
@@ -36,6 +38,7 @@ export function DetailFilters({
 }) {
   const gt = useGT();
 
+  const savedKinds = new Set(items.map((item) => item.kind));
   const active = view.by === "profile" ? view.path : null;
   const root = active ? profileName(active) : active;
   const roles = paths.filter((path) => path !== root && profileName(path) === root);
@@ -46,9 +49,10 @@ export function DetailFilters({
   const button = (key: string, title: string, pressed: boolean, next: Browse) => (
     <Button
       key={key}
-      size="sm"
+      size="sm-pill"
       disabled={disabled || managing}
-      variant={pressed ? "outline" : "ghost"}
+      variant={pressed ? "info-outline" : "ghost-muted"}
+      className="max-w-full"
       aria-label={next.by === "type" && next.kind ? gt`Filter by ${{ title }}` : title}
       aria-pressed={pressed}
       onClick={() => choose(next)}
@@ -57,7 +61,7 @@ export function DetailFilters({
     </Button>
   );
   return (
-    <div className="grid min-w-0 gap-2">
+    <div className="grid min-w-0 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ToggleGroup
           aria-label={gt`Browse personal details`}
@@ -71,6 +75,7 @@ export function DetailFilters({
           <Toggle value="type">{gt`By type`}</Toggle>
           <Toggle value="profile">{gt`By profile`}</Toggle>
         </ToggleGroup>
+        {children}
         {active && (
           <Button
             size="sm"
@@ -87,9 +92,9 @@ export function DetailFilters({
         {view.by === "type" ? (
           <>
             {button("all", gt`All types`, !view.kind, { by: "type" })}
-            {(Object.keys(kinds) as DetailKind[]).map((kind) =>
-              button(kind, kinds[kind], view.kind === kind, { by: "type", kind }),
-            )}
+            {(Object.keys(kinds) as DetailKind[])
+              .filter((kind) => savedKinds.has(kind) || kind === view.kind)
+              .map((kind) => button(kind, kinds[kind], view.kind === kind, { by: "type", kind }))}
           </>
         ) : (
           <>
@@ -165,7 +170,10 @@ function RenameProfile({
         (inProfile([path], name) && to.length + path.length - name.length > 100),
     );
   return (
-    <fieldset disabled={disabled} className="grid gap-2 text-sm">
+    <fieldset
+      disabled={disabled}
+      className="grid min-w-0 gap-3 rounded-xl border border-border/60 bg-card/40 p-4 text-sm [&_label]:grid [&_label]:gap-1.5"
+    >
       {remove ? (
         <p className="wrap-anywhere">{gt`Remove ${{ name }} from these details? The details and their access settings stay in place.`}</p>
       ) : (
@@ -235,14 +243,15 @@ export function ProfileFields({
   );
   return (
     <fieldset className="grid min-w-0 gap-2">
-      <legend className="pb-1">{gt`Profiles`}</legend>
+      <legend className="pb-1.5 font-medium">{gt`Profiles`}</legend>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         {!selected.length && <span className="text-muted-foreground">{gt`Unassigned`}</span>}
         {selected.map((name) => (
           <Button
             key={name}
-            variant="outline"
-            size="sm"
+            variant="info-outline"
+            className="max-w-full"
+            size="sm-pill"
             aria-label={gt`Unlink ${{ name }}`}
             onClick={() => update(selected.filter((n) => n !== name))}
           >
@@ -250,12 +259,11 @@ export function ProfileFields({
             <XIcon />
           </Button>
         ))}
-        {selected.length < 32 && (
+        {!draft && selected.length < 32 && (
           <Button
             size="sm"
-            variant="ghost"
+            variant="ghost-primary"
             aria-expanded={choosing}
-            disabled={!!(draft?.name.trim() || draft?.role.trim())}
             onClick={() => {
               setChoosing(!choosing);
               onDraft(!choosing && !available.length ? { name: "", role: "" } : null);
@@ -273,12 +281,13 @@ export function ProfileFields({
         )}
       </div>
       {choosing && selected.length < 32 && (
-        <>
+        <div className="grid min-w-0 gap-3 rounded-lg bg-muted/50 p-3">
           {!draft && !!available.length && (
             <div className="flex max-h-32 min-w-0 flex-wrap gap-1 overflow-y-auto">
               {available.map((name) => (
                 <Button
                   key={name}
+                  className="max-w-full"
                   size="sm"
                   variant="outline"
                   onClick={() => {
@@ -334,7 +343,10 @@ export function ProfileFields({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => onDraft(null)}
+                  onClick={() => {
+                    onDraft(null);
+                    setChoosing(false);
+                  }}
                 >{gt`Cancel profile`}</Button>
               </div>
             </>
@@ -348,7 +360,7 @@ export function ProfileFields({
             </div>
           )}
           <p className="text-xs text-muted-foreground">{gt`Profiles group this detail. Link a browser profile separately for website suggestions.`}</p>
-        </>
+        </div>
       )}
     </fieldset>
   );
@@ -380,7 +392,10 @@ export function AddExisting({
     ),
   );
   return (
-    <fieldset disabled={busy} className="grid min-w-0 gap-2 border-t pt-3 text-sm">
+    <fieldset
+      disabled={busy}
+      className="grid min-w-0 gap-3 rounded-xl border border-border/60 bg-card/40 p-4 text-sm [&_label]:grid [&_label]:gap-2 [&_label]:font-medium"
+    >
       <label>
         {gt`Add a saved detail to ${{ profile }}`}
         <Input
