@@ -1,4 +1,4 @@
-﻿import { latexDocumentInputs } from "../latex/latexDocumentInputs";
+import { latexDocumentInputs } from "../latex/latexDocumentInputs";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 
 interface ComparedText {

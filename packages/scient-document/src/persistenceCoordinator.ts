@@ -271,8 +271,8 @@ type ReadPurpose =
   | { readonly type: "verify" }
   | {
       readonly type: "local";
-      /** Set for a person's choice, which stands only for the text they chose it over. */
-      readonly editVersion?: number | undefined;
+      /** Hand over keystrokes typed during the read before saving the kept draft. */
+      readonly prepareDraft?: (() => boolean) | undefined;
       readonly expectedRevision: string;
     }
   | {
@@ -939,8 +939,10 @@ export class DocumentPersistenceCoordinator<
     });
   }
 
-  async resolveWithLocal(expectedPresentedRevision: string): Promise<boolean> {
-    const editVersion = this.snapshot.editVersion;
+  async resolveWithLocal(
+    expectedPresentedRevision: string,
+    prepareDraft?: () => boolean,
+  ): Promise<boolean> {
     if (
       this.disposed ||
       this.snapshot.attention !== null ||
@@ -952,7 +954,7 @@ export class DocumentPersistenceCoordinator<
     this.waited = false;
     const accepted = await this.requestRead({
       type: "local",
-      editVersion,
+      prepareDraft,
       expectedRevision: expectedPresentedRevision,
     });
     return accepted ? this.flushNow() : false;
@@ -1602,6 +1604,17 @@ export class DocumentPersistenceCoordinator<
       }
       const disk = await this.io.read();
       if (this.readOperation?.id !== operation.id) return;
+      const purpose = operation.request.purpose;
+      // Keep the read active while handing over late keystrokes. The callback
+      // can change the draft and notify subscribers before we accept the read.
+      const refused =
+        purpose.type === "local" &&
+        disk.revision === purpose.expectedRevision &&
+        !disk.readOnly &&
+        !disk.truncated &&
+        !disk.publicationAttention &&
+        purpose.prepareDraft?.() === false;
+      if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
       if (
         this.externalUpdateHolds.size > 0 ||
@@ -1610,15 +1623,10 @@ export class DocumentPersistenceCoordinator<
         this.deferHeldRead(operation);
         return;
       }
-      const purpose = operation.request.purpose;
-      const protectedEditVersion =
-        purpose.type === "disk" || purpose.type === "local"
-          ? purpose.editVersion
-          : operation.editVersion;
       if (
-        (purpose.type === "freshness" || purpose.type === "disk" || purpose.type === "local") &&
-        protectedEditVersion !== undefined &&
-        protectedEditVersion !== this.snapshot.editVersion
+        refused ||
+        (purpose.type === "freshness" && operation.editVersion !== this.snapshot.editVersion) ||
+        (purpose.type === "disk" && purpose.editVersion !== this.snapshot.editVersion)
       ) {
         // A disk choice protects edits made after the click, including while
         // transient retries or newer watcher generations delayed that choice.
@@ -1893,12 +1901,11 @@ export class DocumentPersistenceCoordinator<
       });
       return false;
     }
+    // Keep includes later local edits. Use disk must never replace newer input.
     if (
-      (purpose.type === "disk" ||
-        (purpose.type === "local" && purpose.editVersion !== undefined)) &&
+      (purpose.type === "disk" || purpose.type === "local") &&
       this.options.holdsUnpublishedInput?.()
     ) {
-      // Typed since the choice: it was made about an older text.
       this.publish();
       return false;
     }

@@ -333,9 +333,10 @@ it("opens an equation where the click just before Alt+= put the caret", async ()
   expect(f.source.replace(/\\\(|\\\)/gu, "$")).toBe(original.replace("line.", "line.$x$"));
 });
 
-it.each([false, true])(
-  "hands off a queued digit and retires its receipt (erase before publication %s)",
-  async (erase) => {
+it.each(["digit", "erase", "space"])(
+  "hands off a queued key and retires its receipt (%s)",
+  async (kind) => {
+    const space = kind === "space";
     await using fixture = _createFixture();
     fixture.cleanup.defer(() => _cleanupFixture0(fixture));
     await mount(fixture, "Before.\n\\[ T_n = \\frac{n(n+1)}{2}. \\]\nAfter.");
@@ -348,7 +349,7 @@ it.each([false, true])(
     readiness.hold = true;
     await batch([
       ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
-      ...press("7", "Digit7", 55, { text: "7" }),
+      ...(space ? press(" ", "Space", 32, { text: " " }) : press("7", "Digit7", 55, { text: "7" })),
     ]);
     expect(hit()).toBe(true);
     await advanceAdmissionClock(120);
@@ -360,16 +361,16 @@ it.each([false, true])(
     field.dataset.scientMathReady = "true";
     field.dispatchEvent(new CustomEvent("scient-latex-math-ready", { bubbles: true }));
     expect(field.hasFocus()).toBe(true);
-    expect(field.getValue()).toContain("{27}");
+    expect(field.getValue()).toContain(space ? "{2}" : "{27}");
     expect(hint.isConnected).toBe(false);
-    if (erase) {
+    if (kind === "erase") {
       await batch(press("Backspace", "Backspace", 8));
       expect(field.getValue()).toContain("{2}");
       field.blur();
     }
     await advanceAdmissionClock(600);
     await vi.waitFor(() =>
-      expect(fixture.source).toBe(erase ? original : original.replace("{2}", "{27}")),
+      expect(fixture.source).toBe(kind === "digit" ? original.replace("{2}", "{27}") : original),
     );
     expect(await heldKeys(draftKey)).toEqual([]);
     expect(readStoredRecovery(draftKey)).toBeNull();

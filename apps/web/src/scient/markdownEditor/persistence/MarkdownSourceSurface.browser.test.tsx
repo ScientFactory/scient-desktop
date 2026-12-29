@@ -368,14 +368,13 @@ it("returns to the bibliography caret through the review popover", async () => {
       await userEvent.click(page.getByRole("button", { name }));
       // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- the workspace can steal focus on the next frame without emitting a completion event.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (hasCaret) expect(document.activeElement?.tagName).toBe("DIFFS-CONTAINER");
+      if (hasCaret) await userEvent.keyboard(name === "Keep my draft" ? " next" : "ignored");
     } finally {
       gate.resolve();
     }
     await expect.poll(() => lease.getSnapshot().conflict).toBeNull();
   };
   await choose("Keep my draft");
-  await userEvent.keyboard(" next");
   expect(await lease.flushNow()).toBe(true);
   expect(disk.source).toBe(original.replace("one,", "one, mine next"));
   await userEvent.keyboard(" discard");

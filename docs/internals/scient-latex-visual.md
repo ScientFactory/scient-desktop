@@ -485,17 +485,18 @@ or `paste` without firing `input`, so all three events count. Automatically
 focusing a heading or the first visible line when a file opens or a menu
 closes does not establish a return point. Source must show the file under
 review, including in Split. A manuscript conflict without a matching caret returns
-focus to the active LaTeX view button. For a bibliography, a restored
-Markdown draft or a blocked copy, the choice returns focus to the matching
-editor caret when available and to the enclosing workspace area otherwise.
-For a restored Markdown draft, Keep my draft resumes a deliberate caret in
-Source or Rendered. Use the file leaves focus on the workspace area so that
-typing during the disk read cannot revive the old draft.
-Focus moves before the comparison closes so that the next keys cannot
-change the title or another chapter.
-Typing while the disk check is pending preserves the new text and requires
-a fresh comparison. When disk
-wins, Source drops the discarded native undo history and maps the caret
+focus to the active LaTeX view button. Keeping the draft returns to a deliberate
+caret when available. For a manuscript
+or bibliography, this choice includes edits made during the disk read, provided
+the on-disk revision still matches the comparison and the editor can hand over
+its pending input. Otherwise the conflict stays open for review.
+Choosing disk parks focus on the active view button or workspace panel during
+the read. A successful manuscript or bibliography replacement returns to the
+caret only if focus stayed there. For a restored Markdown draft, Use the file
+leaves focus on the workspace panel. If the author deliberately returns to
+the editor and types during a disk replacement, the new input takes precedence
+and the comparison must be repeated. When disk wins, Source drops the discarded
+native undo history and maps the caret
 through the replacement. If changed lines cannot be paired, a single caret
 inside the replacement returns to its start. Startup recovery and Overleaf
 conflicts have separate decisions. When a rename succeeds after a conflict
@@ -2597,7 +2598,8 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   caret movements until the click sets the insertion point. The temporary
   receiver takes plain-text paste and completed composition text. It does not
   queue drops or interim composition. `equationCheckpoint` records text for
-  the gesture. If placement fails, Visual offers the held text for copying.
+  the gesture. A queued Space that only navigates inside the ready field
+  needs no recovery. If placement fails, Visual offers the held text for copying.
   After placement, the checkpoint follows local edits until the file confirms
   the draft or Undo returns it to the saved text. Reopening the same file with
   the exact accepted draft resumes tracking the saved gesture sequence.

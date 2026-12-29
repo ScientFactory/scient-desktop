@@ -2822,16 +2822,28 @@ function LatexSurface(
                       localVisualDraftRef.current
                     )
                       return;
-                    // Without a caret in this file, removing the focused button can
-                    // redirect the next keystroke to the title or another chapter.
-                    if (!focusReviewCaret()) {
-                      surfaceRef.current
-                        ?.querySelector<HTMLElement>(`${VIEW_SWITCH} [aria-pressed="true"]`)
-                        ?.focus({ preventScroll: true });
-                    }
+                    // Keep accepts further typing. During replacement, park focus outside
+                    // the draft and only return it if the user hasn't moved on.
+                    const fallback = surfaceRef.current?.querySelector<HTMLElement>(
+                      `${VIEW_SWITCH} [aria-pressed="true"]`,
+                    );
+                    if (choice === "disk" || !focusReviewCaret())
+                      fallback?.focus({ preventScroll: true });
                     const applied = await (choice === "disk"
                       ? persistence.resolveWithDisk(revision)
-                      : persistence.resolveWithLocal(revision));
+                      : persistence.resolveWithLocal(
+                          revision,
+                          () =>
+                            !localVisualDraftRef.current ||
+                            backgroundVisualCommitRef.current?.commit() === "clean",
+                        ));
+                    if (
+                      choice === "disk" &&
+                      applied &&
+                      fallback &&
+                      fallback.ownerDocument.activeElement === fallback
+                    )
+                      focusReviewCaret();
                     if (applied) {
                       setSyncNotice((notice) => (notice?.reviewAgain ? null : notice));
                     } else {

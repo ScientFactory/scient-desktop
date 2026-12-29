@@ -471,11 +471,18 @@ export function mathReadingNodeView(
         else math.executeCommand(key.motion);
       }
       if (transferOwner && kept.some((item) => typeof item === "string")) {
+        if (before === math.getValue("latex")) {
+          // MathLive can use Space for navigation without changing the formula.
+          if (kept.every((key) => typeof key !== "string" || /^ +$/u.test(key)))
+            transferOwner.delivered("reverted");
+          else transferOwner.hold();
+          return;
+        }
         const transfer = new CustomEvent("scient-equation-transfer", {
           cancelable: true,
           detail: transferOwner.delivered,
         });
-        if (before === math.getValue("latex") || math.dispatchEvent(transfer)) transferOwner.hold();
+        if (math.dispatchEvent(transfer)) transferOwner.hold();
       }
     };
     const pointerEntry = !!event;

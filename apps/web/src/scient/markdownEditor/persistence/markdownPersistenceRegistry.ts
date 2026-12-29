@@ -178,7 +178,7 @@ export interface MarkdownPersistenceLease {
     recoveryId: string,
     currentRevision: string | null,
   ) => Promise<boolean>;
-  readonly resolveWithLocal: (revision: string) => Promise<boolean>;
+  readonly resolveWithLocal: (revision: string, prepareDraft?: () => boolean) => Promise<boolean>;
   readonly resolveWithDisk: (revision?: string) => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
@@ -1074,8 +1074,13 @@ export class MarkdownPersistenceRegistry {
               (await ownedEntry.coordinator.resolveRetainedAttention(recoveryId, currentRevision)),
           ),
         ),
-      resolveWithLocal: (revision) =>
-        whenNoInput(() => ownedEntry.coordinator.resolveWithLocal(revision)),
+      resolveWithLocal: (revision, prepareDraft) =>
+        whenNoInput(() =>
+          ownedEntry.coordinator.resolveWithLocal(
+            revision,
+            () => isActive() && ownedEntry.pendingInput === null && (prepareDraft?.() ?? true),
+          ),
+        ),
       resolveWithDisk: (revision) =>
         whenNoInput(() =>
           ownedEntry.coordinator.resolveWithDisk(

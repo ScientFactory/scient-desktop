@@ -300,6 +300,8 @@ import {
   LatexInlineOwnerContext,
   useLatexEditingPresentation,
 } from "./latexEditingTarget";
+import { scientificParts } from "./latexScientificParts";
+import type { SourceSessionHistory, SourceOwner } from "./sourceSessionHistory";
 import { LatexWritingKeys } from "./latexWritingKeys";
 import {
   LatexBlockJoin,
@@ -1594,7 +1596,6 @@ function LatexMathView({
             onOpenRequestHandled={(request) =>
               setPaletteRequest((pending) => (pending === request ? 0 : pending))
             }
-            sourceOpen={false}
             onOpen={() => mathField.current?.focus()}
             onInsert={(symbol) =>
               symbol.action
@@ -6027,8 +6028,6 @@ function LatexScientificStatementView({
   >) {
   const gt = useGT();
   const root = useRef<HTMLDivElement | null>(statementRoot ?? null);
-  // Newly inserted statements have no source id. Never share a pending
-  // label with another new statement, even if both have identical bodies.
   const [titleEditing, setTitleEditing] = useState(false);
   const documentEditing = useContext(LatexMathEditingContext);
   const editable = useEditorEditable(editor);
@@ -6885,9 +6884,6 @@ function projectWithoutWorker(source: string, setup: string): LatexVisualDocumen
     return null;
   }
 }
-
-import { scientificParts } from "./latexScientificParts";
-import type { SourceSessionHistory, SourceOwner } from "./sourceSessionHistory";
 
 /**
  * One row of a fixed height, which the reading area takes out of its end space, so the paper never
@@ -14134,7 +14130,6 @@ function LatexVisualEditorReady(
       {mathPicker === "symbols" && !readOnly && (
         <LatexMathPalette
           picker
-          sourceOpen={false}
           onOpen={() => {}}
           onDismiss={() => {
             setMathPicker(null);

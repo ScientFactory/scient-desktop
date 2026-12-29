@@ -242,6 +242,37 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));
   });
 
+  it("does not replace a coloured selection after clicking an empty paragraph", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
+    const { editor } = mounted;
+    const { view } = editor;
+    const end = view.state.selection.head;
+    editor.commands.setTextSelection(view.state.doc.content.size - 1);
+    editor.commands.splitBlock();
+    editor.commands.setTextSelection({ from: end - 2, to: end });
+    const original = view.state.doc;
+    const paragraph = view.dom.lastElementChild!;
+    document.getSelection()!.collapse(paragraph, 0);
+    // Deliver the native target before selectionchange reaches ProseMirror.
+    const point = {
+      startContainer: paragraph,
+      startOffset: 0,
+      endContainer: paragraph,
+      endOffset: 0,
+    };
+    const input = new InputEvent("beforeinput", {
+      inputType: "insertText",
+      data: "Z",
+      bubbles: true,
+      cancelable: true,
+      targetRanges: [new StaticRange(point)],
+    });
+    view.dom.dispatchEvent(input);
+    expect(input.defaultPrevented).toBe(false);
+    expect(view.state.doc).toBe(original);
+  });
+
   it("keeps typing in a wrapper emptied by deletion until Save", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");

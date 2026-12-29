@@ -209,9 +209,10 @@ function enterText(
   to: number,
   content: string | Fragment,
   names: readonly string[],
-  drop = false,
+  input?: InputEvent | "drop",
 ): LatexWrapperEntry {
   if (!view.editable || view.composing) return "none";
+  const drop = input === "drop";
   const { state } = view;
   const current = key.getState(state);
   const continued = from === to && current?.pos === from ? current : null;
@@ -221,6 +222,19 @@ function enterText(
     state.doc.resolve(from).sameParent(state.doc.resolve(to)) &&
     inlineNodes(state.doc, from, to).every((node) => node.isText);
   if (!continued && !dropOnText && !nearWrapper(state.doc, from, to, names)) return "none";
+  // A click can beat selectionchange. Compare blocks because a wrapper
+  // placeholder can move the native offset within the same block.
+  const target = !drop && input?.getTargetRanges?.()[0];
+  if (target) {
+    const { $from, $to } = state.selection;
+    if (
+      !$from.depth ||
+      !$to.depth ||
+      !view.nodeDOM($from.before())?.contains(target.startContainer) ||
+      !view.nodeDOM($to.before())?.contains(target.endContainer)
+    )
+      return "none";
+  }
   const tr = state.tr;
   if (from < to) tr.delete(from, to);
   const run = from < to ? leaveWrappers(tr, state.doc, from, to, names) : continued;
@@ -360,7 +374,7 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
             return deleteToWrapperEdge(view, event, names);
           if (event.inputType !== "insertText" || event.isComposing || !event.data) return false;
           const { from, to } = view.state.selection;
-          if (enterText(view, from, to, event.data, names) === "none") return false;
+          if (enterText(view, from, to, event.data, names, event) === "none") return false;
           event.preventDefault();
           return true;
         },
@@ -462,7 +476,7 @@ export function pasteInsideLatexWrapper(
     event.preventDefault();
     return "refused";
   }
-  const entered = enterText(view, from, to, rich ?? text, names, drop);
+  const entered = enterText(view, from, to, rich ?? text, names, drop ? "drop" : undefined);
   if (entered !== "none") event.preventDefault();
   return entered;
 }

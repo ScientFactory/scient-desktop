@@ -96,12 +96,13 @@ function useVersionReview(returnToSource: (() => boolean) | undefined, usePanel:
     },
     choose(restoreCaret = true) {
       movedFocus.current = restoreCaret && !!returnToSource?.();
+      const panel = notice.current?.closest<HTMLElement>("[data-workspace-area]");
       if (!movedFocus.current && usePanel) {
-        const panel = notice.current?.closest<HTMLElement>("[data-workspace-area]");
         panel?.focus({ preventScroll: true });
         movedFocus.current = !!panel && panel.ownerDocument.activeElement === panel;
       }
       setOpen(false);
+      return panel;
     },
   };
 }
@@ -505,13 +506,19 @@ function DocumentVersionNotice({
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => {
-                // The draft is still editable until the disk read finishes. Returning
-                // to it now could undo the choice with the very next keystroke.
-                review.choose(!isScientMarkdownDocumentPath(persistence.target.relativePath));
-                void (held === undefined
+              onClick={async () => {
+                // Do not let a key reach the old draft during the disk read.
+                const panel = review.choose(false);
+                const applied = await (held === undefined
                   ? persistence.resolveRestoredDraft("file")
                   : persistence.resolveWithDisk(held));
+                if (
+                  held !== undefined &&
+                  applied &&
+                  panel &&
+                  panel.ownerDocument.activeElement === panel
+                )
+                  returnToSource?.();
               }}
             >
               <T>Use the file</T>

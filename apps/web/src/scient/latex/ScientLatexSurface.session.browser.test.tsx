@@ -476,6 +476,7 @@ const edit = async (target: MarkdownPersistenceLease, body: string) =>
 
 describe("the LaTeX surface on a document session", () => {
   let disk: { source: string; revision: string };
+  let reviewRead: Promise<void> | undefined;
   let lease: MarkdownPersistenceLease;
   const draftKey = `${environmentId}\0${cwd}\0${relativePath}`;
 
@@ -509,7 +510,10 @@ describe("the LaTeX surface on a document session", () => {
           disk = { source: intent.source, revision: revisionOf(intent.source) };
           return { revision: disk.revision };
         },
-        read: async () => (target.relativePath === "chapter.tex" ? chapter : disk),
+        read: async () => {
+          if (reviewRead) await reviewRead;
+          return target.relativePath === "chapter.tex" ? chapter : disk;
+        },
         classifyFailure: (error) => (error === "conflict" ? "conflict" : "terminal"),
         subscribe: () => () => {},
         project: () => {},
@@ -1227,17 +1231,28 @@ describe("the LaTeX surface on a document session", () => {
           await lease.refresh();
         });
         await userEvent.click(page.getByText("File changed on disk. Compare versions"));
-        await userEvent.click(
-          page.getByRole("button", {
-            name: keep ? /Save my draft over/ : /Use disk and keep/,
-          }),
-        );
-        expect(lease.getSnapshot().conflict).toBeNull();
+        const gate = Promise.withResolvers<void>();
+        reviewRead = gate.promise;
+        try {
+          await userEvent.click(
+            page.getByRole("button", {
+              name: keep ? /Save my draft over/ : /Use disk and keep/,
+            }),
+          );
+          await userEvent.keyboard(keep ? " next" : "ignored");
+        } finally {
+          reviewRead = undefined;
+          gate.resolve();
+        }
+        await expect.poll(() => lease.getSnapshot().conflict).toBeNull();
         expect(screen.container.ownerDocument.activeElement?.tagName).toBe("DIFFS-CONTAINER");
-        await userEvent.keyboard(" next");
+        if (!keep) await userEvent.keyboard(" next");
         const source = lease.getSnapshot().draftSource;
-        if (keep) expect(source).toBe(mine.replace("%mine", "%mine next"));
-        else expect(source).toBe(theirs.replace("{article}", "{article} next"));
+        if (keep) {
+          expect(source).toBe(mine.replace("%mine", "%mine next"));
+          await expect.poll(() => disk.source).toBe(source);
+          await userEvent.keyboard(" discard");
+        } else expect(source).toBe(theirs.replace("{article}", "{article} next"));
       }
       // Finish the last write before the next scenario reuses the disk.
       await save();
