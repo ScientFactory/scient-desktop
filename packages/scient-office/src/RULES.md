@@ -129,8 +129,9 @@ here, write the rule first.
    those first, the person is told. What they decided or took back themselves is no news to them.
    When Word tracks the deletion of an inline content control together with its entire text,
    accepting removes the control and rejecting restores its text and tag. Both decisions clear
-   the two matching markup deletion ranges. One deletion split by the control appears on one
-   review card, including the words on both sides that the same decision covers. If the ranges conflict, leave the decision pending.
+   the two matching markup deletion ranges and preserve replies beside the control. A deletion
+   or replacement split by the control appears on one review card, including the words on both
+   sides that the same decision covers. If the ranges conflict, leave the decision pending.
 6. **Review opens by itself for what a file has when it opens, and when there is one more** comment or
    suggestion, whoever made it. Someone who closes it keeps it closed until then. A draft is none of
    those: its card shows without Review.

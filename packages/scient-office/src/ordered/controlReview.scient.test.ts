@@ -52,6 +52,7 @@ it("keeps ambiguous or partially deleted controls pending without deciding adjac
     line.replace(start(15), start(15).replace("Ada", "Ben")),
     line.replace(del(14, "087"), del(14, "087").replace("Ada", "Ben")),
     line.replace(end(13), end(19)),
+    line.replace(end(15), '<w:r><w:commentReference w:id="1"/><w:t>live</w:t></w:r>' + end(15)),
     line.replace("087</w:delText>", "087</w:delText><w:tab/>"),
     line.replace(
       del(14, "087"),
@@ -120,5 +121,32 @@ it.each([
     } finally {
       vi.useRealTimers();
     }
+  },
+);
+
+it.each(["acceptAllRevisions", "rejectAllRevisions"] as const)(
+  "keeps a reply anchored beside a deleted control through %s and undo",
+  (op) => {
+    const { a, go, server, apart } = pair([
+      `<w:p>${removed.replace("0.087", "8")}${runXml(" results")}</w:p>`,
+    ]);
+    expect(a.comment(0, "Are we sure?")).toBe(true);
+    go();
+    const original = server.pkg;
+    expect(a.op({ op })).toBe(true);
+    go();
+    expect([a.told, a.why, apart()]).toEqual([[], [], []]);
+    const saved = reopened(server.pkg);
+    const accepted = op === "acceptAllRevisions";
+    expect(lettersIn(elements(saved, "p")[0]!)).toBe(accepted ? " results" : "8 results");
+    expect(elements(saved, "tag")).toHaveLength(accepted ? 0 : 1);
+    expect(elements(saved, "comment").map(lettersIn)).toEqual(["Are we sure?"]);
+    for (const name of ["commentRangeStart", "commentRangeEnd", "commentReference"])
+      expect(elements(saved, name)).toHaveLength(1);
+    for (const name of ["customXmlDelRangeStart", "customXmlDelRangeEnd", "del"])
+      expect(elements(saved, name)).toHaveLength(0);
+    expect(a.step("undo")).toBe(true);
+    go();
+    expect(differences(original, reopened(server.pkg))).toEqual([]);
   },
 );

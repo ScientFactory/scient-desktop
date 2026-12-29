@@ -933,7 +933,10 @@ it("keeps a deletion under review while someone types in the neighboring word", 
   expect(strFromU8(saved["word/document.xml"]!)).toContain("gone");
 });
 
-it("shows the whole deletion decided by a card when it crosses a tagged result", async () => {
+it.each([
+  ["deletion", ""],
+  ["replacement", "new "],
+] as const)("shows the whole %s across a tagged result", async (_kind, replacement) => {
   const deleted = (id: number, text: string) =>
     `<w:del w:id="${id}" w:author="Ada"><w:r><w:delText xml:space="preserve">${text}</w:delText></w:r></w:del>`;
   const start = (id: number) => `<w:customXmlDelRangeStart w:id="${id}" w:author="Ada"/>`;
@@ -946,6 +949,7 @@ it("shows the whole deletion decided by a card when it crosses a tagged result",
       control +
       end(15) +
       deleted(16, " units") +
+      (replacement ? proposed(replacement, 17) : "") +
       run("here."),
     run("Another ") + deleted(14, "0.087"),
     run("Dose 50"),
@@ -953,12 +957,16 @@ it("shows the whole deletion decided by a card when it crosses a tagged result",
   await using _ = screen;
   const cards = () => [...screen.container.querySelectorAll('[data-review="revision"]')];
   const quoted = () => cards().map((card) => card.querySelector("del")?.textContent);
-  await vi.waitFor(() => expect(quoted()).toEqual(["mean 0.087 units", "0.087"]));
+  const whole = () => {
+    expect(quoted()).toEqual(["mean 0.087 units", "0.087"]);
+    expect(cards()[0]!.querySelector("ins")?.textContent ?? "").toBe(replacement);
+  };
+  await vi.waitFor(whole);
   await userEvent.click(cards()[0]!.querySelector('button[aria-label="Accept"]')!);
   await vi.waitFor(() => expect(quoted()).toEqual(["0.087"]));
-  expect(words("Results here.")).toBeDefined();
+  expect(words(`Results ${replacement}here.`)).toBeDefined();
   word.view().opened!.session.undo();
-  await vi.waitFor(() => expect(quoted()).toEqual(["mean 0.087 units", "0.087"]));
+  await vi.waitFor(whole);
 });
 
 it("rejects only the selected card when another paragraph reuses its revision number", async () => {

@@ -15,6 +15,21 @@ function word<T extends string>(
 const start = "customXmlDelRangeStart";
 const end = "customXmlDelRangeEnd";
 
+/** A reply to a tracked result can put its anchors inside the markup ranges. */
+function beside(parent: WordElement, index: number, step: -1 | 1) {
+  for (let i = index + step; parent.children[i]; i += step) {
+    const node = parent.children[i]!;
+    if (word(node, "commentRangeStart") || word(node, "commentRangeEnd")) continue;
+    if (
+      word(node, "r") &&
+      node.children.some((c) => word(c, "commentReference")) &&
+      node.children.every((c) => word(c, "rPr") || word(c, "commentReference"))
+    )
+      continue;
+    return node;
+  }
+}
+
 function pair(a: WordNode, b: WordNode) {
   const id = attributeOf(a, "id");
   return word(a, start) && word(b, end) && !!id && id === attributeOf(b, "id");
@@ -53,16 +68,16 @@ export function controlReview(
 ): Effect[] {
   const effects: Effect[] = [];
   // Paragraph joins can move the markers before this cleanup runs.
-  const remove = (...gone: [string, ...string[]]) =>
-    effects.push({ kind: "splice", parent: parentOf(gone[0]), after: null, gone, put: [] });
+  const remove = (id: string) =>
+    effects.push({ kind: "splice", parent: parentOf(id), after: null, gone: [id], put: [] });
   const decidesDeletion = (node: WordNode): boolean =>
     !isText(node) &&
     ((word(node, "del") && verdicts.has(node.id)) || node.children.some(decidesDeletion));
   const check = (parent: WordElement, control: WordElement, index: number) => {
     const content = childNamed(control, "sdtContent");
     if (!content || !nodes.has(control.id)) return; // Its row or paragraph may already be gone.
-    const left = parent.children[index - 1];
-    const right = parent.children[index + 1];
+    const left = beside(parent, index, -1);
+    const right = beside(parent, index, 1);
     if (
       !word(left, start) &&
       !word(right, end) &&
@@ -122,7 +137,9 @@ export function controlReview(
       )
     )
       return refuse(`this ${name} still contains other content. Review it in Word`);
-    remove(left.id, control.id, right.id);
+    remove(left.id);
+    remove(control.id);
+    remove(right.id);
   };
   const visit = (node: WordElement) => {
     node.children.forEach((child, index) => {
