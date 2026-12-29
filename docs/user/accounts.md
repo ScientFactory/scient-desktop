@@ -17,6 +17,20 @@ Use **Custom text** for a sign-off or a membership reference. Use **Private note
 
 Everything starts private on this computer. In **Agent access** you can let agents in specific projects read an ordinary detail, including its value, label, cards and use instructions. That includes scheduled tasks and subagents in those projects. Information returned to a model can appear in chat history. Removing access stops future lookups. It cannot recall earlier answers. Never put a password in a shareable field.
 
+### Fill a form in the Scient browser
+
+1. In a regular profile on this computer, click an empty field on an HTTPS page or use Tab to reach it. The list opens near the field. Type normally or press Escape to dismiss it.
+2. Check the site and the reason beside the suggestion. For instance, a field labelled “Invoice email” can bring a detail marked “Billing” to the top. A generic email field may use the form heading, your linked sign-in or browser profile instead. If several choices fit, pick the one you want.
+3. Select a detail to fill this field. The site can read the answer immediately. Check the form before submitting it yourself.
+
+Select **Remember for this field and profile** before choosing to put that detail first next time on the same site. It still takes a click. You can remember a different choice to replace it. Removing a saved detail clears its choices. Fields with the same label and type on that site share the preference.
+
+For **ID number** or **Signature image**, review the destination, field and masked ID or image, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
+
+Use **Custom text** with the exact field label for a city, first name, postal code or another separate component. Scient won't guess how to split a full name or address. Suggestions are limited to supported fields in the main page. Incognito, recorded tabs, embedded frames, sign-in forms and fields with existing values may have no suggestions. If the page changes or rejects the value, check the field before trying again.
+
+You can ask an agent to use your shared details for a form and leave it open for review. The agent can suggest only details shared with this project. It should ask you when several fit. If you need an ID or a signature, select the field in the browser yourself to approve it.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter

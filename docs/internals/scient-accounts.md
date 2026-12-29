@@ -986,7 +986,7 @@ The desktop bootstrap session with settings write access manages its local book 
 `accounts.details`. The encrypted `personal-details-v1` record uses AccountPersistence.
 The migration and missing-key checks recognize it. Development identity copying excludes it.
 Accounts snapshots omit it. A list response contains metadata and revision tokens. Only a
-single-item show returns the value to the desktop. The write lock serializes requests, stale
+single-item show or insert returns the value to the desktop. The write lock serializes requests, stale
 writes fail, and an unchanged item version lets a draft survive an edit to a different row.
 
 `scient_personal_details` derives the project from the invoking thread. It checks the global
@@ -995,6 +995,22 @@ browse shared metadata, eight at a time using offset. A unique keyword match or 
 record ID can return text. A tie returns choices. Links are optional filters and confer no
 authority. IDs, private notes and signature images cannot be shared. A task's approval to
 submit or sign never follows from a successful lookup. There is no automatic form injection.
+
+### Browser suggestions and one-use fills
+
+The desktop preview preload uses the dependency-light `scientDetailField.ts`. Keep runtime Accounts imports out of that module. Electron wraps the sandboxed preload with its own globals and a bundled runtime declaring the same global can prevent every preload listener from loading. Verify the bundled guest in Electron in addition to testing the classifier.
+
+On trusted interaction the isolated main frame reports a short field label, type, autocomplete, required state, geometry and a task hint (legend, form label, heading or page title). Only HTTPS and local loopback HTTP are eligible. The main process resolves the registered persistent guest, origin, profile and owner window. The active local host draws the list outside the page. The native browser surface clips around it. Do not use the guest's document visibility as the visibility of a native surface. Recordings suppress suggestions. Focus alone grants no read or fill to page scripts.
+
+`rankDetails` is deterministic and shared between host and server. An explicit choice wins, then exact label and purpose, task overlap, a single signed-in account, linked profile and a hostname word. Conflicting roles appear as other options to the owner only. Custom text requires a normalized label match. The classifier uses control attributes and a limited multilingual vocabulary. Unsupported controls and ambiguous roles need manual attention. The encrypted book stores up to 256 last choices keyed by a digest of the exact origin, profile, kind and normalized case of the label. Edits keep the preference. Removing an item deletes its entries. The service caches only a negative filter for custom labels, invalidated before every write. Suggest returns metadata for the matching kind. Insert and show check the current revision.
+
+`scient_personal_details` accepts a field label, optional task and browser tab ID. Tab context comes from authorized preview status. Project and global access checks precede retrieval. Only a single qualifying result includes a value. Ties provide metadata. Use `none_shared_here` without telling the agent whether the book contains an unshared record. A purpose conflict gives `purpose_mismatch`. A private ID or signature gives `manual` irrespective of the contents of the book. An agent can use existing form tools for a shared value. Hand the private step to the person and leave the form unsubmitted.
+
+The owner chooses the item, then confirms each ID or PNG separately. Notes never fill. Before releasing a value outside the project's shared set the server reserves the tab through PrivateSignIns and revokes ordinary viewers. The browser's existing private-history check withholds an in-flight agent result or error when a tab becomes private. Only a proven no-write for the original attempt can release a clean tab. A changed value, missing receipt or timeout keeps it private until close. A second reservation cannot undo the first. Keep the profile and project separate. A browser link confers no access.
+
+The owner renderer sends the value to the registered guest frame via IPC. A one-use token expires after 60 seconds. The preload rechecks the same connected, visible, empty, active node, label, URL, form and field constraints. It checks a clone before setting text or attaches a PNG File, dispatches input and change and rechecks after 80 ms. Sites may react immediately, including by uploading or submitting on change. Never retry an uncertain delivery automatically. Protected inputs are excluded from sign-in capture. Never log the payload, take a screenshot of a real private fill or use a real account for this smoke test.
+
+For a release check, use synthetic details on an isolated desktop. Exercise invoice and academic emails, an ambiguous email, a second profile, and a supervisor field. Check the preference after changing the saved value and after removing a grant. Test cancellation, a field changed during review, keyboard access to a PNG upload, an incompatible input, scrolling, dark mode and closing the tab. Run the shared suggestion, desktop loginForm, server personalDetails, PrivateSignIns and analytics contract suites. See the [analytics guide](scient-product-analytics.md#personal-details-and-autofill).
 
 ## Agent tools
 

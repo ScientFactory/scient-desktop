@@ -1739,3 +1739,19 @@ Successful agent sends and explicit reads now count alongside failures in
 `mcp.tool.invoked`. Successful status polls remain excluded. Counts from older
 clients cannot measure successful usage. No phone number, conversation identifier,
 group name, content or attachment is collected by these events.
+
+## Personal details and autofill
+
+Three product-consent `feature.used` summaries cover different parts of the flow. Use the feature property to separate them from general RPC and tool counts. Browser observations retain the consent context from focus. An absent context suppresses collection. A development build may send nothing.
+
+| Feature                     | What to measure                                                                                                                                                                                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.personal_details` | Server actions list, show, save, remove, suggest, insert, release and remember. Compare outcomes, failure class and duration bucket per action. Insert means the desktop received permission to attempt a fill.                                          |
+| `accounts.detail_lookup`    | Agent requests by field, query, chosen ID or browse. Inspect none, ambiguous, manual and unique results by basis, alongside errors and cancellations. A unique browse result may still be metadata only.                                                 |
+| `accounts.autofill`         | Browser detection, no match, offered, dismissed, selected, confirmed, cancelled, filled, failed, edited and remembered. Compare by platform, broad kind, required state, candidate count and ranking basis. ID and signature share the protected bucket. |
+
+For a single release and interval, count offers per detected field and selections per offer. Separate first-choice selections from alternatives within each basis. Compare the selected basis with the top basis. Split ambiguous and conflicting suggestions out before measuring first-choice uptake. Inspect confirmations and cancellations separately for protected fields. Count filled per selection for ordinary fields and per confirmation for protected fields. Review edits after fills as a possible indication of a mismatch. A user may simply be refining a correct answer. These ratios count events, not unique people or matched sessions. Filter to eligible product-consent clients before interpreting adoption.
+
+Offer speed includes lookup and ranking. Fill speed starts at the final click. Fast is under 100 ms, normal is under 500 ms and slow is the rest. Inspect stale, invalid, changed, bridge, timeout, unknown receipt, hidden, vault, recording, release and preference outcomes separately. A preference failure can follow a successful fill. An expired suggestion is a dismissal or cancellation. Custom text without a saved label match does not enter the browser funnel. Rapid focus changes and app exits can interrupt a funnel. A filled event verifies short-term retention, never form submission, downstream acceptance or semantic correctness. Confirm accuracy separately with labelled synthetic forms and review corrections.
+
+The closed event schemas discard arbitrary fields and restrict categories. Never attach a typed or saved value, raw task, field label, account, site, origin, profile, tab, token, screenshot, image, exception text or document to these events. Keep analytics failures independent of the fill. Contract tests use sentinel data to verify filtering.
