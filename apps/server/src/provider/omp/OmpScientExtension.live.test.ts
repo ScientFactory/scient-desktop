@@ -242,6 +242,10 @@ const makeFakeScientMcp = (echoResult?: string) => {
   let rejected = 0;
   const server = NodeHttp.createServer((request, response) => {
     void readBody(request).then((raw) => {
+      if (request.method !== "POST") {
+        response.writeHead(405).end();
+        return;
+      }
       if (request.headers.authorization !== TOKEN) {
         rejected += 1;
         response.writeHead(401).end();
@@ -457,6 +461,21 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const root = yield* scopedRoot("isolated-title");
+          // Stock OMP can finish profile MCP discovery after session_start.
+          const mcp = makeFakeScientMcp();
+          const mcpPort = yield* listen(mcp.server);
+          NodeFS.writeFileSync(
+            NodePath.join(root, "agent", "mcp.json"),
+            JSON.stringify({
+              mcpServers: {
+                qualification: {
+                  type: "http",
+                  url: `http://127.0.0.1:${mcpPort}/mcp`,
+                  headers: { Authorization: TOKEN },
+                },
+              },
+            }),
+          );
           const stub = makeScriptedStubModel([], '{"title":"Bridge test","needsRefinement":false}');
           const port = yield* listen(stub.server);
           const instanceId = ProviderInstanceId.make("omp-title-live");

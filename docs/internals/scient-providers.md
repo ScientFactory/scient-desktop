@@ -745,8 +745,9 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   proceeds between passages instead of failing the 30-second drain.
 - Discovery and text generation load the custom model bridge with tool use disabled. Stock
   OMP 19.2 and later reject `--no-tools` with explicit extensions. For that combination only,
-  use an empty tool list, disable LSP and Auto QA, and have the bridge clear active tools and
-  block calls. Scient Agent and the extension-free installer probe keep `--no-tools`.
+  use an empty tool list, disable LSP and Auto QA, and have the bridge block tool calls.
+  Clear active tools before the turn because OMP can connect profile MCP servers after session
+  startup. Scient Agent and the extension-free installer probe keep `--no-tools`.
 - The child environment (`OmpEnvironment.ts`) is the agent environment shared with Droid
   (`agentProcessEnvironment.ts`): the server's login environment minus Scient's internals
   (`T3CODE_*`, `T3_*`, `SCIENT_*`, `VITE_*`, `ELECTRON_RUN_AS_NODE`, `ELECTRON_RENDERER_PORT`,
