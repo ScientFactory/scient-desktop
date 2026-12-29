@@ -1,9 +1,10 @@
+import { addPackageComment } from "@docx-editor.dev/core/store";
 import { expect, it, vi } from "vite-plus/test";
 
 import { runXml, smallFile } from "../testPeers.ts";
 import { differences } from "../word/compare.ts";
 import { TestPage } from "./testPage.ts";
-import { elements, lettersIn, pair, reopened, valueOf, TestServer } from "./testRoom.ts";
+import { elements, lettersIn, pair, reopened, REVISION, valueOf, TestServer } from "./testRoom.ts";
 
 const control = (id: number, content: string) =>
   `<w:sdt><w:sdtPr><w:tag w:val="result-${id}"/><w:id w:val="${id}"/></w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
@@ -50,7 +51,10 @@ it.each(["acceptAllRevisions", "rejectAllRevisions"] as const)(
 it("keeps ambiguous or partially deleted controls pending without deciding adjacent text", () => {
   for (const unsupported of [
     line.replace(start(15), start(15).replace("Ada", "Ben")),
+    line.replace(del(14, "087"), del(14, "087").replace("Ada", "Ben")),
     line.replace(end(13), end(19)),
+    line.replace(end(15), '<w:r><w:commentReference w:id="1"/><w:t>live</w:t></w:r>' + end(15)),
+    line.replace("087</w:delText>", "087</w:delText><w:tab/>"),
     line.replace(
       del(14, "087"),
       '<w:bookmarkStart w:id="20" w:name="result"/>' +
@@ -118,5 +122,46 @@ it.each([
     } finally {
       vi.useRealTimers();
     }
+  },
+);
+
+it.each(["acceptAllRevisions", "rejectAllRevisions"] as const)(
+  "keeps replies beside and inside deleted controls through %s and undo",
+  (op) => {
+    const split = control(9, end(21) + del(22, "0") + del(23, ".087") + start(24));
+    const { a, go, server, apart } = pair([
+      `<w:p>${removed.replace("0.087", "8")}${runXml(" results")}</w:p>`,
+      `<w:p>${runXml("p ")}${start(21)}${split}${end(24)}${runXml(" overall")}</w:p>`,
+    ]);
+    expect(a.comment(0, "Are we sure?")).toBe(true);
+    // Anchor the end of the comment between the two deletions. Its start survives either decision.
+    const anchor = { paragraphId: a.place(1), start: 0, end: 3 };
+    const comment = { ...REVISION, actorId: a.by, anchor, text: "Check the value" };
+    expect(a.act(() => addPackageComment(a.store, comment, { kind: "body" }).ok)).toBe(true);
+    go();
+    const original = server.pkg;
+    expect(elements(elements(original, "sdtContent")[1]!, "commentReference")).toHaveLength(1);
+    expect(a.op({ op })).toBe(true);
+    go();
+    expect([a.told, a.why, apart()]).toEqual([[], [], []]);
+    const saved = reopened(server.pkg);
+    const accepted = op === "acceptAllRevisions";
+    const paragraphs = elements(saved, "p").slice(0, 2);
+    expect(paragraphs.map(lettersIn)).toEqual(
+      accepted ? [" results", "p  overall"] : ["8 results", "p 0.087 overall"],
+    );
+    expect(elements(saved, "tag")).toHaveLength(accepted ? 0 : 2);
+    expect(elements(saved, "comment").map(lettersIn)).toEqual(["Are we sure?", "Check the value"]);
+    for (const paragraph of paragraphs)
+      for (const name of ["commentRangeStart", "commentRangeEnd", "commentReference"])
+        expect(elements(paragraph, name)).toHaveLength(1);
+    for (const name of ["customXmlDelRangeStart", "customXmlDelRangeEnd", "del"])
+      expect(elements(saved, name)).toHaveLength(0);
+    expect(a.step("undo")).toBe(true);
+    go();
+    expect(differences(original, reopened(server.pkg))).toEqual([]);
+    expect(a.step("redo")).toBe(true);
+    go();
+    expect(differences(saved, reopened(server.pkg))).toEqual([]);
   },
 );

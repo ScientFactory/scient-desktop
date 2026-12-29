@@ -15,6 +15,22 @@ function word<T extends string>(
 const start = "customXmlDelRangeStart";
 const end = "customXmlDelRangeEnd";
 
+/** Where a comment or reply is anchored. It holds no words. */
+const isCommentAnchor = (node: WordNode) =>
+  word(node, "commentRangeStart") ||
+  word(node, "commentRangeEnd") ||
+  (word(node, "r") &&
+    node.children.some((c) => word(c, "commentReference")) &&
+    node.children.every((c) => word(c, "rPr") || word(c, "commentReference")));
+
+/** A reply to a tracked result can put its anchors inside the markup ranges. */
+function beside(parent: WordElement, index: number, step: -1 | 1) {
+  for (let i = index + step; parent.children[i]; i += step) {
+    const node = parent.children[i]!;
+    if (!isCommentAnchor(node)) return node;
+  }
+}
+
 function pair(a: WordNode, b: WordNode) {
   const id = attributeOf(a, "id");
   return word(a, start) && word(b, end) && !!id && id === attributeOf(b, "id");
@@ -53,16 +69,16 @@ export function controlReview(
 ): Effect[] {
   const effects: Effect[] = [];
   // Paragraph joins can move the markers before this cleanup runs.
-  const remove = (...gone: [string, ...string[]]) =>
-    effects.push({ kind: "splice", parent: parentOf(gone[0]), after: null, gone, put: [] });
+  const remove = (id: string, put: string[] = []) =>
+    effects.push({ kind: "splice", parent: parentOf(id), after: null, gone: [id], put });
   const decidesDeletion = (node: WordNode): boolean =>
     !isText(node) &&
     ((word(node, "del") && verdicts.has(node.id)) || node.children.some(decidesDeletion));
   const check = (parent: WordElement, control: WordElement, index: number) => {
     const content = childNamed(control, "sdtContent");
     if (!content || !nodes.has(control.id)) return; // Its row or paragraph may already be gone.
-    const left = parent.children[index - 1];
-    const right = parent.children[index + 1];
+    const left = beside(parent, index, -1);
+    const right = beside(parent, index, 1);
     if (
       !word(left, start) &&
       !word(right, end) &&
@@ -77,9 +93,10 @@ export function controlReview(
       (attributeOf(childNamed(properties, "alias"), "val") ||
         attributeOf(childNamed(properties, "tag"), "val"));
     const name = label ? `content control “${label.slice(0, 80)}”` : "content control";
-    const first = content.children[0];
-    const last = content.children.at(-1);
-    const deleted = content.children.slice(1, -1);
+    const tracked = content.children.filter((c) => !isCommentAnchor(c));
+    const first = tracked[0];
+    const last = tracked.at(-1);
+    const deleted = tracked.slice(1, -1);
     const verdict = deleted[0] && verdicts.get(deleted[0].id);
     // One author can delete the value in several steps at different times.
     const sameAuthor = (n: WordNode) => attributeOf(n, "author") === attributeOf(left, "author");
@@ -96,9 +113,7 @@ export function controlReview(
       !verdict ||
       !deleted.every((c) => deletedText(c) && sameAuthor(c) && verdicts.get(c.id) === verdict)
     )
-      return refuse(
-        `Cannot safely decide the tracked deletion of this ${name}. Review it in Word.`,
-      );
+      return refuse(`the tracked deletion of this ${name} is ambiguous. Review it in Word`);
 
     if (verdict === "no") {
       remove(left.id);
@@ -120,11 +135,18 @@ export function controlReview(
           c.id !== first.id &&
           c.id !== last.id &&
           verdicts.get(c.id) !== "yes" &&
+          !isCommentAnchor(c) &&
           !(placeholder && blankRun(c)),
       )
     )
-      return refuse(`This ${name} still contains other content. Review it in Word.`);
-    remove(left.id, control.id, right.id);
+      return refuse(`this ${name} still contains other content. Review it in Word`);
+    remove(left.id);
+    // A reply to one piece of the value can stand inside the control. It stays.
+    remove(
+      control.id,
+      inner.children.filter(isCommentAnchor).map((c) => c.id),
+    );
+    remove(right.id);
   };
   const visit = (node: WordElement) => {
     node.children.forEach((child, index) => {
