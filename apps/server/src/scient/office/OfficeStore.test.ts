@@ -1842,6 +1842,7 @@ describe("Word selection edits", () => {
           selection: {
             version: editor.client.view().version!,
             text: "118",
+            model: [offset, offset + 3],
             from: { paragraph, offset },
             to: { paragraph, offset: offset + 3 },
           },
@@ -2006,16 +2007,24 @@ describe("Word selection edits", () => {
           const moved = yield* capture;
           yield* show(sentence.indexOf("118"));
           yield* refused(moved);
-          const partial = {
+          const legacy = {
             from: { paragraph, offset },
-            to: { paragraph, offset: offset + 2 },
+            to: { paragraph, offset: offset + 3 },
             version: editor.client.view().version!,
+            text: "118",
+          };
+          const partial = {
+            ...legacy,
+            to: { paragraph, offset: offset + 2 },
+            model: [offset, offset + 2] as const,
             text: "11",
           };
           for (const update of [
             { visible: false },
             { pending: true },
             { waitingDrafts: 1 },
+            { selection: legacy },
+            { selection: { ...legacy, model: [0, 3] as const } },
             { selection: partial },
             { selection: { ...partial, text: "22" } },
           ]) {

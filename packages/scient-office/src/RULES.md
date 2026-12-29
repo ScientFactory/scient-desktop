@@ -93,6 +93,8 @@ here, write the rule first.
    - **Replacing selected text uses the selection itself.** The only visible editor in
      this conversation and project must still have the same selection, with no typing or drafts
      waiting. Check the document version, both ends and the exact text again in the agent's turn.
+     Check both editor positions against the paragraph read, since hidden text, optional hyphens
+     and field results count differently. Earlier clients without those positions can still quote.
      Replace only that range in one body paragraph, even when the same text appears elsewhere.
      Refuse an ambiguous or unsupported selection. Other edits still use the usual paragraph reads.
 7. **An agent that asks again gets the same answer.** An answer can get lost. The same command is not

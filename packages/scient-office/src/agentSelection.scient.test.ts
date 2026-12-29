@@ -9,6 +9,7 @@ import { citationXml, runXml, smallFile, wordFile } from "./testPeers.ts";
 const select = (p: WordParagraph, offset: number, text: string) => ({
   from: { paragraph: p.id, offset },
   to: { paragraph: p.id, offset: offset + text.length },
+  model: [p.offsets[offset]!, p.offsets[offset + text.length - 1]! + 1] as const,
   text,
 });
 
@@ -17,6 +18,9 @@ it("uses UTF-16 offsets even for an overlapping match, with one undo in both edi
   const { shared, document, everywhere } = together([original, "End"]);
   const desk = new AgentDesk("agent:1");
   const target = select(document.read()[0]!, original.lastIndexOf("aa"), "aa");
+  // The same two letters one position earlier make an exact but wrong match.
+  const other = select(document.read()[0]!, original.indexOf("aa"), "aa");
+  expect(canReplaceSelection(document.read()[0]!, { ...other, model: target.model })).toBe(false);
   const request = desk.replaceSelection("handle", " 9 ", () => target);
   const answer = request.run(document, "d");
   shared.go();

@@ -19,10 +19,12 @@ export interface SelectedText {
   readonly from: Point;
   readonly to: Point;
   readonly text: string;
+  /** The original editor boundaries, independent of the agent's view of the paragraph. */
+  readonly model?: readonly [number, number];
 }
 
 /** A visible quote can include fields, pending suggestions or parts of a number. */
-export function canReplaceSelection(p: WordParagraph, { from, to, text }: SelectedText) {
+export function canReplaceSelection(p: WordParagraph, { from, to, text, model }: SelectedText) {
   return (
     p.story === "body" &&
     p.id === from.paragraph &&
@@ -30,8 +32,12 @@ export function canReplaceSelection(p: WordParagraph, { from, to, text }: Select
     from.offset >= 0 &&
     from.offset < to.offset &&
     to.offset <= p.text.length &&
+    // Matching text alone could authorize the other copy after a field or hidden run.
+    model !== undefined &&
+    p.offsets[from.offset] === model[0] &&
+    p.offsets[to.offset - 1]! + 1 === model[1] &&
     text === p.text.slice(from.offset, to.offset) &&
-    text.isWellFormed() &&
+    !/\p{Surrogate}/u.test(text) &&
     !text.includes(OBJECT) &&
     ![...p.within.keys()].some((offset) => from.offset <= offset && offset <= to.offset) &&
     numberAcross(p.text, from.offset) === null &&
@@ -65,7 +71,7 @@ export function applySelectionEdit(
   if (!p || other || !canReplaceSelection(p, selection))
     throw new Error("This request made no new edit. The selected text cannot be replaced here.");
   if (replacement === text) return { edit: null, changed: [] };
-  if (/[\r\n\uFFFC]/u.test(replacement))
+  if (/[\r\n\uFFFC\p{Surrogate}]/u.test(replacement))
     throw new Error("This request made no new edit. Use plain text within one paragraph.");
   const expected = p.text.slice(0, from.offset) + replacement + p.text.slice(to.offset);
   const edit = editor.edit(replaceAt(p.id, from.offset, text, replacement), {

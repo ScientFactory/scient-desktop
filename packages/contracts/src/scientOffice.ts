@@ -74,7 +74,14 @@ export const WordPanel = Schema.Struct({
   visible: Schema.Boolean,
   waitingDrafts: NonNegativeInt,
   pending: Schema.Boolean,
-  selection: Schema.optionalKey(Schema.Struct({ ...WordAnchor.fields, text: Schema.String })),
+  selection: Schema.optionalKey(
+    Schema.Struct({
+      ...WordAnchor.fields,
+      text: Schema.String,
+      // Original editor boundaries for a single paragraph. Older clients can quote only.
+      model: Schema.optionalKey(Schema.Tuple([NonNegativeInt, NonNegativeInt])),
+    }),
+  ),
 });
 export type WordPanel = typeof WordPanel.Type;
 

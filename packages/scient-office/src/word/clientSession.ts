@@ -7,3 +7,4 @@ export type { WordDraft, WordLeft } from "../ordered/window.ts";
 export * from "./client.ts";
 export { openWord } from "./open.ts";
 export { wordReview } from "./review.ts";
+export { readOffsetOf } from "./read.ts";
