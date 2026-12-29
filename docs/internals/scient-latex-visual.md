@@ -488,6 +488,9 @@ review, including in Split. A manuscript conflict without a matching caret retur
 focus to the active LaTeX view button. For a bibliography, a restored
 Markdown draft or a blocked copy, the choice returns focus to the matching
 editor caret when available and to the enclosing workspace area otherwise.
+For a restored Markdown draft, Keep my draft resumes a deliberate caret in
+Source or Rendered. Use the file leaves focus on the workspace area so that
+typing during the disk read cannot revive the old draft.
 Focus moves before the comparison closes so that the next keys cannot
 change the title or another chapter.
 Typing while the disk check is pending preserves the new text and requires

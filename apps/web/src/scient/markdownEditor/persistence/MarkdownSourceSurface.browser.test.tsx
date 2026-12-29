@@ -8,6 +8,8 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
+import { MarkdownPairedViews } from "../host/MarkdownPairedViews";
+import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
 import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
 import {
   focusFileEditorFromPanel,
@@ -150,7 +152,8 @@ it("tells a folder flush while an input method composes in the source editor", a
   expect(editorCompositions.targets()).not.toContainEqual(target);
 });
 
-function reviewPanel(lease: MarkdownPersistenceLease) {
+function reviewPanel(lease: MarkdownPersistenceLease, rendered = false) {
+  const reviewCaret = { current: null as (() => boolean) | null };
   const target = lease.target;
   let editor: FileEditor | null = null;
   return {
@@ -166,82 +169,132 @@ function reviewPanel(lease: MarkdownPersistenceLease) {
         </div>
         <ScientMarkdownPersistenceNotice
           persistence={lease}
-          returnToSource={() => focusSourceCaret(editor)}
+          returnToSource={() =>
+            rendered ? (reviewCaret.current?.() ?? false) : focusSourceCaret(editor)
+          }
         />
-        <MarkdownSourceSurface
-          persistence={lease}
-          {...target}
-          composerDraftTarget={{
-            environmentId: target.environmentId,
-            threadId: ThreadId.make("source-review"),
-          }}
-          resolvedTheme="light"
-          revealRequestId={0}
-          wordWrap={false}
-          onEditorChange={(current) => {
-            editor = current;
-          }}
-          onPostRender={() => {}}
-        />
+        {rendered ? (
+          <MarkdownPairedViews
+            persistence={lease}
+            requested="rendered"
+            revealRequestId={0}
+            revealLine={null}
+            onActivated={() => {}}
+            onSwitch={() => {}}
+            focusReviewCaret={reviewCaret}
+            rendered={(binding) => (
+              <ScientMarkdownWorkspaceSurface
+                persistence={lease}
+                viewBinding={binding}
+                ariaLabel="Rendered notes"
+              />
+            )}
+            source={() => null}
+          />
+        ) : (
+          <MarkdownSourceSurface
+            persistence={lease}
+            {...target}
+            composerDraftTarget={{
+              environmentId: target.environmentId,
+              threadId: ThreadId.make("source-review"),
+            }}
+            resolvedTheme="light"
+            revealRequestId={0}
+            wordWrap={false}
+            onEditorChange={(current) => {
+              editor = current;
+            }}
+            onPostRender={() => {}}
+          />
+        )}
       </div>
     ),
   };
 }
 
-it.each(["Keep my draft", "Use the file"])(
-  "ignores automatic focus after %s in restored Markdown Source",
-  async (choice) => {
-    const target = {
-      environmentId: EnvironmentId.make("restored-md"),
-      cwd: "/synthetic",
-      relativePath: "notes.md",
-    };
-    const draftSource = "First paragraph";
-    let disk = { source: "Outside edit", revision: "outside" };
-    const registry = new MarkdownPersistenceRegistry({
-      checkpointStore: createTestCheckpointStore([
-        [
-          projectFileOperationKey(target),
-          {
-            token: "saved",
-            baselineSource: "Original",
-            baselineRevision: "initial",
-            draftSource,
-            conflict: true,
-          },
-        ],
-      ]),
-      createTransport: () => ({
-        read: async () => disk,
-        write: async ({ source }) => {
-          disk = { source, revision: disk.revision + "!" };
-          return { revision: disk.revision };
+it.each(
+  ["Source", "Rendered"].flatMap((view) =>
+    ["automatic", "placed"].flatMap((caret) =>
+      ["Keep my draft", "Use the file"].map((choice) => ({ view, caret, choice })),
+    ),
+  ),
+)("restored Markdown $view with $caret caret after $choice", async ({ view, caret, choice }) => {
+  const target = {
+    environmentId: EnvironmentId.make("restored-md"),
+    cwd: "/synthetic",
+    relativePath: "notes.md",
+  };
+  const draftSource = "First paragraph";
+  let reading: Promise<void> | undefined;
+  let disk = { source: "Outside edit", revision: "outside" };
+  const registry = new MarkdownPersistenceRegistry({
+    checkpointStore: createTestCheckpointStore([
+      [
+        projectFileOperationKey(target),
+        {
+          token: "saved",
+          baselineSource: "Original",
+          baselineRevision: "initial",
+          draftSource,
+          conflict: true,
         },
-        classifyFailure: () => "terminal",
-        subscribe: () => () => {},
-        project: () => {},
-      }),
-    });
-    const lease = await registry.open(target);
-    using _lease = { [Symbol.dispose]: () => lease.release() };
-    const controller = createWorkspaceFocusController(document);
-    using _focus = { [Symbol.dispose]: () => controller.dispose() };
-    const { panel, editor } = reviewPanel(lease);
-    await using _screen = await render(panel, { router: false });
+      ],
+    ]),
+    createTransport: () => ({
+      read: async () => {
+        await reading;
+        return disk;
+      },
+      write: async ({ source }) => {
+        disk = { source, revision: disk.revision + "!" };
+        return { revision: disk.revision };
+      },
+      classifyFailure: () => "terminal",
+      subscribe: () => () => {},
+      project: () => {},
+    }),
+  });
+  const lease = await registry.open(target);
+  using _lease = { [Symbol.dispose]: () => lease.release() };
+  const controller = createWorkspaceFocusController(document);
+  using _focus = { [Symbol.dispose]: () => controller.dispose() };
+  const { panel, editor } = reviewPanel(lease, view === "Rendered");
+  await using _screen = await render(panel, { router: false });
+  const input = page.getByRole("textbox");
+  if (view === "Rendered") {
+    await expect.element(input).toHaveTextContent(draftSource);
+    (input.element() as HTMLElement).focus();
+    expect(document.activeElement).toBe(input.element());
+  } else {
     await expect.poll(() => editor()?.getFile()?.contents).toBe(draftSource);
     focusFileEditorFromPanel(editor()!, null);
     await expect
       .poll(() => document.activeElement?.shadowRoot?.activeElement)
-      .toBe(page.getByRole("textbox").element());
-    await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+      .toBe(input.element());
+  }
+  if (caret === "placed") {
+    await userEvent.click(input);
+    await userEvent.keyboard("{End}{ArrowLeft}");
+  }
+  await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+  const gate = Promise.withResolvers<void>();
+  if (choice === "Use the file") reading = gate.promise;
+  try {
     await userEvent.click(page.getByRole("button", { name: choice }));
-    await expect.poll(() => lease.getSnapshot().restoredDraft).toBe(false);
     await userEvent.keyboard("NEWEST");
-    expect(await lease.flushNow()).toBe(true);
+  } finally {
+    gate.resolve();
+  }
+  await expect.poll(() => lease.getSnapshot().restoredDraft).toBe(false);
+  expect(await lease.flushNow()).toBe(true);
+  if (choice === "Keep my draft" && caret === "placed") {
+    expect(disk.source).toBe("First paragrapNEWESTh");
+  } else {
     expect(disk.source).toBe(choice === "Keep my draft" ? draftSource : "Outside edit");
     expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
-  },
-);
+  }
+});
 
 it("returns to the bibliography caret through the review popover", async () => {
   const target = {

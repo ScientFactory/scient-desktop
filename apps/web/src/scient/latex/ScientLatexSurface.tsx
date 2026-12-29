@@ -113,7 +113,8 @@ import {
   type LatexVisualEditRequest,
 } from "./latexSourceEditPlan";
 import { ReaderBarHostContext, type ReaderBarHost } from "../writing/readerBarHost";
-import { focusSourceCaret, useReviewEditor } from "../fileSurfaces/scientFileEditorBindings";
+import { useReviewEditor } from "../fileSurfaces/useReviewEditor";
+import { focusSourceCaret } from "../fileSurfaces/scientFileEditorBindings";
 import { loadProjectVisual } from "../fileSurfaces/latexSurfaceImports";
 import { initialPreviewMode, initialSplitPreview } from "./latexPreviewMode";
 import { LatexToolchainSetupCard } from "./LatexToolchainSetupCard";

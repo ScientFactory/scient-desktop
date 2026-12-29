@@ -3053,7 +3053,8 @@ function FilePreviewPanelContent({
   };
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
-  // SCIENT-FORK: LaTeX owns its Source and Visual carets, including in Split.
+  // SCIENT-FORK: each surface knows which caret can resume after a draft choice.
+  const renderedReviewCaret = useRef<(() => boolean) | null>(null);
   const latexReviewCaret = useRef<(() => boolean) | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
@@ -3909,7 +3910,9 @@ function FilePreviewPanelContent({
           persistence={markdownLease}
           returnToSource={() =>
             latexReviewCaret.current?.() ??
-            (!showsRenderedMarkdown && focusSourceCaret(fileEditorRef.current))
+            (showsRenderedMarkdown
+              ? (renderedReviewCaret.current?.() ?? false)
+              : focusSourceCaret(fileEditorRef.current))
           }
           onOpenFile={onOpenFile}
           {...(!showsRenderedMarkdown
@@ -4339,6 +4342,7 @@ function FilePreviewPanelContent({
                 revealRequestId={revealRequestId}
                 onActivated={(kind) => applyMarkdownViewChange(kind === "rendered")}
                 onSwitch={setMarkdownViewSwitch}
+                focusReviewCaret={renderedReviewCaret}
                 rendered={(viewBinding) => (
                   <ScientSurfaceSuspense>
                     {/* A new document's file name, drawn on its page. */}
