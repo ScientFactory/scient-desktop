@@ -28,6 +28,7 @@ export const keychainFailures = {
   }),
 };
 export type VaultCipher = {
+  readonly confirmLegacyReuse?: Effect.Effect<void, AccountsError>;
   readonly probe?: (check: Uint8Array) => Effect.Effect<void, AccountsError>;
   readonly encrypt: (
     name: string,
@@ -109,18 +110,22 @@ function makeMacVault(path: string): OpenMacVault {
         catch: (reason) => (isAccountsError(reason) ? reason : unavailable()),
       });
     const cipher: VaultCipher = {
+      confirmLegacyReuse: request(8, "", new Uint8Array()).pipe(Effect.asVoid),
       probe: (check) => request(5, "", check).pipe(Effect.asVoid),
       encrypt: (name, value) => request(2, name, Redacted.value(value)),
       decrypt: (name, value) => request(3, name, value).pipe(Effect.map(Redacted.make)),
     };
     const open = request(silent ? 4 : create ? 1 : 0, "", new Uint8Array()).pipe(Effect.as(cipher));
-    return authorizeMigration ? request(6, "", new Uint8Array()).pipe(Effect.andThen(open)) : open;
+    // Owner authorization must name the direction, even if the on-disk request was forged.
+    return authorizeMigration
+      ? request(create ? 6 : 7, "", new Uint8Array()).pipe(Effect.andThen(open))
+      : open;
   };
 }
 
 // Only a desktop shipping the bridge uses XPC. Standalone servers, older
 // bundles and ad hoc candidates retain their platform adapter.
-export const bundledMacVault = Effect.gen(function* () {
+const bundledBridge = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) !== "darwin") return undefined;
   // Both sides use NSXPCConnection.setCodeSigningRequirement (macOS 13).
   if (!(Number.parseInt(yield* HostProcess.KernelRelease, 10) >= 22)) return undefined;
@@ -132,5 +137,38 @@ export const bundledMacVault = Effect.gen(function* () {
   )
     return undefined;
   const path = NodePath.resolve(macOS, "../Frameworks/ScientCredentials.dylib");
-  return NodeFS.existsSync(path) ? makeMacVault(path) : undefined;
+  return NodeFS.existsSync(path) ? path : undefined;
+});
+
+export const bundledMacVault = bundledBridge.pipe(
+  Effect.map((path) => (path ? makeMacVault(path) : undefined)),
+);
+
+// @napi-rs/keyring 1.x maps denied reads and missing items to the same value.
+// Confirm absence without reading data; only SecItemAdd may create the item.
+export const checkOrCreateStandardItem = Effect.fn("MacVault.standardItem")(function* (
+  account: string,
+  value?: Redacted.Redacted<string>,
+) {
+  const path = yield* bundledBridge;
+  if (!path) return yield* unavailable();
+  const status = yield* Effect.tryPromise({
+    try: () => {
+      const { promise, resolve, reject } = Promise.withResolvers<number>();
+      const koffi = requireNative("koffi") as typeof import("koffi");
+      const call = koffi
+        .load(path)
+        .func(
+          "int32_t scient_standard_item(const char *account, const void *input, int32_t count)",
+        );
+      const data = value ? Buffer.from(Redacted.value(value)) : null;
+      call.async(account, data, data?.length ?? 0, (error: unknown, result: number) => {
+        if (error) reject(error);
+        else resolve(result);
+      });
+      return promise;
+    },
+    catch: unavailable,
+  });
+  if (status !== 0) return yield* nativeVaultFailure(status);
 });

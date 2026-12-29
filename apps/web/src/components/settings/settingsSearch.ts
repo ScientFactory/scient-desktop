@@ -1662,10 +1662,21 @@ const SETTINGS_ROWS = [
   },
   {
     id: "accounts-password-stores",
-    title: msg("Password stores"),
+    title: msg("Password managers"),
     to: "/settings/accounts",
     targetId: "accounts-password-stores",
-    searchTerms: ["CSV", "keychain", "1Password", "Bitwarden", "Proton Pass"],
+    searchTerms: [
+      "password stores",
+      msg("Set up access"),
+      "vault",
+      "protection",
+      "Scient Credentials",
+      "CSV",
+      "keychain",
+      "1Password",
+      "Bitwarden",
+      "Proton Pass",
+    ],
   },
   {
     id: "accounts-services",

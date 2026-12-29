@@ -1,10 +1,8 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CliPasswordStoreRow } from "./CliPasswordStores";
 import { type RefObject, useState } from "react";
-import { ACCOUNTS_PROTOCOL_6, type AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useAtomValue } from "@effect/atom-react";
-import { sameHostEnvironmentIdsAtom } from "~/scient/sameHost";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { NativeSelect } from "~/components/ui/select";
@@ -25,7 +23,9 @@ import { useAccountCommand } from "./useAccounts";
 import { readImageQr } from "./imageQr";
 import { ControlsMenu } from "./AccountControls";
 import { MenuItem } from "~/components/ui/menu";
+import { AccessSetupButton } from "./AccessSetupButton";
 import { MacKeychain } from "./MacKeychain";
+import { ScientVault } from "./ScientVault";
 import { StoreTitle } from "./StoreTitle";
 import { AccountField } from "./AccountDialog";
 
@@ -104,58 +104,6 @@ export function OnePasswordDialog({
   );
 }
 
-function ScientPasswordStore({
-  environmentId,
-  snapshot,
-  canWrite,
-}: {
-  environmentId: EnvironmentId;
-  snapshot: AccountsSnapshot;
-  canWrite: boolean;
-}) {
-  const gt = useGT();
-  const local =
-    useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId) && !!window.desktopBridge;
-  const move = useAccountCommand(accountsState.moveVaultToKeychain, environmentId);
-  const [busy, setBusy] = useState(false);
-  const file = snapshot.stores.scient.protection === "file";
-  return (
-    <SettingsRow
-      title={
-        <StoreTitle
-          name="Scient"
-          status={
-            file
-              ? snapshot.stores.scient.developmentIdentity
-                ? gt`Development copy · private file`
-                : gt`Encryption key in a local file`
-              : gt`Encryption key in the system keychain`
-          }
-        />
-      }
-      control={
-        file &&
-        !snapshot.stores.scient.developmentIdentity &&
-        canWrite &&
-        local &&
-        (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_6 ? (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              await move({}).finally(() => setBusy(false));
-            }}
-          >
-            <T>Move protection to keychain</T>
-          </Button>
-        ) : null
-      }
-    />
-  );
-}
-
 export function PasswordStores({
   environmentId,
   snapshot,
@@ -173,19 +121,31 @@ export function PasswordStores({
   const secretProviders = useHasSecretProvidersEnvironment();
   const gt = useGT();
   return (
-    <SettingsSection title={gt`Password stores`} id="accounts-password-stores">
-      <ScientPasswordStore environmentId={environmentId} snapshot={snapshot} canWrite={canWrite} />
+    <SettingsSection
+      title={gt`Password managers`}
+      id="accounts-password-stores"
+      titleAction={
+        canWrite && snapshot.stores.keychain.platform === "macos" ? (
+          <AccessSetupButton key={environmentId} environmentId={environmentId} />
+        ) : undefined
+      }
+    >
+      <ScientVault
+        key={JSON.stringify([
+          environmentId,
+          snapshot.stores.scient.protection,
+          snapshot.stores.scient.credentialsHelper,
+          snapshot.stores.scient.usesHelper,
+        ])}
+        environmentId={environmentId}
+        canWrite={canWrite}
+        snapshot={snapshot}
+      />
       {snapshot.stores.keychain.platform === "macos" ? (
         <MacKeychain
-          key={JSON.stringify([
-            environmentId,
-            snapshot.stores.scient.protection,
-            snapshot.stores.scient.credentialsHelper,
-            snapshot.stores.scient.usesHelper,
-          ])}
+          key={environmentId}
           environmentId={environmentId}
-          canWrite={canWrite}
-          store={snapshot.stores.scient}
+          available={snapshot.stores.keychain.available}
         />
       ) : (
         <SettingsRow

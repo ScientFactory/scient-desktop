@@ -602,7 +602,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
                         <SidebarMenu>
-                          {/* SCIENT-FORK: Scient Accounts omits unsupported navigation, and holds Secrets under Password stores. */}
+                          {/* SCIENT-FORK: Scient Accounts omits unsupported navigation, and holds Secrets under Password managers. */}
                           {group.paths
                             .filter((to) =>
                               to === "/settings/accounts"

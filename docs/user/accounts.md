@@ -9,6 +9,45 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Password managers
+
+On a Mac, choose **Set up access** on the Getting started card or beside **Password
+managers** here. You can check the vault, pick Chrome or Safari for a sign-in import,
+and review agent access. **Skip for now** leaves settings unchanged.
+
+**Set up selected access** applies any change to the global agent switch. Individual
+account and project rules still apply. If you picked a browser, review the profiles
+and choose **Import**. Cancelling the import doesn’t undo an agent access change.
+Saved passwords are optional and start unchecked in this flow. See [browser
+permissions](browser-import.md) for Keychain and Full Disk Access.
+
+**Scient** is the built-in vault. It encrypts passwords and API keys on the computer
+you selected. Under **Password managers → Scient → Manage**, choose **Check access**
+to verify the open vault without reading a saved password.
+
+On a Mac, **macOS Keychain → Manage** opens controls for individual Keychain items.
+To save an account there, select **System keychain** under **Save in**. This is separate
+from how Scient protects its own vault.
+
+### Protecting your Scient vault on a Mac
+
+- **Enhanced**: Scient Credentials runs locally on your Mac as part of Scient.
+  It unlocks individual items without giving the main app the vault key.
+  This is the default for new vaults in the signed desktop app on macOS 13
+  or later. **Check access** also tries a fresh Keychain read without prompting.
+- **Standard**: Scient reads the vault key directly from Keychain. Use this if older
+  versions or the command line need to open the vault.
+
+Existing vaults keep their protection. To change it, choose a mode under **Scient →
+Manage → Advanced**, then **Continue** and confirm on your Mac. Switching between Standard and
+Enhanced restarts Scient. Neither mode changes agent permissions or grants browser access.
+
+Before downgrading, switch to **Standard**. Previous Keychain permissions may apply
+again. If Scient can’t verify an old key, your Mac asks separately before reusing it.
+Cancel if unsure. After restart, use **Check access** before downgrading. If the switch
+fails, keep the current app and the original Keychain items. Switching requires a working
+vault and cannot recover a lost key.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
@@ -21,7 +60,7 @@ load multiple files into one shell, save the first value under another name befo
 the next one.
 
 **Add account** saves a key or password in Scient's encrypted store, a system keychain or
-1Password (connect it under Password stores first), or in several at once. Password stores also
+1Password (connect it under Password managers first), or in several at once. Password managers also
 opens the [Secrets](secrets.md) page, where settings read references from a secret provider.
 **Remove** acts at once; the note it shows has **Undo** and names what used the key, and
 **Removed** at the top of Accounts keeps **Undo** for an hour. A university's rows come back together.
@@ -760,10 +799,10 @@ downloads waiting on that check in the same browser profile. A publisher can ask
 Hidden values stay out of agent conversations, but not away from a malicious program running as
 you. On Windows and Linux, other programs running as you can read keychain items.
 
-In **Settings → Accounts & secrets → Password stores**, the **Scient** row shows where Scient keeps
-the encryption key for your saved accounts. If it’s in a local file, anyone who can read both
-that file and the saved accounts can decrypt them. To move the key, open this page in the
-desktop app on that computer and choose **Move protection to keychain**. Scient verifies the
+In **Settings → Accounts & secrets → Password managers**, choose **Scient → Manage → Advanced**
+to see how the vault is protected. If its key is in a local file, anyone who can read both that file and the
+saved accounts can decrypt them. To move the key, open this page in the desktop app on that
+computer and choose **Scient → Manage → Advanced → Standard → Move protection to keychain**. Scient verifies the
 new copy before removing its key file. If the row still shows a local file, check that your
 keychain is unlocked and try again.
 

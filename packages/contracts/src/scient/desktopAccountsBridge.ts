@@ -574,6 +574,7 @@ export interface DesktopAccountsBridge {
   /** Restarts Scient. */
   readonly relaunch?: () => Promise<boolean>;
   readonly moveVaultToKeychain?: () => Promise<boolean>;
+  readonly restoreVaultCompatibility?: () => Promise<boolean>;
   /** Resolves once the window closed and its sign-in was copied, or with why not. */
   readonly chromeSignIn?: (input: DesktopChromeSignInInput) => Promise<DesktopChromeSignInResult>;
   /**

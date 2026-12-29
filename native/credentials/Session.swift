@@ -5,10 +5,11 @@ import CryptoKit
 // the key, accepts a Keychain service name, or chooses another app's identity.
 final class Session: NSObject, VaultProtocol {
     private let keyForAccount: (String, Bool, Bool) throws -> SymmetricKey
-    private let confirmMove: (@escaping (Bool) -> Void) -> Void
+    enum Approval: Int32 { case upgrade = 6, restore = 7, reuse = 8 }
+    private let confirmMove: (Approval, @escaping (Bool) -> Void) -> Void
 
     init(keyForAccount: @escaping (String, Bool, Bool) throws -> SymmetricKey,
-         confirmMove: @escaping (@escaping (Bool) -> Void) -> Void) {
+         confirmMove: @escaping (Approval, @escaping (Bool) -> Void) -> Void) {
         self.keyForAccount = keyForAccount
         self.confirmMove = confirmMove
         super.init()
@@ -30,8 +31,8 @@ final class Session: NSObject, VaultProtocol {
                     reply(Data(), 0)
                     return
                 }
-                if operation == 6 {
-                    self.confirmMove { allowed in
+                if let approval = Approval(rawValue: operation) {
+                    self.confirmMove(approval) { allowed in
                         reply(allowed ? Data() : nil, allowed ? 0 : VaultFailure.denied.rawValue)
                     }
                     return

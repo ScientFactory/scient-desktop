@@ -962,25 +962,30 @@ export const requestVaultMove = Effect.fn("DesktopAccounts.requestVaultMove")(fu
   file: string,
   request: string,
   confirm: (legacy: boolean) => Effect.Effect<boolean>,
+  restore = false,
 ) {
   const marker = yield* Effect.try({
     try: () => NodeFS.readFileSync(file),
     catch: unavailable,
   }).pipe(Effect.option);
-  if (Option.isNone(marker) || marker.value.length !== 30) return false;
+  if (Option.isNone(marker) || marker.value.length !== (restore ? 46 : 30)) return false;
   const version = marker.value[0];
-  if (version !== 0 && version !== 1) return false;
+  if (restore ? version !== 2 : version !== 0 && version !== 1) return false;
   if (!(yield* confirm(version === 1))) return false;
   // The restart window begins at confirmation, even if the dialog sat open for minutes.
   const now = yield* Clock.currentTimeMillis;
   const hash = NodeCrypto.createHash("sha256").update(marker.value).digest("hex");
   return yield* Effect.try({
     try: () =>
-      NodeFS.writeFileSync(request, String(now + 120000) + " " + hash, {
-        mode: 0o600,
-        flag: "wx",
-        flush: true,
-      }),
+      NodeFS.writeFileSync(
+        request,
+        String(now + 120000) + " " + hash + (restore ? " standard" : ""),
+        {
+          mode: 0o600,
+          flag: "wx",
+          flush: true,
+        },
+      ),
     catch: unavailable,
   }).pipe(Effect.isSuccess);
 });
@@ -1022,33 +1027,42 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   yield* ipc.handle({
     channel: Channels.MOVE_VAULT,
     handler: Effect.fn("DesktopAccounts.moveVault")(function* (
-      _raw: unknown,
+      raw: unknown,
       event?: AccountsInvokeEvent,
     ) {
+      if (raw !== undefined && raw !== "standard") return false;
+      const restore = raw === "standard";
       if (!(yield* appWindowSender(event)) || (yield* HostProcess.Platform) !== "darwin")
         return false;
       const owner = Electron.BrowserWindow.getFocusedWindow();
       if (!owner || owner.webContents.id !== event?.sender.id) return false;
       const file = environment.path.join(environment.stateDir, "secrets", "accounts-vault.bin");
       const request = environment.path.join(environment.stateDir, ".move-accounts-request");
-      const accepted = yield* requestVaultMove(file, request, (legacy) =>
-        Effect.tryPromise({
-          try: async () => {
-            const answer = await Electron.dialog.showMessageBox(owner, {
-              type: "question",
-              message: legacy
-                ? "Restart Scient and switch this vault to Scient Credentials?"
-                : "Restart Scient and move this file vault to Scient Credentials?",
-              detail:
-                "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
-              buttons: ["Cancel", legacy ? "Restart and switch" : "Restart and move"],
-              defaultId: 0,
-              cancelId: 0,
-            });
-            return answer.response === 1 && !owner.isDestroyed();
-          },
-          catch: () => false,
-        }).pipe(Effect.orElseSucceed(() => false)),
+      const accepted = yield* requestVaultMove(
+        file,
+        request,
+        (legacy) =>
+          Effect.tryPromise({
+            try: async () => {
+              const answer = await Electron.dialog.showMessageBox(owner, {
+                type: "question",
+                message: restore
+                  ? "Restart Scient and use standard Keychain access?"
+                  : legacy
+                    ? "Restart Scient and switch this vault to Scient Credentials?"
+                    : "Restart Scient and move this file vault to Scient Credentials?",
+                detail: restore
+                  ? "Your Mac will ask you to confirm. Older versions of Scient and the CLI will be able to open this vault. Previous Keychain access grants may apply again. Wait for Scient to reopen and check the vault before downgrading."
+                  : "Your Mac will ask you to confirm. Scient will encrypt this vault with a new Keychain key and verify the copy before replacing the original. Older versions of Scient and the CLI can’t open the upgraded vault. Existing backups keep their original protection.",
+                buttons: ["Cancel", legacy || restore ? "Restart and switch" : "Restart and move"],
+                defaultId: 0,
+                cancelId: 0,
+              });
+              return answer.response === 1 && !owner.isDestroyed();
+            },
+            catch: () => false,
+          }).pipe(Effect.orElseSucceed(() => false)),
+        restore,
       );
       if (!accepted) return false;
       yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("accounts-keychain");

@@ -31,6 +31,16 @@ const restore = Effect.gen(function* () {
   const { settingsPath, serverRuntimeStatePath, secretsDir } = yield* ServerConfig.ServerConfig;
   yield* holdServerOwnershipForMaintenance(serverRuntimeStatePath);
   if (AccountVault.movePending(secretsDir)) return yield* unavailable();
+  const marker = yield* (yield* ServerSecretStore.ServerSecretStore)
+    .get("accounts-vault")
+    .pipe(Effect.mapError(unavailable));
+  if (Option.isSome(marker) && marker.value[0] === 2) {
+    return yield* new AccountsError({
+      reason: "unavailable",
+      message:
+        "This vault uses enhanced protection. In Password managers, choose Scient → Manage → Advanced → Standard → Continue. Verify access after restart, then quit Scient and retry.",
+    });
+  }
   const storage = yield* AccountStorage.AccountPersistence;
   const legacy = yield* LegacySlots.AccountsSecretStore;
   const fs = yield* FileSystem.FileSystem;
@@ -72,7 +82,7 @@ export const restoreModelKeysCommand = Command.make("restore-model-keys", authLo
         Effect.provide(
           Layer.merge(AccountStorage.layer, LegacySlots.layer).pipe(
             Layer.provide(AccountVault.layer),
-            Layer.provide(ServerSecretStore.layer),
+            Layer.provideMerge(ServerSecretStore.layer),
             Layer.provideMerge(ServerConfig.layer(config)),
           ),
         ),

@@ -402,6 +402,29 @@ it.effect("starts the restart deadline at confirmation and keeps the confirmed m
   }),
 );
 
+it.effect(
+  "requires an explicit, confirmed return to standard Keychain for the current helper vault",
+  () =>
+    Effect.gen(function* () {
+      const dir = freshState();
+      const file = NodePath.join(dir, "accounts-vault.bin");
+      const request = NodePath.join(dir, ".move-accounts-request");
+      const marker = Buffer.alloc(46, 2);
+      const accept = () => Effect.succeed(true);
+      NodeFS.writeFileSync(file, Buffer.alloc(30, 1));
+      expect(yield* requestVaultMove(file, request, accept, true)).toBe(false);
+      NodeFS.writeFileSync(file, marker);
+      expect(yield* requestVaultMove(file, request, accept)).toBe(false);
+      expect(yield* requestVaultMove(file, request, () => Effect.succeed(false), true)).toBe(false);
+      expect(NodeFS.existsSync(request)).toBe(false);
+      expect(yield* requestVaultMove(file, request, accept, true)).toBe(true);
+      const hash = NodeCrypto.createHash("sha256").update(marker).digest("hex");
+      expect(NodeFS.readFileSync(request, "utf8")).toBe(
+        `${(yield* Clock.currentTimeMillis) + 120000} ${hash} standard`,
+      );
+    }),
+);
+
 /** Jars kept in memory behind a fake debugger, with faults a test can set. */
 function fillFixture(stateDir = freshState()) {
   const sessions = new Map<string, ReturnType<typeof fakeJarSession>>();

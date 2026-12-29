@@ -14,6 +14,11 @@ includes the keyring reader; no separate command-line tool is needed. Allow the 
 prompt if one appears. If the keyring cannot be accessed, Scient reports that failure when no
 cookies can be imported.
 
+On macOS, importing from Chrome or another Chromium-based browser may prompt for Keychain
+access. **Allow** approves a single request. **Always Allow** grants the named app ongoing
+access to that item, not just to the selected browser profile. Deny unexpected requests.
+Changing how Scient protects its own vault doesn’t change an earlier browser access grant.
+
 On macOS, Scient can import Safari's primary profile. This needs Full Disk Access.
 In the Safari row, choose **Open Settings**. Drag Scient from the helper into the Full Disk
 Access list. If Scient is already listed, turn on its switch. The profile appears when
