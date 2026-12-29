@@ -496,6 +496,7 @@ export class OfficeDocument {
       change: Exclude<OfficeChange, { readonly op: "insert" | "replyComment" | "resolveComment" }>,
       handles: ReadonlyMap<string, AutomationHandle>,
       view: ServerWindow,
+      trackedBy?: string,
     ): void => {
       const paragraph = handles.get(change.paragraph);
       const read = paragraphs.get(change.paragraph);
@@ -551,7 +552,7 @@ export class OfficeDocument {
               range,
               read.text.slice(change.start, change.end),
               change.text,
-              byOf(change),
+              trackedBy,
             )
           )
             return;
@@ -601,6 +602,44 @@ export class OfficeDocument {
     const byOf = (change: OfficeChange) =>
       ("suggestedBy" in change ? change.suggestedBy : undefined) ?? usual;
     const mode = changes.some((change) => byOf(change) !== undefined) ? "suggest" : "direct";
+    const own = new Set<string>();
+    if (options.suggest) {
+      for (const [node, by] of this.#insertions) {
+        if (by !== actor) continue;
+        const mark = this.#room.tree.node(node);
+        if (attributeOf(mark, "author") !== options.author) continue;
+        const id = attributeOf(mark, "id");
+        if (id !== undefined) own.add(id);
+      }
+    }
+    // Keep an agent's correction inside its existing insertion. A second tracked
+    // replacement could move its last word outside the bookmark. Check the actor
+    // as well as the visible author, even if both agents call themselves Scient.
+    const trackingFor = (change: OfficeChange) => {
+      const by = byOf(change);
+      if (
+        by === undefined ||
+        actor === "outside" ||
+        change.op !== "replace" ||
+        change.start === change.end ||
+        !change.text
+      )
+        return by;
+      const pending = paragraphs
+        .get(change.paragraph)
+        ?.revisions.find(
+          (r) =>
+            (r.kind === "insert" || r.kind === "replace") &&
+            r.start <= change.start &&
+            change.end <= r.start + r.proposed.length,
+        );
+      if (!pending) return by;
+      if (pending.author !== by || !pending.wordIds.some((id) => own.has(id)))
+        throw new Error(
+          "This is part of someone else's suggestion. Accept or reject that first, or comment on it.",
+        );
+      return undefined;
+    };
     const made = this.#inWindow(hand, actor, (view) => {
       let handles = this.#handles(view, new Set(changes.map((change) => change.paragraph)));
       let author: string | undefined | null = null;
@@ -617,7 +656,8 @@ export class OfficeDocument {
       const result = view.edit(mode, () => {
         const split = new Set<string>();
         for (const change of [...placed.toSorted((a, b) => b.start - a.start), ...whole]) {
-          suggestAs(byOf(change));
+          const by = trackingFor(change);
+          suggestAs(by);
           if (change.op === "insert") {
             if (change.at === "before" && change.text.length) split.add(change.paragraph);
             this.#insert(view, change, handles, styles);
@@ -628,7 +668,7 @@ export class OfficeDocument {
                 ? { op: "replyToComment", comment, text: change.text, author: options.author }
                 : { op: "setCommentResolved", comment, resolved: change.resolved },
             ]);
-          } else applyChange(change, handles, view);
+          } else applyChange(change, handles, view, by);
         }
         const deleted = changes.filter((c) => c.op === "delete");
         if (split.size) {
@@ -647,16 +687,6 @@ export class OfficeDocument {
         }
       });
       if (actor !== "outside") {
-        const own = new Set<string>();
-        if (options.suggest) {
-          for (const [node, by] of this.#insertions) {
-            if (by !== actor) continue;
-            const mark = this.#room.tree.node(node);
-            if (attributeOf(mark, "author") !== options.author) continue;
-            const id = attributeOf(mark, "id");
-            if (id !== undefined) own.add(id);
-          }
-        }
         keepPending(pkg, view.pkg, own);
         const replaced = new Set(placed.filter((c) => c.op === "replace").map((c) => c.paragraph));
         for (const id of replaced)

@@ -113,7 +113,10 @@ export function replaceBookmarked(
     view.run([{ op: "insertText", at: range.start, text: " " }]);
     replace(end + 1 - tail.length, end + 1, tail + " ");
     replace(start, start + 1, "");
-    view.run([{ op: "proposeReplacement", span: range, text, author }]);
+    // Use the editor's tracked replacement so an adjacent pending change stays independent.
+    view.run([{ op: "setChangeTrackingMode", mode: "TrackMineOnly", author }]);
+    replace(start, end, text);
+    view.run([{ op: "setChangeTrackingMode", mode: "Off" }]);
     replace(end + text.length, end + text.length + 1, "");
     view.run([{ op: "setChangeTrackingMode", mode: "TrackMineOnly", author }]);
   }

@@ -172,6 +172,42 @@ it.each([
   document.destroy();
 });
 
+it("revises the end of its own bookmarked suggestion and leaves the adjacent author alone", async () => {
+  const pending = '<w:ins w:id="51" w:author="Ada">' + runXml("new ") + "</w:ins>";
+  const document = new OfficeDocument(
+    smallFile([`<w:p>${marked(runXml("Study ") + pending + bold("methods"), "_Toc123")}</w:p>`]),
+  );
+  const desk = new AgentDesk("agent:1");
+  const propose = (who: AgentDesk, old: string, text: string) => {
+    const rows = document.read();
+    who.read(rows, rows);
+    return run(
+      document,
+      who.edit([{ op: "replace", paragraph: rows[0]!.id, old, new: text }], {
+        author: "Scient",
+        suggest: true,
+      }),
+    );
+  };
+  await propose(desk, "methods", "main design");
+  const before = document.read();
+  await expect(propose(new AgentDesk("agent:2"), "design", "plan")).rejects.toThrow(/suggestion/u);
+  expect(document.read()).toEqual(before);
+  const { edit } = await propose(desk, "design", "plan");
+  const [changed] = document.read();
+  expect(changed!.revisions).toMatchObject([
+    { kind: "insert", author: "Ada", proposed: "new " },
+    { kind: "replace", author: "Scient", original: "methods", proposed: "main plan" },
+  ]);
+  const xml = partOf(document.save().bytes);
+  expect(
+    xml.slice(xml.indexOf("_Toc123"), xml.indexOf("<w:bookmarkEnd")).replace(/<[^>]+>/gu, ""),
+  ).toContain("Study new methodsmain plan");
+  await run(document, desk.undo(edit!));
+  expect(document.read()).toEqual(before);
+  document.destroy();
+});
+
 it.each(["bookmark", "content control", "hyperlink", "comment"] as const)(
   "protects an enclosed %s but permits replacing just its text",
   async (kind) => {
