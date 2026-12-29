@@ -306,6 +306,11 @@ export function ProviderInstanceDetail({
   const missing = needsAttention ? missingProviderProgram(provider, instance.config, m) : null;
   const runtime = provider?.connection?.runtime;
   const canInstall = provider?.setup?.canInstall || runtime?.actions.includes("install");
+  // An unprepared registry agent has a known version. A missing runner reports an error.
+  const unpreparedAgent =
+    provider?.driver === "acpRegistry" &&
+    provider.status === "warning" &&
+    provider.version !== null;
   const awaitingInstall =
     provider?.installed === false &&
     provider.availability !== "unavailable" &&
@@ -314,9 +319,13 @@ export function ProviderInstanceDetail({
       ? missing.isDefaultCommand && !managed && runtime?.source !== "custom"
       : runtime
         ? runtime.source === "missing"
-        : canInstall);
+        : canInstall || unpreparedAgent);
   const manualInstall =
-    awaitingInstall && !canInstall && presentation.kind === "not-installed" ? missing : null;
+    awaitingInstall &&
+    (!canInstall || (readOnly && missing?.installCommand)) &&
+    presentation.kind === "not-installed"
+      ? missing
+      : null;
   const showsProblem = needsAttention && !awaitingInstall;
   // SCIENT-FORK:END
   const problemDetail = missing?.detail ?? summary.detail;

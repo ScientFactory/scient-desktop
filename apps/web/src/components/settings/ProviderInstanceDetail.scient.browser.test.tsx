@@ -204,6 +204,26 @@ describe("ProviderInstanceDetail", () => {
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("distinguishes an unprepared ACP agent from a missing runner", async () => {
+    const agent = provider({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      instanceId: ProviderInstanceId.make("acpRegistry_example"),
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: { canInstall: false, canAuthenticate: false },
+      message: "Agent has not been prepared.",
+    });
+    await using pending = await renderDetail(agent);
+    expect(pending.container.querySelector('[role="alert"]')).toBeNull();
+    await using broken = await renderDetail({
+      ...agent,
+      status: "error",
+      message: "Runner unavailable.",
+    });
+    expect(broken.container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
   it("keeps manual installation help quiet and flags a broken custom command", async () => {
     const pi = uninstalled(ProviderDriverKind.make("pi"), {
       actions: [],
@@ -212,6 +232,8 @@ describe("ProviderInstanceDetail", () => {
     await using manual = await renderDetail(pi, { readOnly: true });
     expect(manual.container.querySelector('[aria-label="Copy install command"]')).not.toBeNull();
     expect(manual.container.querySelector('[role="alert"]')).toBeNull();
+    await using readOnly = await renderDetail(uninstalled(pi.driver), { readOnly: true });
+    expect(readOnly.container.querySelector('[aria-label="Copy install command"]')).not.toBeNull();
     await using custom = await renderDetail(pi, { binaryPath: "/missing/pi" });
     const warning = custom.container.querySelector('[role="alert"]');
     expect(warning?.textContent).toContain("Can't start /missing/pi");
