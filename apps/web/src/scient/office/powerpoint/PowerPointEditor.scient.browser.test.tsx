@@ -20,7 +20,7 @@ import { officeReaderPlaceKey } from "../officeReaderPlace";
 const part = "ppt/slides/slide1.xml";
 
 const media = new Uint8Array([1, 2, 3]);
-function example(text: string, center = false) {
+function example(text: string, center = false, rtl = true) {
   const encode = (s: string) => new TextEncoder().encode(s);
 
   return pack(
@@ -52,7 +52,7 @@ function example(text: string, center = false) {
       [
         part,
         encode(
-          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr rtl="1" ${center ? 'algn="ctr"' : ""}/><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr rtl="${rtl ? 1 : 0}" ${center ? 'algn="ctr"' : ""}/><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
         ),
       ],
       ["ppt/media/image.png", media],
@@ -161,33 +161,38 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
 });
 
-it("paints parentheses with the Hebrew line without changing the stored text or its hit targets", async () => {
-  await initWasm();
-  const text = "נכללו 42 משתתפים (75%)";
-  const bytes = await example(text, true);
-  const deck = openPresentation(new Uint8Array(bytes));
-  const frame = deck.layoutSlide(0);
-  deck.dispose();
-  expect(textLayout(frame).get(2)?.align).toBe("center");
-  const box = frame.primitives.find((o) => o.kind === "textBox")!;
-  const paint = paintHebrewLine(box);
-  expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.text).toBe(
-    "\u2067" + text + "\u2069",
-  );
-  expect(box.lines[0]?.runs.length).toBeGreaterThan(1);
-  expect(box.lines[0]?.runs.map((r) => r.text).join("")).toBe(text);
-  expect(
-    paintHebrewLine({
-      ...box,
-      lines: box.lines.map((l) => ({
-        ...l,
-        runs: l.runs.map((r, i) => ({ ...r, bold: i === 0 })),
-      })),
-    }),
-  ).toMatchObject({
-    lines: [{ runs: expect.arrayContaining([expect.objectContaining({ bold: false })]) }],
-  });
-});
+it.each([
+  { text: "נכללו 42 משתתפים (75%)", rtl: true, isolate: "\u2067" },
+  { text: "Results • תוצאות 2026", rtl: false, isolate: "\u2066" },
+])(
+  "keeps numbers and punctuation with Hebrew without moving the hit targets (rtl=$rtl)",
+  async ({ text, rtl, isolate }) => {
+    await initWasm();
+    const bytes = await example(text, true, rtl);
+    const deck = openPresentation(new Uint8Array(bytes));
+    const frame = deck.layoutSlide(0);
+    deck.dispose();
+    expect(textLayout(frame).get(2)?.align).toBe("center");
+    const box = frame.primitives.find((o) => o.kind === "textBox")!;
+    const paint = paintHebrewLine(box);
+    expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.text).toBe(
+      isolate + text + "\u2069",
+    );
+    expect(box.lines[0]?.runs.length).toBeGreaterThan(1);
+    expect(box.lines[0]?.runs.map((r) => r.text).join("")).toBe(text);
+    expect(
+      paintHebrewLine({
+        ...box,
+        lines: box.lines.map((l) => ({
+          ...l,
+          runs: l.runs.map((r, i) => ({ ...r, bold: i === 0 })),
+        })),
+      }),
+    ).toMatchObject({
+      lines: [{ runs: expect.arrayContaining([expect.objectContaining({ bold: false })]) }],
+    });
+  },
+);
 
 it("isolates slide paint failure from verified edits and allows navigation and retry", async () => {
   const source = await example("First");

@@ -57,7 +57,19 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
   if (primitive.kind !== "textBox" || primitive.lines.length !== 1) return primitive;
   const line = primitive.lines[0];
   const first = line?.runs[0];
-  if (!line || !first || line.runs.length < 2 || !/^\s*\p{Script=Hebrew}/u.test(first.text))
+  if (!line || !first || line.runs.length < 2) return primitive;
+  const last = line.runs.at(-1);
+  if (!last) return primitive;
+  const rtl = last.x < first.x;
+  // In an English heading a Hebrew phrase and its trailing number form one
+  // bidi sequence. Painting the number separately puts it on the wrong side.
+  if (
+    rtl
+      ? !/^\s*\p{Script=Hebrew}/u.test(first.text)
+      : !/^\s*\p{Script=Latin}/u.test(first.text) ||
+        !line.runs.some((r) => /\p{Script=Hebrew}/u.test(r.text)) ||
+        !line.runs.some((r) => /\d/u.test(r.text))
+  )
     return primitive;
   if (
     line.runs.some(
@@ -76,8 +88,6 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
     )
   )
     return primitive;
-  const last = line.runs.at(-1);
-  if (!last || last.x >= first.x) return primitive;
   const text = line.runs.map((r) => r.text).join("");
   return {
     ...primitive,
@@ -90,7 +100,7 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
             x: line.x,
             width: line.width,
             end: last.end,
-            text: "\u2067" + text + "\u2069",
+            text: (rtl ? "\u2067" : "\u2066") + text + "\u2069",
             glyphs: [],
           },
         ],
