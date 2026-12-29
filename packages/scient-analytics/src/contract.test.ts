@@ -546,6 +546,60 @@ describe("Scient analytics contract", () => {
   });
 });
 
+it("keeps only coarse categories for detail operations, lookups and recommendations", () => {
+  for (const facts of [
+    {
+      feature: "accounts.autofill",
+      stage: "filled",
+      kind: "protected",
+      basis: "ambiguous",
+      choices: "many",
+      speed: "fast",
+      position: "other",
+      chosenBasis: "profile",
+    },
+    { feature: "accounts.autofill", stage: "failed", outcome: "stale", kind: "email" },
+    {
+      feature: "accounts.detail_lookup",
+      variant: "field",
+      result: "none",
+      basis: "purpose_mismatch",
+      outcome: "ok",
+    },
+    {
+      feature: "accounts.personal_details",
+      variant: "insert",
+      outcome: "error",
+      failureClass: "conflict",
+    },
+  ]) {
+    const extra = {
+      value: "sentinel",
+      site: "sentinel",
+      profileId: "sentinel",
+      label: "sentinel",
+      url: "sentinel",
+      task: "sentinel",
+      token: "sentinel",
+      error: "sentinel",
+      id: "sentinel",
+    };
+    const normalized = normalizeInheritedEvent(
+      "feature.used",
+      { ...facts, ...extra, durationMs: 423 },
+      context,
+    )!;
+    expect(normalized.properties).toMatchObject(facts);
+    expect(JSON.stringify(normalized)).not.toContain("sentinel");
+    expect(eventContractViolation({ ...normalized, consentLevel: "product" })).toBeNull();
+    const invalid = Object.fromEntries(Object.keys(facts).map((k) => [k, "sentinel"]));
+    expect(
+      JSON.stringify(
+        normalizeInheritedEvent("feature.used", { ...invalid, feature: facts.feature }, context),
+      ),
+    ).not.toContain("sentinel");
+  }
+});
 it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", () => {
   const extra = {
     pin: "synthetic",

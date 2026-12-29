@@ -2906,6 +2906,121 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  // Never pass through page text, field labels, detail contents or identifiers.
+  if (
+    name === "feature.used" &&
+    (feature === "accounts.personal_details" || feature === "accounts.detail_lookup")
+  ) {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      variant: closedCategory(
+        input.variant,
+        feature === "accounts.personal_details"
+          ? ["list", "save", "show", "remove", "insert", "remember", "release", "suggest"]
+          : ["field", "query", "chosen", "browse"],
+      ),
+      outcome: closedCategory(input.outcome, ["ok", "error", "cancelled"]),
+      ...optionalBucket(input, "durationMs", "durationBucket", durationBucket),
+      ...(input.outcome === "error"
+        ? {
+            failureClass: closedCategory(input.failureClass, [
+              "denied",
+              "unavailable",
+              "invalid-input",
+              "conflict",
+              "not-found",
+              "locked",
+              "storage",
+              "unknown",
+            ]),
+          }
+        : {}),
+      ...(feature === "accounts.detail_lookup" && input.outcome === "ok"
+        ? {
+            result: closedCategory(input.result, ["manual", "none", "unique", "ambiguous"]),
+            basis: closedCategory(input.basis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "manual",
+              "none",
+              "none_shared_here",
+              "purpose_mismatch",
+              "unsupported",
+            ]),
+          }
+        : {}),
+    });
+  }
+  if (name === "feature.used" && feature === "accounts.autofill") {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      browserPlatform: closedCategory(input.browserPlatform, ["macos", "windows", "linux"]),
+      stage: closedCategory(input.stage, [
+        "detected",
+        "offered",
+        "no_match",
+        "dismissed",
+        "selected",
+        "confirmed",
+        "cancelled",
+        "filled",
+        "failed",
+        "edited",
+        "remembered",
+      ]),
+      kind: closedCategory(input.kind, ["phone", "name", "email", "text", "address", "protected"]),
+      basis: closedCategory(input.basis, [
+        "remembered",
+        "purpose",
+        "account",
+        "type",
+        "profile",
+        "task",
+        "site",
+        "ambiguous",
+        "conflict",
+      ]),
+      choices: closedCategory(input.choices, ["one", "two", "many"]),
+      position: closedCategory(input.position, ["first", "other"]),
+      required: input.required === true,
+      ...(input.chosenBasis !== undefined
+        ? {
+            chosenBasis: closedCategory(input.chosenBasis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "conflict",
+            ]),
+          }
+        : {}),
+      outcome: closedCategory(input.outcome, [
+        "stale",
+        "invalid",
+        "changed",
+        "vault",
+        "bridge",
+        "recording",
+        "timeout",
+        "preference",
+        "release",
+        "hidden",
+        "expired",
+        "unknown",
+      ]),
+      speed: closedCategory(input.speed, ["fast", "normal", "slow"]),
+    });
+  }
   // No open fields on authenticator setup events, even if a caller passes an entire response.
   if (
     name === "feature.used" &&
