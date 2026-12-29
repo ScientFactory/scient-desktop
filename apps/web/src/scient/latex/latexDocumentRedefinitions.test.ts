@@ -31,6 +31,33 @@ function drawnWords(source: string, call: string): string[] {
   return found;
 }
 
+it("preserves titles when both branches forward to the original heading", () => {
+  const preamble = String.raw`\ifx\previewmode\undefined
+\else
+\newenvironment{sheet}{\begingroup}{\endgroup}
+\newcommand{\advancepage}{\end{sheet}\begin{sheet}}
+\let\savedtitle\subsection
+\renewcommand{\subsection}{\@ifstar{\savedtitle*}{\advancepage\savedtitle}}
+\fi
+`;
+  const source = document("\\subsection{First}", preamble);
+  const projection = projectLatexVisualDocument(source);
+  expect(projection.blocks[0]?.node.type).toBe("heading");
+  const nested = document("\\begin{landscape}\n\\subsection{First}\n\\end{landscape}", preamble);
+  expect(kinds(nested)).not.toContain("latexRawBlock");
+  const changed = replaceText(projection.content, "First", "Next");
+  expect(applyLatexVisualDocumentChange(source, projection, changed, {})?.source).toBe(
+    source.replace("First", "Next"),
+  );
+  for (const unsafe of [
+    preamble.replace("\\savedtitle\\subsection", "\\savedtitle\\section"),
+    preamble.replace("\\savedtitle*", "\\savedtitle"),
+    preamble.replace("\\end{sheet}", "\\stepcounter{section}"),
+    preamble + "\\let\\savedtitle\\section\n",
+  ])
+    expect(kinds(document("\\subsection{First}", unsafe))).toEqual(["latexRawBlock"]);
+});
+
 it("keeps prose before an unresolved chapter editable and protects the following text", () => {
   const source = "Before.\n\n\\input{other}\n\nAfter.";
   const projection = projectLatexVisualDocument(source);
@@ -609,5 +636,89 @@ describe("an assignment changes its own name, not the rest of the body", () => {
     expect(
       kinds(document("\\section{Secret.}", "\\DeclareRobustCommand{\\section}[1]{#1}\n")),
     ).toEqual(["latexRawBlock"]);
+  });
+});
+
+describe("localizing uncertain syntax", () => {
+  it.each([
+    {
+      name: "\\end{document}",
+      branch: String.raw`\ifdraft%
+{\begin{aside}
+Dedication
+\end{aside}
+\fi`,
+      source: (body: string) => document(body) + "Invisible appendix",
+    },
+    ...["\\end {document}", "\\endinput"].map((end) => ({
+      name: end,
+      branch: "\\iffalse\n{\\begin{aside}\nDedication\n\\end{aside}\n\\fi",
+      source: (body: string) => document(body + "\n" + end + "\n\nHidden.\n\n% \\end{document}"),
+    })),
+  ])("keeps a skipped, unbalanced group whole and stops at $name", ({ branch, source: place }) => {
+    const source = place(branch + "\n\nFollowing prose.");
+    const projection = projectLatexVisualDocument(source);
+    expect(projection.blocks.map((block) => block.source)).toEqual([branch, "Following prose."]);
+    expect(projection.blocks[0]?.editable).toBe(false);
+    expect(saveRewrite(source, projection, replaceText, "Following", "Revised")?.source).toBe(
+      source.replace("Following", "Revised"),
+    );
+    if (branch.startsWith("\\ifdraft"))
+      for (const extra of ["\\input{unknown}", "\\catcode", "\\ifnested", "\\else", "\\def\\x{y}"])
+        expect(kinds(source.replace("Dedication", extra)), extra).not.toContain("paragraph");
+  });
+
+  const banner = "\\newcommand{\\banner}{\\textbf{Handbook}:\\\\\n\\Large{Second edition}}\n\n";
+  const local = "\\begingroup\\catcode124=14\\relax\\endgroup\n";
+  const helper = String.raw`\makeatletter
+\def\sample@open{\catcode124=13}
+\newenvironment{sample*}{\sample@open}{}
+\makeatother
+`;
+  const raw = "latexRawBlock";
+  it.each<[string, string, string, string[]]>([
+    [
+      "a font declaration in a whole metadata field",
+      banner + "\\title{\\banner}\n\nProse.",
+      "",
+      ["paragraph"],
+    ],
+    ["a font declaration loose in the text", banner + "\\banner\n\nProse.", "", [raw]],
+    [
+      "a metadata field that reads a file",
+      banner.replace("Second", "\\input{unsafe}") + "\\title{\\banner}\n\nProse.",
+      "",
+      [raw],
+    ],
+    ["a closed local syntax change", "Visible | hidden", local, ["paragraph"]],
+    [
+      "a local change under globaldefs",
+      "Visible | hidden",
+      local.replace("\\catcode", "\\globaldefs=1\\relax\\catcode"),
+      [raw],
+    ],
+    ["a global change", "Visible | hidden", local.replace("\\catcode", "\\global\\catcode"), [raw]],
+    ["an unclosed group", "Visible | hidden", local.replace("\\endgroup", ""), [raw]],
+    [
+      "a private helper from its first use",
+      "First.\n\n\\begin{sample*}Special\\end{sample*}\n\nLast.",
+      helper,
+      ["paragraph", raw, raw],
+    ],
+    [
+      "a private helper called in the preamble",
+      "First.",
+      helper + "\\makeatletter\\sample@open\\makeatother\n",
+      [raw],
+    ],
+    [
+      "a private helper copied in the preamble",
+      "First.",
+      helper + "\\makeatletter\\let\\temp\\sample@open\\makeatother\n",
+      [raw],
+    ],
+    ["a bare syntax change", "First.", helper + "\\catcode124=13\n", [raw]],
+  ])("bounds the reach of %s", (_name, body, preamble, expected) => {
+    expect(kinds(document(body, preamble)).slice(-expected.length)).toEqual(expected);
   });
 });

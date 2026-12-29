@@ -20,6 +20,10 @@ type TestAssetUrl =
   | { readonly _tag: "Success"; url: string; expiresAt: number; fileRevision?: string };
 const state = vi.hoisted(() => ({
   file: null as TestReadFile | null,
+  reading: false,
+  canRead: true,
+  canWrite: true,
+  warmVisual: vi.fn(),
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as TestReadFile | null,
@@ -42,7 +46,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => state.canWrite,
   usePreparedConnection: (() => ({
     _tag: "Some",
     value: { httpBaseUrl: "http://environment.test" },
@@ -50,7 +54,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({ canReadFiles: state.canRead, isPending: false, error: null }),
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -189,7 +193,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   useProjectFileQuery: () => ({
     data: (useDraft() ?? state.file) as ProjectReadFileResult | null,
     error: null,
-    isPending: false,
+    isPending: state.reading,
     readError: state.readError,
     isNotFile: false,
     isFile: true,
@@ -213,6 +217,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     for (const listener of draftListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
+}));
+
+vi.mock(import("~/scient/fileSurfaces/latexSurfaceImports"), async (original) => ({
+  ...(await original()),
+  preloadLatexVisual: state.warmVisual,
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -242,6 +251,10 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.reading = false;
+  state.canRead = true;
+  state.canWrite = true;
+  state.warmVisual.mockReset();
   state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;

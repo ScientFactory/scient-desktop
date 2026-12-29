@@ -168,6 +168,104 @@ describe("mapping a field edit onto the authored formula", () => {
     expect(narrowMathFieldEdit("x^2 + c", "x^2+c", "x^{}+c")).toBe("x^{} + c");
   });
 
+  // The spellings are MathLive's own, before and after the keys. Only the inserted tokens are
+  // written: what a new fraction or script encloses keeps the author's bytes.
+  const half = r`\frac{1}{2}`;
+  const nested = r`\frac{1}{\frac{3}{2}}`;
+  const nestedSpelling = r`\frac{1}{\frac32}`;
+  const nestedEdited = r`\frac{1}{\frac{3}{27}}`;
+  const aligned = "x &= \\frac{1}{2} \\\\\n y &= \\frac{1}{2}";
+  const alignedEdited = "x &= \\frac{1}{2} \\\\\n y &= \\frac{1}{27}";
+  const alignedSpelling = r`x & =\frac12\\ y & =\frac12`;
+  const alignedEditedSpelling = r`x & =\frac12\\ y & =\frac{1}{27}`;
+  const matrix =
+    "\\vect p = \\begin{pmatrix}\n \\tfrac12&\\tfrac12\\\\[2pt]\n \\tfrac14&\\tfrac14\n\\end{pmatrix}";
+  const matrixSpelling = r`\vectp=\begin{pmatrix}\tfrac12 & \tfrac12\\[2 pt] \tfrac14 & \tfrac14\end{pmatrix}`;
+  const twoCells = (text: string) =>
+    text.replace("\\tfrac12", "\\tfrac{1}{23}").replace("\\tfrac14", "\\tfrac{1}{4d}");
+  it.each<[string, string, string, string | null]>([
+    ["a", "a", r`\frac{a}{2}`, r`\frac{a}{2}`],
+    ["a + b", "a+b", r`a+\frac{b}{2}`, r`a + \frac{b}{2}`],
+    ["a", "a", r`\frac{af\left(x\right)}{2}`, r`\frac{af\left(x\right)}{2}`],
+    ["x + y", "x+y", r`\frac{x}{2}+y`, r`\frac{x}{2} + y`],
+    [r`\int_0`, r`\int_0`, r`\int_0^1`, r`\int_0^1`],
+    [r`\int_0 f`, r`\int_0f`, r`\int_0^1f`, r`\int_0^1 f`],
+    [r`\sum_{i=1}`, r`\sum_{i=1}`, r`\sum_{i=1}^{n}`, r`\sum_{i=1}^{n}`],
+    ["x_1", "x_1", "x_1^2", "x_1^2"],
+    ["x_1 + y", "x_1+y", "x_1^2+y", "x_1^2 + y"],
+    ["x_1", "x_1", r`\frac{x_1}{2}`, r`\frac{x_1}{2}`],
+    ["x^2", "x^2", r`x^{\frac{2}{3}}`, r`x^{\frac{2}{3}}`],
+    [r`\sqrt{a}`, r`\sqrt{a}`, r`\sqrt{\frac{a}{2}}`, r`\sqrt{\frac{a}{2}}`],
+    [r`\text{if } a`, r`\text{if }a`, r`\frac{\text{if }a}{2}`, r`\frac{\text{if } a}{2}`],
+    [
+      r`\boldsymbol{\Delta}^\text{op}`,
+      r`\boldsymbol{\Delta}^{\text{op}}`,
+      r`\boldsymbol{\Delta}^{\text{opx}}`,
+      r`\boldsymbol{\Delta}^\text{opx}`,
+    ],
+    [r`x^\text{op}`, r`x^{\text{op}}`, r`x^{\text{op}x}`, r`x^{\text{op}x}`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac{1}{23}mv^2`, r`\frac{1}{23} m v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac13mv^2`, r`\frac{1}{3} m v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac12nv^2`, r`\frac{1}{2} n v^2`],
+    [r`\frac{1}{2} m v^2`, r`\frac12mv^2`, r`\frac123mv^2`, r`\frac{1}{2}3 m v^2`],
+    [r`\frac12 + c`, r`\frac12+c`, r`\frac{1}{23}+c`, r`\frac{1}{23} + c`],
+    [r`\sqrt{2} m`, r`\sqrt2m`, r`\sqrt2n`, r`\sqrt{2} n`],
+    [r`\sqrt{2} m`, r`\sqrt2m`, r`\sqrt{23}m`, r`\sqrt{23} m`],
+    [r`\vect{v}`, r`\vect{v}`, r`\vect{v}_1`, r`\vect{v}_1`],
+    // Undone again, the wrapper goes and its content stays.
+    [r`\frac{a + b}{2}`, r`\frac{a+b}{2}`, "a+b", "a + b"],
+    // One denominator of a repeated row, and back; the whole old grid must agree.
+    [aligned, alignedSpelling, alignedEditedSpelling, alignedEdited],
+    [alignedEdited, alignedEditedSpelling, alignedSpelling, aligned],
+    [aligned.replace("y", "z"), alignedSpelling, alignedEditedSpelling, null],
+    // Two cells at once, keeping the macro, the row spacing and the equal cells beside them.
+    [matrix, matrixSpelling, twoCells(matrixSpelling), twoCells(matrix)],
+    [twoCells(matrix), twoCells(matrixSpelling), matrixSpelling, matrix],
+    [matrix.replace("12", "17"), matrixSpelling, twoCells(matrixSpelling), null],
+    [matrix.replace("12", "12x"), matrixSpelling, twoCells(matrixSpelling), null],
+    [matrix.replace("12", "1% keep\n2"), matrixSpelling, twoCells(matrixSpelling), null],
+    // The second of two equal shorthand fractions.
+    [
+      r`\tfrac12 + \tfrac12`,
+      r`\tfrac12+\tfrac12`,
+      r`\tfrac12+\tfrac{1+x}{2}`,
+      r`\tfrac12 + \tfrac{1+x}{2}`,
+    ],
+    [r`\tfrac12 + \tfrac12`, r`\tfrac12+\tfrac12`, r`\tfrac12+\tfrac{1+x}{2`, null],
+    // A braced digit fraction MathLive spells compactly.
+    [half, r`\frac12`, r`\frac{1}{27}`, r`\frac{1}{27}`],
+    [r`\frac{1}{27}`, r`\frac{1}{27}`, r`\frac12`, half],
+    [half, r`\frac12`, r`\frac72`, r`\frac{7}{2}`],
+    [half, r`\frac13`, r`\frac{1}{27}`, null],
+    ["x+" + half, r`\frac12`, r`\frac{1}{27}`, null],
+    [half + "%note", r`\frac12`, r`\frac{1}{27}`, null],
+    // The same inside another fraction.
+    [nested, nestedSpelling, nestedEdited, nestedEdited],
+    [nestedEdited, nestedEdited, nestedSpelling, nested],
+    [nested, nestedSpelling.replace("32", "42"), nestedEdited, null],
+    [nested, nestedSpelling, r`\frac{\frac{3}{27}}{1}`, null],
+    [nested + "% keep", nestedSpelling, nestedEdited, null],
+    ["a+" + nested, "a+" + nestedSpelling, "a+" + nestedEdited, "a+" + nestedEdited],
+    [
+      r`\frac{\frac{1}{2}}{\frac{1}{2}}`,
+      r`\frac{\frac12}{\frac12}`,
+      r`\frac{\frac12}{\frac{1}{27}}`,
+      r`\frac{\frac{1}{2}}{\frac{1}{27}}`,
+    ],
+    // Either `x` could be the one enclosed, and the source spaces them differently.
+    ["x  x x", "xxx", r`\frac{x}{2}x`, null],
+    // The author's own group is not in the field's spelling.
+    ["{a} + b", "a+b", r`\frac{a}{2}+b`, null],
+    // A formula with a comment, or one the field does not spell token by token.
+    ["a % note\n+ b", "a+b", r`a+\frac{b}{2}`, null],
+    ["a + c", "a+b", r`\frac{a}{2}+b`, null],
+  ])(
+    "maps %j, spelled %j and edited to %j, to its source or refuses",
+    (authored, baseline, next, saved) => {
+      expect(narrowMathFieldEdit(authored, baseline, next)).toBe(saved);
+    },
+  );
+
   it("refuses an edit inside a construct MathLive spelled differently", () => {
     // `\frac12` has no authored brace to anchor the edited denominator to.
     expect(narrowMathFieldEdit(r`\frac12`, r`\frac{1}{2}`, r`\frac{1}{3}`)).toBeNull();

@@ -278,6 +278,156 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         }),
     );
 
+    it.effect("reads a large TeX file again when it changed under its open handle", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const relativePath = "racing.tex";
+        const path = yield* Path.Path;
+        const text = "a".repeat(512 * 1024) + "שלום\n";
+        yield* writeTextFile(cwd, relativePath, text);
+        const open = vi.mocked(NodeFSP.open);
+        const original = open.getMockImplementation()!;
+        let changed = false;
+        open.mockImplementation(async (name, flags, mode) => {
+          const handle = await original(name, flags, mode);
+          if (String(name).endsWith(relativePath)) {
+            const stat = handle.stat.bind(handle);
+            let calls = 0;
+            vi.spyOn(handle, "stat").mockImplementation(async () => {
+              if (++calls === 2) {
+                await NodeFSP.appendFile(path.join(cwd, relativePath), "external");
+                changed = true;
+              }
+              return stat();
+            });
+          }
+          return handle;
+        });
+        try {
+          const race = yield* service.readFile({ cwd, relativePath });
+          expect(changed).toBe(true);
+          expect(race.truncated).toBe(false);
+          expect(race.contents === text + "external").toBe(true);
+        } finally {
+          open.mockImplementation(original);
+        }
+        const fresh = yield* service.readFile({ cwd, relativePath });
+        expect(fresh.truncated).toBe(false);
+        expect(fresh.contents === text + "external").toBe(true);
+      }),
+    );
+
+    it.effect(
+      "refuses a paper or bibliography that is still being written, and shows a growing log",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(cwd, "growing.tex", "Paper.\n");
+          yield* writeTextFile(cwd, "growing.bib", "@book{a}\n");
+          yield* writeTextFile(cwd, "growing.log", "Line.\n");
+          const open = vi.mocked(NodeFSP.open);
+          const original = open.getMockImplementation()!;
+          open.mockImplementation(async (name, flags, mode) => {
+            const handle = await original(name, flags, mode);
+            if (/growing\.(?:tex|bib|log)$/u.test(String(name))) {
+              const stat = handle.stat.bind(handle);
+              // Another program writes between every look at the file.
+              vi.spyOn(handle, "stat").mockImplementation(async () => {
+                await NodeFSP.appendFile(String(name), "more\n");
+                return stat();
+              });
+            }
+            return handle;
+          });
+          try {
+            for (const relativePath of ["growing.tex", "growing.bib"]) {
+              const refused = yield* service.readFile({ cwd, relativePath }).pipe(Effect.flip);
+              expect(refused).toMatchObject({
+                _tag: "WorkspaceFileSystemOperationError",
+                operation: "read",
+              });
+            }
+            const log = yield* service.readFile({ cwd, relativePath: "growing.log" });
+            expect(log.contents.startsWith("Line.\nmore\n")).toBe(true);
+            // Not marked incomplete, which would close an editor's save session over a draft.
+            expect(log.truncated).toBe(false);
+          } finally {
+            open.mockImplementation(original);
+          }
+          const settled = yield* service.readFile({ cwd, relativePath: "growing.tex" });
+          expect(settled.truncated).toBe(false);
+          expect(settled.contents.startsWith("Paper.\nmore\n")).toBe(true);
+        }),
+    );
+
+    it.effect("roundtrips complete large TeX revisions and refuses a truncated prefix", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const relativePath = "writing.tex";
+        const file = { cwd, relativePath };
+        const half = 512 * 1024;
+        let text = "a".repeat(half - 1) + "🙂שלום\r\n% end\n";
+        yield* writeTextFile(cwd, relativePath, text);
+        const first = yield* service.readFile(file);
+        expect(first.truncated).toBe(false);
+        for (const at of [0, half / 2, text.length - 1]) {
+          const current = yield* service.readFile(file);
+          expect(current.contents === text).toBe(true);
+          text = text.slice(0, at) + "é" + text.slice(at);
+          const result = yield* service.writeFile({
+            ...file,
+            contents: text,
+            expectedRevision: current.revision,
+            mutationId: NodeCrypto.randomUUID(),
+          });
+          const reopened = yield* service.readFile(file);
+          expect(reopened.contents === text).toBe(true);
+          expect(reopened.revision).toBe(result.revision);
+        }
+        const stale = yield* service
+          .writeFile({
+            ...file,
+            contents: "wrong",
+            expectedRevision: first.revision,
+            mutationId: NodeCrypto.randomUUID(),
+          })
+          .pipe(Effect.flip);
+        expect(stale).toBeDefined();
+        expect((yield* service.readFile(file)).contents === text).toBe(true);
+        const moved = yield* service.renameFile({
+          ...file,
+          destinationRelativePath: "moved.latex",
+          expectedRevision: (yield* service.readFile(file)).revision,
+          mutationId: NodeCrypto.randomUUID(),
+        });
+        const renamed = yield* service.readFile({
+          cwd,
+          relativePath: moved.destinationRelativePath,
+        });
+        expect(renamed.truncated).toBe(false);
+        expect(renamed.contents === text).toBe(true);
+        const tooLarge = "a".repeat(half * 2 - 1) + "🙂שלום";
+        yield* writeTextFile(cwd, relativePath, tooLarge);
+        const partial = yield* service.readFile(file);
+        expect(partial.truncated).toBe(true);
+        expect(partial.contents.length).toBe(half * 2 - 1);
+        yield* service
+          .writeFile({
+            ...file,
+            contents: partial.contents,
+            expectedRevision: partial.revision,
+            mutationId: NodeCrypto.randomUUID(),
+          })
+          .pipe(Effect.flip);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        expect((yield* fs.readFileString(path.join(cwd, relativePath))) === tooLarge).toBe(true);
+      }),
+    );
+
     it.effect("keeps a BOM through revision-checked saves and mutation replay", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;

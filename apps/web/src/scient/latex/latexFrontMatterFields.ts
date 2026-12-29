@@ -38,6 +38,8 @@ const ELSEVIER: ClassFields = {
 
 /** Known journal classes; any other class has the standard `\title`, `\author` and `\date`. */
 const CLASSES: Readonly<Record<string, ClassFields>> = {
+  aastex: { titleBlock: "affil", ownPlace: "keywords" },
+  aastex6: { titleBlock: "affil", ownPlace: "keywords" },
   amsart: AMS,
   amsproc: AMS,
   amsbook: AMS,

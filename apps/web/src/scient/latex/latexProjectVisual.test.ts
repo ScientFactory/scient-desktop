@@ -16,11 +16,14 @@ import {
 } from "./latexProjectVisual";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { project as projectDocument, walk } from "./latexVisualDocument.testkit";
+import type { JSONContent } from "@tiptap/core";
+import { crlf, project as projectDocument, walk } from "./latexVisualDocument.testkit";
+import { LATEX_PASTE_MARKER, latexClipboardBlocks, latexExactPasteEdit } from "./latexClipboard";
 import {
   invertLatexSourcePatches,
   latexOwnedSourcePatch,
   type LatexOwnedSourcePatch,
+  type LatexSourceEdit,
 } from "./latexSourceEditPlan";
 import { assembleLatexProject, latexProjectOwners } from "./latexProjectContext";
 import {
@@ -110,6 +113,45 @@ describe("owned physical LaTeX edits", () => {
       chapter.replace("original", "edited"),
     );
     expect(files.get("main.tex")!.contents).toBe(root);
+  });
+
+  it("writes an LF chapter of a CRLF paper with its own line ends", () => {
+    const setup = String.raw`\newcommand{\banner}[2]{{\textbf{#1}\par}{#2\par}}`;
+    const chapter = "\\banner{Title}{Echo}\n\nAlpha.\n";
+    const { assembled, files } = project(
+      crlf(document("\\input{chapter}").replace("\n", () => `\n${setup}\n`)),
+      [["chapter.tex", chapter]],
+    );
+    const { source } = assembled;
+    const write = (change: (blocks: JSONContent[]) => void) => {
+      const { projection, content } = projectDocument(source);
+      change(walk(content));
+      return applyLatexVisualDocumentChange(source, projection, content)!.edit;
+    };
+    const written = (edit: LatexSourceEdit) =>
+      applyDocumentSourcePatches(
+        chapter,
+        expectOnlyEdit(planVisualProjectEdit(assembled, edit, files, "main.tex"), "chapter.tex")
+          .patches,
+      );
+    const text = (value: string) => [{ type: "text", text: value }];
+    const paragraph = write((nodes) => {
+      const fields = nodes.filter((node) => node.attrs?.layout?.kind === "macroField");
+      fields[1]!.content!.push({ type: "paragraph", content: text("More") });
+    });
+    expect(written(paragraph)).toBe(chapter.replace("Echo", "Echo\n\nMore"));
+    // The editor pastes with the line end it reads in the assembled paper.
+    const pasted = "\\textit{kept} % comment\r\nB. ";
+    const typed = write((nodes) => {
+      nodes.find((node) => node.text === "Alpha.")!.text = LATEX_PASTE_MARKER + "Alpha.";
+    });
+    const blocks = latexClipboardBlocks(pasted, source);
+    if (!Array.isArray(blocks)) throw new Error("The pasted text has no blocks");
+    const paste = latexExactPasteEdit(pasted, source, typed, [
+      ...blocks[0]!.content!,
+      ...text(" "),
+    ]);
+    expect(written(paste!)).toBe(chapter.replace("Alpha.", "\\textit{kept} % comment\nB. Alpha."));
   });
 
   it("rejects a replacement crossing physical include owners without partial patches", () => {
@@ -206,6 +248,8 @@ describe("owned physical LaTeX edits", () => {
     const plan = planPatches(insert(first, "X"), insert(second, "Y"));
     expectRefused(plan);
     expect(files.get("chapter.tex")!.contents).toBe("Original.\n");
+    // The same insert at two different offsets is not.
+    expectRefused(planPatches(insert(first, "X"), insert(second + 1, "X")));
     // The same insert in both appearances is one edit of the file.
     const same = planPatches(insert(first, "X"), insert(second, "X"));
     expect(same.error).toBeNull();
@@ -639,6 +683,17 @@ describe("PDF page anchors in a multi-file document", () => {
     // Saved back to the compiled text, the same build places its pages.
     const saved = book();
     expect(placeBuildPageAnchors(pages, saved.assembled, saved.files)?.anchors).toHaveLength(1);
+    // SCIENT-FORK:START — a cached placement must still check the live files,
+    // even if the editor has not yet rebuilt the assembled document.
+    const cached = () => placeBuildPageAnchors(pages, saved.assembled, saved.files);
+    const last = saved.files.get("appendix.tex")!;
+    saved.files.set("appendix.tex", { ...last, contents: "Changed." });
+    expect(cached()).toBeNull();
+    saved.files.set("appendix.tex", { ...last, truncated: true });
+    expect(cached()).toBeNull();
+    saved.files.delete("appendix.tex");
+    expect(cached()).toBeNull();
+    // SCIENT-FORK:END
   });
 });
 
@@ -2044,4 +2099,77 @@ describe("what follows a command, read however far it reaches", () => {
     expect(assembled.source).toContain("Chapter.");
     expect(assembled.source).not.toContain("After the end.");
   });
+});
+
+describe("literal preamble search folders", () => {
+  const decl = String.raw`\makeatletter\def\input@path{{first/}{second/}}\makeatother`;
+  const main =
+    String.raw`\documentclass{article}
+` +
+    decl +
+    String.raw`
+\input{shared}
+\begin{document}
+Read $x$.
+\end{document}`;
+  const header = "\\newcommand{\\held}{x}\n";
+  it("tracks absent folders, restores editing and routes only the root change", () => {
+    const entries = { "book/main.tex": main, "book/second/shared.tex": header };
+    const before = upfront({ "book/main.tex": main }, "book/main.tex");
+    expect(before.document.missingPreambleInput).toBe("shared");
+    expect(before.document.absent).toContain("book/second/shared.tex");
+    const { document, context } = upfront(entries, "book/main.tex");
+    expect(document.missingPreambleInput).toBeUndefined();
+    expect(document.source).toContain(header);
+    expect(document.absent).toContain("book/first/shared.tex");
+    const p = projectLatexVisualDocument(document.source, 0, context.setupSource);
+    expect(p.rawBlocks).toBe(0);
+    const copy = structuredClone(p.content);
+    walk(copy).find((n) => n.text === "Read ")!.text = "Write ";
+    const change = applyLatexVisualDocumentChange(document.source, p, copy)!;
+    const plan = planVisualProjectEdit(document, change.edit, files(entries), "book/main.tex");
+    expect([...plan.edits.keys()]).toEqual(["book/main.tex"]);
+    expect(applyDocumentSourcePatches(main, plan.edits.get("book/main.tex")!.patches)).toBe(
+      main.replace("Read", "Write"),
+    );
+    const closer = upfront({ ...entries, "book/shared.tex": "Closer.\n" }, "book/main.tex");
+    expect(closer.document.source).toContain("Closer.");
+    expect(closer.document.source).not.toContain(header);
+  });
+  it("does not guess an unproved path or bypass a pending or unreadable file", () => {
+    const entries = { "main.tex": main, "second/shared.tex": header };
+    for (const replacement of [
+      "",
+      "\\iffalse" + decl + "\\fi",
+      decl + decl,
+      decl.replace("first/", "../"),
+      decl.replace("first/", "\\folder/"),
+    ]) {
+      expect(
+        upfront({ ...entries, "main.tex": main.replace(decl, replacement) }).document.source,
+      ).not.toContain(header);
+    }
+    expect(upfront(entries, "main.tex", ["first/shared.tex"]).document.source).not.toContain(
+      header,
+    );
+    const pending = assembleLatexProject("main.tex", files(entries));
+    expect(pending.document.missingPreambleInput).toBeUndefined();
+    expect(pending.document.source).not.toContain(header);
+  });
+});
+
+it.each([
+  ["opens another document", "\\begin{document}\nExamples.\n\\end{document}"],
+  ["hides the document boundary", "\\begingroup\\catcode123=12\n{"],
+])("keeps a header that %s out of the manuscript and watches it for repair", (_name, header) => {
+  const root =
+    "\\documentclass{article}\n\\input{styles}\n\\begin{document}\nBody text.\n\\end{document}";
+  const project = upfront({ "main.tex": root, "styles.tex": header });
+  expect(project.document.source).toBe(root);
+  expect(project.document.incomplete).toBe(true);
+  expect(project.document.paths).toContain("styles.tex");
+  expect(project.document.spans.every((span) => span.path === "main.tex")).toBe(true);
+  const repaired = upfront({ "main.tex": root, "styles.tex": "\\newcommand{\\course}{Seminar}" });
+  expect(repaired.document.source).toContain("\\newcommand");
+  expect(repaired.document.incomplete).toBe(false);
 });

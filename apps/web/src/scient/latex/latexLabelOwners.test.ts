@@ -65,6 +65,37 @@ describe("a referenced label keeps what numbers it", () => {
     ).toBe(document(body.replace("Alpha", "Alphas")));
   });
 
+  it.each([
+    ["\\eqref{e}", false],
+    ["\\hyperref[e]{see it}", false],
+    ["\\crefrange{e}{f}", false],
+    ["\\crefrange{d}{e}", false],
+    ["\\ref {e}", false],
+    ["\\zcref[S]{d,e}", false],
+    ["\\cref{e%secret, f\n,d}", false],
+    ["\\zcref{d,%secret\n  e%\n}", false],
+    ["\\cref{d%e\n}", true],
+    ["\\ref{d}", true],
+  ])("with %s in the text, an equation gives up its number and label: %s", (reference, saved) => {
+    const equation = "\\begin{equation}\\label{e}a = b\\end{equation}";
+    const unnumber = (node: JSONContent): JSONContent =>
+      node.type === "latexDisplayMath"
+        ? {
+            ...node,
+            attrs: { ...node.attrs, environment: null, numbering: null, numberingSource: null },
+          }
+        : { ...node, ...(node.content && { content: node.content.map(unnumber) }) };
+    const list = `\\begin{itemize}\n\\item Text\n${equation}\n\\end{itemize}`;
+    for (const block of [equation, list]) {
+      const body = `${block}\n\nSee ${reference}.`;
+      expect(change(body, (blocks) => blocks.map(unnumber))).toBe(
+        saved ? document(body.replace(equation, "\\[a = b\\]")) : undefined,
+      );
+    }
+    // Deleting the whole equation stays the person's choice.
+    expect(change(`${equation}\n\nSee ${reference}.`, (blocks) => blocks.slice(1))).toBeDefined();
+  });
+
   it("lifts or converts another item while the labelled one keeps its number", () => {
     // The review's probe: a label on A blocked changes to Alpha alone.
     const body = "\\begin{enumerate}\n\\item A\\label{a}\n\\item Alpha\n\\item C\n\\end{enumerate}";

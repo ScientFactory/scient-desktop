@@ -392,8 +392,9 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
           };
           // ProseMirror redraws a block whose attributes change under it; this
           // marker is ours, so its observer is paused while it is written.
-          const observer = (view as EditorView & { domObserver: { stop(): void; start(): void } })
-            .domObserver;
+          const observer = (
+            view as EditorView & { domObserver: { stop(): void; start(): void; flush(): void } }
+          ).domObserver;
           const unobserved = (change: () => void) => {
             observer.stop();
             try {
@@ -401,6 +402,12 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             } finally {
               observer.start();
             }
+          };
+          // Chromium settles where a press put the caret only when it is first read, and in a block
+          // hidden again that is the block's start. So the editor reads it while the block is drawn.
+          const hideTarget = (target: Element) => {
+            observer.flush();
+            unobserved(() => target.removeAttribute("data-latex-measure"));
           };
           // Right after scrolling an opening slice into view, Chromium can hit the
           // paragraph but report offset zero for every word until its next paint.
@@ -415,8 +422,7 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
             const target = block;
             unobserved(() => target.setAttribute("data-latex-measure", ""));
             requestAnimationFrame(() => {
-              if (!disposed && target.parentElement === view.dom)
-                unobserved(() => target.removeAttribute("data-latex-measure"));
+              if (!disposed && target.parentElement === view.dom) hideTarget(target);
             });
           };
           view.dom.addEventListener("drop", revealTarget, true);
@@ -546,6 +552,15 @@ export const LatexReadingAnchor = Extension.create<{ readonly syncLayout: () => 
               type === "insertFromDrop"
             )
               return;
+            // The first page plan can set this line on another page or column.
+            if (!latexPagedKey.getState(view.state)?.plan) {
+              const { head } = view.state.selection;
+              const box = scroller()?.getBoundingClientRect();
+              const top = view.coordsAtPos(head).top;
+              if (box && top >= box.top && top < box.bottom)
+                anchorLatexReadingLine(view, head, top);
+              return;
+            }
             const line = writingLine(view.state);
             if (!line) return;
             const same = (other: typeof declined) =>

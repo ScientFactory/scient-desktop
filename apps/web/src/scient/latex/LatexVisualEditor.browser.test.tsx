@@ -439,11 +439,13 @@ Body.
       .toEqual({
         outcome: "source-only-content",
       });
-    await page.getByRole("button", { name: "Edit this block’s LaTeX", exact: true }).click();
+    await userEvent.click(document.querySelector<HTMLElement>(".scient-latex-visual-raw pre")!);
+    expect(document.querySelector(".scient-local-panel")).toBeNull();
+    await userEvent.click(document.querySelector<HTMLButtonElement>(".scient-local-action")!);
     await page
-      .getByRole("textbox", { name: "Block LaTeX source", exact: true })
+      .getByRole("textbox", { name: "Selection LaTeX", exact: true })
       .fill(raw.replace("t \\ge 0", "t > 0"));
-    await page.getByRole("button", { name: "Apply LaTeX", exact: true }).click();
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
     await expect.poll(() => current).toContain("$t > 0$");
     expect(current).toContain("$u_0 \\in L^2(\\Omega)$");
   });

@@ -3,12 +3,14 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { LatexVisualDocument } from "./latexVisualDocument";
 import { latexVisualNodeSignature } from "./latexVisualDocument";
 import type { LatexVisualNavigation } from "./latexSourceNavigation";
+import type { LatexEditorSourceSnapshot } from "./latexSourceEditPlan";
 
 /** Navigation reads the current projection and never changes editing selection or focus. */
 export function useLatexSourceNavigation({
   editor,
   target,
   projection,
+  snapshot,
   source,
   viewport,
   onUnavailable,
@@ -16,6 +18,7 @@ export function useLatexSourceNavigation({
   editor: Editor | null;
   target: LatexVisualNavigation | null | undefined;
   projection: RefObject<LatexVisualDocument>;
+  snapshot: RefObject<LatexEditorSourceSnapshot>;
   source: RefObject<string>;
   viewport: RefObject<HTMLElement | null>;
   onUnavailable: (message: string) => void;
@@ -45,6 +48,7 @@ export function useLatexSourceNavigation({
       if (
         done ||
         editor.isDestroyed ||
+        snapshot.current.id !== target.snapshotId ||
         source.current !== target.source ||
         projection.current.source !== target.source ||
         !viewport.current
@@ -105,5 +109,5 @@ export function useLatexSourceNavigation({
       scrollPane?.removeEventListener("pointerdown", dismissMarker, true);
       scrollPane?.removeEventListener("keydown", dismissMarker, true);
     };
-  }, [editor, target, projection, source, viewport, onUnavailable]);
+  }, [editor, target, projection, snapshot, source, viewport, onUnavailable]);
 }

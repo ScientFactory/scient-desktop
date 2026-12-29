@@ -3,9 +3,6 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("./markdownPersistenceRegistry", () => ({ markdownPersistenceRegistry: {} }));
-vi.mock("./useMarkdownPersistenceLease", () => ({
-  useMarkdownPersistenceRegistrySnapshot: vi.fn(),
-}));
 
 import type { MarkdownPersistenceRegistryState } from "./markdownPersistenceRegistry";
 import { createMarkdownPersistenceGuards } from "./useMarkdownPersistenceGuards";

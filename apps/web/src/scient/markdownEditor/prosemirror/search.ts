@@ -1,6 +1,7 @@
 import { isHistoryTransaction } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
 import { markdownTextMatches } from "../searchText";
@@ -50,10 +51,11 @@ function documentMatches(
   wholeWord: boolean,
   accepts?: ScientSearchMatchFilter,
   start = 0,
+  to = doc.content.size,
 ): ReadonlyArray<ScientMarkdownSearchMatch> {
   if (query.length === 0) return [];
   const matches: ScientMarkdownSearchMatch[] = [];
-  doc.descendants((node, position) => {
+  doc.nodesBetween(start, to, (node, position) => {
     // Code is edited by a nested CodeMirror surface. ProseMirror cannot paint
     // or navigate these matches, so counting/replacing them here would lie.
     if (node.type.name === "code_block") return false;
@@ -69,41 +71,103 @@ function documentMatches(
   return matches;
 }
 
+function highlight(match: ScientMarkdownSearchMatch, active: boolean): Decoration {
+  return Decoration.inline(match.from, match.to, {
+    class: active ? "scient-markdown-search-match is-active" : "scient-markdown-search-match",
+    "data-scient-markdown-search-match": active ? "active" : "match",
+  });
+}
+
 function decorationsFor(
   doc: ProseMirrorNode,
   matches: ReadonlyArray<ScientMarkdownSearchMatch>,
   activeIndex: number,
-  target = matches[activeIndex],
+  target: ScientMarkdownSearchMatch | null,
 ): DecorationSet {
   return DecorationSet.create(
     doc,
-    matches.map((match, index) => {
-      const { from, to } = index === activeIndex ? target! : match;
-      return Decoration.inline(from, to, {
-        class:
-          index === activeIndex
-            ? "scient-markdown-search-match is-active"
-            : "scient-markdown-search-match",
-        "data-scient-markdown-search-match": index === activeIndex ? "active" : "match",
-      });
-    }),
+    matches.map((match, i) =>
+      i === activeIndex ? highlight(target!, true) : highlight(match, false),
+    ),
   );
 }
 
-/** The search goes on at position `from`, or without one at the match listed at `activeIndex`. */
-function configuredState(
+// A closed inline replacement cannot affect any other block's word boundaries or marks.
+// Only the match list is local. The active target follows the same rules as a full search.
+function searchEditedBlock(
+  tr: Transaction,
+  previous: ScientMarkdownSearchState,
+  resume: number | undefined,
+  accepts?: ScientSearchMatchFilter,
+): ScientMarkdownSearchState | undefined {
+  const step = tr.steps[0];
+  if (
+    tr.steps.length !== 1 ||
+    !(step instanceof ReplaceStep) ||
+    step.slice.openStart ||
+    step.slice.openEnd
+  )
+    return;
+  const start = tr.before.resolve(step.from);
+  if (!start.parent.isTextblock || !start.sameParent(tr.before.resolve(step.to))) return;
+  for (let depth = 1; depth < start.depth; depth++) {
+    if (start.node(depth).inlineContent) return;
+  }
+  const from = start.start();
+  const end = start.end();
+  const delta = tr.doc.content.size - tr.before.content.size;
+  const { matches: old, query, caseSensitive, wholeWord } = previous;
+  const local = documentMatches(
+    tr.doc,
+    query,
+    caseSensitive,
+    wholeWord,
+    accepts,
+    from - 1,
+    end + delta + 1,
+  );
+  let first = 0;
+  while (first < old.length && old[first]!.from < from) first++;
+  let after = first;
+  while (after < old.length && old[after]!.from < end) after++;
+  const matches = old.slice(0, first).concat(local);
+  for (let i = after; i < old.length; i++) {
+    const match = old[i]!;
+    matches.push(delta ? { from: match.from + delta, to: match.to + delta } : match);
+  }
+  const { activeIndex, target } = selectMatch(tr.doc, previous, matches, accepts, resume);
+  // A replacement can leave the active highlight inside a listed match. Rebuild
+  // when that happens or the active match moves between blocks.
+  const decorations =
+    matches.length !== old.length ||
+    previous.activeIndex !== activeIndex ||
+    previous.target !== (old[activeIndex] ?? null) ||
+    target !== (matches[activeIndex] ?? null)
+      ? decorationsFor(tr.doc, matches, activeIndex, target)
+      : previous.decorations
+          .remove(previous.decorations.find(from, end))
+          .map(tr.mapping, tr.doc)
+          .add(
+            tr.doc,
+            local.map((match, i) => highlight(match, first + i === activeIndex)),
+          );
+  return { ...previous, activeIndex, matches, target, decorations };
+}
+
+type SearchInput = Pick<
+  ScientMarkdownSearchState,
+  "activeIndex" | "caseSensitive" | "query" | "wholeWord"
+>;
+
+/** Resume at `from`, or at the listed index if the old match was deleted or undone. */
+function selectMatch(
   doc: ProseMirrorNode,
-  input: {
-    readonly activeIndex: number;
-    readonly caseSensitive: boolean;
-    readonly query: string;
-    readonly wholeWord: boolean;
-  },
+  input: SearchInput,
+  matches: ReadonlyArray<ScientMarkdownSearchMatch>,
   accepts?: ScientSearchMatchFilter,
   from?: number,
-): ScientMarkdownSearchState {
+) {
   const { query, caseSensitive, wholeWord } = input;
-  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
   let activeIndex = Math.max(0, Math.min(input.activeIndex, matches.length - 1));
   let target = matches[activeIndex];
   if (from !== undefined) {
@@ -115,17 +179,30 @@ function configuredState(
     target = next ?? matches[0];
     activeIndex = Math.max(0, next ? listedAfter(next.from) : 0);
   }
+  return { activeIndex, target: target ?? null };
+}
+
+function configuredState(
+  doc: ProseMirrorNode,
+  input: SearchInput,
+  accepts?: ScientSearchMatchFilter,
+  from?: number,
+): ScientMarkdownSearchState {
+  const { query, caseSensitive, wholeWord } = input;
+  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
+  const { activeIndex, target } = selectMatch(doc, input, matches, accepts, from);
   return {
     ...input,
     activeIndex,
     matches,
-    target: target ?? null,
+    target,
     decorations: decorationsFor(doc, matches, activeIndex, target),
   };
 }
 
 export function scientMarkdownSearchPlugin(
   accepts?: ScientSearchMatchFilter,
+  { blockLocal = !accepts }: { readonly blockLocal?: boolean } = {},
 ): Plugin<ScientMarkdownSearchState> {
   return new Plugin<ScientMarkdownSearchState>({
     key: scientMarkdownSearchPluginKey,
@@ -168,19 +245,35 @@ export function scientMarkdownSearchPlugin(
               ? 0
               : (previous.activeIndex + meta.direction + previous.matches.length) %
                 previous.matches.length;
+          if (transaction.docChanged) {
+            return configuredState(transaction.doc, { ...previous, activeIndex }, accepts);
+          }
+          const old = previous.matches[previous.activeIndex];
+          const target = previous.matches[activeIndex];
+          if (!old || !target) return previous;
+          if (activeIndex === previous.activeIndex && previous.target === target) return previous;
           return {
             ...previous,
             activeIndex,
-            target: previous.matches[activeIndex] ?? null,
-            decorations: decorationsFor(transaction.doc, previous.matches, activeIndex),
+            target,
+            decorations:
+              previous.target !== old
+                ? decorationsFor(transaction.doc, previous.matches, activeIndex, target)
+                : previous.decorations
+                    .remove([highlight(old, true), highlight(target, false)])
+                    .add(transaction.doc, [highlight(old, false), highlight(target, true)]),
           };
         }
-        if (!transaction.docChanged) return previous;
+        if (!transaction.docChanged || !previous.query) return previous;
         // Its number in the list tells where to go on when the match itself was replaced, as in a
         // block built anew, and after undo, which can bring back the match before it.
         const kept = previous.target && transaction.mapping.mapResult(previous.target.from);
         const lost = kept?.deleted || isHistoryTransaction(transaction);
         const from = meta?.end ?? (lost ? undefined : kept?.pos);
+        if (blockLocal) {
+          const result = searchEditedBlock(transaction, previous, from, accepts);
+          if (result) return result;
+        }
         return configuredState(transaction.doc, previous, accepts, from);
       },
     },

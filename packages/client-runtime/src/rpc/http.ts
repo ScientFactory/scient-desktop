@@ -1,4 +1,5 @@
 import { ScientOverleafOperationError } from "@t3tools/contracts/scientOverleaf";
+import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import { ScientWordExportError } from "@t3tools/contracts/scientPandoc";
 import { ScientConversationImportError } from "@t3tools/contracts/scientConversationImport";
 import { ScientConversationExportError } from "@t3tools/contracts/scientConversationExport";
@@ -39,6 +40,7 @@ const isScientHttpOperationError = Schema.is(
     ScientConversationImportError,
     ScientWordExportError,
     ScientOverleafOperationError,
+    OfficeSaveError,
   ]),
 );
 // SCIENT-FORK:END
@@ -126,6 +128,7 @@ export type RemoteEnvironmentRequestError =
   | ScientWordExportError
   // SCIENT-FORK:START
   | ScientOverleafOperationError
+  | OfficeSaveError
   // SCIENT-FORK:END
   | EnvironmentRequestInvalidError
   | EnvironmentAuthInvalidError

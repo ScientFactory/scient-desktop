@@ -757,6 +757,9 @@ describe("a caption beside a scaled grid", () => {
   });
   it("adds a new caption before the whole box", () => {
     expect(caption(float(box, graphicx), "New")).toBe(float(`\n\\caption{New}\n${box}`, graphicx));
+    // A blank line would end the argument in the build, in a new caption or a changed one.
+    for (const title of ["", "\\caption{New}"])
+      expect(caption(float(title + box, graphicx), "Ne\n\nw")).toBeNull();
   });
   it("moves a caption around a sized group and a box environment", () => {
     moveBelow(r`{\small${grid}}`);

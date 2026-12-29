@@ -68,6 +68,12 @@ export function validateKeys(keys: string): void {
       throw new Error(`Invalid shortcut stroke: ${stroke}`);
   }
 }
+/** The letter a shortcut names: the typed one, or the physical key's on a non-Latin layout. */
+export function shortcutLetter(event: Pick<KeyboardEvent, "key" | "code">): string {
+  const key = event.key.toLowerCase();
+  if (/^[a-z]$/u.test(key)) return key;
+  return /^Key([A-Z])$/u.exec(event.code)?.[1]?.toLowerCase() ?? key;
+}
 export function eventStroke(
   event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> &
     Partial<Pick<KeyboardEvent, "isComposing" | "getModifierState">>,

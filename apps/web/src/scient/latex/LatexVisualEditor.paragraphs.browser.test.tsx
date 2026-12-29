@@ -79,6 +79,17 @@ describe("a new empty paragraph is written only once it has content", () => {
     expect(visual.source).toBe(original);
   });
 
+  it.each([
+    ["labelled", "\\section{Second heading}\\label{sec:two}"],
+    ["labelled on the next line", "\\section{Second heading}\n\\label{sec:two}"],
+    ["without a number", "\\section*{Second heading}"],
+  ])("Enter at the end of a heading %s starts a plain paragraph", async (_case, heading) => {
+    await using visual = await mount(doc(`${heading}\n\nAfter.`));
+    caretAfter(visual.editor, "Second heading");
+    await userEvent.keyboard("{Enter}Hi");
+    await vi.waitFor(() => expect(visual.source).toBe(doc(`${heading}\n\nHi\n\nAfter.`)));
+  });
+
   it("a save between the letters typed in it keeps them one undo step", async () => {
     await using visual = await mount(original);
     const { editor } = visual;
@@ -267,6 +278,40 @@ it("a new empty paragraph keeps its place when another writer changes the first 
   await vi.waitFor(() =>
     expect(visual.source).toBe(doc("First!\n\nHere\n\nOther.\n\nFirst.\n\n  Second.")),
   );
+});
+
+it("keeps the space just typed when another paragraph changes outside, and only while the file has it", async () => {
+  const original = doc(
+    "First.\n\n\\begin{itemize}\n\\item Point.\n\\item Next.\n\\end{itemize}\n\nResult\n\nResult follows.\n\nTail.",
+  );
+  await using visual = await mountVisual("browser-paragraphs", original);
+  const { editor } = visual;
+  const outside = async (source: string, shown: string) => {
+    visual.replaceSource(source);
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toContain(shown));
+  };
+  for (const [index, text] of ["First.", "Point."].entries()) {
+    caretAfter(editor, text);
+    await userEvent.keyboard(" one ");
+    await vi.waitFor(() => expect(visual.source).toContain(`${text} one `));
+    await outside(visual.source.replace(/Tail.*/u, `Tail${index}`), `Tail${index}`);
+    await userEvent.keyboard("two");
+    await vi.waitFor(() => expect(visual.source).toContain(`${text} one two`));
+  }
+  // A list item leaves the old space at the end of its line, where LaTeX ignores it.
+  expect(visual.source.replace(/ +$/gmu, "")).toBe(
+    original
+      .replace("First.", "First. one two")
+      .replace("Point.", "Point. one two")
+      .replace("Tail.", "Tail1"),
+  );
+  // The other writer takes the space away; the next paragraph has the same words and a space.
+  caretAfter(editor, "Result");
+  await userEvent.keyboard(" ");
+  await vi.waitFor(() => expect(visual.source).toContain("Result \n"));
+  await outside(visual.source.replace("Result \n", "Result\n").replace("Tail1", "Tail2"), "Tail2");
+  await userEvent.keyboard("s");
+  await vi.waitFor(() => expect(visual.source).toContain("\n\nResults\n\nResult follows."));
 });
 
 describe("a pending paragraph keeps its place through each separate outside change", () => {
@@ -613,4 +658,41 @@ describe("the first paragraph of a list item keeps the next gap", () => {
     await userEvent.keyboard("{Enter}New");
     await vi.waitFor(() => expect(visual.source).toBe(list("First.\n\\item New" + gap)));
   });
+});
+
+it("Enter splits a macro's argument only where the build takes a paragraph", async () => {
+  // \textbf reads a short argument, which a blank line ends; the second one stands in a group.
+  const setup = String.raw`\newcommand{\banner}[2]{{\textbf{#1}\par}{#2\par}}` + "\n";
+  await using visual = await mount(doc("\\banner{Own title}{Own subtitle}", setup));
+  const { editor } = visual;
+  caretAfter(editor, "Own ti");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  await userEvent.keyboard("Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own subtitle}", setup)),
+  );
+  caretAfter(editor, "Own sub");
+  await userEvent.keyboard("{Enter}Z");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZtle}{Own sub\n\nZtitle}", setup)),
+  );
+  const paste = (text: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    editor.view.dom.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+  caretAfter(editor, "Own tiZ");
+  paste("one\n\ntwo");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  paste("P");
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(doc("\\banner{Own tiZPtle}{Own sub\n\nZtitle}", setup)),
+  );
 });

@@ -1,3 +1,4 @@
+import { isLatexManuscript as isLatexPreviewFile } from "~/scient/latex/latexManuscript";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ProjectReadFileError } from "@t3tools/contracts/project";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -22,14 +23,17 @@ export const RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY = "t3code.renderMarkdownInDia
 export const isMarkdownPreviewFile = (path: string): boolean =>
   /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 
-export const isLatexPreviewFile = (path: string): boolean => /\.(?:tex|latex|ltx)$/i.test(path);
+export { isLatexPreviewFile };
 
-// SCIENT-FORK:START — compute, LaTeX, BibTeX and citation reveals keep their bounded source view
-// instead of streaming a large file in full.
-export const keepsBoundedSourceView = (path: string, citationRevealActive: boolean): boolean =>
+// SCIENT-FORK:START — streaming is a reader only, never a source for a document session.
+export const keepsBoundedSourceView = (
+  path: string,
+  citationRevealActive: boolean,
+  allowLatexReader = false,
+): boolean =>
   citationRevealActive ||
   computeSourceLanguageForPath(path) !== null ||
-  isLatexPreviewFile(path) ||
+  (isLatexPreviewFile(path) && !allowLatexReader) ||
   /\.bib$/i.test(path);
 // SCIENT-FORK:END
 

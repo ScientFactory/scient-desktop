@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { NodeViewContent, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { useGT } from "gt-react";
 import { latexWithoutComments } from "./latexSourceSyntax";
+import { latexBlockSwitchRun } from "./latexBlockSwitches";
 import "./latexEnvironmentContainer.css";
 
 /** `\today`, as the letter prints it on the day it is drawn. */
@@ -65,8 +66,15 @@ export function LatexEnvironmentContainerView({ node }: Pick<NodeViewProps, "nod
 /** A bare declaration at block level, kept in place as a small protected piece of source. */
 export function LatexBlockSwitchView({ source }: { source: string }) {
   const gt = useGT();
+  const run = latexBlockSwitchRun(source);
+  const silent =
+    run?.end === source.trimEnd().length &&
+    run.commands.every((name) =>
+      ["raggedbottom", "flushbottom", "pdfbookmark", "RaggedRight", "raggedright"].includes(name),
+    );
   return (
     <NodeViewWrapper
+      data-nonprinting={silent || undefined}
       className="scient-latex-block-switch"
       contentEditable={false}
       aria-label={gt`Layout command`}

@@ -15,8 +15,8 @@ export interface LatexDisplayMathKind {
   /** `row` numbers each row; `display` numbers the whole display once, on its last row. */
   readonly unit: "row" | "display";
   readonly numbered: boolean;
-  /** False: drawn with its rows and numbers but only Source changes it. */
-  readonly editable: boolean;
+  /** Fixed grids can only change cells within the original wrapper and column count. */
+  readonly editable: true | "fixed-grid";
 }
 
 const field = (name: string, argument = "") => ({
@@ -31,8 +31,13 @@ const KINDS: Readonly<Record<string, Omit<LatexDisplayMathKind, "numbered">>> = 
   flalign: { field: field("aligned"), fieldIsOuter: false, unit: "row", editable: true },
   gather: { field: field("gathered"), fieldIsOuter: false, unit: "row", editable: true },
   multline: { field: field("multline"), fieldIsOuter: true, unit: "display", editable: true },
-  alignat: { field: field("aligned"), fieldIsOuter: false, unit: "row", editable: false },
-  eqnarray: { field: field("array", "{rcl}"), fieldIsOuter: false, unit: "row", editable: false },
+  alignat: { field: field("aligned"), fieldIsOuter: false, unit: "row", editable: "fixed-grid" },
+  eqnarray: {
+    field: field("array", "{rcl}"),
+    fieldIsOuter: false,
+    unit: "row",
+    editable: "fixed-grid",
+  },
 };
 
 /** `displaymath` is the standard unnumbered display; it has no starred form. */
@@ -58,8 +63,8 @@ export function isEditableLatexDisplayEnvironment(environment: string): boolean 
   return latexDisplayMathKind(environment)?.editable === true;
 }
 
-export function isLockedLatexDisplayEnvironment(environment: string): boolean {
-  return latexDisplayMathKind(environment)?.editable === false;
+export function isFixedMathGrid(environment: string): boolean {
+  return latexDisplayMathKind(environment)?.editable === "fixed-grid";
 }
 
 /** Outer displays, including `subequations`: never valid inside another formula. */

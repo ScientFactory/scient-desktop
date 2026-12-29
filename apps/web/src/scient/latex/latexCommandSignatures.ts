@@ -15,6 +15,8 @@ const signatures = (pkg: string, args: string, names: string) =>
 
 const LATEX_COMMAND_SIGNATURES: ReadonlyMap<string, readonly LatexCommandSignature[]> = (() => {
   const entries = [
+    ...signatures("hyperref", "mm", "hypertarget"),
+    ...signatures("", "", "leavevmode"),
     ...signatures("siunitx", "omom", "SI"),
     ...signatures("siunitx", "om", "si num unit ang"),
     ...signatures("siunitx", "omm", "qty numrange"),
