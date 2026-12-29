@@ -70,6 +70,7 @@ import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts"
 import {
   atComputeStep,
   computeRunStatus,
+  forgetComputeSession,
   noteComputeCall,
 } from "../../../telemetry/ComputeCallFacts.ts";
 import { failedStartOf } from "../../../telemetry/ComputeFailures.ts";
@@ -1258,6 +1259,7 @@ export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(
   // A run id is unique in the project and reading it changes nothing, so the right session is used.
   const found = yield* findRun(scope, input.run);
   if (found?._tag === "session" && Option.isSome(runId)) {
+    yield* forgetComputeSession();
     return yield* describeSessionRun(scope, found.session, runId.value, waitSeconds, includeImages);
   }
   if (found?._tag === "file") {

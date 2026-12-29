@@ -24,6 +24,8 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { computeRunStatus } from "../../telemetry/ComputeCallFacts.ts";
+import { markFreshRunEnded } from "../../telemetry/NotebookRunAnalytics.ts";
 import { computeResultsStagingFolder } from "../compute/LocalComputeStore.ts";
 import * as ComputeSessionService from "../compute/ComputeSessionService.ts";
 import { inferTextColumnType } from "../data/cellText.ts";
@@ -168,6 +170,7 @@ const make = Effect.gen(function* () {
     const { request, result } = settled.execution;
     const source = request.source;
     if (source._tag !== "document" || source.origin !== "file" || result === null) return;
+    const runStatus = computeRunStatus(result.status);
     const publication = publicationFor(settled.projectId, request.sessionId, request.executionId);
     const stagingFolder = computeResultsStagingFolder(
       config.computeDir,
@@ -184,10 +187,16 @@ const make = Effect.gen(function* () {
         ),
       ));
     if (stagingFolder === null || !staged) {
-      yield* Deferred.succeed(publication, {
-        _tag: "failed",
-        message: "Only a whole saved script run from scratch publishes results.",
-      });
+      yield* Deferred.succeed(
+        publication,
+        markFreshRunEnded(
+          {
+            _tag: "failed",
+            message: "Only a whole saved script run from scratch publishes results.",
+          },
+          runStatus,
+        ),
+      );
       return;
     }
     const { session } = settled;
@@ -255,7 +264,10 @@ const make = Effect.gen(function* () {
             }),
       catch: resultsError("The result attempt could not be recorded."),
     }).pipe(Effect.ignore({ log: true }));
-    yield* Deferred.succeed(publication, outcome);
+    yield* Deferred.succeed(
+      publication,
+      outcome._tag === "failed" ? markFreshRunEnded(outcome, runStatus) : outcome,
+    );
   });
 
   const recoveryTime = yield* DateTime.now.pipe(Effect.map(DateTime.formatIso));

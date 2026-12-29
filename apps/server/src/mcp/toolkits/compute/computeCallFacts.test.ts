@@ -327,6 +327,25 @@ describe("what an agent's Compute call reports", () => {
     }),
   );
 
+  // regression: the run's report kept the runtime of the other session the call had named.
+  it.effect("reports the session that holds the run, not the one named with it", () =>
+    Effect.gen(function* () {
+      const other = session({ sessionId: "other", languageId: "r" });
+      const sent = yield* reported(
+        readScientComputeOutput({ session: "session", run: "elsewhere" }),
+        gateway({
+          listSessions: () => Effect.succeed([session({ runtime })]),
+          getExecution: () => Effect.succeed(null),
+          findRun: () =>
+            Effect.succeed({ session: other, execution: execution("elsewhere", null) }),
+        }),
+      );
+      expect(sent).toMatchObject({ language: "r" });
+      for (const field of ["runtimeSource", "runtimeVersion", "sessionUse"])
+        expect(sent).not.toHaveProperty(field);
+    }),
+  );
+
   it.effect("places a failed read of a run, and an inventory that could not be read", () =>
     Effect.gen(function* () {
       expect(

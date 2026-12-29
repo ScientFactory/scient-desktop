@@ -74,9 +74,8 @@ export function failedNotebookRun(
   return outcome;
 }
 
-/** A failed outcome of a script whose run ended in this state. */
-export function endedFreshRun(runStatus: ComputeRunStatus, message: string) {
-  const outcome = { _tag: "failed" as const, message };
+/** Marks a script's failed outcome with how its run ended; the outcome itself is unchanged. */
+export function markFreshRunEnded<A extends object>(outcome: A, runStatus: ComputeRunStatus): A {
   calls.set(outcome, { runStatus });
   return outcome;
 }
