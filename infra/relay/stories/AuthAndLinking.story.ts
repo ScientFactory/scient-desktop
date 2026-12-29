@@ -136,6 +136,9 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.User.completeLink(owner, impostor),
         Story.status(400, { reason: "environment_key_mismatch" }),
 
+        // SCIENT-FORK:START link-supersession — count only this unlink, after two account switches.
+        Story.External.clearRecorded("hookInboxCleared"),
+        // SCIENT-FORK:END link-supersession
         // Unlink revokes DB link + credential and clears held hook inbox even if Cloudflare delete fails,
         // without touching coworker's link.
         Story.Cloudflare.failTunnelOp("tunnel.delete"),

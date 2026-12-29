@@ -92,6 +92,7 @@ import { withSpanAttributes } from "../observability.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
 // SCIENT-FORK:START link-supersession
+import * as Clock from "effect/Clock";
 import * as LinkSupersession from "../environments/LinkSupersession.ts";
 // SCIENT-FORK:END link-supersession
 
@@ -277,7 +278,15 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
   });
   const respond = relayRequestDeadline(
-    httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
+    httpEffect.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      // SCIENT-FORK:START link-supersession — bound post-commit work by the original deadline.
+      Effect.provideService(
+        LinkSupersession.RequestDeadline,
+        (yield* Clock.currentTimeMillis) + RELAY_REQUEST_DEADLINE_MS,
+      ),
+      // SCIENT-FORK:END link-supersession
+    ),
     isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
   );
   return yield* HttpMiddleware.tracer(
@@ -1099,9 +1108,6 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
-    // SCIENT-FORK:START link-supersession — optional so the API runs without the relay database.
-    const linkSupersession = yield* Effect.serviceOption(LinkSupersession.LinkSupersession);
-    // SCIENT-FORK:END link-supersession
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
       .handle(
@@ -1180,49 +1186,6 @@ export const layerClientApi = HttpApiBuilder.group(
             yield* appendRelayCredentialResponseHeaders;
             const { userId } = yield* RelayClientPrincipal;
             const result = yield* linker.link({ userId, request: payload });
-            // SCIENT-FORK:START link-supersession — this key now belongs to this account only.
-            if (Option.isSome(linkSupersession)) {
-              const own = yield* links.getForUser({ userId, environmentId: result.environmentId });
-              const others = own
-                ? yield* linkSupersession.value
-                    .otherAccountUserIds({
-                      userId,
-                      environmentId: result.environmentId,
-                      environmentPublicKey: own.environmentPublicKey,
-                    })
-                    .pipe(
-                      Effect.catchTags({
-                        LinkSupersessionPersistenceError: () =>
-                          relayInternalErrorResponse("internal_error"),
-                      }),
-                    )
-                : [];
-              yield* Effect.forEach(
-                others,
-                (otherUserId) =>
-                  unlinkEnvironmentRecord({
-                    userId: otherUserId,
-                    environmentId: result.environmentId,
-                    managedEndpointNamespace: config.managedEndpointNamespace,
-                  }).pipe(
-                    // Past loading, the grant is already revoked: a leftover tunnel serves no one
-                    // and its allocation stays for the managed-endpoint sweep.
-                    Effect.catchTags({
-                      ManagedEndpointDeprovisioningFailed: (error) =>
-                        error.stage === "load-allocation"
-                          ? relayInternalErrorResponse("internal_error")
-                          : Effect.logWarning("Could not remove a superseded account's tunnel", {
-                              environmentId: result.environmentId,
-                              stage: error.stage,
-                            }),
-                    }),
-                  ),
-                { discard: true },
-              ).pipe(
-                Effect.catchTags({ SqlError: () => relayInternalErrorResponse("internal_error") }),
-              );
-            }
-            // SCIENT-FORK:END link-supersession
             return {
               ok: true,
               cloudUserId: userId,
