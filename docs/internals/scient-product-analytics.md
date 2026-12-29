@@ -373,6 +373,74 @@ is exported. Missing/evicted starts emit unavailable usage
 rather than attributing an unproven interval. Terminal failures/stops can consume
 tokens but usage remains Product-class, separate from Essential failures.
 
+### Conversation and fork continuity
+
+For builds with these fields, `provider.turn.sent`, `provider.turn.completed`,
+`provider.turn.failed` and `provider.turn.stopped` carry a `conversationRef` and
+a `runRef`. On a send, `submissionKind` separates the initial admission from a
+steer on a run already in progress. Admission can precede execution.
+Workspace preparation can retry under the same run ID. The observer deduplicates
+terminal events by run ID, so this path cannot establish a separate retry outcome. A different
+provider session or compaction can still belong to the same Scient conversation.
+A fork has a different conversation reference and carries its direct
+`parentConversationRef` where known. Follow those edges for nested forks.
+Side chats and delegated work do not establish a Scient fork edge.
+
+The observer hashes the local thread ID in memory. The analytics worker uses
+a separate random local key and the installation identity to produce a
+128-bit pseudonym before queuing the event on disk. The same installation
+can link events across restarts. Treat these links as persistent diagnostic
+metadata. No raw thread IDs, titles, messages or fork contents are added.
+Apply the existing availability, delivery and retention rules. Review this
+expanded event linkage and the feedback disclosure before rollout.
+
+`thread.created` counts listed, original threads and imports separately. Exclude
+delegation, moves and side chats. A new thread need never receive a turn.
+`thread.fork.failed` records an observed provisioning failure once per target
+during observation. The same worktree can later become ready. The observer
+only sees committed events, so it cannot count a rejected fork command.
+`thread.fork.completed` includes both references once setup is observed ready.
+Local forks can be ready at creation. Pending worktrees wait for readiness.
+A later turn can establish parentage even if the observer missed creation.
+Missing events, earlier versions, delivery loss and retention can leave gaps.
+A successful run alone does not establish that the person continued the same
+task or that their context was preserved. Evaluate an attached error only
+against the exact installation and failed run reference described in the
+[feedback contract](../../infra/scient-feedback/README.md).
+
+#### Turn, step and context evidence
+
+A terminal run records the last executing provider and selected model. A steer
+can restart the run on another provider. `provider.turn.usage` carries the same
+`runRef` when available so a private lookup can show the individual steps,
+including retries and child work. Sum tokens from one grain only. The provider
+step model key can fall back to the selection. `selectedEffort` comes from
+known model option values. Only an explicit root observation sets
+`observedEffort`. Both are closed categories. Missing means unknown.
+
+`contextBefore` and `contextLast` are ranges of reported used tokens divided
+by a positive context window at start and the last root measurement. They can
+be absent or stale. A context limit can come from a known failure code or
+a weaker local match on the terminal provider error. Only the category
+`code` or `message` leaves the computer. No error text is added.
+
+A standalone compaction command is manual, idle or automated. A compaction
+item on a normal prompt is provider-managed. Track its last status once
+per item, including provider items whose own node belongs to the root.
+A command without a matching item has unobserved compaction status even
+when the enclosing turn succeeds. No item does not rule out hidden compaction.
+
+The handoff strategy describes the plan. Only a consumed native fork or a
+matching delivery receipt on the current run establishes native, inline or
+injected delivery. A prepared or pending handoff alone cannot show delivery.
+Reported fork position is the source run ordinal in ranges when available.
+A merge-back alone does not establish a provider switch. Counts and elapsed
+times cover only the observed window, excluding missed history and other
+installations. A subsequent completed user turn is evidence of continued
+activity. It cannot establish that the reply preserved the right context.
+
+### Provider activity
+
 Existing provider discovery/readiness events mean observed ready, not a current
 signed-in account inventory. V2 `provider.turn.sent` measures a live,
 committed run admission (including queued work) or a new accepted steering
@@ -389,9 +457,10 @@ An unavailable watermark fails closed.
 The event subscription waits for the first valid watermark and can initialize
 after a later successful boundary; the fail-closed sentinel never becomes a
 permanent upstream stream cursor.
-The observer does not read message text or
-attachments; unknown input presence is omitted and attachment count stays
-`unknown`, rather than claiming an empty prompt. Existing explicit input
+Submission tracking does not read message bodies. The context observer checks
+the local command predicate on user messages (exact `/compact` and no attachments).
+It retains only the trigger category and initiator. Submission input presence
+is omitted when unknown and the attachment count stays `unknown`. Existing explicit input
 booleans and attachment buckets from older producers remain accepted.
 
 `provider.turn.usage` also carries who started the turn: `createdBy`,

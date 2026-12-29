@@ -229,6 +229,10 @@ function FeedbackDialog() {
 
   const screen = screenFor(pathname, threadRef !== null);
   const hasWords = draft.message.trim().length > 0;
+  const failedRunId =
+    preparation?.includeInstallationId && draft.source === "turn-error" && draft.error !== null
+      ? draft.failedRunId
+      : null;
   const canSubmit = preparation !== null && busy === null && (hasWords || draft.error !== null);
   const emailInvalid = draft.email.trim().length > 0 && !/^\S+@\S+\.\S+$/.test(draft.email.trim());
 
@@ -299,6 +303,7 @@ function FeedbackDialog() {
         includeInstallationId: preparation.includeInstallationId,
         details: preparation.details,
         error: draft.error,
+        ...(failedRunId ? { failedRunId } : {}),
         screenshot: draft.screenshot?.jpeg ?? null,
         logs: draft.logs,
         conversation: draft.conversation,
@@ -332,6 +337,7 @@ function FeedbackDialog() {
             includeInstallationId: preparation.includeInstallationId,
             details: preparation.details,
             error: draft.error,
+            includeFailedRun: !!failedRunId,
             screenshot: draft.screenshot !== null,
             logs: draft.logs !== null,
             conversation: draft.conversation === null ? null : (draft.conversationDetail ?? ""),
@@ -387,7 +393,7 @@ function FeedbackDialog() {
                   label={gt({ context: "the error attached to a feedback report" })`Error`}
                   detail={draft.error.message.split("\n")[0] ?? ""}
                   removeLabel={gt`Remove error`}
-                  onRemove={() => updateFeedbackDraft({ error: null })}
+                  onRemove={() => updateFeedbackDraft({ error: null, failedRunId: null })}
                 >
                   <TextPreview text={draft.error.message} />
                 </AttachmentRow>

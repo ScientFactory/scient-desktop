@@ -356,13 +356,13 @@
     },
     {
       "path": "packages/scient-provider-runtime/src/managedRuntimePolicy.ts",
-      "anchor": "omp: { revision: 1",
+      "anchor": "omp: { revision: 2",
       "purpose": "Pin Oh My Pi's managed runtime contract revision."
     },
     {
       "path": "scripts/lib/managed-runtime-catalog.ts",
       "anchor": "discoverOmp",
-      "purpose": "Discover stable Oh My Pi releases within the supported major for the catalog."
+      "purpose": "Discover stable Oh My Pi releases within the supported majors for the catalog."
     },
     {
       "path": "scripts/qualify-managed-runtime-catalog.ts",

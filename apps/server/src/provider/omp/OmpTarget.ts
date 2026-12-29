@@ -1,4 +1,8 @@
-import { OMP_MINIMUM_VERSION, OMP_SUPPORTED_MAJOR } from "@scientfactory/provider-runtime";
+import {
+  isSupportedOmpMajor,
+  OMP_MINIMUM_VERSION,
+  OMP_SUPPORTED_MAJOR,
+} from "@scientfactory/provider-runtime";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import type { OmpRpcModel } from "effect-omp-rpc/schema";
@@ -69,15 +73,14 @@ export interface OmpTarget {
   readonly newerAppDetail?: string;
   /**
    * The product resumes a session written by any earlier Oh My Pi release, and is checked to before
-   * each release. Without it, a resume cursor resumes only on the major that wrote it.
+   * each release. Otherwise only individually qualified major upgrades can resume.
    */
   readonly resumesEarlierUpstreamSessions?: boolean;
 }
 
 /** True for an Oh My Pi release whose RPC surface this server is qualified against. */
 const isSupportedOmpRuntimeVersion = (version: string): boolean =>
-  compareSemverVersions(version, OMP_MINIMUM_VERSION) >= 0 &&
-  Number(version.split(".")[0] ?? "0") === OMP_SUPPORTED_MAJOR;
+  compareSemverVersions(version, OMP_MINIMUM_VERSION) >= 0 && isSupportedOmpMajor(version);
 
 const parseOmpVersion = (output: string): string | undefined =>
   output.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/u)?.[0];
@@ -102,7 +105,7 @@ export const ompTarget: OmpTarget = {
       ? { version, runtimeVersion: version }
       : undefined;
   },
-  unsupportedDetail: `Scient supports Oh My Pi ${OMP_MINIMUM_VERSION} and later ${OMP_SUPPORTED_MAJOR}.x releases. Check the configured executable.`,
+  unsupportedDetail: `Scient supports Oh My Pi ${OMP_MINIMUM_VERSION} through ${OMP_SUPPORTED_MAJOR}.x. Check the configured executable.`,
   minimumVersion: OMP_MINIMUM_VERSION,
   noModelsHint: "Add a custom model, or sign in to a model provider in Oh My Pi.",
 };

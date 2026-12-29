@@ -574,6 +574,11 @@ export function deriveThreadStructureRuntime(
     providerName: providerSession?.driver ?? null,
     ...threadErrorSummary(failureItem?.failure ?? null, sessionError),
     lastErrorSource: threadErrorSource(failureItem, sessionError, projection),
+    // SCIENT-FORK: never assign a session-only error to the latest run by timing.
+    ...(failureItem !== null &&
+    (sessionError === null || sessionError === failureItem.failure.message)
+      ? { lastErrorRunId: failureItem.runId }
+      : {}),
   };
 }
 

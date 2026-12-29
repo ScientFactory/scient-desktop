@@ -131,7 +131,12 @@ const FeedbackReportFields = Schema.Struct({
     ...FeedbackAppDetails.fields,
     installationId: Schema.optionalKey(FeedbackInstallationId),
   }),
-  error: Schema.optionalKey(FeedbackErrorContext),
+  error: Schema.optionalKey(
+    Schema.Struct({
+      ...FeedbackErrorContext.fields,
+      runRef: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))),
+    }),
+  ),
   attachments: Schema.Array(FeedbackAttachmentSummary).check(Schema.isMaxLength(3)),
 });
 
@@ -140,6 +145,12 @@ export const FeedbackReport = FeedbackReportFields.check(
   Schema.makeFilter((report: typeof FeedbackReportFields.Type) => {
     if (report.message.trim().length === 0 && report.error === undefined) {
       return "A report needs a message or an error.";
+    }
+    if (
+      report.error?.runRef !== undefined &&
+      (report.source !== "turn-error" || !report.app.installationId)
+    ) {
+      return "A failed turn reference requires a linked error report.";
     }
     const kinds = new Set(report.attachments.map((attachment) => attachment.kind));
     if (kinds.size !== report.attachments.length) return "Each attachment kind appears once.";
@@ -198,6 +209,8 @@ export interface FeedbackSubmitRequest {
   /** The details shown in the dialog's "What's sent", sent unchanged. */
   readonly details: FeedbackAppDetails;
   readonly error: FeedbackErrorContext | null;
+  /** Local IPC only. The desktop sends only the opaque reference with a disclosed error. */
+  readonly failedRunId?: string;
   readonly screenshot: Uint8Array | null;
   readonly logs: string | null;
   readonly conversation: string | null;

@@ -129,7 +129,13 @@ export function startAnalyticsWorker(
       token = NodeCrypto.randomBytes(32).toString("hex");
       outbox.writeMeta("installation_token", token);
     }
-    return { id, token } as const;
+    // Separate from credentials. Never sent, even with an explicitly attached error report.
+    let conversationKey = outbox.readMeta("conversation_key");
+    if (!conversationKey) {
+      conversationKey = NodeCrypto.randomBytes(32).toString("hex");
+      outbox.writeMeta("conversation_key", conversationKey);
+    }
+    return { id, token, conversationKey } as const;
   };
   let installation: ReturnType<typeof ensureInstallationIdentity>;
   try {
@@ -140,6 +146,27 @@ export function startAnalyticsWorker(
     input.port.close();
     return;
   }
+
+  // Only a per-installation pseudonym enters SQLite or the wire. Key both sides of a fork
+  // identically so a later turn on the parent still matches, even after a restart.
+  const scopedProperties = (properties: AnalyticsEvent["properties"]) => {
+    const { conversationRef, parentConversationRef } = properties;
+    if (conversationRef === undefined && parentConversationRef === undefined) return properties;
+    const scoped = { ...properties };
+    for (const field of ["conversationRef", "parentConversationRef"] as const) {
+      const value = properties[field];
+      delete scoped[field];
+      if (typeof value === "string" && /^[0-9a-f]{32}$/u.test(value)) {
+        scoped[field] = NodeCrypto.createHmac("sha256", installation.conversationKey)
+          .update(installation.id)
+          .update(":")
+          .update(value)
+          .digest("hex")
+          .slice(0, 32);
+      }
+    }
+    return scoped;
+  };
 
   let closed = false;
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -353,7 +380,11 @@ export function startAnalyticsWorker(
       switch (command.type) {
         case "enqueue": {
           const events: AnalyticsEvent[] = command.events.map(
-            ({ priority: _priority, ...event }) => ({ ...event, distinct_id: installation.id }),
+            ({ priority: _priority, ...event }) => ({
+              ...event,
+              properties: scopedProperties(event.properties),
+              distinct_id: installation.id,
+            }),
           );
           const accepted = outbox.enqueueBatch(
             events,

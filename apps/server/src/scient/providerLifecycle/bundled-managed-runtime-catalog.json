@@ -481,7 +481,7 @@
       }
     },
     "omp": {
-      "contractRevision": 1,
+      "contractRevision": 2,
       "channel": "stable",
       "version": "18.22.2",
       "artifacts": {

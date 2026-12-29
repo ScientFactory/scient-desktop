@@ -668,18 +668,20 @@ describe("managed runtime release discovery", () => {
     expect(Object.keys(result.catalog.providers.droid!.artifacts)).toHaveLength(6);
   });
 
-  it("discovers the newest Oh My Pi patch of the supported major past a newer major", async () => {
-    const current = validateManagedRuntimeCatalog(bundledCatalogJson);
-    const patch = "18.99.1";
+  it("upgrades the historical Oh My Pi catalog to 19 while skipping unqualified majors", async () => {
+    const previous = structuredClone(bundledCatalogJson);
+    previous.providers.omp.contractRevision = 1;
+    const current = validateManagedRuntimeCatalog(previous);
+    const patch = "19.99.1";
     const fetch_ = async (input: URL, init?: RequestInit) => {
       const url = input.toString();
       if (url === OMP_RELEASES_URL) {
         return Response.json([
-          ompRelease("19.0.1"),
-          { ...ompRelease("18.99.2"), prerelease: true },
-          { ...ompRelease("18.99.3"), draft: true },
+          ompRelease("20.0.1"),
+          { ...ompRelease("19.99.2"), prerelease: true },
+          { ...ompRelease("19.99.3"), draft: true },
           { tag_name: "nightly", draft: false, prerelease: false },
-          { ...ompRelease("18.99.9"), tag_name: "18.99.9" },
+          { ...ompRelease("19.99.9"), tag_name: "19.99.9" },
           ompRelease(patch),
           ompRelease("18.99.0"),
         ]);
@@ -693,6 +695,7 @@ describe("managed runtime release discovery", () => {
     const result = await refreshManagedRuntimeProvider(current, "omp", fetch_);
     expect(result.changedProviders).toEqual(["omp"]);
     expect(result.catalog.providers.omp?.version).toBe(patch);
+    expect(result.catalog.providers.omp?.contractRevision).toBe(2);
     expect(Object.keys(result.catalog.providers.omp!.artifacts)).toHaveLength(6);
   });
 

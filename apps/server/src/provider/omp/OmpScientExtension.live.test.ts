@@ -29,7 +29,12 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import { makeOmpTextGeneration } from "../../textGeneration/OmpTextGeneration.ts";
 import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
+import {
+  SCIENT_CONNECTOR_LOAD_MODE_ENV,
+  scientConnectorLoadMode,
+} from "../scient/ScientAgentToolLoading.ts";
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
@@ -180,6 +185,7 @@ const makeStubModel = () => {
  */
 const makeScriptedStubModel = (
   steps: ReadonlyArray<{ readonly name: string; readonly arguments: unknown }>,
+  answer = "SCIENT_LIVE_OK",
 ) => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
@@ -221,7 +227,7 @@ const makeScriptedStubModel = (
         );
         response.write(chunk({}, "tool_calls"));
       } else {
-        response.write(chunk({ content: "SCIENT_LIVE_OK" }));
+        response.write(chunk({ content: answer }));
         response.write(chunk({}, "stop"));
       }
       response.end("data: [DONE]\n\n");
@@ -236,6 +242,10 @@ const makeFakeScientMcp = (echoResult?: string) => {
   let rejected = 0;
   const server = NodeHttp.createServer((request, response) => {
     void readBody(request).then((raw) => {
+      if (request.method !== "POST") {
+        response.writeHead(405).end();
+        return;
+      }
       if (request.headers.authorization !== TOKEN) {
         rejected += 1;
         response.writeHead(401).end();
@@ -445,6 +455,49 @@ const toolNames = (state: unknown): ReadonlyArray<string> => {
 };
 
 describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
+  it.live(
+    "generates a title through the custom model bridge without offering tools",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* scopedRoot("isolated-title");
+          // Stock OMP can finish profile MCP discovery after session_start.
+          const mcp = makeFakeScientMcp();
+          const mcpPort = yield* listen(mcp.server);
+          NodeFS.writeFileSync(
+            NodePath.join(root, "agent", "mcp.json"),
+            JSON.stringify({
+              mcpServers: {
+                qualification: {
+                  type: "http",
+                  url: `http://127.0.0.1:${mcpPort}/mcp`,
+                  headers: { Authorization: TOKEN },
+                },
+              },
+            }),
+          );
+          const stub = makeScriptedStubModel([], '{"title":"Bridge test","needsRefinement":false}');
+          const port = yield* listen(stub.server);
+          const instanceId = ProviderInstanceId.make("omp-title-live");
+          const service = yield* makeOmpTextGeneration(
+            ompQualifyTarget,
+            { binaryPath: binary! },
+            yield* isolatedEnvironment(root),
+            yield* makeStubModelFactory(root, `http://127.0.0.1:${port}/v1`, instanceId),
+          );
+          const result = yield* service.generateThreadTitle({
+            cwd: root,
+            message: "Name this thread",
+            modelSelection: createModelSelection(instanceId, "scient_stub/stub-model"),
+          });
+          expect(result.title).toBe("Bridge test");
+          expect(stub.requests.length).toBeGreaterThan(0);
+          for (const request of stub.requests) expect(request.tools ?? []).toEqual([]);
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
+    60_000,
+  );
+
   it.live(
     "loads the Scient extension beside custom models, lists its tools as essential, and appends awareness",
     () =>
@@ -1094,12 +1147,16 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           // The probe really printed both environments.
           expect(shellEnvironment).toMatch(/^PATH=/mu);
           expect(parentEnvironment).toContain(`${ompQualifyStateVariable}=`);
-          const names = shellEnvironment
-            .split("\n")
-            .map((line) => line.split("=", 1)[0] ?? "")
-            .filter((name) => scientInternalName.test(name));
-          expect(names).toEqual([]);
-          expect(parentEnvironment).not.toMatch(scientInternalAssignment);
+          // Stock OMP can pass the extension's non-secret load mode through to bash.
+          // Only the exact mode for this executable is allowed in either environment.
+          const { version, runtimeVersion } = client!;
+          const mode = scientConnectorLoadMode(ompQualifyTarget, { version, runtimeVersion });
+          const modeLine =
+            mode === "essential" ? undefined : `${SCIENT_CONNECTOR_LOAD_MODE_ENV}=${mode}`;
+          for (const environment of [shellEnvironment, parentEnvironment]) {
+            const internal = environment.split("\n").filter((line) => line !== modeLine);
+            expect(internal.join("\n")).not.toMatch(scientInternalAssignment);
+          }
           const leaked = [...(launch?.secrets ?? [])].filter((secret) => shell!.includes(secret));
           expect(leaked).toEqual([]);
 

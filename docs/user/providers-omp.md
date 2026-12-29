@@ -10,20 +10,20 @@ install a chosen version, follows npm `latest` across major versions, and has no
 You can use Oh My Pi in two ways:
 
 - **Your own installation.** When provider update checks are on, Scient shows a notice for a newer
-  stable release in the same major version, read from the channel that installed it: npm `latest`
+  stable release in a supported major version, read from the channel that installed it: npm `latest`
   for bun, npm and the standalone installer, the `can1357/tap` formula for Homebrew, and the GitHub
   release for mise and as a fallback. A failed check is retried on the next refresh. The notice
   gives the command to run yourself, usually `omp update`, and names Scient-managed Oh My Pi when
   Scient has a qualified private runtime for your computer. Nix installations are not checked.
 - **Scient-managed Oh My Pi.** On the desktop app for macOS (Apple silicon and Intel), Windows
-  (x64 and ARM64) and Linux (x64 and ARM64, glibc), Scient can install a private copy of Oh My Pi (18.2.8 in the catalog bundled with this release) through the same
+  (x64 and ARM64) and Linux (x64 and ARM64, glibc), Scient can install a private copy of Oh My Pi through the same
   install, repair, update and removal pipeline as its other managed providers. Each release in
   Scient's catalog is checksum-verified and qualified first, including an RPC handshake and a state
   request against the installed binary. The copy updates only when the catalog has a newer qualified
   release, and only after you click **Update**. It leaves any system installation untouched.
 
-Oh My Pi 18.2.8 or newer, below major 19, is supported. Scient refuses a newer major it has not
-qualified instead of guessing.
+Scient supports Oh My Pi 18.x starting at 18.2.8 and all 19.x releases. You can continue an
+18.x conversation after upgrading to 19.x. Once saved on 19.x, it cannot resume on 18.x.
 
 ## Setup
 
@@ -170,8 +170,8 @@ holding the selected model opens with the picker, and searching lists every matc
   `/Users/alice/notes.md` path, is sent as ordinary text, exactly as OMP would treat it. When
   command discovery itself fails, every slash invocation stays blocked so an unreported command is
   never forwarded. Scient does not import those commands or skills into its own skill library.
-  The settings list is a conservative built-in list from a probe that adds `--no-session
-  --no-tools --no-extensions --no-skills --no-rules`; a running conversation validates against its
+  The settings list comes from a temporary probe with tools, extension discovery, skills and
+  rules disabled. A running conversation validates against its
   live profile-specific catalog without publishing that catalog globally.
 - Rely on a fixed event set. With Oh My Pi 18.3.1 or newer, Scient pins the session's events to the
   kinds it understands (`set_event_filter`) at startup, so a new Oh My Pi event cannot break or
@@ -239,15 +239,15 @@ project or to your Oh My Pi home.
 
 A resumed conversation reopens only the session file recorded for that provider instance and
 identity. Scient stores that file under a hashed directory, not the raw thread id. The resume
-identity is the provider instance, the effective Oh My Pi home and profile, the workspace, the RPC
-protocol, and the Oh My Pi major version. The executable is not part of it: the transcript lives in
-Scient's own per-conversation session directory, so switching between a system installation and
+identity is the provider instance, the effective Oh My Pi home and profile, the workspace, and the
+RPC protocol. An 18.x conversation can resume on 19.x. The reverse is unsupported. Scient keeps
+the transcript in its own per-conversation directory, so switching between a system installation and
 Scient-managed Oh My Pi, or a package-manager upgrade that moves the executable, resumes the same
 conversation. The cursor also records the launch policy and the last Oh My Pi request id when one
 exists. Scient does not use that id to skip a prompt, so sending the same prompt again can run the
 work again. Resume checks that the file is a readable regular file inside that directory after
-resolving symlinks. A cursor from another instance, workspace, home or profile, protocol, major Oh My
-Pi version, or an unreadable path is rejected.
+resolving symlinks. A cursor from another instance, workspace, home or profile, protocol, or an
+unreadable path is rejected.
 
 Cursors written before this identity format are handled explicitly. A cursor from the first
 format, whose executable identity depended on `PATH`, is rejected with a message asking you to start
@@ -257,9 +257,11 @@ message.
 
 ## Qualification
 
-The evidence covers macOS Apple silicon only:
+Checks on macOS with Apple silicon used temporary profiles or recorded data.
 
-- opt-in suites run against a real system `omp` 18.3.1, each in a temporary home with synthetic
+- Stock 19.8.16 completed a full local Qwen3 4B turn and reopened an 18.22.2 conversation.
+  The model repeated its earlier reply from that conversation after the upgrade.
+- Opt-in suites run against a real system `omp` 18.3.1, each in a temporary home with synthetic
   keys and local stub or Ollama models: discovery, session start and stop, a full model turn and
   resume, custom models and their refresh, inline and `read`-tool images, Scient tools and
   awareness, and background jobs: a continuation, Stop, and a message sent while a job runs;
@@ -271,11 +273,10 @@ The evidence covers macOS Apple silicon only:
   unknown-model errors, retries, output-limit stop) replayed through the client and adapter.
 
 The Scient-managed runtime pipeline has also been run natively on macOS arm64 and x64, Linux glibc
-arm64 and x64, and Windows x64 and ARM64 hosted runners with Oh My Pi 18.4.3: download, checksum,
-smoke test, the RPC handshake and state request after install and after repair, and removal (five
-times on each Windows runner). The bundled 18.2.8 binaries for targets other than macOS arm64 have
-not been run natively; a qualified newer release from the catalog supersedes them when update
-checks are on.
+arm64 and x64, and Windows x64 and ARM64 hosted runners with Oh My Pi 18.4.3 and 19.8.16.
+Checks covered download, checksum, startup, the RPC handshake and state request after install
+and repair, and removal (five times on each Windows runner). The bundled catalog includes 18.22.2. Newer qualified versions
+are offered through the managed catalog when update checks are on.
 
 Conversations on Windows and Linux (process-tree cleanup during a turn, full model turns) and
 hosted-account flows are not claimed by this evidence.

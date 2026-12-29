@@ -1,15 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash inside a pure event mapper.
 import * as NodeCrypto from "node:crypto";
 
-/**
- * Joins one run's analytics events (its outcome, its request totals) without sending its id: a
- * one-way hash of a random local id, so the reports cannot be traced back to a thread.
- */
-export function analyticsRunRef(runId: string): string {
+export { analyticsRunRef } from "@t3tools/shared/scientAnalyticsRunRef";
+
+/** Local digest only. The outbox worker keys it separately for each analytics installation. */
+export function conversationDigest(threadId: string): string {
   return NodeCrypto.createHash("sha256")
-    .update(`scient-analytics-run:${runId}`)
+    .update(`scient-analytics-conversation:${threadId}`)
     .digest("hex")
-    .slice(0, 16);
+    .slice(0, 32);
 }
 
 /** Pairs a sign-in's start with its outcome the same way, from its local operation id. */

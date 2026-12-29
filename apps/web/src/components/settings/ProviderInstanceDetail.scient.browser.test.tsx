@@ -1,6 +1,7 @@
 import "../../index.css";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it } from "vite-plus/test";
@@ -30,16 +31,23 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
-async function renderDetail(liveProvider: ServerProvider) {
+async function renderDetail(
+  liveProvider: ServerProvider,
+  options: { binaryPath?: string; readOnly?: boolean } = {},
+) {
   return render(
     <ProviderInstanceDetail
       codexCliSwitch={{ notice: null, switchBack: null }}
       environmentId={environmentId}
       instanceId={liveProvider.instanceId}
-      instance={{ driver: liveProvider.driver, enabled: liveProvider.enabled }}
+      instance={{
+        driver: liveProvider.driver,
+        enabled: liveProvider.enabled,
+        config: options.binaryPath ? { binaryPath: options.binaryPath } : undefined,
+      }}
       driverOption={providerClients.get(liveProvider.driver)}
       provider={liveProvider}
-      readOnly={false}
+      readOnly={options.readOnly ?? false}
       canWriteSettings
       projectOverride={undefined}
       secretSources={[]}
@@ -137,6 +145,101 @@ it("only promises a saved list when models are retained", async () => {
 });
 
 describe("ProviderInstanceDetail", () => {
+  function uninstalled(
+    driver: ServerProvider["driver"],
+    runtime: Partial<ProviderRuntimeSummary> = {},
+  ) {
+    return provider({
+      driver,
+      instanceId: ProviderInstanceId.make(driver),
+      installed: false,
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      connection: {
+        methods: [],
+        canDisconnect: false,
+        operation: null,
+        runtime: {
+          source: "missing",
+          supportTier: "fully_assisted",
+          target: "darwin-arm64",
+          actions: ["install"],
+          managedVersion: null,
+          previousManagedVersion: null,
+          operation: null,
+          message: "Install available.",
+          ...runtime,
+        },
+      },
+    });
+  }
+
+  it.each(providerClients.definitions.map(({ driverKind }) => driverKind))(
+    "shows the offered install without a launch warning for %s",
+    async (driver) => {
+      await using screen = await renderDetail(uninstalled(driver));
+      const header = screen.container.querySelector("header");
+      expect(header?.textContent).toContain("Not installed");
+      expect(header?.textContent).toContain("Install");
+      expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+    },
+  );
+
+  it("uses the latest probe for a removed system command and keeps managed failures visible", async () => {
+    const agent = ProviderDriverKind.make("scient");
+    await using removed = await renderDetail(uninstalled(agent, { source: "system" }));
+    expect(removed.container.querySelector('[role="alert"]')).toBeNull();
+    await using broken = await renderDetail(
+      uninstalled(agent, { source: "scient_managed", actions: ["repair"] }),
+    );
+    expect(broken.container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("leaves installation guidance to the setup row when no build is offered", async () => {
+    await using screen = await renderDetail({
+      ...uninstalled(ProviderDriverKind.make("antigravity"), { actions: [] }),
+      setup: { canAuthenticate: true, canInstall: false },
+    });
+    expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("distinguishes an unprepared ACP agent from a missing runner", async () => {
+    const agent = provider({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      instanceId: ProviderInstanceId.make("acpRegistry_example"),
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      setup: { canInstall: false, canAuthenticate: false },
+      message: "Agent has not been prepared.",
+    });
+    await using pending = await renderDetail(agent);
+    expect(pending.container.querySelector('[role="alert"]')).toBeNull();
+    await using broken = await renderDetail({
+      ...agent,
+      status: "error",
+      message: "Runner unavailable.",
+    });
+    expect(broken.container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("keeps manual installation help quiet and flags a broken custom command", async () => {
+    const pi = uninstalled(ProviderDriverKind.make("pi"), {
+      actions: [],
+      supportTier: "manual_or_advanced_only",
+    });
+    await using manual = await renderDetail(pi, { readOnly: true });
+    expect(manual.container.querySelector('[aria-label="Copy install command"]')).not.toBeNull();
+    expect(manual.container.querySelector('[role="alert"]')).toBeNull();
+    await using readOnly = await renderDetail(uninstalled(pi.driver), { readOnly: true });
+    expect(readOnly.container.querySelector('[aria-label="Copy install command"]')).not.toBeNull();
+    await using custom = await renderDetail(pi, { binaryPath: "/missing/pi" });
+    const warning = custom.container.querySelector('[role="alert"]');
+    expect(warning?.textContent).toContain("Can't start /missing/pi");
+    expect(warning?.textContent).toContain("Edit command");
+  });
+
   it("shows the account email by default and lets the user hide and reveal it", async () => {
     await using screen = await renderDetail(
       provider({ auth: { status: "authenticated", email: "developer@example.com" } }),
