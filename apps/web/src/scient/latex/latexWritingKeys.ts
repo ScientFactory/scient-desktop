@@ -29,11 +29,15 @@ function textEndpoint(view: EditorView, node: Node | null, offset: number) {
   }
 }
 
-function syncBeforeMotion(view: EditorView, event: KeyboardEvent) {
+// Native typing already lands at the clicked caret. History also needs that
+// caret before the edit, or Undo can send the next key to the previous block.
+function syncBeforeInput(view: EditorView, event: KeyboardEvent | InputEvent) {
   if (
-    !/^(?:ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|Backspace|Delete|Enter|Tab)$/u.test(
-      event.key,
-    ) ||
+    ("key" in event
+      ? !/^(?:ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|Backspace|Delete|Enter|Tab)$/u.test(
+          event.key,
+        )
+      : event.inputType !== "insertText") ||
     event.defaultPrevented ||
     event.isComposing ||
     view.composing ||
@@ -94,7 +98,10 @@ export const LatexWritingKeys = Extension.create({
   addProseMirrorPlugins() {
     return [
       new Plugin({
-        props: { handleDOMEvents: { keydown: syncBeforeMotion }, handleKeyDown: stayAtLineEdge },
+        props: {
+          handleDOMEvents: { keydown: syncBeforeInput, beforeinput: syncBeforeInput },
+          handleKeyDown: stayAtLineEdge,
+        },
       }),
       latexApostrophePlugin(),
     ];

@@ -1993,6 +1993,12 @@ document caret. A click, input, changed document or window blur invalidates stal
 restoration. Owned portaled menus/selects preserve selection; other focus choices
 release it.
 
+A click can move the browser caret before the editor receives `selectionchange`.
+For ordinary text insertion, `latexWritingKeys.ts` checks the live text endpoints
+against the focused editor before the edit enters history. This lets Undo restore
+the clicked position even when typing follows the click immediately. Composition
+keeps its own selection.
+
 Ctrl/Cmd+A expands from the innermost scope through parents, retaining distinct
 owners even when their ranges coincide. Clicking/moving/typing resets that ladder.
 Formatting entry follows authored outer-to-inner marks when the source projection

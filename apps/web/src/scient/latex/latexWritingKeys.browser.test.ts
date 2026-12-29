@@ -98,6 +98,25 @@ it.each([
   expect(ev.defaultPrevented).toBe(false);
 });
 
+it("returns to the clicked paragraph on Undo when typing beats selectionchange", () => {
+  using fixture = open("First</p><p>second");
+  const { editor } = fixture;
+  const { view } = editor;
+  view.focus();
+  const text = view.dom.querySelectorAll("p")[1]!.firstChild!;
+  const caret = view.posAtDOM(text, 3);
+  document.getSelection()!.collapse(text, 3);
+  // The browser inserts at its own caret even if the editor still points at First.
+  view.dom.dispatchEvent(
+    new InputEvent("beforeinput", { inputType: "insertText", data: "Z", bubbles: true }),
+  );
+  view.dispatch(view.state.tr.insertText("Z", caret, caret));
+  expect(editor.commands.undo()).toBe(true);
+  expect(view.state.selection.head).toBe(caret);
+  view.dispatch(view.state.tr.insertText("Q"));
+  expect(view.state.doc.lastChild?.textContent).toBe("secQond");
+});
+
 it("does not adopt composition, stale text or another input's selection", () => {
   using fixture = open("First</p><p>second");
   const { view } = fixture.editor;
