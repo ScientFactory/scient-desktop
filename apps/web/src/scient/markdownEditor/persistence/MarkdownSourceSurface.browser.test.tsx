@@ -214,11 +214,12 @@ function reviewPanel(lease: MarkdownPersistenceLease, rendered = false) {
 }
 
 it.each(
-  ["Source", "Rendered"].flatMap((view) =>
-    ["automatic", "placed"].flatMap((caret) =>
-      ["Keep my draft", "Use the file"].map((choice) => ({ view, caret, choice })),
-    ),
-  ),
+  ["Source", "Rendered"].flatMap((view) => [
+    { view, caret: "automatic", choice: "Keep my draft" },
+    { view, caret: "placed", choice: "Keep my draft" },
+    // Even a deliberately placed caret must not reclaim focus while reading the file.
+    { view, caret: "placed", choice: "Use the file" },
+  ]),
 )("restored Markdown $view with $caret caret after $choice", async ({ view, caret, choice }) => {
   const target = {
     environmentId: EnvironmentId.make("restored-md"),

@@ -1244,7 +1244,7 @@ describe("the LaTeX surface on a document session", () => {
     },
   );
 
-  it.each(["source", "split", "remount", "chapter"] as const)(
+  it.each(["remount", "chapter"] as const)(
     "keeps native Undo for Source input before Visual takes over in %s",
     async (mode) => {
       sourcePane.real = true;
@@ -1256,7 +1256,7 @@ describe("the LaTeX surface on a document session", () => {
       await using screen = await setup(undefined, mode);
       vi.useRealTimers();
       await mount(screen, "visual");
-      await mount(screen, mode === "split" || mode === "chapter" ? "split" : "source");
+      await mount(screen, mode === "chapter" ? "split" : "source");
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
@@ -1265,6 +1265,19 @@ describe("the LaTeX surface on a document session", () => {
       const typed = BASE.replace("{article}", "{article}q");
       expect(lease.getSnapshot().draftSource).toBe(typed);
       const replay = vi.fn(() => false);
+      const checkNativeHistory = async () => {
+        await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+        expect(replay).not.toHaveBeenCalled();
+        expect(lease.getSnapshot().draftSource).toBe(BASE);
+        await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+        expect(lease.getSnapshot().draftSource).toBe(typed);
+        expect(replay).not.toHaveBeenCalled();
+      };
+      await act(() => visual.props!.liveHistory!(replay));
+      expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
+      await checkNativeHistory();
+      await act(() => visual.props!.liveHistory!(null));
+
       const reveal = async (path: string, source: string) => {
         await act(() =>
           visual.props!.onRevealSource!({
@@ -1284,24 +1297,17 @@ describe("the LaTeX surface on a document session", () => {
         await reveal("chapter.tex", "A chapter.");
         await expect.element(textbox).toHaveAttribute("contenteditable", "true");
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      }
-      if (mode === "remount") await mount(screen, "visual");
+      } else await mount(screen, "visual");
       await act(() => visual.props!.liveHistory!(replay));
       expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
       if (mode === "chapter") {
         await reveal(relativePath, typed);
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
-      }
-      if (mode === "remount") {
+      } else {
         await mount(screen, "source");
         await userEvent.click(textbox, { position: { x: 300, y: 5 } });
       }
-      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      expect(replay).not.toHaveBeenCalled();
-      expect(lease.getSnapshot().draftSource).toBe(BASE);
-      await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-      expect(lease.getSnapshot().draftSource).toBe(typed);
-      expect(replay).not.toHaveBeenCalled();
+      await checkNativeHistory();
       await act(() => visual.props!.sourceSession!.visualEdited());
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       expect(replay).toHaveBeenCalledOnce();

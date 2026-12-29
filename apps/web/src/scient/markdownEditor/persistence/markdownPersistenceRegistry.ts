@@ -1292,6 +1292,9 @@ export class MarkdownPersistenceRegistry {
         entry.transport = transport;
         const previousCheckpoint = entry.checkpoint;
         entry.checkpoint = destinationWriter;
+        // The destination journal now protects the draft. Release the old path's copy and lock.
+        entry.blockedDraft?.retire();
+        entry.blockedDraft = undefined;
         const retired = previousCheckpoint
           .clearRename(this.checkpointSnapshot(entry), admitted.mutationId)
           .then(() => previousCheckpoint.retire())

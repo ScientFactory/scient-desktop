@@ -498,7 +498,9 @@ a fresh comparison. When disk
 wins, Source drops the discarded native undo history and maps the caret
 through the replacement. If changed lines cannot be paired, a single caret
 inside the replacement returns to its start. Startup recovery and Overleaf
-conflicts have separate decisions.
+conflicts have separate decisions. When a rename succeeds after a conflict
+over the recovery journal, the editor releases the old path's recovery copy
+and lock only after the destination journal holds the latest draft.
 
 The cross-window folder flush uses `editorFlush/flushFolderEditors.ts` in
 addition to build preparation. `LatexDocumentInputs.commitWhere` commits only

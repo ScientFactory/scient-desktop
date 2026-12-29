@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { stubGlobals } from "../../../../test/scientAppWindows";
 import {
   MarkdownPersistenceRegistry,
   documentKeepsCheckpoint,
@@ -291,10 +292,22 @@ describe("durable open-document rename", () => {
     h.controls.failure = "destination";
     expect((await h.run(lease)).kind).toBe("attention");
     const original = h.records.get(projectFileOperationKey(h.from))!.renameIntent!;
+    // Another window clears the old journal before the move can be followed.
+    const copies = new Map<string, string>();
+    using _storage = stubGlobals({
+      localStorage: {
+        setItem: (key: string, value: string) => copies.set(key, value),
+        removeItem: (key: string) => copies.delete(key),
+      },
+    });
+    h.records.delete(projectFileOperationKey(h.from));
     expect(lease.change("unpublished native source", lease.getSnapshot().editVersion)).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect([...copies.values()]).toEqual(["unpublished native source"]);
     h.setConnected(false);
     h.controls.failure = null;
     expect((await h.run(lease)).kind).toBe("moved");
+    expect(copies.size).toBe(0);
     expect(h.disk.get(h.destination.relativePath)?.source).toBe("original source");
     expect(h.records.get(projectFileOperationKey(h.destination))).toMatchObject({
       draftSource: "unpublished native source",
