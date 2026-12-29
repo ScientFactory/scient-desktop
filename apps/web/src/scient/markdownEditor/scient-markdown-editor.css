@@ -431,6 +431,8 @@
 .scient-markdown-task-content {
   min-width: 0;
   flex: 1;
+  /* The text, not the checkbox, sets the item's baseline: an outer item's bullet aligns with it. */
+  align-self: baseline;
 }
 
 .scient-markdown-task-content > :first-child {

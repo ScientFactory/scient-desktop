@@ -59,36 +59,65 @@ it("Escape in the search field forgets the search and returns to the text", asyn
   await vi.waitFor(() => expect(visual.source).toContain("x"));
 });
 
-it.each(["Backspace", "Delete"])(
-  "%s removes a source box an arrow key selected, as its Delete button does",
-  async (key) => {
-    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
-    await using visual = await mount(original);
-    const { editor } = visual;
-    caretAfter(editor, key === "Backspace" ? "Before the box." : "");
-    if (key === "Delete") {
-      let after = -1;
-      editor.state.doc.forEach((node, offset) => {
-        if (node.textContent === "After the box.") after = offset + 1;
-      });
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
-      );
-    }
-    await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    // A held key never deletes it.
-    editor.view.dom.dispatchEvent(
-      new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+it.each([
+  ["Backspace", String.raw`\mystery{*}`],
+  ["Delete", String.raw`\mystery{*}`],
+  ["Backspace", String.raw`\verb|sample| \mystery{*}`],
+  ["Delete", String.raw`\verb|sample| \mystery{*}`],
+])("%s removes an ordinary source box containing %s", async (key, raw) => {
+  const original = doc(`\\section{Boxes}\nBefore the box.\n\n${raw}\n\nAfter the box.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, key === "Backspace" ? "Before the box." : "");
+  if (key === "Delete") {
+    let after = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.textContent === "After the box.") after = offset + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
     );
+  }
+  await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  // A held key never deletes it.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(visual.source).toBe(original);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(raw, "")));
+  expect(editor.state.doc.textContent).not.toContain("mystery");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("protects a saved verbatim block from the keys and removes only that block on explicit deletion", async () => {
+  const saved = String.raw`\begin{SaveVerbatim}{sample}
+\begin{itemize}
+\end{SaveVerbatim}`;
+  const original = doc(`Before.\n\n${saved}\n\nAfter.`, "\\usepackage{fancyvrb}\n");
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: saved },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
     expect(visual.source).toBe(original);
-    await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace("\\mystery{*}", "")));
-    expect(editor.state.doc.textContent).not.toContain("mystery");
-    editor.commands.undo();
-    await vi.waitFor(() => expect(visual.source).toBe(original));
-  },
-);
+  }
+  await page.getByRole("button", { name: "Delete source block" }).click();
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(saved, "")));
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
 
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
@@ -126,7 +155,7 @@ it("copies a selected source box with its source as the HTML part's text too", a
   expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
-it.each([1200, 540, 300])(
+it.each([1200, 700.5, 540, 300])(
   "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
   async (width) => {
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
@@ -140,11 +169,28 @@ it.each([1200, 540, 300])(
       expect(
         Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
       ).toBeGreaterThanOrEqual(11.99);
-      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+      expect(paper.getBoundingClientRect().left - scroll.getBoundingClientRect().left).toBeCloseTo(
+        8,
+        0,
+      );
+      expect(paper.getBoundingClientRect().width).toBeCloseTo(scroll.clientWidth, 0);
+      expect(scroll.scrollWidth).toBe(scroll.clientWidth);
+      expect(
+        scroll.querySelector(".scient-latex-page-zoom-frame")!.getBoundingClientRect().width,
+      ).toBeLessThanOrEqual(scroll.getBoundingClientRect().width - 16);
       expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
         paper.getBoundingClientRect().right,
       );
     });
+    // The page must fill the resized paper even before pagination replaces the old sheets.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>(".scient-latex-page-sheet");
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    expect(getComputedStyle(sheet).borderLeftWidth).toBe("0px");
+    paper.style.width = "75%";
+    expect(sheet.getBoundingClientRect().width).toBeCloseTo(paper.getBoundingClientRect().width);
     // The text reflows inside the page; nothing was written.
     expect(visual.source).toBe(doc(`${words}\n\n${words}`));
   },
@@ -175,6 +221,17 @@ it.each([520, 1200])(
       }
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
     });
+    // Cross the rotation threshold without giving pagination a frame to catch up.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>('[data-orientation="portrait"]');
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    paper.style.setProperty("--scient-latex-paper-width", "600px");
+    paper.style.width = "800px";
+    const box = paper.getBoundingClientRect();
+    expect((sheet.getBoundingClientRect().left - box.left) / box.width).toBeCloseTo(0.125);
+    expect(sheet.getBoundingClientRect().width / box.width).toBeCloseTo(0.75);
     expect(wide!.textContent).toBe("Wide page.");
     expect(visual.source).toBe(source);
   },

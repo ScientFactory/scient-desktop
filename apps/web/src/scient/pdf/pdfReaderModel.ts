@@ -1,9 +1,8 @@
 const PDF_MIN_ZOOM = 0.25;
 const PDF_MAX_ZOOM = 5;
 const PDF_ZOOM_STEP_PERCENT = 5;
-// The width page-width leaves around a page: PDF.js's own allowance, which the LaTeX
-// visual editor matches. The PDF reader passes 0, because its margin is a border.
-export const PDF_FIT_WIDTH_PADDING = 40;
+// Both readers reserve 8px per side outside the measured client width.
+export const PDF_FIT_WIDTH_PADDING = 16;
 
 export type PdfSidebarMode = "closed" | "thumbnails" | "outline";
 export type PdfZoomMode = "page-width" | "page-fit" | "page-actual";
@@ -25,11 +24,7 @@ export function formatPdfZoom(scale: number): string {
 }
 
 /** Both readers measure physical pages in CSS pixels at 100% zoom. */
-export function pdfFitWidthScale(
-  containerWidth: number,
-  pageWidth: number,
-  padding = PDF_FIT_WIDTH_PADDING,
-): number | null {
+export function pdfFitWidthScale(containerWidth: number, pageWidth: number): number | null {
   if (
     !Number.isFinite(containerWidth) ||
     containerWidth <= 0 ||
@@ -37,7 +32,7 @@ export function pdfFitWidthScale(
     pageWidth <= 0
   )
     return null;
-  return Math.max(0, containerWidth - padding) / pageWidth;
+  return containerWidth / pageWidth;
 }
 
 /**

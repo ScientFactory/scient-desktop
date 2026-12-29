@@ -92,6 +92,7 @@ const helperFields = {
   activeOrderKey: "reset",
   activeOrderAt: "reset",
   tags: "inherited",
+  lastResultAt: "reset",
   lastVisitedAt: "reset",
   opens: "reset",
   titleRenamed: "reset",
@@ -109,6 +110,7 @@ const helperFields = {
   workflowRun: "reset",
   githubRuns: "reset",
   group: "reset",
+  movedFrom: "reset",
   movedSubagentBranches: "reset",
 } as const satisfies Record<keyof OrchestrationV2AppThread, "inherited" | "reset" | "set">;
 
@@ -140,6 +142,7 @@ it.effect("starts a delegated task from a forked conversation as a plain helper"
         title: "Remote parent",
       },
       unsettledAt: now,
+      lastResultAt: now,
       lastSnoozeWakeAt: now,
       activeOrderKey: "a0",
       rollbackRequestId: rollbackId,

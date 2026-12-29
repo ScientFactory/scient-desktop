@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useRef } from "react";
 
 import { useProviderUpdates } from "~/components/ProviderUpdatesAction";
-import { collectProviderUpdateCandidates } from "~/components/ProviderUpdateLaunchNotification.logic";
+import { collectProviderUpdateCandidates } from "@t3tools/client-runtime/provider-update-all";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { useLocalStorage } from "~/hooks/useLocalStorage";

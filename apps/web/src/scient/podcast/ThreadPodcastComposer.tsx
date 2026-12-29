@@ -1000,7 +1000,7 @@ export function ThreadPodcastComposer({
                 instanceEntries={writerEntries}
                 modelOptionsByInstance={writerOptions}
                 size="sm"
-                triggerAriaLabel={gt`Writing model`}
+                settingLabel={gt`Writing model`}
                 triggerSuffix={effort.suffix}
                 triggerDetail={effort.detail}
                 effortColumn={<ComposerEffortColumn traits={traits} />}

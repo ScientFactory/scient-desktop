@@ -2,7 +2,7 @@ import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
 
 for (const stream of [process.stdout, process.stderr]) {
-  stream.on("error", handleStdioError);
+  stream.on("error", (error) => handleStdioError(error, stream.fd));
 }
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
@@ -26,9 +26,9 @@ import { WindowsPathRegistry, makeWindowsPathReader } from "@t3tools/shared/shel
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 // SCIENT-FORK:START — keep the computer awake while threads work.
 import * as DesktopKeepAwake from "./scient/keepAwake/DesktopKeepAwake.ts";
+import * as BrowserDownloads from "./scient/browser/BrowserDownloads.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient keeps running in the background.
-import * as DesktopBackgroundRunning from "./scient/backgroundRunning/DesktopBackgroundRunning.ts";
 import * as DesktopBackgroundFacts from "./scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopBackgroundDefault from "./scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
@@ -104,6 +104,7 @@ import * as DesktopBrowserHost from "./preview/DesktopBrowserHost.ts";
 import * as LoopbackTunnel from "./preview/LoopbackTunnel.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewPasskeys from "./preview/Passkeys.ts";
+import * as DesktopTray from "./window/DesktopTray.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
 import * as DesktopWslBackend from "./wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "./wsl/DesktopWslEnvironment.ts";
@@ -221,6 +222,8 @@ const layerDesktopServerExposure = DesktopServerExposure.layer.pipe(
 );
 
 const layerDesktopPreview = PreviewManager.layer.pipe(
+  // SCIENT-FORK: the manager lists downloads and IPC shows them, from one service.
+  Layer.provideMerge(BrowserDownloads.layer),
   Layer.provideMerge(LoopbackTunnel.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   // IPC needs both services on the same BrowserSession.
@@ -272,6 +275,11 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
   Layer.provide(layerDesktopWindow),
 );
 
+const layerDesktopTray = DesktopTray.layer.pipe(
+  Layer.provideMerge(layerDesktopWindow),
+  Layer.provideMerge(layerDesktopFoundation),
+);
+
 const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
   Layer.provide(
     Layer.succeed(
@@ -301,8 +309,6 @@ const layerDesktopApplication = Layer.mergeAll(
   // SCIENT-FORK:START — keep the computer awake while threads work.
   DesktopKeepAwake.layer,
   // SCIENT-FORK:END
-  // SCIENT-FORK: Scient keeps running in the background.
-  DesktopBackgroundRunning.layer,
   // SCIENT-FORK:START — feedback reports to the Scient team.
   DesktopFeedback.layer,
   // SCIENT-FORK:END
@@ -324,6 +330,7 @@ const layerDesktopApplication = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
+  Layer.provideMerge(layerDesktopTray),
   Layer.provideMerge(
     DesktopUpdates.layer.pipe(
       Layer.provide(DesktopUpdatePolicy.layer),
@@ -399,6 +406,7 @@ const layerDesktopRuntime = layerDesktopClerk.pipe(
         }
         return layerDesktopApplicationRuntime.pipe(
           Layer.provideMerge(Layer.succeedContext(clerkContext)),
+          Layer.provide(DesktopPreReadyPlatform.layerWaylandOutputWatch),
         );
       }).pipe(Effect.provide(Layer.succeedContext(clerkContext))),
     ),

@@ -19,6 +19,8 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+// SCIENT-FORK: Playwright's copy of a person's download.
+import { handOverDownload } from "./DownloadCopy.ts";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
   type FrameDetachWatch,
@@ -207,6 +209,9 @@ interface AttachedTab {
   agentActedAt: number;
   /** When the person last pressed or typed in the page, at this window or through a viewer. */
   personActedAt: number;
+  readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
+  readonly onTouch: (event: Electron.Event, input: Electron.InputEvent) => void;
+  readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
   // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
@@ -302,6 +307,8 @@ export class DesktopBrowserHost extends Context.Service<
     /** The guest saw a trusted key or press; the agent's input waits while it is the person's. */
     readonly personInput: (source: Electron.WebContents) => void;
     // SCIENT-FORK:END
+    /** A person used this window's own controls, such as the address bar, on the page. */
+    readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
@@ -323,6 +330,8 @@ export class DesktopBrowserHost extends Context.Service<
       source: Electron.WebContents,
       item: Electron.DownloadItem,
       copy?: DownloadCopy,
+      // SCIENT-FORK: where a person's file arrives instead of Playwright's folder.
+      stagedPath?: string,
     ) => boolean;
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
@@ -1134,13 +1143,19 @@ export const make = Effect.gen(function* () {
     source: Electron.WebContents,
     item: Electron.DownloadItem,
     copy?: DownloadCopy,
+    // SCIENT-FORK
+    stagedPath?: string,
   ) => {
     const tab = [...tabs.values()].find(
       (candidate) => candidate.debuggee.webContents === source && candidate.downloadDirectory,
     );
     const guid = tab?.pendingDownloadGuid;
     if (!tab?.downloadDirectory || !guid) return false;
-    item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
+    // SCIENT-FORK:START — Playwright deletes its folder when the tab closes, but Chromium goes on
+    // downloading, so a person's file arrives elsewhere and Playwright gets its own.
+    const expectedPath = NodePath.join(tab.downloadDirectory, guid);
+    item.setSavePath(stagedPath ?? expectedPath);
+    // SCIENT-FORK:END
     tab.pendingDownloadGuid = null;
     if (copy) {
       tab.downloadCompletions.set(guid, null);
@@ -1153,7 +1168,15 @@ export const make = Effect.gen(function* () {
         if (state !== "completed") return release();
         runFork(
           Effect.gen(function* () {
-            const copying = yield* Effect.forkDetach(copy(item.getSavePath(), item.getFilename()));
+            // SCIENT-FORK:START
+            const handedOver =
+              stagedPath === undefined || tabs.get(keyOf(tab.key)) !== tab
+                ? Effect.void
+                : Effect.promise(() => handOverDownload(stagedPath, expectedPath));
+            const copying = yield* Effect.forkDetach(
+              Effect.andThen(handedOver, copy(item.getSavePath(), item.getFilename())),
+            );
+            // SCIENT-FORK:END
             const copied = yield* Effect.timeoutOption(Fiber.await(copying), DOWNLOAD_COPY_TIMEOUT);
             if (Option.isNone(copied)) {
               yield* Effect.logWarning("preview download copy still pending after 30 seconds");
@@ -1178,6 +1201,11 @@ export const make = Effect.gen(function* () {
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
+    // SCIENT-FORK:START — Downloads from embedded viewers.
+    tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
+    tab.debuggee.webContents.off("input-event", tab.onTouch);
+    tab.debuggee.webContents.off("before-input-event", tab.onKey);
+    // SCIENT-FORK:END
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -1208,6 +1236,20 @@ export const make = Effect.gen(function* () {
       agentNavigationUrl: null,
       agentActedAt: Number.NEGATIVE_INFINITY,
       personActedAt: Number.NEGATIVE_INFINITY,
+      // A press in an iframe or Chromium's PDF viewer never reaches the main-frame preload.
+      // The native events also include CDP input. personInput filters the agent's own echo.
+      onMouse: (_event, mouse) => {
+        if (mouse.type === "mouseDown" && (mouse.button === "left" || mouse.button === "middle"))
+          personInput(debuggee.webContents);
+      },
+      // Use the initial touch only. Chromium can synthesize a tap well after the press.
+      onTouch: (_event, input) => {
+        if (input.type === "touchStart") personInput(debuggee.webContents);
+      },
+      onKey: (_event, input) => {
+        if (input.type === "keyDown" && (input.key === "Enter" || input.key === " "))
+          personInput(debuggee.webContents);
+      },
       // SCIENT-FORK:END
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
@@ -1307,6 +1349,11 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
+    // SCIENT-FORK:START — Downloads from embedded viewers.
+    debuggee.webContents.on("before-mouse-event", tab.onMouse);
+    debuggee.webContents.on("input-event", tab.onTouch);
+    debuggee.webContents.on("before-input-event", tab.onKey);
+    // SCIENT-FORK:END
     const announce = () => {
       for (const event of announcement(key)) emit(event);
     };
@@ -1514,6 +1561,12 @@ export const make = Effect.gen(function* () {
   };
   // SCIENT-FORK:END
 
+  const personTookPage = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    // SCIENT-FORK: Scient records who acted last instead of T3's page owner.
+    if (tab) personActed(tab, now());
+  };
+
   const agentLedPage = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
@@ -1581,6 +1634,7 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:START
     personInput,
     // SCIENT-FORK:END
+    personTookPage,
     agentLedPage,
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     offerPopup,

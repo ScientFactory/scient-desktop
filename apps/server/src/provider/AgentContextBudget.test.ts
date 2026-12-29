@@ -17,6 +17,7 @@ import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
+import { LaunchNotices } from "../mcp/LaunchNotices.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
@@ -66,17 +67,14 @@ import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { HomeWidgetService } from "../homeWidgets.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
-// SCIENT-FORK:START Scient's budget file holds these measurements beside its own.
-import scientBudget from "./agentContextBudget.scient.json" with { type: "json" };
-const { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes } = scientBudget;
-const budget = { claudeSystemAppendBytes, codexAdditionalContextBytes, mcpToolListJsonBytes };
-// SCIENT-FORK:END
+// SCIENT-FORK: Measure Scient's context against its own budget.
+import budget from "./agentContextBudget.scient.json" with { type: "json" };
 // SCIENT-FORK:START Scient tool handler services
 import { PodcastJobs } from "../scient/podcast/PodcastJobs.ts";
 import { TranscriptionJobs } from "../transcription/TranscriptionJobs.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
 import { ProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
-import { hostToolVisibility } from "../mcp/ScientMcpProtocol.ts";
+import { hostToolVisibility, isUnlistedScientTool } from "../mcp/ScientMcpProtocol.ts";
 import { scientOperationCatalog } from "../mcp/ScientOperationCatalog.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { LegacyV1ThreadImporter } from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -90,6 +88,7 @@ import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
 import { WorkspacePaths } from "../workspace/WorkspacePaths.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import { OverleafSync } from "../scient/overleaf/OverleafSync.ts";
+import { OfficeStore } from "../scient/office/OfficeStore.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
 // SCIENT-FORK:END
@@ -135,6 +134,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(FeedbackStore)({}),
   NodeSqliteClient.layer({ filename: ":memory:" }),
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-agent-context-budget-" }),
+  Layer.mock(LaunchNotices)({}),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
   Layer.mock(ServerSettingsService)({}),
@@ -165,6 +165,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspacePaths)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
+  Layer.mock(OfficeStore)({}),
   Layer.mock(WhatsAppService)({}),
   Layer.mock(ScientServerSettings)({
     committedCustomModels: () => ({ revision: 0, connections: [] }),
@@ -237,11 +238,13 @@ it.effect("agent context matches the committed budget", () =>
         JSON.stringify(
           mcp.tools
             // No agent in a thread is offered these, so they cost no agent any context.
-            .filter(({ annotations }) => {
+            .filter(({ annotations, tool }) => {
               const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
               return (
                 enabledWhen !== McpInvocationContext.hiddenFromThreads &&
-                enabledWhen !== McpInvocationContext.linkedCallersOnly
+                enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+                // SCIENT-FORK: callable for agents holding an earlier list, but no longer listed.
+                !isUnlistedScientTool(tool.name)
               );
             })
             .map(({ tool }) => ({

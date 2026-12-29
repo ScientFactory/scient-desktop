@@ -188,6 +188,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsMoveVaultToKeychain]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetAgentAccess]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSort]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsPinTask]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSaveTask]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileRemove]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfilesStoreDone]: AuthSettingsWriteScope,
@@ -207,6 +210,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsImportPasswords]: AuthSettingsWriteScope,
   [WS_METHODS.accountsFillValues]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRememberHujiId]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsDetails]: AuthSettingsWriteScope,
   [WS_METHODS.accountsReveal]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUsePassword]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRemovePasswordVersion]: AuthSettingsWriteScope,
@@ -262,6 +266,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.extensionsConnectorTest]: AuthSettingsWriteScope,
   [WS_METHODS.extensionsConnectorInspectLocal]: AuthSettingsWriteScope,
   [WS_METHODS.extensionsConnectorImportable]: AuthSettingsWriteScope,
+  [WS_METHODS.extensionsSettingsServerMove]: AuthProvidersManageScope,
   [WS_METHODS.extensionsPluginInstall]: AuthSettingsWriteScope,
   [WS_METHODS.extensionsPluginRemove]: AuthSettingsWriteScope,
   [WS_METHODS.extensionsPluginSetEnabled]: AuthSettingsWriteScope,
@@ -290,6 +295,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverGetWrappedHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.voiceManageWords]: AuthSettingsWriteScope,
   [WS_METHODS.voiceReadWords]: AuthOrchestrationOperateScope,
@@ -333,6 +339,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.issuesTemplates]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesCandidates]: AuthOrchestrationReadScope,
   [WS_METHODS.issuesLinkedThreads]: AuthOrchestrationReadScope,
+  [WS_METHODS.guestShareList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersList]: AuthOrchestrationReadScope,
   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
@@ -453,6 +460,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.notebookReadOutput]: AuthFilesystemReadScope,
   [WS_METHODS.notebookEdit]: AuthFilesystemWriteScope,
   [WS_METHODS.notebookRecordRun]: AuthFilesystemWriteScope,
+  [WS_METHODS.officeSend]: AuthFilesystemWriteScope,
+  [WS_METHODS.subscribeOfficeDocument]: AuthFilesystemReadScope,
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookFreshStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.notebookFreshStatus]: AuthFilesystemReadScope,
@@ -652,6 +661,9 @@ const requiredScopesForRpcCall = (
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }
+  if (method === WS_METHODS.serverGetWrappedHistory) {
+    return [AuthDiagnosticsReadScope, AuthOrchestrationReadScope];
+  }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
     return [
@@ -662,6 +674,10 @@ const requiredScopesForRpcCall = (
         ? AuthFilesystemReadScope
         : AuthOrchestrationReadScope,
     ];
+  }
+  // SCIENT-FORK: adds a connector and turns off the settings server it replaces.
+  if (method === WS_METHODS.extensionsSettingsServerMove) {
+    return [AuthSettingsWriteScope, AuthProvidersManageScope];
   }
   if (method === WS_METHODS.voiceConfigureCloud) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];

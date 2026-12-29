@@ -322,12 +322,14 @@ function HomeSearch({
 
 /** What an empty browser tab offers first: Google's main apps, search and the user's shortcuts. */
 export function BrowserHome({
+  disabled = false,
   threadRef,
   profileId,
   incognito,
   onOpenUrl,
   onSearch,
 }: {
+  disabled?: boolean;
   threadRef: ScopedThreadRef;
   profileId: string;
   incognito: boolean;
@@ -345,7 +347,11 @@ export function BrowserHome({
   const remove = useBrowserShortcuts((state) => state.remove);
   const [dialog, setDialog] = useState<{ shortcut: Shortcut | null } | null>(null);
   return (
-    <div className="flex flex-col items-center gap-10 pb-6">
+    <div
+      inert={disabled}
+      aria-disabled={disabled}
+      className="flex flex-col items-center gap-10 pb-6"
+    >
       <div className="flex flex-wrap items-center justify-center gap-1">
         {[GMAIL, ...onTopRow].map((site) => (
           <Button key={site.url} size="sm" variant="ghost" onClick={() => onOpenUrl(site.url)}>

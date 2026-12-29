@@ -1,7 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { ompTarget } from "../omp/OmpTarget.ts";
-import { scientAgentProcessEnvironment, scientAgentTarget } from "./ScientAgentTarget.ts";
+import {
+  SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV,
+  scientAgentAgentPlugins,
+  scientAgentHelperEnvironment,
+  scientAgentProcessEnvironment,
+  scientAgentTarget,
+} from "./ScientAgentTarget.ts";
 
 const runtimeInfo = (overrides: Record<string, unknown> = {}): string =>
   `${JSON.stringify({
@@ -158,5 +164,38 @@ describe("scientAgentProcessEnvironment", () => {
     expect(Object.keys(env).filter((name) => name.startsWith("SCIENT_AGENT_"))).toEqual([
       "SCIENT_AGENT_ROOT",
     ]);
+  });
+});
+
+describe("Agent Plugins in Scient Agent", () => {
+  it("counts hooks only from a build that accepts host data directories", () => {
+    expect(
+      scientAgentAgentPlugins(
+        runtimeInfo({
+          hostEnvironment: ["SCIENT_AGENT_PLUGIN_DATA_DIRS"],
+          agentPlugins: { versions: ["1.0.0", "1.1.0"], components: ["skills", "mcp", "hooks"] },
+        }),
+      ),
+    ).toEqual({ versions: ["1.0.0", "1.1.0"], components: ["skills", "mcp", "hooks"] });
+    expect(
+      scientAgentAgentPlugins(
+        runtimeInfo({
+          agentPlugins: { versions: ["1.1.0"], components: ["skills", "mcp", "hooks"] },
+        }),
+      ).components,
+    ).not.toContain("hooks");
+    // Runtime info from before the field: 1.0.0 skills and MCP.
+    const fallback = { versions: ["1.0.0"], components: ["skills", "mcp"] };
+    expect(scientAgentAgentPlugins(runtimeInfo())).toEqual(fallback);
+    expect(scientAgentAgentPlugins(runtimeInfo({ agentPlugins: "all" }))).toEqual(fallback);
+  });
+
+  it("starts Scient's own helper sessions without plugin hooks and leaves the rest alone", () => {
+    const base = { HOME: "/Users/someone", SCIENT_AGENT_ROOT: "/state" };
+    expect(scientAgentHelperEnvironment(base)).toEqual({
+      ...base,
+      [SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV]: "1",
+    });
+    expect(base).not.toHaveProperty(SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV);
   });
 });

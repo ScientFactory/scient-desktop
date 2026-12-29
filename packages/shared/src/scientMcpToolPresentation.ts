@@ -245,6 +245,10 @@ export const SCIENT_MCP_TOOLS = {
   ),
   t3_compute_run: tool(["Run", "Running", "Ran", "code"], "scient-compute"),
   t3_compute_run_file: tool(["Run", "Running", "Ran", "a project file"], "scient-compute"),
+  t3_compute_save: tool(
+    ["Save", "Saving", "Saved", "Compute work as a project file"],
+    "scient-compute",
+  ),
   t3_notebook_read: tool(["Read", "Reading", "Read", "a notebook"], "scient-compute"),
   t3_notebook_edit: tool(["Edit", "Editing", "Edited", "a notebook"], "scient-compute"),
   t3_notebook_run: tool(["Run", "Running", "Ran", "notebook cells"], "scient-compute"),

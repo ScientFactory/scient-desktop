@@ -2,6 +2,12 @@ export const ANALYTICS_SCHEMA_VERSION = 1 as const;
 export const ANALYTICS_SOURCE = "desktop" as const;
 import { parse as parseDomain } from "tldts";
 
+import {
+  analyticsPackageName,
+  analyticsRequirementName,
+  analyticsRuntimeVersion,
+  COMPUTE_RUNTIME_ORIGINS,
+} from "./computeFacts.ts";
 import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
   ANALYTICS_CONTRACT_REVISION,
@@ -48,6 +54,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "provider.turn.completed",
   "provider.turn.failed",
   "provider.turn.stopped",
+  "work.observed",
   "provider.turn.interrupted",
   "provider.request.responded",
   "provider.conversation.rolled_back",
@@ -97,6 +104,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "scient.operation.failed",
   "scient.operation.cancelled",
   "scient.operation.skipped",
+  "compute.session.ended",
   "provider.commands.observed",
   "browser.page.loaded",
   "browser.tab.closed",
@@ -183,6 +191,34 @@ const FAILURE_CATEGORIES = [
   "missing-capability",
   "admission-timeout",
   "source-conflict",
+  // Compute sessions: a start Scient refused or could not make
+  "runtime-unusable",
+  "capacity-reached",
+  "workspace-changed",
+  // Packages added to a session
+  "invalid-package-name",
+  "session-not-running",
+  "unsupported-runtime",
+  "runtime-changed",
+  "installer-unavailable",
+  "package-resolution",
+  "package-conflict",
+  "destination-refused",
+  "package-download",
+  // Fresh notebook runs and sweeps
+  "not-a-notebook",
+  "notebook-busy",
+  "setup-failed",
+  "parameters-too-large",
+  "empty-notebook",
+  "cells-incomplete",
+  "output-copy-failed",
+  "notebook-not-saved",
+  "no-results",
+  // Worktree provisioning for a new thread or delegated task
+  "git-failed",
+  "base-ref",
+  "setup-script",
   // Run file
   "nonzero-exit",
   "not-started",
@@ -259,7 +295,182 @@ const COMPUTE_RUNTIME_SOURCES = new Set([
   "project",
   "path",
   "conventional",
+  // A run or session that ended before its runtime was chosen.
+  "unresolved",
 ]);
+/** Whether a session lives until closed or only for one fresh run (Run with fresh state). */
+const COMPUTE_LIFETIMES = ["session", "fresh"];
+/** What a compute session was opened for: who holds it, or the one run it exists for. */
+const COMPUTE_SESSION_KINDS = ["console", "file", "notebook", "agent", "run-once", "notebook-run"];
+const COMPUTE_ARCHITECTURES = ["arm64", "x64", "x86", "other"];
+/**
+ * Languages reported by name. A Jupyter kernel's own language id can be anything a person wrote,
+ * so any other is `other`.
+ */
+const COMPUTE_LANGUAGES: ReadonlySet<unknown> = new Set([
+  "python",
+  "r",
+  "matlab",
+  "sql",
+  "julia",
+  "stata",
+  "bash",
+  "cpp",
+  "spss",
+  "javascript",
+  "c",
+  "fortran",
+  "jags",
+  "mplus",
+  "netlogo",
+  "sas",
+  "stan",
+  "nextflow",
+  "snakemake",
+  "sage",
+  "wolfram-language",
+  "octave",
+  "scilab",
+]);
+/** Why a session that was ready ended. Losses use the run loss reasons. */
+const COMPUTE_SESSION_END_REASONS = [
+  // A fresh session whose one run finished.
+  "completed",
+  "stopped",
+  // Closed to make room for another session.
+  "reclaimed",
+  "app-quit",
+  "server-restart",
+  "transport-failed",
+  "admission-timeout",
+  "persistence-failed",
+  "kernel-exited",
+  "kernel-connection",
+  "protocol-error",
+  "missing-capability",
+  "exited",
+] as const;
+const PACKAGE_INSTALLERS = ["uv", "pip", "conda"];
+const PACKAGE_INSTALL_STEPS = ["validate", "identify", "inspect", "resolve", "download", "publish"];
+const NOTEBOOK_RUN_MODES = ["fresh", "sweep"];
+const PACKAGE_DESTINATIONS = ["project", "beside"];
+/** The step of a session start that failed. */
+const SESSION_START_STEPS = [
+  "admission",
+  "project",
+  "discovery",
+  "verification",
+  "setup",
+  "launch",
+  "connection",
+  "handshake",
+];
+/** The step of a thread's workspace preparation that failed (ThreadLaunchError operations). */
+const WORKSPACE_PREPARATION_STEPS = [
+  "resolve-project",
+  "read-receipt",
+  "generate-metadata",
+  "provision-worktree",
+  "run-setup-script",
+  "create-thread",
+  "update-thread",
+  "verify-thread",
+  "dispatch-message",
+  "release-run",
+  "fail-run",
+];
+/** The file system call a provisioning failure came from, never its path. */
+const PLATFORM_METHODS = [
+  "symlink",
+  "link",
+  "copy",
+  "copyFile",
+  "makeDirectory",
+  "rename",
+  "remove",
+  "readDirectory",
+  "readFile",
+  "writeFile",
+  "stat",
+  "realPath",
+  "chmod",
+  "access",
+  "other",
+];
+const PLATFORM_REASONS = [
+  "PermissionDenied",
+  "NotFound",
+  "AlreadyExists",
+  "Busy",
+  "BadResource",
+  "DirectoryNotEmpty",
+  "InvalidData",
+  "TimedOut",
+  "UnexpectedEof",
+  "WouldBlock",
+  "WriteZero",
+  "Unknown",
+];
+
+/** How long an agent's session had been idle when Scient closed it to make room. */
+function idleBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 600_000) return "under-10m";
+  if (value < 3_600_000) return "10m-1h";
+  if (value < 21_600_000) return "1h-6h";
+  if (value < 86_400_000) return "6h-24h";
+  return "over-24h";
+}
+
+/**
+ * Compute session, notebook, package and provisioning facts. Every value is strictly closed: a
+ * value outside its list is dropped, not kept as an identifier, since these sit beside paths.
+ */
+function computeOperationProperties(input: Readonly<Record<string, unknown>>) {
+  const listedPackage = (
+    key: string,
+    listedKey: string,
+    listed: (value: unknown) => string | undefined,
+  ) =>
+    whenPresent(input, key, (value) => {
+      const name = listed(value);
+      return name === undefined ? { [listedKey]: false } : { [key]: name, [listedKey]: true };
+    });
+  return {
+    ...optionalProperties(input, {
+      privateKernel: "boolean",
+      parameterised: "boolean",
+      sweepSize: "count",
+      sweepFailed: "count",
+      replacesReclaimed: "boolean",
+      waitedForRoom: "boolean",
+    }),
+    ...whenPresent(input, "language", (value) => ({
+      language: COMPUTE_LANGUAGES.has(value) ? (value as string) : "other",
+    })),
+    ...optionalBucket(input, "idleMs", "idleBucket", idleBucket),
+    ...optionalClosed(input, "lifetime", COMPUTE_LIFETIMES),
+    ...optionalClosed(input, "sessionKind", COMPUTE_SESSION_KINDS),
+    ...optionalClosed(input, "runtimeArchitecture", COMPUTE_ARCHITECTURES),
+    ...optionalClosed(input, "installer", PACKAGE_INSTALLERS),
+    ...optionalClosed(input, "installStep", PACKAGE_INSTALL_STEPS),
+    ...optionalClosed(input, "notebookMode", NOTEBOOK_RUN_MODES),
+    ...optionalClosed(input, "runtimeOrigin", COMPUTE_RUNTIME_ORIGINS),
+    ...optionalClosed(input, "failureStep", [
+      ...SESSION_START_STEPS,
+      ...WORKSPACE_PREPARATION_STEPS,
+    ]),
+    ...optionalClosed(input, "packageDestination", PACKAGE_DESTINATIONS),
+    ...optionalClosed(input, "platformMethod", PLATFORM_METHODS),
+    ...optionalClosed(input, "platformReason", PLATFORM_REASONS),
+    ...whenPresent(input, "runtimeVersion", (value) => {
+      const version = analyticsRuntimeVersion(value);
+      return version === undefined ? {} : { runtimeVersion: version };
+    }),
+    ...listedPackage("packageName", "packageListed", analyticsRequirementName),
+    ...listedPackage("missingPackage", "missingPackageListed", analyticsPackageName),
+  };
+}
 
 function attributionProperties(input: Readonly<Record<string, unknown>>) {
   return {
@@ -510,6 +721,8 @@ const OPERATION_KINDS = new Set([
   "compute-session",
   "compute-run",
   "compute-artifact",
+  "compute-package-install",
+  "notebook-run",
   "latex-build",
   "latex-visual-edit",
   "document-export",
@@ -534,6 +747,7 @@ const READINESS_PROVIDERS = [
   "cursor",
   "droid",
   "fx",
+  "githubCopilot",
   "grok",
   "kiro",
   "muse",
@@ -610,6 +824,20 @@ const PROJECT_FAILURE_CLASSES = new Set([
   "unavailable",
   "unknown",
 ]);
+export const ANALYTICS_EFFORTS: readonly string[] = [
+  "off",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultrathink",
+  "ultracode",
+  "brutal",
+];
+
 const THREAD_CREATION_SOURCES = new Set(["new", "fork", "import", "unknown"]);
 const FORK_WORKSPACE_MODES = new Set(["local", "new-worktree"]);
 const FORK_BOUNDARY_CLASSES = new Set(["conversation", "checkpoint"]);
@@ -1082,14 +1310,76 @@ function optionalProperties(
   return properties;
 }
 
+/** Local conversation digests are keyed by the worker before storage or upload. */
+function conversationProperties(input: Readonly<Record<string, unknown>>) {
+  const child = property(input, "conversationRef");
+  const parent = property(input, "parentConversationRef");
+  if (typeof child !== "string" || !/^[0-9a-f]{32}$/u.test(child)) return {};
+  return {
+    conversationRef: child,
+    ...(typeof parent === "string" && /^[0-9a-f]{32}$/u.test(parent) && parent !== child
+      ? { parentConversationRef: parent }
+      : {}),
+  };
+}
+
+function conversationOutcome(input: Readonly<Record<string, unknown>>) {
+  const levels = ["under-half", "50-79", "80-89", "90-99", "full"];
+  const source = property(input, "sourceProvider");
+  return {
+    ...optionalClosed(input, "initiator", ["user", "automated"]),
+    ...optionalClosed(input, "selectedEffort", ANALYTICS_EFFORTS),
+    ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent", "multiple"]),
+    ...optionalClosed(input, "compactMode", ["manual", "idle", "automated", "provider", "unknown"]),
+    ...optionalClosed(input, "compactStatus", [
+      "pending",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+      "multiple",
+      "unobserved",
+    ]),
+    ...optionalProperties(input, { compactItems: "count" }),
+    ...optionalClosed(input, "handoffStrategy", [
+      "native_fork",
+      "delta_since_target_last_seen",
+      "fork_delta_summary",
+      "full_thread_summary",
+      "checkpoint_summary",
+      "manual_context",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "handoffDelivery", [
+      "native",
+      "planned",
+      "ready",
+      "pending",
+      "injected",
+      "inline",
+      "failed",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "contextBefore", levels),
+    ...optionalClosed(input, "contextLast", levels),
+    ...optionalClosed(input, "contextLimitSignal", ["code", "message"]),
+    ...optionalBucket(input, "forkAt", "forkAtBucket", countBucket),
+    ...(source === undefined ? {} : { sourceProvider: normalizedProvider(source) }),
+  };
+}
+
 /** Which run a turn outcome belongs to (a one-way hash), and the agent build that ran it. */
 function turnRunProperties(input: Readonly<Record<string, unknown>>): {
   runRef?: string;
+  conversationRef?: string;
+  parentConversationRef?: string;
   providerVersion?: string;
 } {
   const runRef = property(input, "runRef");
   const version = property(input, "providerVersion");
   return {
+    ...conversationProperties(input),
     ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
     ...(typeof version === "string" && analyticsAppVersion(version) !== "unknown"
       ? { providerVersion: version }
@@ -1817,6 +2107,7 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       toolCount: "count",
       otherToolCalls: "count",
       otherToolFailures: "count",
+      otherToolRecovered: "count",
       otherToolCancelled: "count",
     }),
     ...(Array.isArray(buckets) &&
@@ -1828,13 +2119,20 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       input,
       "tools",
       (value) => (isIdentifier(value) ? value : undefined),
-      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      ["toolCalls", "toolFailures", "toolRecovered", "toolCancelled", "toolMs", "toolMaxMs"],
       MAX_TOOL_SUMMARY_ITEMS,
     ),
   };
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+const PROGRESS_PATTERNS = [
+  "no-reports",
+  "no-change-observed",
+  "total-changed",
+  "counter-reset",
+  "both",
+];
 /** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
 const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
 /** Why a Quit or a launch with a downloaded update left it. */
@@ -1888,6 +2186,19 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
           ...optionalClosed(input, "downloadMode", DOWNLOAD_MODES),
           ...optionalBucket(input, "downloadedBytes", "downloadSizeBucket", downloadSizeBucket),
           ...optionalBucket(input, "bytesPerSecond", "throughputBucket", throughputBucket),
+          ...(outcome === "completed" || outcome === "failed"
+            ? {
+                ...optionalClosed(input, "downloadElapsedBucket", STAGE_BUCKETS),
+                ...optionalClosed(input, "progressPattern", PROGRESS_PATTERNS),
+                ...(property(input, "progressPattern") === "no-reports"
+                  ? {}
+                  : {
+                      ...optionalClosed(input, "firstProgressBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "longestProgressGapBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "progressToEndBucket", STAGE_BUCKETS),
+                    }),
+              }
+            : {}),
         }),
   };
 }
@@ -1963,7 +2274,11 @@ function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
     architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
     uiReadyBucket: closedCategory(property(input, "uiReadyBucket"), STARTUP_BUCKETS),
     ...startupStage(input, "backendReadyBucket"),
+    ...startupStage(input, "shellBucket"),
+    ...startupStage(input, "backendWaitBucket"),
+    ...startupStage(input, "restoreBucket"),
     ...startupStage(input, "windowShownBucket"),
+    ...optionalClosed(input, "windowToReadyBucket", STAGE_BUCKETS),
     ...optionalClosed(input, "restartReadyBucket", STAGE_BUCKETS),
     projectRestored: normalizedBoolean(property(input, "projectRestored")),
   };
@@ -2693,6 +3008,130 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  // Older clients may still emit these events. A successful protected offer alone can
+  // reveal that an owner keeps a sensitive item, even without its label or value.
+  if (
+    name === "feature.used" &&
+    ((feature === "accounts.autofill" && input.kind === "protected") ||
+      (feature === "accounts.detail_lookup" &&
+        (input.result === "manual" || input.basis === "manual")))
+  )
+    return null;
+  // Never pass through page text, field labels, detail contents or identifiers.
+  if (
+    name === "feature.used" &&
+    (feature === "accounts.personal_details" || feature === "accounts.detail_lookup")
+  ) {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      variant: closedCategory(
+        input.variant,
+        feature === "accounts.personal_details"
+          ? ["list", "save", "show", "remove", "insert", "remember", "release", "suggest"]
+          : ["field", "query", "chosen", "browse"],
+      ),
+      outcome: closedCategory(input.outcome, ["ok", "error", "cancelled"]),
+      ...optionalBucket(input, "durationMs", "durationBucket", durationBucket),
+      ...(input.outcome === "error"
+        ? {
+            failureClass: closedCategory(input.failureClass, [
+              "denied",
+              "unavailable",
+              "invalid-input",
+              "conflict",
+              "not-found",
+              "locked",
+              "storage",
+              "unknown",
+            ]),
+          }
+        : {}),
+      ...(feature === "accounts.detail_lookup" && input.outcome === "ok"
+        ? {
+            result: closedCategory(input.result, ["manual", "none", "unique", "ambiguous"]),
+            basis: closedCategory(input.basis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "manual",
+              "none",
+              "none_shared_here",
+              "purpose_mismatch",
+              "unsupported",
+            ]),
+          }
+        : {}),
+    });
+  }
+  if (name === "feature.used" && feature === "accounts.autofill") {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      browserPlatform: closedCategory(input.browserPlatform, ["macos", "windows", "linux"]),
+      stage: closedCategory(input.stage, [
+        "detected",
+        "offered",
+        "no_match",
+        "dismissed",
+        "selected",
+        "confirmed",
+        "cancelled",
+        "filled",
+        "failed",
+        "edited",
+        "remembered",
+      ]),
+      kind: closedCategory(input.kind, ["phone", "name", "email", "text", "address", "protected"]),
+      basis: closedCategory(input.basis, [
+        "remembered",
+        "purpose",
+        "account",
+        "type",
+        "profile",
+        "task",
+        "site",
+        "ambiguous",
+        "conflict",
+      ]),
+      choices: closedCategory(input.choices, ["one", "two", "many"]),
+      position: closedCategory(input.position, ["first", "other"]),
+      required: input.required === true,
+      ...(input.chosenBasis !== undefined
+        ? {
+            chosenBasis: closedCategory(input.chosenBasis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "conflict",
+            ]),
+          }
+        : {}),
+      outcome: closedCategory(input.outcome, [
+        "stale",
+        "invalid",
+        "changed",
+        "vault",
+        "bridge",
+        "recording",
+        "timeout",
+        "preference",
+        "release",
+        "hidden",
+        "expired",
+        "unknown",
+      ]),
+      speed: closedCategory(input.speed, ["fast", "normal", "slow"]),
+    });
+  }
   // No open fields on authenticator setup events, even if a caller passes an entire response.
   if (
     name === "feature.used" &&
@@ -2939,16 +3378,30 @@ function normalizeEvent(
           ...captureProperties(input, name !== "scient.operation.started"),
           ...(name === "scient.operation.started" ? {} : attributionProperties(input)),
           ...optionalProperties(input, {
-            language: "identifier",
             actor: COMPUTE_ACTORS,
             entry: COMPUTE_ENTRIES,
             runtimeSource: COMPUTE_RUNTIME_SOURCES,
           }),
+          ...computeOperationProperties(input),
           // A completion after failures of the same document: how long and how many tries.
           ...operationRecovery(name, input),
           ...texErrorClassProperty(name, input),
         },
       );
+    case "compute.session.ended":
+      // A session that was ready and ended: stopped, reclaimed, or lost and why.
+      closedEvent(input);
+      return event(name, "product", "core", {
+        endReason: closedCategory(property(input, "endReason"), [...COMPUTE_SESSION_END_REASONS]),
+        durationBucket: durationBucket(property(input, "durationMs")),
+        ...optionalProperties(input, {
+          actor: COMPUTE_ACTORS,
+          runtimeSource: COMPUTE_RUNTIME_SOURCES,
+          recovered: "boolean",
+        }),
+        ...attributionProperties(input),
+        ...computeOperationProperties(input),
+      });
     case "provider.commands.observed":
       return event(name, "product", "summary", {
         provider,
@@ -3114,6 +3567,12 @@ function normalizeEvent(
       });
     case "mcp.delegated_task.finished":
       return event(name, "product", "summary", {
+        ...whenPresent(input, "taskRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { taskRef: value } : {},
+        ),
+        ...whenPresent(input, "parentRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { parentRef: value } : {},
+        ),
         status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
         callerProvider: normalizedProvider(property(input, "callerProvider")),
         targetProvider: normalizedProvider(property(input, "targetProvider")),
@@ -3160,6 +3619,8 @@ function normalizeEvent(
       });
     case "provider.turn.sent":
       return event(name, "product", "core", {
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "submissionKind", ["initial", "steer"]),
         provider,
         modelFamily: modelFamily(provider, property(input, "model")),
         modelKey: modelKey(property(input, "model")),
@@ -3242,6 +3703,8 @@ function normalizeEvent(
           : input.observedModel;
       const properties: Record<string, string | boolean | number> = {
         provider,
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent"]),
         modelKey: modelKey(property(input, "mainModel") ?? observed ?? property(input, "model")),
         terminalStatus: turnTerminalStatus(property(input, "terminalStatus")),
         usageStatus: normalizedEnum(
@@ -3312,6 +3775,7 @@ function normalizeEvent(
           retryAttempts: "count",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
       });
     case "provider.turn.failed":
       return event(name, "essential", "critical", {
@@ -3329,18 +3793,293 @@ function normalizeEvent(
           customEndpoint: "boolean",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         ...failureCodeProperty(provider, input),
         ...httpStatusProperty(input),
         ...authFailureProperty(provider, input),
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
+    case "work.observed": {
+      closedEvent(input);
+      const parent = property(input, "parentRef");
+      const previous = property(input, "previousProvider");
+      const signal = closedCategory(property(input, "signal"), [
+        "checkpoint",
+        "dictation",
+        "experience",
+        "machine",
+        "speech",
+        "event_loop_stall",
+        "agent_artifact",
+        "artifact",
+        "terminal",
+        "drained",
+        "startup",
+        "shutdown",
+        "voice",
+        "document",
+        "navigation",
+        "attention",
+        "redirect",
+      ]);
+      if (signal === "checkpoint") {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalProperties(input, {
+            completed: "count",
+            failed: "count",
+            interrupted: "count",
+            cancelled: "count",
+          }),
+        });
+      }
+      if (
+        signal === "dictation" ||
+        signal === "experience" ||
+        signal === "machine" ||
+        signal === "speech"
+      ) {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalClosed(input, "step", [
+            "exposed",
+            "activated",
+            "setup",
+            "setup_ready",
+            "setup_failed",
+            "dismissed",
+            "unavailable",
+            "requested",
+            "recording",
+            "mic_failed",
+            "interrupted",
+            "cancelled",
+            "committed",
+            "transcribed",
+            "failed",
+            "inserted",
+            "saved",
+            "lost",
+            "held",
+            "discarded",
+            "dispatched",
+            "blocked",
+            "accepted",
+            "queued",
+            "rejected",
+            "unconfirmed",
+            "retry",
+            "restored",
+            "expired",
+            "composer_ready",
+            "switch_ready",
+            "input_paint",
+            "first_visible",
+            "renderer_gap",
+            "renderer_sample",
+            "disconnected",
+            "reconnected",
+            "request_ack",
+            "send_failed",
+            "sample",
+            "stall",
+            "inference",
+            "startup",
+          ]),
+          ...optionalClosed(input, "engineClass", [
+            "local-whisper",
+            "chatgpt",
+            "other",
+            "auto",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "reason", [
+            "no-microphone",
+            "permission-denied",
+            "device-in-use",
+            "unsupported",
+            "unknown",
+            "empty",
+            "preparing",
+            "engine",
+            "delivery",
+            "recording",
+            "transcribing",
+            "correcting",
+            "track-ended",
+            "automatic",
+            "manual",
+            "route",
+            "unmounted",
+          ]),
+          ...optionalClosed(input, "languageGroup", [
+            "auto",
+            "en",
+            "he",
+            "ar",
+            "es",
+            "fr",
+            "de",
+            "zh",
+            "other",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "correction", [
+            "disabled",
+            "unknown",
+            "unavailable",
+            "corrected",
+            "fallback",
+            "bypassed",
+            "cancelled",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "edit", [
+            "none",
+            "punctuation",
+            "minor",
+            "substantial",
+            "removed",
+            "unknown",
+          ]),
+          ...optionalClosed(input, "destination", ["composer", "field"]),
+          ...optionalClosed(input, "clientDeviceType", ["desktop", "phone", "tablet", "unknown"]),
+          ...optionalClosed(input, "clientOs", [
+            "macOS",
+            "Windows",
+            "Linux",
+            "iOS",
+            "Android",
+            "ChromeOS",
+            "unknown",
+            "other",
+          ]),
+          ...optionalClosed(input, "route", ["local", "linked", "unknown"]),
+          ...optionalClosed(input, "backend", ["cpu", "accelerated", "unknown"]),
+          ...optionalClosed(input, "modelSize", ["small", "medium", "large", "unknown"]),
+          ...optionalClosed(input, "memoryTier", ["le8", "le16", "le32", "gt32"]),
+          ...optionalClosed(input, "cores", ["le4", "le8", "le16", "gt16"]),
+          ...optionalClosed(input, "available", ["critical", "low", "normal"]),
+          ...optionalClosed(input, "load", ["light", "moderate", "busy"]),
+          ...optionalClosed(input, "quality", ["quiet", "clipping", "normal", "unknown"]),
+          ...optionalBucket(input, "audioMs", "audioDurationBucket", durationBucket),
+          ...optionalProperties(input, {
+            elapsedMs: "count",
+            flushMs: "count",
+            vocabularyMs: "count",
+            recognitionMs: "count",
+            correctionMs: "count",
+            queueMs: "count",
+            loadMs: "count",
+            inferenceMs: "count",
+            lagMs: "count",
+            rssMb: "count",
+            databaseMb: "count",
+            diskMs: "count",
+            databaseMs: "count",
+            clips: "count",
+            overlapping: "count",
+            mixedTyping: "boolean",
+            resubmitted: "boolean",
+            spellingChanged: "boolean",
+            fallback: "boolean",
+            cold: "boolean",
+            autoSend: "boolean",
+            switched: "boolean",
+            recovered: "boolean",
+            waiting: "boolean",
+            active: "boolean",
+          }),
+        });
+      }
+      const summary = [
+        "attention",
+        "navigation",
+        "document",
+        "voice",
+        "agent_artifact",
+        "artifact",
+      ].includes(signal);
+      return event(name, "product", summary ? "summary" : "core", {
+        signal,
+        ...optionalClosed(input, "workOrigin", [
+          "direct",
+          "agent",
+          "system",
+          "delivery",
+          "monitor",
+          "notification",
+          "scheduled",
+          "answer",
+          "fork",
+          "restart",
+          "manual",
+          "limit",
+          "delegated",
+          "unknown",
+        ]),
+        ...optionalClosed(input, "result", [
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted",
+          "rolled_back",
+          "submitted",
+          "edited",
+          "opened",
+          "pinned",
+          "interactive",
+          "saved",
+          "exported",
+          "created",
+          "switched",
+          "inserted",
+          "download",
+        ]),
+        ...(input.provider === undefined ? {} : { provider }),
+        ...(previous === undefined ? {} : { previousProvider: normalizedProvider(previous) }),
+        ...turnRunProperties(input),
+        ...(typeof parent === "string" && /^[0-9a-f]{16}$/u.test(parent)
+          ? { parentRef: parent }
+          : {}),
+        ...optionalProperties(input, {
+          localOrdinal: "count",
+          delayMaxMs: "count",
+          rssMb: "count",
+          databaseMb: "count",
+          children: "count",
+          pending: "count",
+          unsuccessful: "count",
+          overlap: "count",
+          queued: "boolean",
+          steer: "boolean",
+          truncated: "boolean",
+          started: "boolean",
+          afterInterruption: "boolean",
+          samples: "count",
+          visible: "count",
+          focused: "count",
+          recent: "count",
+          queueMs: "count",
+          elapsedMs: "count",
+          firstProgressMs: "count",
+          longestGapMs: "count",
+          terminalizedRuns: "count",
+          stoppedSessions: "count",
+          closedRequests: "count",
+          retiredEffects: "count",
+          requeuedEffects: "count",
+        }),
+      });
+    }
     case "provider.turn.stopped":
       return event(name, "product", "core", {
         provider,
         modelKey: modelKey(property(input, "model")),
         ...optionalProperties(input, { browserToolCalls: "count", browserToolFailures: "count" }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         durationBucket: durationBucket(property(input, "durationMs")),
         stopClass: normalizedEnum(property(input, "stopClass"), TURN_STOP_CLASSES),
       });
@@ -3384,16 +4123,20 @@ function normalizeEvent(
       });
     case "thread.created":
       return event(name, "product", "core", {
+        ...conversationProperties(input),
+        ...optionalClosed(input, "initiator", ["user", "automated"]),
         creationSource: normalizedEnum(property(input, "creationSource"), THREAD_CREATION_SOURCES),
       });
     case "thread.fork.completed":
       return event(name, "product", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         boundaryClass: normalizedEnum(property(input, "boundaryClass"), FORK_BOUNDARY_CLASSES),
         refork: normalizedBoolean(property(input, "refork")),
       });
     case "thread.fork.failed":
       return event(name, "essential", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         failureClass: normalizedEnum(property(input, "failureClass"), FORK_FAILURE_CLASSES),
       });
@@ -3556,6 +4299,8 @@ function analyticsAppVersion(value: string): string {
 
 // The gateway sets these on every event; an event's own copy would be confusing.
 const RESERVED_KEYS = new Set([
+  "conversationRef",
+  "parentConversationRef",
   "source",
   "event_id",
   "distinct_id",

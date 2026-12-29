@@ -76,11 +76,13 @@ package published on npm's registry.
 The desktop app and a service that use the same Scient home share its data, and
 only one server can use that data at a time:
 
-- While the service runs, the desktop app reports that the data directory is
-  unavailable. Stop the service with `scient service uninstall`, or turn off
-  **Local environment** in **Settings → Environments** and connect to the
-  service instead; see
+- While the service runs, the desktop app offers **Turn off and open**. This
+  turns off **Local environment** in **Settings → Environments** and leaves the
+  service running. If your projects don't appear, sign in to Scient Connect, or
+  run `scient pair` and add the link in **Settings → Environments**; see
   [Use the desktop app only for remote environments](./remote-access.md#use-the-desktop-app-only-for-remote-environments).
+  To go back to the app's own server, run `scient service uninstall`, then turn
+  **Local environment** back on.
 - While the desktop app runs, the service waits and starts once the app quits.
 
 ## Local network access

@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { SkillRelease } from "@scientfactory/scient-skills";
+import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
 import type {
   AgentSkillDescriptor,
@@ -54,9 +55,6 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 const DEFAULT_PROJECTION: ScientSkillTurnProjection = {
   skillLoadToolName: "scient_skill_load",
 };
-
-const isNativeSlashCommand = (input: string | undefined): boolean =>
-  input !== undefined && /^\s*\/[A-Za-z][\w-]*(?:\s|$)/u.test(input);
 
 export function prepareScientSkillTurn(
   input: string | undefined,
@@ -150,7 +148,8 @@ export function prepareScientSkillTurn(
   const catalogNote = ():
     | { mode: NonNullable<PreparedScientSkillTurn["catalogMode"]>; text: string }
     | undefined => {
-    if (!projection.includeCatalogMarker || !input?.trim() || isNativeSlashCommand(input))
+    const text = input?.trimStart();
+    if (!projection.includeCatalogMarker || !text || SLASH_COMMAND_PATTERN.test(text))
       return undefined;
     if (catalogStatus !== "incomplete" && skills.length === 0) {
       return {

@@ -68,6 +68,7 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_LINK_REQUESTED_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -393,7 +394,11 @@ type ManagedTunnelRecoveryProofInput = {
       readonly tunnelId: string;
       readonly origin: RelayManagedEndpointOrigin;
     }
-  | { readonly action: "recover"; readonly origin: RelayManagedEndpointOrigin }
+  | {
+      readonly action: "recover";
+      readonly origin: RelayManagedEndpointOrigin;
+      readonly dnsMissing: boolean;
+    }
 );
 
 export type CloudLinkError =
@@ -533,6 +538,7 @@ export class CloudLink extends Context.Service<
       options?: {
         readonly retryRuntimeFailures?: boolean;
         readonly onRelayRequest?: Effect.Effect<void>;
+        readonly dnsMissing?: boolean;
       },
     ) => Effect.Effect<boolean, CloudLinkBackgroundError>;
     readonly startManagedTunnelIfOriginConfirmed: (
@@ -902,6 +908,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             RELAY_ISSUER_SECRET,
             stringToBytes(payload.relayIssuer ?? payload.relayUrl),
           );
+          // Before the credential, so an interrupted install can be renewed but not linked anew.
+          yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
           yield* secrets.set(
             RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
             stringToBytes(payload.environmentCredential),
@@ -1020,6 +1028,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const managedTunnelsEnabled = mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
+      const linkRequested = Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const wasLinked = Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET));
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
         token: token.accessToken,
@@ -1044,6 +1054,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           notificationsEnabled: true,
           liveActivitiesEnabled: true,
           managedTunnelsEnabled,
+          ...(wasLinked && !linkRequested ? { renewOnly: true } : {}),
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
@@ -1103,14 +1114,25 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const reconcileDesiredLinkIfStillDesired = Effect.fn(
     "environment.cloud.reconcileDesiredLinkIfStillDesired",
   )(function* (localOrigin: string) {
-    return yield* endpointRuntime.withLinkStateLock(
-      Effect.gen(function* () {
-        if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
-          return null;
-        }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
-      }),
-    );
+    const linked = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+    return yield* endpointRuntime
+      .withLinkStateLock(
+        Effect.gen(function* () {
+          if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
+            return null;
+          }
+          return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        }),
+      )
+      .pipe(
+        Effect.tapError((error) =>
+          error._tag === "RelayRequestError" &&
+          error.rejection === "link_removed" &&
+          Option.isSome(linked)
+            ? markLinkRevoked(bytesToString(linked.value), error)
+            : Effect.void,
+        ),
+      );
   });
 
   // SCIENT-FORK:START — scient/connect: the desktop app links its own computer with a token its
@@ -1204,7 +1226,12 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             tunnelId: input.tunnelId,
             origin: input.origin,
           }
-        : { ...claims, action: "recover" as const, origin: input.origin };
+        : {
+            ...claims,
+            action: "recover" as const,
+            origin: input.origin,
+            ...(input.dnsMissing ? { dnsMissing: true } : {}),
+          };
 
     return yield* signingKey
       .sign({
@@ -1238,12 +1265,14 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const registerManagedTunnelRecovery = Effect.fn(
     "environment.cloud.registerManagedCloudTunnelRecovery",
   )(function* (localOrigin: string, options?: { readonly retryRuntimeFailures?: boolean }) {
-    const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
-      secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-      secrets.get(RELAY_URL_SECRET),
-      secrets.get(CLOUD_LINKED_USER_ID),
-      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-    ]);
+    const [runtimeConfig, relayUrl, cloudUserId, environmentCredential, linkRequested] =
+      yield* Effect.all([
+        secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+        secrets.get(RELAY_URL_SECRET),
+        secrets.get(CLOUD_LINKED_USER_ID),
+        secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+        secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET),
+      ]);
     if (
       Option.isNone(runtimeConfig) ||
       Option.isNone(relayUrl) ||
@@ -1299,7 +1328,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       }),
     );
     if (registered === "revoked" || registered === "superseded") {
-      return { status: registered };
+      const replaced = registered === "revoked" && Option.isSome(linkRequested);
+      return { status: replaced ? "not_linked" : registered } as const;
     }
     const configJson = bytesToString(runtimeConfig.value);
     const cleared = yield* endpointRuntime.withLinkStateLock(
@@ -1317,6 +1347,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           return false;
         }
         yield* secrets.remove(CLOUD_LINK_REVOKED);
+        // This link answers it, so it must not link the machine again after a later removal.
+        yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
         return true;
       }),
     );
@@ -1345,6 +1377,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     options?: {
       readonly retryRuntimeFailures?: boolean;
       readonly onRelayRequest?: Effect.Effect<void>;
+      readonly dnsMissing?: boolean;
     },
   ) {
     const [runtimeConfig, relayUrl, cloudUserId, environmentCredential] = yield* Effect.all([
@@ -1389,6 +1422,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       cloudUserId: cloudUserIdValue,
       relayUrl: relayUrlValue,
       origin,
+      dnsMissing: options?.dnsMissing === true,
     });
     const credential = bytesToString(environmentCredential.value);
     if (options?.onRelayRequest !== undefined) {

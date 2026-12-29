@@ -17,7 +17,7 @@ layer("059_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 191 }, (_, index) => index + 1).filter((id) => id !== 50),
+        Array.from({ length: 201 }, (_, index) => index + 1).filter((id) => id !== 50),
       );
     }),
   );
@@ -164,6 +164,16 @@ layer("059_OrchestrationV2", (it) => {
         [189, "ContextHandoffWindowIndex"],
         [190, "ScopedMessageSearchThreadTriggers"],
         [191, "RefreshEscapeSearchText"],
+        [192, "WorkflowStepMessage"],
+        [193, "DeletedThreadCleanupClaims"],
+        [194, "LatestAuthoredMessageIndex"],
+        [195, "FewerEventIndexWrites"],
+        [196, "ResumingMessageIndex"],
+        [197, "RunningNativeSubagentIndex"],
+        [198, "RefreshMultilineInlineCodeSearchText"],
+        [199, "ActiveRoomIndex"],
+        [200, "SharedSessionSubagentIndexes"],
+        [201, "LaunchNotices"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -320,6 +330,16 @@ layer("059_OrchestrationV2", (it) => {
         { migration_id: 189, name: "ContextHandoffWindowIndex" },
         { migration_id: 190, name: "ScopedMessageSearchThreadTriggers" },
         { migration_id: 191, name: "RefreshEscapeSearchText" },
+        { migration_id: 192, name: "WorkflowStepMessage" },
+        { migration_id: 193, name: "DeletedThreadCleanupClaims" },
+        { migration_id: 194, name: "LatestAuthoredMessageIndex" },
+        { migration_id: 195, name: "FewerEventIndexWrites" },
+        { migration_id: 196, name: "ResumingMessageIndex" },
+        { migration_id: 197, name: "RunningNativeSubagentIndex" },
+        { migration_id: 198, name: "RefreshMultilineInlineCodeSearchText" },
+        { migration_id: 199, name: "ActiveRoomIndex" },
+        { migration_id: 200, name: "SharedSessionSubagentIndexes" },
+        { migration_id: 201, name: "LaunchNotices" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

@@ -78,6 +78,8 @@ interface Props {
   pickDisabled?: boolean | undefined;
   pickDisabledReason?: string | undefined;
   trailingActions?: ReactNode;
+  // SCIENT-FORK
+  downloads?: ReactNode;
   leadingActions?: ReactNode;
 }
 
@@ -116,6 +118,8 @@ export function PreviewChromeRow({
   pickDisabled,
   pickDisabledReason,
   trailingActions,
+  // SCIENT-FORK
+  downloads,
   leadingActions,
 }: Props) {
   const gt = useGT();
@@ -368,6 +372,8 @@ export function PreviewChromeRow({
             <PictureInPicture2 />
           </SharedTooltipTrigger>
         ) : null}
+        {/* SCIENT-FORK */}
+        {downloads}
         {trailingActions}
       </form>
       <div

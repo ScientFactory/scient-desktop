@@ -13,13 +13,13 @@ import type {
   ScientMarkdownProjection,
   ScientMarkdownWritebackResult,
 } from "./projection";
+import { scientMarkdownParseEnvironment } from "./referenceLinks";
 import { scientMarkdownParser } from "./schema";
 import {
   hasSameProjectedContent,
   hasSameWritebackContent,
   parseWithContext,
   patchTextBlock,
-  scientMarkdownReferenceDefinitions,
   serializeNode,
   sourceCopyIdOf,
   sourceIdOf,
@@ -194,10 +194,9 @@ function anchorAfterEdit(
 }
 
 /** A ledger of a snapshot's whole text and the ranges of it whose blocks were read again. */
-interface ContextLedger {
+interface UpdatedLedger {
   readonly ledger: MarkdownSourceLedger;
-  /** Null: every block. */
-  readonly reread: readonly SourceRange[] | null;
+  readonly reread: readonly SourceRange[];
 }
 
 /** The text a range of a snapshot's source replaced in the source it was derived from. */
@@ -243,8 +242,6 @@ class WritebackSnapshot {
     readonly separators: readonly string[],
     readonly starts: readonly number[],
     readonly source: string,
-    /** Indexes of raw blocks and footnote definitions, ascending. */
-    readonly islands: readonly number[],
     checks: {
       readonly pending: readonly number[];
       readonly boundaryProven: boolean;
@@ -551,10 +548,9 @@ export class ScientMarkdownWriteback {
   }
 
   /**
-   * A narrow patch of `original` reading back alone as `node`; what it shares with `previous`'s
-   * proven patch is not proven again. An edit outside `isInlineEdit` (syntax the ledger reads
-   * its own way) is read back as a fresh parse would, alone, unless the table is one the ledger
-   * reads row by row as markdown-it does (`readsAsPipeTable`), each row already proven.
+   * A narrow patch of `original` reading back alone as `node`, or null. Read back as a fresh
+   * parse would, unless every edit is in line or ticks a task (nothing moves), or the table is
+   * one the ledger reads row by row (`readsAsPipeTable`). What `previous` proved is kept.
    */
   private narrowPatch(
     node: ProseMirrorNode,
@@ -574,8 +570,8 @@ export class ScientMarkdownWriteback {
     const table = node.type.name === "table";
     const body = table ? tableBodyStartOf(patch.source, 0) : -1;
     if (!(
-      patch.edits.every((edit) =>
-        isInlineEdit(patch.source, edit.start, edit.end, edit.removed, body),
+      patch.edits.every(
+        (edit) => edit.task || isInlineEdit(patch.source, edit.start, edit.end, edit.removed, body),
       ) ||
       (table && readsAsPipeTable(patch.source, patch.edits)) ||
       this.readsBackAlone(node, patch.source)
@@ -698,7 +694,6 @@ export class ScientMarkdownWriteback {
       offset += sources[index]!.length + separators[index]!.length;
     }
     const source = parts.join("");
-    const islands = nodes.flatMap((node, index) => (isIsland(node) ? [index] : []));
     return new WritebackSnapshot(
       this,
       document,
@@ -709,7 +704,6 @@ export class ScientMarkdownWriteback {
       separators,
       starts,
       source,
-      islands,
       {
         pending: nodes.map((_, index) => index),
         boundaryProven: false,
@@ -756,11 +750,10 @@ export class ScientMarkdownWriteback {
       blocks.map((block) => block.trailing),
       blocks.map((block) => block.start),
       ledger.source,
-      nodes.flatMap((node, index) => (isIsland(node) ? [index] : [])),
       {
         pending: [],
         boundaryProven: true,
-        referencesConfirmed: false,
+        referencesConfirmed: this.definesAsProjected(ledger),
         loneSurrogate: null,
         anchor: { ledger, regions: [] },
       },
@@ -863,11 +856,6 @@ export class ScientMarkdownWriteback {
     ];
     const source = base.source.slice(0, textFrom) + middle + base.source.slice(textOldTo);
 
-    const islands = [
-      ...base.islands.filter((index) => index < from),
-      ...range.filter((index) => isIsland(nodes[index]!)),
-      ...base.islands.filter((index) => index >= oldTo).map((index) => index + delta),
-    ];
     // In-line typing in one node that reads back alone is proven in place. Anything else is
     // proven against the whole text's ledger: blocks can merge (lists, lazy lines), raw HTML or
     // a fence can swallow what follows, and a `$` can regroup blocks far from it.
@@ -892,7 +880,6 @@ export class ScientMarkdownWriteback {
       separators,
       starts,
       source,
-      islands,
       {
         pending: inline
           ? base.pending
@@ -1024,22 +1011,31 @@ export class ScientMarkdownWriteback {
   }
 
   /**
-   * A ledger of the snapshot's source, updated from the nearest earlier one when it can be, and
-   * the source range whose blocks it read again (null: all of them).
+   * A ledger of the snapshot's source, updated from the nearest earlier one when it can be.
+   * Nodes whose blocks it read again may read differently though they did not change (a `$`
+   * regroups later blocks): they join the pending ones, to be checked as if edited.
    */
-  private contextLedger(snapshot: WritebackSnapshot): ContextLedger | null {
-    let context = this.updatedLedger(snapshot);
-    if (!context) {
-      const ledger = readLedger(snapshot.source);
-      if (!ledger) return null;
-      context = { ledger, reread: null };
+  private contextLedger(snapshot: WritebackSnapshot): MarkdownSourceLedger | null {
+    const updated = this.updatedLedger(snapshot);
+    const ledger = updated?.ledger ?? readLedger(snapshot.source);
+    if (!ledger) return null;
+    const count = snapshot.nodes.length;
+    if (!updated) snapshot.pending = Array.from({ length: count }, (_, index) => index);
+    for (const range of updated?.reread ?? []) {
+      if (range.to <= range.from) continue;
+      const touched: number[] = [];
+      for (let index = snapshot.nodeAt(range.from); index < count; index += 1) {
+        if (snapshot.rangeFrom(index) >= range.to) break;
+        touched.push(index);
+      }
+      snapshot.pending = mergeIndexes(snapshot.pending, touched);
     }
-    snapshot.anchor = { ledger: context.ledger, regions: [] };
-    return context;
+    snapshot.anchor = { ledger, regions: [] };
+    return ledger;
   }
 
   /** The anchor's ledger updated region by region, while each update stays local. */
-  private updatedLedger(snapshot: WritebackSnapshot): ContextLedger | null {
+  private updatedLedger(snapshot: WritebackSnapshot): UpdatedLedger | null {
     const anchor = snapshot.anchor;
     if (!anchor) return null;
     const regions = anchor.regions;
@@ -1199,29 +1195,12 @@ export class ScientMarkdownWriteback {
     if (snapshot.boundaryProven && snapshot.pending.length === 0) {
       return { status: "accepted", projected };
     }
-    const context = this.contextLedger(snapshot);
-    if (!context) return refusal(projected, SPLIT_BLOCK_MESSAGE);
-    const { ledger, reread } = context;
-    // Nodes whose blocks the ledger read again may read differently though they did not
-    // change (a `$` regroups later blocks): they are checked as if edited.
-    const count = snapshot.nodes.length;
-    let pending = snapshot.pending;
-    if (reread === null) pending = Array.from({ length: count }, (_, index) => index);
-    else {
-      for (const range of reread) {
-        if (range.to <= range.from) continue;
-        const touched: number[] = [];
-        for (let index = snapshot.nodeAt(range.from); index < count; index += 1) {
-          if (snapshot.rangeFrom(index) >= range.to) break;
-          touched.push(index);
-        }
-        pending = mergeIndexes(pending, touched);
-      }
-    }
+    const ledger = this.contextLedger(snapshot);
+    if (!ledger) return refusal(projected, SPLIT_BLOCK_MESSAGE);
     const result = this.check(
       ledger,
       snapshot.nodes,
-      pending,
+      snapshot.pending,
       (index) => snapshot.sources[index]!,
       (index) => snapshot.rangeFrom(index),
       (index) => snapshot.rangeTo(index),
@@ -1318,11 +1297,12 @@ export class ScientMarkdownWriteback {
       snapshot.separators,
       snapshot.starts,
       snapshot.source,
-      snapshot.islands,
       {
         pending,
         boundaryProven: snapshot.boundaryProven,
-        referencesConfirmed: false,
+        // Without later regions the anchor is the ledger of this very text.
+        referencesConfirmed:
+          snapshot.anchor?.regions.length === 0 && this.definesAsProjected(snapshot.anchor.ledger),
         loneSurrogate: snapshot.loneSurrogate,
         anchor: snapshot.anchor,
       },
@@ -1333,24 +1313,26 @@ export class ScientMarkdownWriteback {
     return adopted;
   }
 
+  /** Whether `ledger` holds the reference definitions the projection was read with. */
+  private definesAsProjected(ledger: MarkdownSourceLedger): boolean {
+    const environment = scientMarkdownParseEnvironment(ledger);
+    return changedReferenceLabels(this.projection.parseEnvironment, environment).size === 0;
+  }
+
   /**
    * The reference definitions of the snapshot's source, when they differ from the projection's.
-   * Read from the whole text (markdown-it's block pass) only when the snapshot may have changed
-   * them; the answer is kept on the snapshot.
+   * Looked up only when the snapshot may have changed them; the answer is kept on the snapshot.
    */
   changedReferences(snapshot: WritebackSnapshot): MarkdownParseEnvironment | null {
+    // A definition needs `]:`, in whichever node it is written.
+    snapshot.referencesConfirmed ||=
+      !this.projection.parseEnvironment.references && !snapshot.source.includes("]:");
     if (snapshot.referencesConfirmed) return null;
-    const projection = this.projection;
-    const definitionFree =
-      !this.ledger.hasReferenceDefinitions &&
-      !projection.parseEnvironment.references &&
-      !snapshot.islands.some((index) => snapshot.nodes[index]!.type.name === "raw_block");
-    const environment = definitionFree ? {} : scientMarkdownReferenceDefinitions(snapshot.source);
-    if (changedReferenceLabels(projection.parseEnvironment, environment).size === 0) {
-      snapshot.referencesConfirmed = true;
-      return null;
-    }
-    return environment;
+    const ledger = this.contextLedger(snapshot);
+    // A text without a ledger is refused by `prepare`.
+    if (!ledger) return null;
+    snapshot.referencesConfirmed = this.definesAsProjected(ledger);
+    return snapshot.referencesConfirmed ? null : scientMarkdownParseEnvironment(ledger);
   }
 
   /**

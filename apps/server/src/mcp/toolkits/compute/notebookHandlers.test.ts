@@ -99,7 +99,7 @@ it.effect("does not present another run's saved output or figures as this run's"
   const submitted = new Map<string, string>();
   const gateway = {
     readNotebook: () => Effect.succeed(view),
-    listSessions: () =>
+    ownedSessions: () =>
       Effect.succeed([
         {
           sessionId: "session-1",
@@ -295,7 +295,7 @@ const runGateway = (
   const submitted = new Map<string, string>();
   return {
     readNotebook: () => Effect.sync(() => view),
-    listSessions: () =>
+    ownedSessions: () =>
       Effect.succeed([
         {
           sessionId: "session-1",

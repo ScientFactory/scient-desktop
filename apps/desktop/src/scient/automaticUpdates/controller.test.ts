@@ -383,6 +383,7 @@ it.effect.each(["win32", "linux"] as const)(
         const harness = makeHarness({
           platform,
           packageType: platform === "linux" ? "deb" : undefined,
+          dpkgSearchFinds: true,
           saveBeforeInstall: Effect.gen(function* () {
             if (busy) safe = false;
             else yield* disable;

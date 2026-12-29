@@ -54,6 +54,10 @@ export function useSidebarUtilityActions() {
       closeMobileSidebar();
       requestFeedback({ source: "sidebar" });
     },
+    handleWrappedClick: () => {
+      closeMobileSidebar();
+      void navigate({ to: "/wrapped" });
+    },
     handleUsageClick: () => {
       closeMobileSidebar();
       void navigate({ to: "/usage" });

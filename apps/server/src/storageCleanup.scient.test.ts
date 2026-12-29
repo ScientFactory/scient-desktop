@@ -46,6 +46,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "./orchestration-v2/EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { withComputeWorkspaceReservation } from "./scient/compute/ComputeWorkspaceLifetime.ts";
 import {
   CheckoutBarrier,
@@ -320,6 +322,10 @@ const cleanupFixture = (
                 : []),
           ),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
+      Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      Effect.provideService(EventSink.EventSinkV2, {
+        write: () => Effect.succeed([]),
+      } as unknown as EventSink.EventSinkV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamReactorEvents: () => Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
@@ -614,6 +620,22 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
 });
 
 describe("checkpoint ref cleanup (Scient)", () => {
+  it.live("prunes other deleted threads when one fork contains malformed JSON", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread, listRefs } = yield* checkpointCleanupFixture();
+        const damaged = yield* addThread("damaged", { deleted: true, forkSnapshot: null });
+        yield* addThread("deleted", { deleted: true });
+        const active = yield* addThread("active");
+        yield* sql`UPDATE scient_conversation_forks SET fork_json = '{bad' WHERE thread_id = 'damaged'`;
+        yield* service.runNow;
+        expect((yield* listRefs()).filter((ref) => !damaged.includes(ref))).toEqual(
+          active.toSorted(),
+        );
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("prunes a deleted fork's recorded snapshot and only that one", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -1291,13 +1313,10 @@ describe("storage cleanup reports and local file policies (Scient)", () => {
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               ChildProcessSpawner.make((command) => {
-                if (
-                  command._tag !== "StandardCommand" ||
-                  command.args.at(-2) !== "__remove-worktree-contents"
-                ) {
-                  return spawner.spawn(command);
-                }
-                const isolated = command.args.at(-1);
+                if (command._tag !== "StandardCommand") return spawner.spawn(command);
+                const worker = command.args.indexOf("__remove-worktree-contents");
+                if (worker === -1) return spawner.spawn(command);
+                const isolated = command.args[worker + 1];
                 if (typeof isolated !== "string") return spawner.spawn(command);
                 expect(isolated).toContain(".scient-cleanup-");
                 expect(path.basename(isolated)).toBe("checkout");

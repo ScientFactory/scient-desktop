@@ -54,6 +54,7 @@ import {
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
   serviceUnitProgramOf,
+  serviceUnitLogPathOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -72,6 +73,46 @@ export const BOOT_SERVICE_UNIT_FILE = SCIENT_DESKTOP_IDENTITY.serviceUnitName;
 export const BOOT_SERVICE_LAUNCHD_LABEL = SCIENT_DESKTOP_IDENTITY.serviceLaunchdLabel;
 export const BOOT_SERVICE_PLIST_FILE = `${BOOT_SERVICE_LAUNCHD_LABEL}.plist`;
 export const BOOT_SERVICE_LOG_FILE = "boot-service.log";
+
+const launchdHomeDir = Effect.gen(function* () {
+  if ((yield* HostProcess.Platform) !== "darwin") return "";
+  return (
+    (yield* Config.String("HOME").pipe(Config.withDefault(""))) ||
+    (yield* HostProcess.HomeDirectory)
+  );
+});
+
+const resolveBootServiceLogPath = Effect.fn("cloud.boot_service.resolve_log_path")(function* (
+  logsDir: string,
+) {
+  const path = yield* Path.Path;
+  const homeDir = yield* launchdHomeDir;
+  if (homeDir === "") return path.join(logsDir, BOOT_SERVICE_LOG_FILE);
+  // launchd opens these before t3 runs and may lack access to an external T3 home.
+  return path.join(homeDir, "Library", "Logs", "T3Code", BOOT_SERVICE_LOG_FILE);
+});
+
+// Callers read the result, so only this known path is taken from the unit, never another it names.
+const legacyBootServiceLogPathOf = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  logsDir: string,
+  unit: string,
+) => {
+  const unitPath = serviceUnitLogPathOf(unit);
+  if (unitPath === undefined || path.basename(unitPath) !== BOOT_SERVICE_LOG_FILE) {
+    return Effect.undefined;
+  }
+  // The unit may name a linked T3 home by its other path.
+  const canonicalPath = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  return Effect.zipWith(
+    canonicalPath(path.dirname(unitPath)),
+    canonicalPath(logsDir),
+    (unitDir, dir) => (unitDir === dir ? path.join(logsDir, BOOT_SERVICE_LOG_FILE) : undefined),
+  );
+};
+
 /** `schtasks /Query /HRESULT` exits with this when the task is not registered. */
 const WINDOWS_TASK_NOT_FOUND = 0x80070002;
 /** Task Scheduler keeps its own copy; this one lets status and repair read the task back. */
@@ -362,6 +403,21 @@ const scheduledTaskPath = (path: Path.Path, localAppData: string) =>
 const launchdPlistPath = (path: Path.Path, homeDir: string) =>
   path.join(homeDir, "Library", "LaunchAgents", BOOT_SERVICE_PLIST_FILE);
 
+/** A launch agent installed before logs moved to Library appends to the T3 home until repaired. */
+export const installedBootServiceLogPath = Effect.fn("cloud.boot_service.installed_log_path")(
+  function* (logsDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logPath = yield* resolveBootServiceLogPath(logsDir);
+    const homeDir = yield* launchdHomeDir;
+    if (homeDir === "") return logPath;
+    const unit = yield* fs.readFileString(launchdPlistPath(path, homeDir)).pipe(Effect.option);
+    return Option.isSome(unit)
+      ? ((yield* legacyBootServiceLogPathOf(fs, path, logsDir, unit.value)) ?? logPath)
+      : logPath;
+  },
+);
+
 function systemdManager(input: {
   readonly path: Path.Path;
   readonly unitDir: string;
@@ -524,6 +580,8 @@ export interface WindowsSession {
 
 /** The steps one `schtasks` command cannot do. */
 interface WindowsTaskSteps {
+  /** Registers the installed unit, replacing a task that Task Scheduler cannot load. */
+  readonly register: Effect.Effect<void, BootServiceCommandError>;
   /** Disables the task, or the repeating trigger restarts a service that should stay stopped. */
   readonly disable: Effect.Effect<void, BootServiceCommandError>;
   /** Enables the task, registering it again if it was deleted. */
@@ -544,11 +602,7 @@ function schtasksManager(input: {
   const unitPath = scheduledTaskPath(input.path, input.session.localAppData);
   const schtasks = schtasksPath(input.session.systemRoot);
   const task = ["/TN", input.session.taskName];
-  const register = {
-    step: "registering the scheduled task",
-    command: schtasks,
-    args: ["/Create", "/XML", unitPath, ...task, "/F"],
-  };
+  const register = { step: "registering the scheduled task", run: input.steps.register };
   const run = { step: "starting the service", command: schtasks, args: ["/Run", ...task] };
   const stop: ReadonlyArray<BootServiceStep> = [
     { step: "disabling the scheduled task", run: input.steps.disable },
@@ -721,6 +775,10 @@ export class BootServiceUnsupportedError extends Schema.TaggedError<BootServiceU
   override get message(): string {
     return `Background setup supports Linux with systemd, macOS with launchd, and Windows with Task Scheduler; this machine reports '${this.platform}'.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class BootServiceCommandError extends Schema.TaggedError<BootServiceCommandError>()(
@@ -793,6 +851,10 @@ export class BootServicePrerequisiteError extends Schema.TaggedError<BootService
   override get message(): string {
     return `[${this.problem}] ${formatBootServiceProblem(this.problem)}`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class BootServiceUpdatePendingError extends Schema.TaggedError<BootServiceUpdatePendingError>()(
@@ -805,6 +867,10 @@ export class BootServiceUpdatePendingError extends Schema.TaggedError<BootServic
     }
     return "A remote server update is still pending. Wait for it to finish, then retry.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootServiceDowngradeRefusedError>()(
@@ -816,6 +882,10 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
 ) {
   override get message(): string {
     return `Refusing to replace Scient ${this.installedVersion} with older Scient ${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -1123,14 +1193,40 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const schtasks = schtasksPath(windowsSession.systemRoot);
   const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
   const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-  const registerWindowsTask = (xmlPath: string) =>
-    runStep("registering the scheduled task", schtasks, [
+  const windowsTaskIsMissing = runner
+    .run({
+      command: schtasks,
+      args: ["/Query", ...windowsTask, "/HRESULT"],
+      timeout: Duration.seconds(5),
+    })
+    .pipe(Effect.map((queried) => Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND));
+  // A task whose record is damaged reads as missing, yet `/Create /F` fails on it until it is
+  // deleted. `/Delete` fails on a task that really is missing, so the first error stands then.
+  const deleteUnloadableWindowsTask = Effect.gen(function* () {
+    if (!(yield* windowsTaskIsMissing)) return false;
+    const deleted = yield* runner.run({
+      command: schtasks,
+      args: ["/Delete", ...windowsTask, "/F"],
+    });
+    return deleted.code === 0;
+  }).pipe(Effect.orElseSucceed(() => false));
+  const registerWindowsTask = (xmlPath: string) => {
+    const create = runStep("registering the scheduled task", schtasks, [
       "/Create",
       "/XML",
       xmlPath,
       ...windowsTask,
       "/F",
     ]);
+    return create.pipe(
+      Effect.catch((error) =>
+        Effect.flatMap(deleteUnloadableWindowsTask, (deleted) =>
+          deleted ? create : Effect.fail(error),
+        ),
+      ),
+      Effect.asVoid,
+    );
+  };
   /** Runs a command that changes the task; false when the task is not registered. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -1142,14 +1238,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       .run({ command: schtasks, args: [verb, ...windowsTask, flag] })
       .pipe(Effect.mapError(toError));
     if (changed.code === 0) return true;
-    const queried = yield* runner
-      .run({
-        command: schtasks,
-        args: ["/Query", ...windowsTask, "/HRESULT"],
-        timeout: Duration.seconds(5),
-      })
-      .pipe(Effect.mapError(toError));
-    if (Number(queried.code) >>> 0 === WINDOWS_TASK_NOT_FOUND) return false;
+    if (yield* windowsTaskIsMissing.pipe(Effect.mapError(toError))) return false;
     return yield* new BootServiceCommandError({
       step,
       exitCode: Number(changed.code),
@@ -1241,7 +1330,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         new BootServiceCommandError({ step: "stopping the installed service", cause }),
     });
   });
-  const logPath = path.join(input.logsDir, BOOT_SERVICE_LOG_FILE);
+  const logPath = yield* resolveBootServiceLogPath(input.logsDir);
   const launcherPath = path.join(input.baseDir, "runtime", SERVICE_LAUNCHER_FILE);
   const resolveTarget = (systemdUnitDir: string | undefined) => {
     const manager = selectBootServiceManager({
@@ -1259,6 +1348,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             windows: {
               session: windowsSession,
               steps: {
+                register: Effect.suspend(() => registerWindowsTask(unitPath)),
                 disable: disableWindowsTask,
                 enable: enableWindowsTask,
                 stopLauncher: stopWindowsLauncher,
@@ -1636,7 +1726,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     });
     yield* refuseOtherBaseDir;
     yield* fs
-      .makeDirectory(input.logsDir, { recursive: true })
+      .makeDirectory(path.dirname(logPath), { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
 
     if (manager.kind === "systemd") {
@@ -2059,7 +2149,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         state?.activeVersion === input.cliVersion &&
         state?.update?.status !== "pending",
       unitPath,
-      logPath,
+      logPath:
+        (yield* legacyBootServiceLogPathOf(fs, path, input.logsDir, thisHomeUnit)) ?? logPath,
     };
   }).pipe(
     Effect.mapError((cause) => new BootServiceInstallError({ cause })),

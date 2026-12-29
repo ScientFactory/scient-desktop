@@ -43,6 +43,8 @@ The tokenizer rule `scient_style_tag` reads all these tags; which pairs count is
 source ledger. A block containing a style tag pair that cannot be read faithfully, such as
 nested spans of the same kind or content that leaves `*`, `~`, `_`, a bracket or a link
 destination open across the tag, remains editable as source.
+A block nested deeper than `MARKDOWN_NESTING` (49 lists) also stays source, because markdown-it
+drops what lies below its limit.
 Whole-document font choices use the `fontsize` and `mainfont` keys in YAML front matter.
 Mark rank is `link`, `font_size`, `font_family`, then `underline`, `subscript`, `superscript`,
 `small_caps`, then `em`, `strong`, `strike`, `code`. None of the HTML-tag marks is `mixable`,
@@ -62,11 +64,9 @@ fidelity is an acceptance target. The 2026-10-23 issue audit's real-parser model
 duplicated adjacent numbered or bullet lists becoming one list after reparse.
 The image-completion transaction can also replace a neighboring selectable raw
 or math atom at an insertion gap. These are historical model-level reproductions, not fresh runs at this baseline; complete
-mounted command/upload/save flows remain unqualified. A focused equation now
-shows outside changes and maps its caret. The mounted math tests cover an
-outside edit during composition and the next keystroke after an update.
-Citation and footnote fields can still retain older native text. The mounted
-external-edit interleaving in those fields remains unverified.
+mounted command/upload/save flows remain unqualified. Focused equation, citation
+and footnote fields show outside changes and map their caret. The mounted tests
+cover an outside edit during composition and the next keystroke after an update.
 
 ## Outcome
 
@@ -568,7 +568,8 @@ blocks. On an ordinary live conflict that cannot merge, the default
 revision; the server keeps replaced bytes in history and the notice offers
 **Use the other version**. The old explicit keep-local/use-disk dialog is not the
 ordinary document-save UI. A restored earlier-session draft is held for
-**Keep my draft / Use the file**; typing counts as keeping it.
+**Keep my draft / Use the file**; typing counts as keeping it, except in a draft that
+waited for another window ([Saving workspace files](scient-file-saving.md#in-the-editor)).
 
 Large drafts require a bounded proof of independent edits. Ambiguous changes
 or an exhausted work budget use the same live conflict policy. Extending the
@@ -816,8 +817,32 @@ history. It prepares a projection of the result and checks the draft version
 again before applying both changes in the same task. If the parser refuses
 that text, Source takes the step after activation, subject to the same
 version check. If a worker is needed, the current text stays editable.
-Subsequent history commands queue while the worker runs. An accepted edit
-cancels pending commands so it always applies to the text on screen.
+Subsequent history commands queue while the worker runs. An accepted edit, or
+an undo or redo from another view, cancels pending commands: a press never
+takes a step other than the one it was made for.
+
+Each Rendered editor has one owner of the updates it did not make itself
+(`host/renderedUpdates.ts`). It runs one at a time, most urgent first, because
+each kind is only valid once the one before it is done:
+
+1. Show the accepted document, for a view switch or a shown view that is behind.
+2. Take the writer's waiting undo and redo presses, in order.
+3. Show a change made to the file.
+
+Nothing is shown while the writer composes or more urgent work waits. Check
+this when showing a result, not only when preparing it: the writer can start
+composing or undo during a parse. The document shows an outside change in all
+its editors at once, so one editor can hold a finished result while another
+prepares its own. An editor that may not show it yet defers it, and has the
+document ask again at its turn.
+
+More urgent work that needs the worker interrupts a parse there. What was
+interrupted, or waited for a composition, gets another turn. An outdated round
+goes again after 100 ms and gives up after eight more in a row; an outside
+change starts over each time the document asks for it again. Work that
+throws ends with the error, so a view switch can offer Retry. While the
+document keeps changing, showing it waits for a pause. New ways to update
+Rendered belong in this order, not in a caller with its own retries.
 
 The mounted rich surface owns its editor controller and projects the leased persistence snapshot. Save
 acknowledgements update metadata without replacing ProseMirror state, selection, or undo history.
@@ -954,13 +979,14 @@ Keep these external changes out of local undo history.
 During a clean disk refresh, derive changes directly from the verified file.
 For a dirty document, reconcile the draft with disk before preparing the view.
 If preparation needs a worker, defer adoption and read again when the worker
-finishes. Check the old and new text, draft version and editor state before
-applying the result. Typing, a mode change or a newer read can supersede it.
-Retry cancelled work with backoff. A parser refusal hands the document to
-Source. If the document has already accepted new text, for example after
-restoring a draft, keep Rendered read-only while it prepares that text.
-The footer explains the pause until the view shows the accepted version.
-This differs from an ordinary switch, where the origin keeps taking input.
+finishes. Check the old and new text, draft version and editor document before
+applying the result. An edit or a newer file outdates it; moving the caret does
+not. The finished parse is kept, so preparing again does not repeat it. A
+parser refusal hands the document to Source. If the document has already
+accepted new text, for example after restoring a draft, keep Rendered
+read-only while it prepares that text. The footer explains the pause until the
+view shows the accepted version. This differs from an ordinary switch, where
+the origin keeps taking input.
 
 For rich edits, reuse unchanged nodes' source and check the changed blocks,
 their separators and any affected reference definitions. Writeback runs
@@ -1071,7 +1097,7 @@ change. Remaining scenarios must not be inferred from test filenames or a previo
 | Exact reuse, changed-block validation, raw fallback | [`projection.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/projection.ts), [`projection.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/projection.test.ts), [`roundTrip.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/roundTrip.test.ts)                                                                                                   | The October issue audit reproduced neighboring duplicate lists merging with the actual parser; that run is historical; ordinary block checks are not a whole-document equivalence proof |
 | Refusal, correction, undo and remount               | [`session.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/session.ts), [`ScientMarkdownWorkspaceSurface.browser.test.tsx`](../../apps/web/src/scient/markdownEditor/ScientMarkdownWorkspaceSurface.browser.test.tsx)                                                                                                                                                          | Pending rich input is memory-only; copy recovery data before restart                                                                                                                    |
 | External source and history                         | [`externalProjection.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/externalProjection.test.ts), [`MarkdownSourceSurface.browser.test.tsx`](../../apps/web/src/scient/markdownEditor/persistence/MarkdownSourceSurface.browser.test.tsx)                                                                                                                                | Paired views share history. An outside edit can invalidate individual undo steps.                                                                                                       |
-| Nested math/reference input                         | [`mathNodeView.tsx`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.tsx), [`mathNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.browser.test.ts), [`referenceNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/referenceNodeView.browser.test.ts)                                                           | Focused fields keep native text during node refresh and later replace current node attributes; the outside-update/continued-typing flow remains unqualified                             |
+| Nested math/reference input                         | [`mathNodeView.tsx`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.tsx), [`mathNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/mathNodeView.browser.test.ts), [`referenceNodeView.browser.test.ts`](../../apps/web/src/scient/markdownEditor/nodes/referenceNodeView.browser.test.ts)                                                           | Focused fields show outside changes; a selection survives only in its own field, else a caret. During composition the field waits, then the edit goes onto the new text                 |
 | Upload and structural insertion                     | [`view.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/view.ts), [`images.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/images.test.ts), [`commands.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/commands.test.ts)                                                                                                                         | The October model probes replaced YAML/math/raw atoms through the insertion transaction; the mounted successful-upload path remains unqualified                                         |
 | IME, nested keys and direction                      | [`view.keyboard.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/view.keyboard.browser.test.ts), [`directionPresentation.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/directionPresentation.browser.test.ts), [`tableNavigation.browser.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/tableNavigation.browser.test.ts) | Synthetic DOM composition and selection tests do not establish native IME, screen-reader or every mixed-script caret path                                                               |
 | Find                                                | [`search.test.ts`](../../apps/web/src/scient/markdownEditor/prosemirror/search.test.ts)                                                                                                                                                                                                                                                                                                 | Rich text scope, not hidden/nested source                                                                                                                                               |

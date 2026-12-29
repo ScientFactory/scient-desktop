@@ -330,6 +330,9 @@ function PluginContentsView({
           </div>
         </DetailSection>
       ) : null}
+      {contents.tools?.length ? (
+        <ConnectorToolsList tools={contents.tools} environmentId={environmentId} />
+      ) : null}
       {appDialog ? (
         <ExtensionContentDialog
           name={appDialog.name}

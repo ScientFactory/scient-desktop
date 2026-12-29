@@ -15,6 +15,8 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as GithubRunWatch from "./orchestration-v2/GithubRunWatch.ts"; // SCIENT-FORK
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as AgentPullRequestEnds from "./orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -50,6 +52,7 @@ import * as KeepAwake from "./background/KeepAwake.ts";
 import * as HighCpuReport from "./scient/highCpu/HighCpuReport.ts";
 import * as ScientKeepAwakeService from "./scient/keepAwake/KeepAwakeService.ts";
 // SCIENT-FORK:END
+import * as HostTimeZone from "./scheduling/HostTimeZone.ts";
 import * as ServerConfig from "./config.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -68,6 +71,7 @@ import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
 import * as ProcessLauncher from "./process/ProcessLauncher.ts";
 import * as SpawnWorker from "./process/SpawnWorker.ts";
+import * as WatchWorker from "./process/WatchWorker.ts";
 import * as NodePtyAdapter from "./terminal/NodePtyAdapter.ts";
 import * as PullRequestHttp from "./pullRequest/http.ts";
 import * as PreviewHttp from "./preview/http.ts";
@@ -140,6 +144,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
+import * as LaunchNotices from "./mcp/LaunchNotices.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -164,6 +169,7 @@ import * as WhatsAppServiceLive from "./scient/whatsapp/WhatsAppServiceLive.ts";
 // SCIENT-FORK:END
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
+import * as SavedTabs from "./scient/browser/SavedTabs.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -301,6 +307,7 @@ import * as MuseUsageHome from "@t3tools/provider-muse/server/MuseUsageHome";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -512,7 +519,10 @@ const layerRelayClient = Layer.unwrap(
 
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
-const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
+const layerFileSystem = WatchWorker.layer.pipe(
+  Layer.provide(AsarSafeFileSystem.layer),
+  Layer.provide(NodeServices.layer),
+);
 
 const layerHttpServer = Layer.unwrap(
   Effect.gen(function* () {
@@ -716,7 +726,8 @@ const layerTerminal = TerminalManager.layer(
 const OwnedLocalEndpointRegistryLive = OwnedLocalEndpoints.layer;
 const layerPreview = Layer.empty.pipe(
   Layer.provideMerge(PreviewTunnel.layer),
-  Layer.provideMerge(PreviewManager.layer),
+  // SCIENT-FORK: a restart keeps each conversation's browser tabs.
+  Layer.provideMerge(PreviewManager.layer.pipe(Layer.provide(SavedTabs.layer))),
   Layer.provideMerge(layerPortScanner),
 );
 
@@ -728,6 +739,7 @@ const layerDevice = DeviceService.layer.pipe(
 
 // SCIENT-FORK:START — one WhatsApp link for the server: RPC routes and agent tools share it.
 const layerSpeech = SpeechService.layer.pipe(
+  Layer.provide(layerScientAnalytics),
   Layer.provide(layerServerSettings),
   Layer.provide(SpeechCleanupTagger.layer),
 );
@@ -922,10 +934,18 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
+  HostTimeZone.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   StorageCleanup.layer.pipe(
-    Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStoreV2.layer,
+        ThreadCommandExecutor.layer,
+        RuntimeLayer.layerEventSink,
+        IdAllocator.layer,
+      ),
+    ),
   ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -960,6 +980,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(PullRequestWatchReactor.layer),
+    Layer.provide(AgentPullRequestEnds.layer),
     Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
   ),
@@ -1030,6 +1051,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ProjectStore.layer,
       ThreadSearch.layer,
       PendingSettleScripts.layer,
+      WrappedService.layer,
       layerTaskFolders,
       LayoutCommandApprovalWrites.layer,
       MilestoneHub.layer,
@@ -1281,8 +1303,14 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
   ),
-  // delegate_task to a linked environment, from /mcp and the follower above.
-  Layer.provide(RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
+  // delegate_task to a linked environment, from /mcp and the follower above, and what
+  // t3_thread_launch owes its caller when the launch ends.
+  Layer.provide(
+    Layer.merge(
+      RemoteDelegation.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+      LaunchNotices.layer,
+    ),
+  ),
   // Links agents ask for: shown in a thread from /mcp, answered over WebSocket.
   Layer.provide(PeerLinkRequests.layer),
   // Moving a thread to a linked environment, from Settings, menus and agents,
@@ -1301,6 +1329,8 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     ServerBrowser.layer.pipe(
       Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      // SCIENT-FORK: a restart keeps each conversation's browser tabs.
+      Layer.provide(SavedTabs.layer),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
@@ -1348,7 +1378,10 @@ export const layerMakeRoutes = Layer.mergeAll(
   // SCIENT-FORK: one provide for both keeps this pipe within its 20 typed steps.
   Layer.provide(
     Layer.mergeAll(
-      ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate)),
+      ServerSelfUpdate.layer.pipe(
+        Layer.provide(layerDesktopAppUpdate),
+        Layer.provideMerge(ServerSelfUpdate.layerRefusedUpdates),
+      ),
       ProviderMaintenanceRunner.layer,
     ),
   ),
@@ -1503,10 +1536,10 @@ export const layerApplication = Layer.unwrap(
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config, { onRelayRequest }) =>
+              recover: (config, context) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
                   retryRuntimeFailures: true,
-                  onRelayRequest,
+                  ...context,
                 }),
               isRetryable: (error) =>
                 CloudLink.shouldRetryCloudLink(error) &&

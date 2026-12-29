@@ -77,10 +77,19 @@ test("the installer job's writer emits production's script and its binding", () 
     NodeFS.writeFileSync(archive, "payload");
     const sha = hashFile(archive);
     const writer = NodePath.join(import.meta.dirname, "write-scient-wsl-install-script.mjs");
-    const result = NodeChildProcess.spawnSync(process.execPath, [writer, archive, sha, "4"], {
-      encoding: "utf8",
-    });
+    // Stands in for the Electron package without its binary: importing it writes to stdout.
+    const electron = `data:text/javascript,${encodeURIComponent('console.log("Downloading Electron binary...")')}`;
+    const hooks = `import { registerHooks } from "node:module";
+registerHooks({ resolve: (specifier, context, next) =>
+  specifier === "electron" ? { url: ${JSON.stringify(electron)}, shortCircuit: true } : next(specifier, context) });`;
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      ["--import", `data:text/javascript,${encodeURIComponent(hooks)}`, writer, archive, sha, "4"],
+      { encoding: "utf8" },
+    );
     NodeAssert.equal(result.status, 0, result.stderr);
+    // The workflow records all of stdout as the script's SHA-256.
+    NodeAssert.match(result.stdout, /^[0-9a-f]{64}\n$/u);
     const script = NodeFS.readFileSync(NodePath.join(directory, WSL_INSTALL_SCRIPT), "utf8");
     const binding = JSON.parse(
       NodeFS.readFileSync(NodePath.join(directory, WSL_INSTALL_BINDING), "utf8"),

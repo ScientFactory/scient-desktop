@@ -109,7 +109,8 @@ export function latexVerbatimArgumentEnd(source: string, opening: number): numbe
 }
 
 const inlineLiterals = ["verb", "lstinline", "mintinline"];
-const environments = /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|filecontents\*?/u;
+const environments =
+  /verbatim\*?|lstlisting|tcblisting|minted|Verbatim\*?|SaveVerbatim|filecontents\*?/u;
 const literalEnvironment = new RegExp("^(?:" + environments.source + ")$", "u");
 // With no comments, only whitespace can separate an opener from its name.
 // A possible opener (even an escaped one) still goes through the scanner.
@@ -117,6 +118,30 @@ const possibleLiteral = new RegExp(
   String.raw`\\(?:url|${inlineLiterals.join("|")}|begin\s*\{(?:comment|alltt|${environments.source})\})`,
   "u",
 );
+
+function savedVerbatimOpening(source: string, from: number) {
+  if (!source.startsWith("\\begin", from)) return null;
+  const environment = latexSourceArgument(source, from + "\\begin".length);
+  return environment?.value === "SaveVerbatim" ? environment : null;
+}
+
+function savedVerbatimClosingEnd(source: string, afterOpening: number): number {
+  // Fancyvrb reads physical lines and checks the first end marker on each line.
+  const endMarkers = /^[^\r\n]*?\\end\{/gmu;
+  const nameAndBrace = "SaveVerbatim}";
+  endMarkers.lastIndex = afterOpening;
+  while (endMarkers.exec(source)) {
+    if (source.startsWith(nameAndBrace, endMarkers.lastIndex))
+      return endMarkers.lastIndex + nameAndBrace.length;
+  }
+  return source.length;
+}
+
+/** The end of a saved example at `from`, or undefined when there is no opener there. */
+export function latexSavedVerbatimEnd(source: string, from: number): number | undefined {
+  const opening = savedVerbatimOpening(source, from);
+  return opening ? savedVerbatimClosingEnd(source, opening.end) : undefined;
+}
 
 /** Bounded lexical facts only: alltt retains active TeX unless a display consumer opts out. */
 export function latexLexicalFacts(
@@ -208,9 +233,13 @@ export function latexLexicalFacts(
             (literalAlltt && env.value === "alltt") ||
             opaqueEnvironments.includes(env.value))
         ) {
-          const closing = `\\end{${env.value}}`;
-          const close = source.indexOf(closing, env.end);
-          const to = close < 0 ? source.length : close + closing.length;
+          let to: number;
+          if (env.value === "SaveVerbatim") to = savedVerbatimClosingEnd(source, env.end);
+          else {
+            const closing = `\\end{${env.value}}`;
+            const close = source.indexOf(closing, env.end);
+            to = close < 0 ? source.length : close + closing.length;
+          }
           literals.push({ from: at, to });
           syntax.lastIndex = to;
           continue;
@@ -250,9 +279,24 @@ export function maskLatexSource(
   )
     return source;
   const facts = latexLexicalFacts(source, options.literalAlltt, options.opaqueEnvironments);
-  const ranges = [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
-    (left, right) => left.from - right.from,
+  return maskLatexRanges(
+    source,
+    [...facts.comments, ...(options.literals ? facts.literals : [])].sort(
+      (left, right) => left.from - right.from,
+    ),
   );
+}
+
+/** For readers with their own comment and inline-code handling. */
+export function maskLatexSavedVerbatim(source: string): string {
+  if (!source.includes("{SaveVerbatim}")) return source;
+  return maskLatexRanges(
+    source,
+    latexLexicalFacts(source).literals.filter(({ from }) => savedVerbatimOpening(source, from)),
+  );
+}
+
+function maskLatexRanges(source: string, ranges: readonly LatexSourceRange[]): string {
   let result = "",
     cursor = 0;
   for (const range of ranges) {

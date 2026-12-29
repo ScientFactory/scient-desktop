@@ -178,6 +178,34 @@ describe("PiAdapter (Scient)", () => {
     }),
   );
 
+  piTest(
+    "keeps the native session when Stop wins after the prompt was offered",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const first = yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.settled());
+      yield* first.awaitTerminal();
+      let offered = false;
+      const error = yield* harness.session
+        .startTurn({
+          ...first.input,
+          providerThread: thread.currentProviderThread(),
+          onPromptOffer: Effect.sync(() => void (offered = true)),
+          shouldStartProviderTurn: () => Effect.succeed(!offered),
+        })
+        .pipe(Effect.flip);
+      assert.isTrue(offered);
+      // regression: Pi ended with an interruption, so the offered history was never taken back.
+      assert.equal(error._tag, "ProviderAdapterTurnStartError");
+      assert.isTrue("refusedBeforePrompt" in error && error.refusedBeforePrompt);
+
+      const next = yield* beginTurn(thread, fake, "After Stop");
+      yield* fake.emit(pi.settled());
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.lengthOf(fake.requestsOf("prompt"), 2);
+    }),
+  );
+
   piEach(
     [false, true],
     "retains a confirmed native rollback binding when its later entries probe fails, transport closes=%s",

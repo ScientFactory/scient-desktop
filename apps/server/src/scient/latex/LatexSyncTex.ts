@@ -37,6 +37,7 @@ import { parseSyncTexForwardLocation, parseSyncTexInverseLocations } from "./syn
 import {
   collectLatexBuildEvidence,
   decodePublishedLatexBuildEvidence,
+  isLatexBuildSourcePath,
   latexEvidenceMatches,
   type PublishedLatexBuildEvidence,
 } from "./latexBuildEvidence.ts";
@@ -374,7 +375,8 @@ export const make = Effect.gen(function* () {
         "The source changed since this PDF was compiled. Rebuild the document.",
       );
       if (
-        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot })) !== receipt.mutationEpoch
+        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot, scope: "declared" })) !==
+        receipt.mutationEpoch
       )
         return stale;
       if (
@@ -407,7 +409,8 @@ export const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       return !latexEvidenceMatches(receipt.evidence, current.evidence) ||
-        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot })) !== receipt.mutationEpoch
+        (yield* workspaceFiles.getMutationEpoch({ cwd: workspaceRoot, scope: "declared" })) !==
+          receipt.mutationEpoch
         ? stale
         : null;
     },
@@ -455,7 +458,7 @@ export const make = Effect.gen(function* () {
     );
 
   const resolveNavigator = runtime.resolve.pipe(
-    Effect.map((resolved) => ({ _tag: "available" as const, command: resolved.command })),
+    Effect.map((resolved) => ({ _tag: "available" as const, ...resolved })),
     Effect.catch((error) =>
       Effect.succeed(
         unavailable(
@@ -558,10 +561,22 @@ export const make = Effect.gen(function* () {
     if (locations.length === 0) {
       return unavailable("position-unmapped", "No source line is mapped to this PDF position.");
     }
+    if (locations.length > 1 && !resolvedRuntime.inversePerResultInput) {
+      return unavailable(
+        "position-unmapped",
+        "This source-navigation helper cannot distinguish the files at this PDF position. Select a more specific passage.",
+      );
+    }
     const canonicalWorkspace = yield* fileSystem
       .realPath(input.workspaceRoot)
       .pipe(Effect.orElseSucceed(() => path.resolve(input.workspaceRoot)));
+    // Ordered nearby lines within one file are normal for SyncTeX. A second
+    // physical owner, however, makes it unsafe to switch the active document.
+    let match: { relativePath: string; location: (typeof locations)[number] } | undefined;
+    const seen = new Set<string>();
     for (const location of locations) {
+      if (seen.has(location.input)) continue;
+      seen.add(location.input);
       const absoluteInput = path.isAbsolute(location.input)
         ? path.resolve(location.input)
         : path.resolve(navigation.metadata.compileDirectory, location.input);
@@ -577,24 +592,38 @@ export const make = Effect.gen(function* () {
       )
         continue;
       const relativePath = normalizeRelativePath(relative);
-      const sourceRevision = navigation.receipt.sourceRevisions?.[relativePath];
-      if (sourceRevision === undefined)
+      if (match && match.relativePath !== relativePath) {
         return unavailable(
-          "source-stale",
-          "The matching source has no proven compiled revision. Rebuild the document.",
+          "position-unmapped",
+          "This PDF position maps to several source files. Select a more specific passage.",
         );
-      const current = yield* loadNavigation(input);
-      if (current._tag === "unavailable") return current;
-      return {
-        _tag: "found",
-        relativePath,
-        sourceRevision,
-        line: location.line,
-        column: location.column,
-      } satisfies ScientLatexInverseSyncResult;
+      }
+      match ??= { relativePath, location };
     }
-    // Every location lay outside the workspace (the list is not empty: see above).
-    return unavailable("invalid-source", "The matching source is outside the workspace.");
+    if (!match) {
+      return unavailable("invalid-source", "The matching source is outside the workspace.");
+    }
+    const { relativePath, location } = match;
+    if (!isLatexBuildSourcePath(relativePath))
+      return unavailable(
+        "position-unmapped",
+        "This PDF position does not map to a LaTeX source file.",
+      );
+    const sourceRevision = navigation.receipt.sourceRevisions?.[relativePath];
+    if (sourceRevision === undefined)
+      return unavailable(
+        "source-stale",
+        "The matching source has no proven compiled revision. Rebuild the document.",
+      );
+    const current = yield* loadNavigation(input);
+    if (current._tag === "unavailable") return current;
+    return {
+      _tag: "found",
+      relativePath,
+      sourceRevision,
+      line: location.line,
+      column: location.column,
+    } satisfies ScientLatexInverseSyncResult;
   });
 
   /** One sheet record (`{n` at the start of a line) per page of the compiled output. */

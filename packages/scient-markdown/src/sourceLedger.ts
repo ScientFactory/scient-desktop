@@ -57,6 +57,15 @@ export interface MarkdownSourceTextSpan {
   readonly direct: boolean;
 }
 
+export interface MarkdownLinkDefinition {
+  /** Normalized label, as micromark compares labels. */
+  readonly identifier: string;
+  readonly url: string;
+  readonly title: string | null;
+  /** UTF-16 offset of the opening bracket. */
+  readonly start: number;
+}
+
 export interface MarkdownSourceLedger {
   readonly source: string;
   /** Trivia before the first parsed block, or all source when there are no blocks. */
@@ -64,8 +73,8 @@ export interface MarkdownSourceLedger {
   readonly blocks: ReadonlyArray<MarkdownSourceBlock>;
   readonly lineEnding: "\n" | "\r\n";
   readonly hasFinalLineEnding: boolean;
-  /** Includes definitions nested in lists or blockquotes. */
-  readonly hasReferenceDefinitions: boolean;
+  /** Link definitions in document order, those nested in lists or quotes included. */
+  readonly linkDefinitions: ReadonlyArray<MarkdownLinkDefinition>;
   /** Exact document-context syntax in parse order, including nested definitions. */
   readonly contextSources: readonly string[];
 }
@@ -168,8 +177,14 @@ export function assembleMarkdownSourceLedger(
   const blocks =
     merged ?? (hasDirectionLines ? mergeDirectionRegions(source, rawBlocks) : rawBlocks);
   const contextSourceList: string[] = [];
-  for (const entry of raw) {
-    for (const context of entry.facts.context) contextSourceList.push(context);
+  const linkDefinitions: MarkdownLinkDefinition[] = [];
+  for (const { block, facts } of raw) {
+    for (const context of facts.context) contextSourceList.push(context);
+    for (const { identifier, target } of facts.definitions) {
+      if (!target) continue;
+      const { url, title, offset } = target;
+      linkDefinitions.push({ identifier, url, title, start: block.start + offset });
+    }
   }
   const ledger: MarkdownSourceLedger = {
     source,
@@ -177,7 +192,7 @@ export function assembleMarkdownSourceLedger(
     blocks,
     lineEnding: lineEndingOf(source),
     hasFinalLineEnding: source.endsWith("\n"),
-    hasReferenceDefinitions: raw.some((entry) => entry.facts.hasLinkDefinition),
+    linkDefinitions,
     contextSources: contextSourceList,
   };
   ledgerStates.set(ledger, { raw, hasDirectionLines });

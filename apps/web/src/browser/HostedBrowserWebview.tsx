@@ -42,7 +42,8 @@ import {
   planWebviewCrashRecovery,
   type WebviewCrashRecoveryState,
 } from "./webviewCrashRecovery";
-// SCIENT-FORK:START — Scient analytics: on-screen time per site.
+// SCIENT-FORK:START — Account suggestions and on-screen time per site.
+import { DetailSuggestions } from "~/scient/accounts/personalDetails/DetailSuggestions";
 import { useBrowserVisibleTime } from "~/scient/analytics/browserVisibleTime";
 // SCIENT-FORK:END
 
@@ -124,7 +125,8 @@ export function HostedBrowserWebview(props: {
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const desktopTab = useThreadPreviewState(threadRef).desktopByTabId[tabId];
+  const viewerSize = desktopTab?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -483,6 +485,17 @@ export function HostedBrowserWebview(props: {
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >
+      {/* SCIENT-FORK:START — Suggestions belong only to the person at this surface. */}
+      {active && !pictureInPicture && desktopTab?.controller !== "agent" ? (
+        <DetailSuggestions
+          key={runtimeTabId}
+          runtime={runtimeTabId}
+          tabId={tabId}
+          threadRef={threadRef}
+          recording={recordingActive}
+        />
+      ) : null}
+      {/* SCIENT-FORK:END */}
       {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}
       <div className="relative" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (

@@ -10,6 +10,7 @@ import { makeComputeNotebookOutputs } from "../compute/ComputeNotebookOutputs.ts
 import { makeComputeRpcGateway } from "../compute/ComputeRpcGateway.ts";
 import * as ComputeSessionService from "../compute/ComputeSessionService.ts";
 import { ScientificRuntimePreferences } from "../compute/ScientificRuntimePreferences.ts";
+import { makeOperationAnalytics } from "../../telemetry/OperationAnalytics.ts";
 import { ExecutionProcess } from "../execution/LocalExecutionProcess.ts";
 import { makeNotebookReader } from "../notebook/notebookReader.ts";
 import { NotebookRunJobs } from "../notebook/NotebookRunJobs.ts";
@@ -42,6 +43,7 @@ const make = Effect.gen(function* () {
     gateway: computeGateway,
     notebooks: yield* NotebookStore.NotebookStore,
     notebookOutputs: computeNotebookOutputs,
+    observe: yield* makeOperationAnalytics,
   });
   return {
     computeGateway,

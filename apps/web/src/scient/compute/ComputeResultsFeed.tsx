@@ -8,6 +8,7 @@ import {
   type ComputeRunHistoryResult,
 } from "@t3tools/contracts/scient-compute";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { analysisRunAgentThread } from "@t3tools/contracts/scientAnalysis";
 import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
@@ -614,7 +615,7 @@ export function ComputeResultsFeed(
                     ) : null
                   }
                   submittedAt={run.receipt.startedAt}
-                  actor={run.agentThreadId}
+                  actor={analysisRunAgentThread(run)}
                 >
                   <PersistedRunOutput
                     key={run.receipt.finishedAt ?? "in-flight"}

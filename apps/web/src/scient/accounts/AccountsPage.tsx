@@ -6,6 +6,7 @@ import {
   ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
+  ACCOUNTS_PROTOCOL_14,
   ACCOUNTS_PROTOCOL_2,
   GOOGLE_SITE,
   AccountId,
@@ -29,15 +30,18 @@ import {
   CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  ContactRoundIcon,
+  WorkflowIcon,
   GraduationCapIcon,
   SmartphoneIcon,
   KeyRoundIcon,
+  LayoutGridIcon,
   LinkIcon,
   MessageSquareIcon,
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   SettingsPageContainer,
@@ -105,6 +109,8 @@ import { ProviderSignInButton } from "../providerConnection/ProviderSignInButton
 import { keyUseLabel } from "./keyUses";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";
 import { SavedLoginDetails } from "./SavedLoginDetails";
+import { matchingServices, serviceViews, signedInConnectors } from "./accountServicesView";
+import { ServicesDialog } from "./ServicesDialog";
 import { AccountDialog } from "./AccountDialog";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
 import { accountsState } from "./accountsState";
@@ -161,7 +167,7 @@ import {
 import { copySignInIntoMain } from "./mainFill";
 import { CHROME_WINDOW_ACTION, useChromeSignIn } from "./ChromeSignIn";
 import { RemoteComputers } from "./RemoteComputers";
-import { clickableAccountRow } from "./clickableAccountRow";
+import { clickableAccountRow, INLINE_ROW } from "./clickableAccountRow";
 import { OnePasswordDialog, PasswordFileInput, PasswordStores } from "./PasswordStores";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { wantPasswordFix } from "./newPasswords";
@@ -200,6 +206,7 @@ function AccountRow({
   aside,
   menu,
   detail,
+  icon,
   onRemove,
   uses,
   login,
@@ -207,6 +214,8 @@ function AccountRow({
   expanded,
 }: {
   account: AccountSummary;
+  /** In place of the site's logo, where the rows around it already show it. */
+  icon?: ReactNode;
   /** A row click opens this instead of the editor, such as details in place. */
   onOpen?: () => void;
   /** With `onOpen`: whether what it opens is showing. */
@@ -337,13 +346,16 @@ function AccountRow({
   return (
     <SettingsRow
       {...clickableAccountRow(onOpen ?? onEdit)}
+      {...(icon ? { className: INLINE_ROW } : {})}
       {...(onOpen ? { "aria-expanded": expanded ?? false } : {})}
       aria-label={
         onOpen ? gt`Details for ${{ name: account.name }}` : gt`Edit ${{ name: account.name }}`
       }
       title={
         <span className="flex min-w-0 items-center gap-3">
-          {iconUrl ? (
+          {icon ? (
+            icon
+          ) : iconUrl ? (
             <AccountLogo src={iconUrl} className="size-10 self-center rounded-[25%]" />
           ) : university ? (
             <UniversityIcon site={site ?? ""} className="size-10" />
@@ -1173,7 +1185,7 @@ function ListRow({
       id={id}
       {...clickableAccountRow(onOpen)}
       aria-label={openLabel}
-      className="accounts-inline cursor-pointer hover:bg-accent/40"
+      className={INLINE_ROW}
       title={
         <span className="flex min-w-0 items-center gap-3">
           <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
@@ -1777,6 +1789,8 @@ export function SignInCodesDialog({
   );
 }
 
+const UsageDialog = lazy(() => import("./UsageDialog"));
+
 function AccountsContent({
   environmentId,
   snapshot,
@@ -1789,6 +1803,7 @@ function AccountsContent({
   link: AccountsLink;
 }) {
   const chromeSignIn = useChromeSignIn(environmentId);
+  const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
   const linked = snapshot.accounts.find(({ accountId }) => accountId === link.account) ?? null;
@@ -1799,6 +1814,8 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
+    | "usage"
+    | "services"
     | "university"
     | "verification"
     | "add"
@@ -1852,19 +1869,21 @@ function AccountsContent({
   // Outlives the page: a full check takes minutes, and the person may look elsewhere meanwhile.
   const checking = useAtomValue(accountsState.checkingAll(environmentId));
   const setChecking = useAtomSet(accountsState.checkingAll(environmentId));
-  const [plainKeys, setPlainKeys] = useState<ReadonlyArray<AccountPlainKey>>([]);
+  const [plainScan, setPlainScan] = useState<{ roots: string; rows: readonly AccountPlainKey[] }>();
+
   const projectRoots = useProjects()
     .filter((project) => project.environmentId === environmentId)
     .map((project) => project.workspaceRoot);
   const findPlainKeys = useAccountCommand(accountsState.plainKeys, environmentId);
   const scannedRoots = projectRoots.join("\u0000");
+  const plainKeys = canWrite && plainScan?.roots === scannedRoots ? plainScan.rows : [];
   const scanPlainKeys = useEffectEvent((roots: ReadonlyArray<string>) => findPlainKeys({ roots }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Looks once per set of projects when the page opens; the files aren't watched.
   useEffect(() => {
     if (!canWrite) return;
     let live = true;
     void scanPlainKeys(scannedRoots ? scannedRoots.split("\u0000") : []).then((result) => {
-      if (live && result.ok) setPlainKeys(result.value);
+      if (live) setPlainScan(result.ok ? { roots: scannedRoots, rows: result.value } : undefined);
     });
     return () => {
       live = false;
@@ -1957,6 +1976,19 @@ function AccountsContent({
     managedElsewhereWithExternal,
     inventory.data?.connectors ?? [],
   );
+  const accountConnectors = signedInConnectors(inventory.data?.connectors ?? []);
+  const services =
+    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
+      ? serviceViews({
+          accounts: snapshot.accounts,
+          connectors: accountConnectors,
+          sets: snapshot.accountSets ?? [],
+          sameKeys: snapshot.sameKeys,
+          pins: snapshot.taskPins ?? [],
+          github: githubRows,
+        })
+      : [];
+  const servicesFound = matchingServices(services, query);
   const overleaf = useOverleafTokenSaved(environmentId);
   const chatGpt = useChatGptDictation(environmentId).connection;
   // Connections you sign in to or give a key. GitHub's are its identities above. A broken one
@@ -2020,6 +2052,21 @@ function AccountsContent({
         ]
       : []),
   ];
+  const primaryDetails = usePrimaryEnvironmentId();
+  const detailsTitle =
+    canWrite &&
+    (window.desktopBridge || import.meta.env.MODE === "test") &&
+    environmentId === primaryDetails
+      ? gt`Personal details`
+      : null;
+  const detailsMatch = detailsTitle && detailsTitle.toLowerCase().includes(query);
+  const usageMatch = gt`Used by`.toLowerCase().includes(query);
+  const codesMatch =
+    supportsCodes &&
+    canWrite &&
+    (!query ||
+      gt`Verification codes`.toLowerCase().includes(query) ||
+      codeAccounts.some((account) => matchesAccount(account, query)));
   const appsMatch =
     Boolean(managedRows.length || githubRows.length || signedOut.length) &&
     (!query ||
@@ -2151,21 +2198,57 @@ function AccountsContent({
         !listedAccounts.length &&
         !matchingLogins.length &&
         !matchingKeys.length &&
+        !servicesFound.length &&
+        !detailsMatch &&
+        !usageMatch &&
+        !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
-        {!query && canWrite && !universities.length && (
-          <SettingsRow
-            className="accounts-inline"
-            title={gt`University access`}
-            control={
-              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
-                <GraduationCapIcon />
-                {gt`Connect university`}
-              </Button>
+        {detailsMatch && (
+          <ListRow
+            icon={<ContactRoundIcon />}
+            title={detailsTitle}
+            openLabel={detailsTitle}
+            detail={gt`On this computer`}
+            onOpen={() =>
+              void navigate({
+                to: "/settings/accounts",
+                search: (prev) => ({ ...prev, personalDetails: "saved" as const }),
+              })
             }
+          />
+        )}
+        {usageMatch && (
+          <ListRow
+            icon={<WorkflowIcon />}
+            title={gt`Used by`}
+            openLabel={gt`Used by`}
+            detail={gt`Connections and tasks`}
+            longDetail
+            onOpen={() => setDialog("usage")}
+          />
+        )}
+        {servicesFound.length ? (
+          <ListRow
+            id="accounts-services"
+            icon={<LayoutGridIcon />}
+            title={gt`Services`}
+            openLabel={gt`Show services`}
+            detail={String(servicesFound.length)}
+            onOpen={() => setDialog("services")}
+          />
+        ) : null}
+        {!query && canWrite && !universities.length && (
+          <ListRow
+            icon={<GraduationCapIcon />}
+            title={gt`University access`}
+            openLabel={gt`Connect university`}
+            detail={gt`Connect university`}
+            longDetail
+            onOpen={() => setDialog("university")}
           />
         )}
         {listedAccounts.map((account) => {
@@ -2276,7 +2359,7 @@ function AccountsContent({
             onOpen={() => setDialog("api-keys")}
           />
         ) : null}
-        {!query && supportsCodes && canWrite && (
+        {codesMatch && (
           <ListRow
             icon={<SmartphoneIcon />}
             title={gt`Verification codes`}
@@ -2469,7 +2552,13 @@ function AccountsContent({
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.
-            if (dialog !== "passwords" && dialog !== "api-keys") setDialog(null);
+            if (
+              dialog !== "usage" &&
+              dialog !== "services" &&
+              dialog !== "passwords" &&
+              dialog !== "api-keys"
+            )
+              setDialog(null);
           }}
         />
       ) : null}
@@ -2479,6 +2568,53 @@ function AccountsContent({
           environmentId={environmentId}
           canWrite={canWrite}
           snapshot={snapshot}
+          onClose={() => setDialog(null)}
+        />
+      ) : null}
+      {dialog === "usage" && (
+        <Suspense fallback={null}>
+          <UsageDialog
+            key={environmentId}
+            environmentId={environmentId}
+            snapshot={snapshot}
+            profiles={profiles}
+            keys={keys}
+            plainKeys={plainKeys}
+            canWrite={canWrite}
+            localDetails={!!detailsTitle}
+            incomplete={
+              !serverSettings ||
+              !inventory.data ||
+              Boolean(inventory.error) ||
+              !canWrite ||
+              plainScan?.roots !== scannedRoots
+            }
+            edit={setEditing}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
+      )}
+      {dialog === "services" ? (
+        <ServicesDialog
+          environmentId={environmentId}
+          services={services}
+          snapshot={snapshot}
+          connectors={accountConnectors}
+          profileName={(id) => profiles.find((profile) => profile.id === id)?.name}
+          canWrite={canWrite}
+          initialQuery={search}
+          renderAccount={(account, detail, icon, menu) => (
+            <AccountRow
+              account={account}
+              icon={icon}
+              environmentId={environmentId}
+              canWrite={canWrite}
+              onEdit={() => setEditing(account)}
+              onActivity={setActivity}
+              detail={detail}
+              menu={menu}
+            />
+          )}
           onClose={() => setDialog(null)}
         />
       ) : null}
@@ -2509,10 +2645,14 @@ function AccountsContent({
           onEdit={setEditing}
           onActivity={setActivity}
           onKept={(file, name) =>
-            setPlainKeys((current) =>
-              current.map((item) =>
-                item.file === file && item.name === name ? { ...item, kept: true } : item,
-              ),
+            setPlainScan(
+              (current) =>
+                current && {
+                  ...current,
+                  rows: current.rows.map((item) =>
+                    item.file === file && item.name === name ? { ...item, kept: true } : item,
+                  ),
+                },
             )
           }
           onClose={() => setDialog(null)}

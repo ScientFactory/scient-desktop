@@ -37,6 +37,7 @@ import {
 import { parseSyncTexForwardLocation, parseSyncTexInverseLocations } from "./syncTexOutput.ts";
 import {
   compilesNestedRootFromFragment,
+  followsInputsInAnotherProject,
   popplerHas,
   rebuildsEditedSource,
 } from "./latexRealEngine.testkit.ts";
@@ -196,7 +197,8 @@ async function verifyNativeAsset(
   downloaded: DownloadedAsset,
 ): Promise<NativeAsset | null> {
   const { archivePath, asset } = downloaded;
-  if (!SYNCTEX_RUNTIME) return null;
+  const syncTexRuntime = SYNCTEX_RUNTIME;
+  if (!syncTexRuntime) return null;
   const payloadPath = NodePath.join(temporaryRoot, "payload");
   await NodeFSP.mkdir(payloadPath, { recursive: true });
   const tarCommand =
@@ -242,9 +244,21 @@ async function verifyNativeAsset(
   await NodeFSP.mkdir(chapterDirectory, { recursive: true });
   await NodeFSP.writeFile(
     sourcePath,
-    "\\documentclass{article}\n\\begin{document}\n\\input{chapters/body}\n\\end{document}\n",
+    [
+      "\\documentclass[letterpaper]{article}",
+      "\\pagestyle{empty}",
+      "\\setlength{\\parindent}{0pt}",
+      "\\begin{document}",
+      "Root marker for native inverse navigation.\\par",
+      "\\input{chapters/body}\\par",
+      "\\end{document}",
+      "",
+    ].join("\n"),
   );
-  await NodeFSP.writeFile(bodyPath, "First line.\nSecond line.\nHello Scient.\n");
+  await NodeFSP.writeFile(
+    bodyPath,
+    "Chapter marker for native inverse navigation.\n\nHello Scient.\n",
+  );
   const compiled = NodeChildProcess.spawnSync(
     executable,
     [
@@ -277,7 +291,7 @@ async function verifyNativeAsset(
   await NodeFSP.writeFile(outputMarker, new Uint8Array());
 
   const forward = NodeChildProcess.spawnSync(
-    SYNCTEX_RUNTIME,
+    syncTexRuntime,
     ["view", "-i", `3:0:${bodyPath}`, "-o", outputMarker, "-d", navigationDirectory],
     { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 30_000, env: engineEnvironment },
   );
@@ -288,24 +302,28 @@ async function verifyNativeAsset(
   expect(forwardLocation).not.toBeNull();
   if (forwardLocation === null) return null;
 
-  const inverse = NodeChildProcess.spawnSync(
-    SYNCTEX_RUNTIME,
-    [
-      "edit",
-      "-o",
-      `${forwardLocation.page}:${forwardLocation.x}:${forwardLocation.y}:${outputMarker}`,
-      "-d",
-      navigationDirectory,
-    ],
-    { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 30_000, env: engineEnvironment },
-  );
-  expect(inverse.error).toBeUndefined();
-  expect(inverse.status, inverse.stderr || inverse.stdout).toBe(0);
-  expect(inverse.stdout).toMatch(/SyncTeX result begin/iu);
+  const inverseAt = (page: number, x: number, y: number) => {
+    const inverse = NodeChildProcess.spawnSync(
+      syncTexRuntime,
+      ["edit", "-o", `${page}:${x}:${y}:${outputMarker}`, "-d", navigationDirectory],
+      { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: 30_000, env: engineEnvironment },
+    );
+    expect(inverse.error).toBeUndefined();
+    expect(inverse.status, inverse.stderr || inverse.stdout).toBe(0);
+    return parseSyncTexInverseLocations(inverse.stdout);
+  };
   expect(
-    parseSyncTexInverseLocations(inverse.stdout).some(
+    inverseAt(forwardLocation.page, forwardLocation.x, forwardLocation.y).some(
       (location) => /chapters[\\/]body\.tex$/iu.test(location.input) && location.line >= 1,
     ),
+  ).toBe(true);
+  // Along the left edge near the boundary between the two paragraphs, a
+  // hit can return both input nodes. The unpatched CLI repeats the first path.
+  expect(
+    [152, 150, 154, 142].some((y) => {
+      const files = new Set(inverseAt(1, 135, y).map(({ input }) => input.split(/[\\/]/u).at(-1)));
+      return files.has("main.tex") && files.has("body.tex");
+    }),
   ).toBe(true);
   return { executable, binDirectory, workspace };
 }
@@ -605,6 +623,7 @@ describe.runIf(RUN_ASSET_SMOKE)("pinned TinyTeX native asset", () => {
                 syncTexNavigatorPath: SYNCTEX_RUNTIME!,
               };
               yield* compilesNestedRootFromFragment(engine);
+              yield* followsInputsInAnotherProject(engine);
               yield* rebuildsEditedSource(engine);
             }
           }),

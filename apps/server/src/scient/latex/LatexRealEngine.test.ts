@@ -21,6 +21,7 @@ import { awaitLatexBuildTerminal as awaitTerminal } from "./latexBuildCompletion
 import {
   compilesNestedRootFromFragment,
   expectPublishedPdf,
+  followsInputsInAnotherProject,
   makeLatexRealWorkspace as makeWorkspace,
   popplerHas,
   rebuildsEditedSource,
@@ -116,6 +117,12 @@ describe.skipIf(!ENGINE_ON_PATH)("LatexBuildService against an installed engine"
   it.live(
     "discovers and compiles a root under paper/ from an opened included fragment",
     () => compilesNestedRootFromFragment(engine),
+    COMPILE_TIMEOUT_MS,
+  );
+
+  it.live(
+    "makes a PDF stale when an input in another project is saved, and only then",
+    () => followsInputsInAnotherProject(engine),
     COMPILE_TIMEOUT_MS,
   );
 });

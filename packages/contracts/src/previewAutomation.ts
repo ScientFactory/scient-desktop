@@ -69,6 +69,8 @@ export const PreviewAutomationOperation = Schema.Literals([
   ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   "documentPdfRender",
   "documentPdfPresent",
+  "documentFilePresent",
+  "documentWordView",
   "documentLatexPresent",
   "documentPagePdfRender",
 ]);
@@ -145,6 +147,7 @@ export const PreviewAutomationStatus = Schema.Struct({
   dialog: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
+        dialogId: Schema.optional(Schema.String),
         type: Schema.String,
         message: Schema.String,
         defaultValue: Schema.String,
@@ -201,6 +204,7 @@ export type PreviewAutomationStatus = typeof PreviewAutomationStatus.Type;
 
 export const PreviewAutomationDialogInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
+  dialogId: Schema.optional(Schema.String),
   accept: Schema.Boolean,
   promptText: Schema.optional(Schema.String),
   authChallengeId: Schema.optional(Schema.String),

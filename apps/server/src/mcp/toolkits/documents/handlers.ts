@@ -15,6 +15,7 @@ import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -42,6 +43,7 @@ import {
 import {
   ScientDocumentRuntimeToolkit,
   ScientDocumentsToolkit,
+  ScientFileOpenError,
   ScientPdfBuildToolError,
 } from "./tools.ts";
 
@@ -411,6 +413,38 @@ export const buildScientPdfForInvocation = Effect.fn("ScientPdfBuild.build")(fun
   } satisfies ScientPdfBuildResult;
 });
 
+const isFileSelection = Schema.is(Schema.Struct({ relativePath: Schema.String }));
+
+export const openProjectFileForInvocation = Effect.fn("ScientDocuments.openProjectFile")(
+  function* ({ path }: { readonly path: string }) {
+    const failed = Effect.mapError(
+      (cause: { readonly message: string }) => new ScientFileOpenError({ message: cause.message }),
+    );
+    const authority = yield* resolveDocumentBuildProject().pipe(failed);
+    const file = yield* resolveProjectSourceFile(authority.root, path, "present").pipe(failed);
+    const paths = yield* Path.Path;
+    // Preserve a link's tab identity and read-only policy after validating its target.
+    const relativePath = paths
+      .relative(file.canonicalRoot, file.requestedFile)
+      .split(paths.sep)
+      .join("/");
+    const broker = yield* DocumentHostBroker.DocumentHostBroker;
+    yield* assertCurrentDocumentBuildProject(authority).pipe(failed);
+    const selected = yield* broker
+      .invoke({
+        scope: authority.invocation,
+        operation: "documentFilePresent",
+        input: { relativePath },
+        timeoutMs: 10_000,
+      })
+      .pipe(
+        Effect.map((result) => isFileSelection(result) && result.relativePath === relativePath),
+        Effect.orElseSucceed(() => false),
+      );
+    return { path: file.requestedFile, panel: selected ? "selected" : "unconfirmed" } as const;
+  },
+);
+
 export const ScientDocumentsToolkitHandlersLive = ScientDocumentsToolkit.toLayer(
   Effect.gen(function* () {
     // Built documents return signed asset links.
@@ -422,6 +456,7 @@ export const ScientDocumentsToolkitHandlersLive = ScientDocumentsToolkit.toLayer
         Effect.provideService(WorkspacePreviewRevisions.WorkspacePreviewRevisions, revisions),
       );
     return {
+      scient_file_open: (input) => openProjectFileForInvocation(input),
       scient_pdf_build: (input) =>
         observeAnalyticsEffect(buildScientPdfForInvocation(input).pipe(withAssetSigner), {
           kind: "pdf-export",

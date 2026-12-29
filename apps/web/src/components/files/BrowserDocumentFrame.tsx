@@ -1,3 +1,15 @@
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
+import {
+  frameCitationSourceAnchor,
+  withCiteClick,
+  type AssistantCitationSourceAnchor,
+} from "~/lib/assistantTextSelection";
+import {
+  intersectSelectionRects,
+  resolveSelectionToolbarPosition,
+  selectionClipRects,
+} from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -10,6 +22,7 @@ import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
+  isHtmlRenderSelectionScrolled,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
@@ -21,15 +34,25 @@ import {
   htmlRenderResult,
   readHtmlRenderContentSize,
   readHtmlRenderImageRequest,
+  readHtmlRenderSelection,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
   matchesKeybindingShortcut,
+  matchesKeybindingShortcutModifiers,
   normalizeEventKey,
 } from "@t3tools/shared/keybindings";
-import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -37,7 +60,8 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { shortcutConflictKey } from "~/keybindings";
+import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
+import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -252,6 +276,11 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly onSelectionHandled?: () => void;
+  readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
+  readonly onCite?:
+    | ((text: string, sourceAnchor?: AssistantCitationSourceAnchor) => boolean)
+    | undefined;
   readonly src: string;
   readonly title: string;
   readonly frameRef?: React.RefObject<HTMLIFrameElement | null>;
@@ -272,6 +301,28 @@ export function HtmlRenderDocument(props: {
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
+  const [selection, setSelection] = useState<ReturnType<typeof readHtmlRenderSelection>>(null);
+  const tooLong = selection && selection.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+  const menuRef = useRef<HTMLDivElement>(null);
+  const citeButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingCite = useRef<{
+    chord: NonNullable<ReturnType<typeof readHtmlRenderKeyDown>>;
+    held: KeybindingShortcut;
+  } | null>(null);
+  const handleSelection = (handled: boolean | undefined) => {
+    if (!handled) return;
+    setSelection(null);
+    props.onSelectionHandled?.();
+  };
+  const cite = (event: MouseEvent<HTMLButtonElement>) => {
+    const frame = frameRef.current;
+    if (!selection || !frame) return;
+    const anchor = frameCitationSourceAnchor(frame, selection);
+    handleSelection(props.onCite?.(selection.text, anchor && withCiteClick(anchor, event)));
+  };
+  const askInSideChat = () => {
+    if (selection) handleSelection(props.onAskInSideChat?.(selection.text));
+  };
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
   const [src] = useState(
@@ -308,15 +359,15 @@ export function HtmlRenderDocument(props: {
     shiftKey: shortcut.shiftKey,
     altKey: shortcut.altKey,
   });
+  const canForward = (command: KeybindingCommand) =>
+    HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
+    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
-    .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
+    .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
   const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
   for (const { command, shortcut } of keybindings) {
-    if (
-      HTML_RENDER_SHORTCUT_COMMANDS.has(command) &&
-      (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)
-    ) {
+    if (canForward(command) && (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)) {
       shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
     }
   }
@@ -387,10 +438,27 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      props.onContentHeight?.(followHeight(size.height, event.timeStamp), size);
+      followHeight(size.height, frame.clientWidth, (height) => {
+        // A paused height can land after the frame is gone, and must not be saved for its next mount.
+        if (frame.isConnected) props.onContentHeight?.(height, size);
+      });
       return;
     }
-    if (frame.ownerDocument.activeElement !== frame) return;
+    const active = frame.ownerDocument.activeElement;
+    if (props.onCite || props.onAskInSideChat) {
+      const selected = readHtmlRenderSelection(event.data);
+      if (selected !== undefined) {
+        if (
+          active === frame ||
+          (selected === null &&
+            (!menuRef.current?.contains(active) || isHtmlRenderSelectionScrolled(event.data)))
+        ) {
+          setSelection(selected);
+        }
+        return;
+      }
+    }
+    if (active !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
@@ -407,6 +475,12 @@ export function HtmlRenderDocument(props: {
     }
     if (key !== undefined) {
       if (isShortcut(key)) {
+        // A page can report any key. Focus the toolbar so Enter cannot activate a button.
+        if (resolveShortcutCommand(key, keybindings) === "chat.citeSelection") {
+          pendingCite.current = { chord: key, held: { ...key, modKey: false } };
+          menuRef.current?.focus({ preventScroll: true });
+          return;
+        }
         frame.dispatchEvent(
           new view.KeyboardEvent("keydown", { ...key, view, bubbles: true, cancelable: true }),
         );
@@ -444,6 +518,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          setSelection(null);
           report("hasLoaded");
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
@@ -461,6 +536,68 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
+      {(props.onCite || props.onAskInSideChat) && selection ? (
+        <AssistantSelectionMenu
+          ref={(menu) => {
+            menuRef.current = menu;
+            if (!menu) return;
+            const frame = frameRef.current;
+            if (!frame) return;
+            const view = frame.ownerDocument.defaultView ?? window;
+            const box = frame.getBoundingClientRect();
+            // The expanded preview is zoomed; the page reports its own unzoomed pixels.
+            const zoom = box.width / frame.offsetWidth || 1;
+            const size = menu.getBoundingClientRect();
+            const position = resolveSelectionToolbarPosition({
+              bounds: intersectSelectionRects(box, selectionClipRects(frame.parentElement)),
+              viewport: { width: view.innerWidth, height: view.innerHeight },
+              selection: {
+                top: box.top + selection.top * zoom,
+                bottom: box.top + selection.bottom * zoom,
+              },
+              anchorLeft: box.left + selection.left * zoom,
+              size,
+            });
+            menu.style.left = `${(position.x - box.left) / zoom}px`;
+            menu.style.top = `${(position.y - box.top) / zoom}px`;
+          }}
+          citeButtonRef={citeButtonRef}
+          onKeyUp={(event) => {
+            const pending = pendingCite.current;
+            if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
+            // Both physical keys can release the same modifier before the trigger key.
+            const modifier = normalizeModifierKey(event.key);
+            if (modifier && pending.chord[modifier]) {
+              pendingCite.current = {
+                ...pending,
+                held: { ...pending.held, [modifier]: event[modifier] },
+              };
+              return;
+            }
+            pendingCite.current = null;
+            if (
+              event.code === pending.chord.code &&
+              matchesKeybindingShortcutModifiers(event, pending.held, navigator.platform) &&
+              resolveShortcutCommand({ ...pending.chord, key: event.key }, keybindings) ===
+                "chat.citeSelection"
+            )
+              citeButtonRef.current?.click();
+          }}
+          className="absolute w-max max-w-full"
+          onBlur={(event) => {
+            pendingCite.current = null;
+            if (
+              event.relatedTarget !== frameRef.current &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              setSelection(null);
+          }}
+          tooLong={!!tooLong}
+          onCite={props.onCite && cite}
+          onAskInSideChat={props.onAskInSideChat && askInSideChat}
+          dismiss={() => setSelection(null)}
+        />
+      ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}

@@ -1,8 +1,7 @@
 import {
-  normalizeProviderAccentColor,
+  createProviderInstanceBadgeResolver,
+  type ProviderInstanceBadge,
   resolveProviderInstanceDisplayName,
-  resolveProviderInstanceInitials,
-  shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
@@ -20,6 +19,7 @@ import {
   resolveHiddenModels,
   resolveInstanceAutomaticModel,
 } from "@t3tools/shared/model";
+import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -49,14 +49,10 @@ export type ModelOption = {
   readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
-  readonly providerBadge?: {
-    readonly displayName: string;
-    readonly accentColor?: string;
-    readonly showBadge: boolean;
-    readonly initials: string;
-  };
+  readonly providerBadge?: ProviderInstanceBadge;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  readonly notice?: string;
   readonly isUnavailable?: boolean;
   readonly isRetired?: boolean;
   readonly isHidden?: boolean;
@@ -349,14 +345,11 @@ export function withStoredThreadModelOptions(
   option: ModelOption,
   stored: ModelSelection,
 ): ModelSelection {
-  const { selection } = option;
-  const pick =
-    !selection.options?.length &&
-    selection.instanceId === stored.instanceId &&
-    selection.model === stored.model
-      ? stored
-      : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  return normalizeSelectionOptions(
+    withStoredModelOptions(option.selection, stored),
+    option.providerDriver,
+    option.capabilities,
+  );
 }
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
@@ -422,49 +415,7 @@ function computeModelOptions(
     if (groupKey) return provider.continuation?.groupKey === groupKey;
     return provider.driver !== "antigravity";
   };
-  const registryAgentId = (instanceId: ModelSelection["instanceId"]) => {
-    const configValue = config?.settings?.providerInstances[instanceId]?.config;
-    if (configValue === null || typeof configValue !== "object") return undefined;
-    const agentId = "agentId" in configValue ? configValue.agentId : undefined;
-    return "source" in configValue && configValue.source === "local"
-      ? undefined
-      : typeof agentId === "string"
-        ? agentId.trim() || undefined
-        : undefined;
-  };
-  const badgeEntries = (config?.providers ?? []).map((provider) => ({
-    instanceId: provider.instanceId,
-    displayName: resolveProviderInstanceDisplayName(provider),
-    driverKind: provider.driver,
-    enabled: provider.enabled,
-    acpRegistryAgentId: registryAgentId(provider.instanceId),
-  }));
-  const providerBadgeFor = (instanceId: ModelSelection["instanceId"]) => {
-    const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
-    const instance = config?.settings?.providerInstances[instanceId];
-    const driver = snapshot?.driver ?? instance?.driver;
-    if (!driver) return undefined;
-    const accentColor = normalizeProviderAccentColor(
-      snapshot?.accentColor ?? instance?.accentColor,
-    );
-    const entry = {
-      instanceId,
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
-      driverKind: driver,
-      acpRegistryAgentId: registryAgentId(instanceId),
-      enabled: snapshot?.enabled ?? instance?.enabled ?? false,
-    };
-    return {
-      displayName: entry.displayName,
-      ...(accentColor ? { accentColor } : {}),
-      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
-      initials: resolveProviderInstanceInitials(entry, badgeEntries),
-    };
-  };
+  const providerBadgeFor = createProviderInstanceBadgeResolver(config);
 
   // SCIENT-FORK:START — Scient provider names and order
   for (const provider of orderProvidersForDisplay(config?.providers ?? [])) {
@@ -541,6 +492,7 @@ function computeModelOptions(
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
+        ...(model.notice ? { notice: model.notice } : {}),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -609,6 +561,7 @@ function computeModelOptions(
         providerBadge,
         isDefault: false,
         isLegacy: model?.isLegacy === true,
+        ...(model?.notice ? { notice: model.notice } : {}),
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         model?.unavailableReason !== undefined || // SCIENT-FORK

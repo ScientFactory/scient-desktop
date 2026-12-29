@@ -313,6 +313,46 @@ compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `ne
 `password-changed` or `same` and the matching account id. Optional `profileId` separates accounts
 with the same origin and username in different profiles.
 
+### Whose account a way is
+
+An account belongs to its service; Scient holds ways into it (rows and connectors).
+`@t3tools/shared/scientAccountIdentity` computes which ways are one account, on every read. Nothing
+about identity is written on a row, and two relations are never mixed:
+
+- **Shown together** (`accountServices`), to look at only: one service (`serviceOf`, the registrable
+  domain and a short alias table) and one username, its domain forms included. A connector sits with
+  the row it acts as, and keys of one value together.
+- **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
+  sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
+  connector whose only credential is that row (`usesAccounts`); or ways the person put together. A university's row is
+  never confirmed by likeness. Each way is in exactly one confirmed account.
+
+The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
+set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
+account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
+or the first connector put beside a row they set apart would bring back what they set it apart from.
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). A connector and
+the one row it uses are always sorted together (`inseparable`), so one given another key later is known to
+have been put somewhere. A way left
+alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
+the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
+(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows and when Scient last wrote another
+(`changedAt`), since two keys can end alike; for a connector, its
+`authRevision` and the rows it uses; the steps of it that only said a local program restarted or lists
+other tools are counted apart, `toolsRevision`, and change nothing). Once that differs the way is confirmed no
+longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
+says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
+the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,
+address or profile (`tellApart`, as "Runs as" does). It joins the way that names the one chosen, and keeps
+what was said of that way only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
+changed since, so an Undo pressed late never overwrites a newer choice.
+
+**Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
+writes each listed way's own control (Source Control's login is only listed: it is managed there), so there is no second, account-level permission to combine, and
+a way added later follows its own setting. Its Undo puts each way back only while it is still at the
+version this change wrote (`useAgentsAccess`). Tasks use only the second relation, and agents see it as
+`sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
+
 ### Browser profiles
 
 Profiles are upstream T3 (`browserProfile.ts`, client settings `browserProfiles`). Scient keeps a
@@ -474,7 +514,16 @@ stays in its profile and the note lists which profiles were denied, need a sign-
 tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
 
-Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+For an explicit Google address (`authuser=email`), profile discovery checks only
+permitted sessions for that address. The automatic retry covers ordinary HTTPS views
+listed in `googleRequest`. It skips actions, unknown parameters and sign-in redirects.
+A fresh tab without a selected login or profile can recover using another permitted
+Scient profile. It requires a matching visible account on the same origin during
+discovery and again in the reopened tab. This leaves the site default unchanged.
+Chrome tabs still require explicit selection. An imported browser name cannot
+identify a shared Chrome profile.
+
+Without an explicit address, Google pages are tried by account address. A `/u/N` path counts only one browser's
 order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
 the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
 from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
@@ -931,10 +980,36 @@ new tab while it still has control. If the connection is lost, the page can
 remain open. Turning off access or excluding the current project in Accounts
 ends live Desktop control immediately and leaves the page open.
 
+## Personal details
+
+The desktop bootstrap session with settings write access manages local details through `accounts.details`. The `cards` array contains profile names and optional roles separated by `/`. Browser profile references are separate. The two browse modes project the same detail IDs. A profile rename updates matching memberships in one revision. Removing a role retains its parent. Save includes a valid profile draft. Editing an ordinary detail can tolerate an unrelated revision change when the item version still matches. A conflicting edit offers reload, while an unreadable value permits replacement. A link never grants access. Profiles are local groupings and convey no verified affiliation.
+
+The encrypted `personal-details-v1` entry now contains a format 2 metadata index with immutable value references. Each value has two separately sealed local records. Reads of lists and suggestions avoid opening values after migration. A selected record can recover from one damaged copy. If both copies are lost, the owner can replace or remove that record. Other values remain independently readable. This is local redundancy. Loss of the device, key or both indexes requires independent recovery.
+
+The writer prepares new values, retires the previous index mirror and publishes the new index before recreating the mirror. A pending cleanup list permits removal of unreferenced files after interruption. If cleanup metadata is unreadable, ordinary reads remain available and some orphan files may remain. The first read converts the old single record while retaining detail IDs, versions and sharing settings. Older builds reject the new format. Never switch to a previous writer after conversion. Vault migration repairs a damaged replica from its independently authenticated peer in the staging area. If neither copy authenticates, the migration stops before publication. A damaged cleanup list alone can be reset after verifying the vault. An unmarked vault still requires proof of the existing key before recovery. Development identity imports leave these records local.
+
+`scient_personal_details` derives its project from the invoking thread and checks the Accounts switch and the detail's project list on every lookup. Browse with optional `type`, `informationProfile` (a parent includes roles, empty means unassigned), `accountId` and `profileId`. The last filter refers to a browser profile. Results include the note, memberships and session-visible links. Browse returns eight metadata records at a time. A unique keyword match, explicit ID or qualifying field lookup can return shared text. Field and keyword matching exclude recognized negative purpose clauses. A billing request needs positive evidence. Treat these language hints as suggestions only. Project grants control access. Protected items are excluded. A lookup grants no permission to sign, submit or share further.
+
+### Browser suggestions and one-use fills
+
+The desktop preview preload uses the dependency-light `scientDetailField.ts`. Keep runtime Accounts imports out of that module. Electron wraps the sandboxed preload with its own globals and a bundled runtime declaring the same global can prevent every preload listener from loading. Verify the bundled guest in Electron in addition to testing the classifier.
+
+On trusted interaction the isolated main frame reports a short field label, type, autocomplete, required state, geometry and a task hint (legend, form label, heading or page title). Only HTTPS and local loopback HTTP are eligible. The main process resolves the registered persistent guest, origin, profile and owner window. The active local host draws the list outside the page. The native browser surface clips around it. Do not use the guest's document visibility as the visibility of a native surface. Recordings suppress suggestions. Focus alone grants no read or fill to page scripts.
+
+`rankDetails` considers field purpose, explicit role and task, then weak hints from the signed-in account, profile and host. A generic field name alone earns no purpose bonus. Negative wording and subject checks are conservative hints with a limited vocabulary. Custom text requires a normalized label match. Manual memory reorders compatible candidates or moves a remembered alternative ahead of other conflicting options. Up to 256 choices use a digest of origin, browser profile, field kind, lowercased label, section and project. Unscoped older keys will not override scoped choices. Equivalent repeated fields disable memory. Agent lookup never reads this preference or resolves a semantic tie from a weak hint.
+
+`scient_personal_details` accepts a field label, optional task and browser tab ID. Tab context comes from authorized preview status. Project and global access checks precede retrieval. Only a single qualifying result includes a value. Ties provide metadata. Use `none_shared_here` without telling the agent whether the book contains an unshared record. A purpose conflict gives `purpose_mismatch`. A private ID or signature gives `manual` irrespective of the contents of the book. An agent can use existing form tools for a shared value. Hand the private step to the person and leave the form unsubmitted.
+
+The owner chooses the item, then confirms each ID or PNG separately. Notes never fill. Before releasing a value outside the project's shared set the server reserves the tab through PrivateSignIns and revokes ordinary viewers. The browser's existing private-history check withholds an in-flight agent result or error when a tab becomes private. Only a proven no-write for the original attempt can release a clean tab. A changed value, missing receipt or timeout keeps it private until close. A second reservation cannot undo the first. Keep the profile and project separate. A browser link confers no access.
+
+The server seals a single-use delivery bound to the selected revision, runtime, origin, profile, field and review state. Desktop checks the registered guest and consumes the approval on insertion. The owner UI receives a masked ID or a reduced, marked signature thumbnail during review. The thumbnail remains recognizable. The original goes through the desktop process to the selected field. An explicit Show in settings remains a separate owner action. A one-use token expires after 60 seconds. The preload rechecks the same connected, visible, empty, active node, label, URL, form and field constraints. It checks a clone before setting text or attaches a PNG File, dispatches input and change and rechecks after 80 ms. Sites may react immediately, including by uploading or submitting on change. Never retry an uncertain delivery automatically. Protected inputs are excluded from sign-in capture. Never log the payload, take a screenshot of a real private fill or use a real account for this smoke test.
+
+For a release check, use synthetic details on an isolated desktop. Exercise invoice and academic emails, an ambiguous email, a second profile, and a supervisor field. Check the preference after changing the saved value and after removing a grant. Test cancellation, a field changed during review, keyboard access to a PNG upload, an incompatible input, scrolling, dark mode and closing the tab. Run the shared suggestion, desktop loginForm, server personalDetails, PrivateSignIns and analytics contract suites. See the [analytics guide](scient-product-analytics.md#personal-details-and-autofill).
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
-`prepareMcpSession`. Values never appear in tool output, thread items, logs, errors or exports.
+`prepareMcpSession`. Keep credential values out of tool output, thread items, logs, errors and exports. Project-shared ordinary personal details are explicitly readable and can enter the conversation.
 
 | Tool                             | What it does                                                                                                                                                                                                                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1112,7 +1187,7 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
 ## The user's side
 
 - **Settings → Accounts & secrets**: the global switch and the sign-ins added on purpose, then one
-  row each for lists that grow on their own (Saved passwords, API keys, Apps and connectors you
+  row each for lists that grow on their own (Services, Saved passwords, API keys, Apps and connectors you
   sign in to in Claude, Codex, Droid, Source Control or Extensions), each opening a dialog; then browser profiles, each opening
   its sites (its sign-in rows with access and status, then other cookie sites), and password stores. The route stays `/settings/accounts`.
   Built from the existing settings components; labels say what a thing is and status appears only
@@ -1133,14 +1208,22 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
   prompt offers available stores; nothing is kept unless the user saves.
 - **Autofill**: the persistent desktop guest reports a visible login form after load. One watcher
   per environment (`accountAutofill.ts`, started by `accountWatchers.ts`) fills every
-  desktop tab, shown or hidden, the user's or an agent's, once per document, only when fields remain
-  empty and nobody typed. In the user's tabs agent access does not gate it
+  desktop tab, shown or hidden, the user's or an agent's, each box once, only when the login boxes
+  are empty (but for a page's own username, below) and nobody typed. In the user's tabs agent access does not gate it
   (owner, 2026-10-30); in a tab an agent controls (`automationOwner`) only sign-ins that agent may
   use fill, since its scripts can read the page. Exact-origin accounts rank before bare-domain matches, then most recently used.
   Each saved username goes only into a box it fits (`fillChoice`, `loginValueFits`): an email box,
   by its type, autocomplete, name or a label that names only an email, takes only an email, so an
   ID login never fills a university's email tab. When no saved username fits the username box,
-  nothing fills: a password never goes in without its own username. An email box in a form that only
+  nothing fills: a password never goes in without its own username. A username the page itself put
+  beside an empty password box (`prefilledUsername`; Microsoft keeps it in a box out of sight) takes
+  only the password saved for that username. The report and the fill both ask `prefilledSignIn`,
+  which takes one plain sign-in form: never boxes outside a form, a second identity or password box,
+  a code box, or a form that changes a password. Nor one where a button, its name, its address, or
+  the page's address or title says in English that it signs up, even beside a button that signs in:
+  told apart by wording, some sign-up form always passed. One that says none of that looks the same
+  and can fill. It is never submitted by itself, since a page
+  confirming something else looks the same. An email box in a form that only
   signs up or subscribes takes no saved username (`joins` in `scientLoginFields.ts`). A connection's
   dialog tab is the person's (`agentControlsTab`), but a code there is left to its own sign-in. The address bar's key still
   offers every login, and the person's choice there goes in whole.
@@ -1955,15 +2038,20 @@ own write when the row changed since. The desktop window's quiet visits
 `automaticSignInOnHold` stops it, because something keeps ending it.
 
 **Pinned scheduled tasks** (`taskPins.ts`, rules in `taskPinRules.ts`).
-`scient_account_manage pin_task` keeps a pin (`taskPins`, persisted) until an explicit unpin. A
-pin records:
+The task editor's "Runs as" (`accounts.saveTask`), Services (`accounts.pinTask`) and
+`scient_account_manage pin_task` keep a pin (`taskPins`, persisted) until an explicit unpin; all go
+through `pinTask.ts`. A pin records:
 
 - the task;
-- the row, its profile and its username (a row with none can't be pinned);
+- the row, its profile, its username (a row with none can't be pinned), its sites and its sign-in
+  address. The row may open more sites since, never others;
+- `anyWay`, unless the task is held to this row (`only`). Pins made before it are held;
 - this server's environment;
 - the project that made it.
 
-A pin binds only that project's tasks, and only that project can replace or remove it. Stored pins
+A pin holds only in the project it was made in. A task moved to another project by anything but its
+editor, which saves the account with it, stops until its account is chosen again (`PINNED_ELSEWHERE`).
+An agent can replace or remove only its own project's pins. Stored pins
 are read one by one (`readTaskPins`). One that can't be read, such as an earlier shape, never
 stops Accounts loading: its task stays blocked until it is pinned again, and Activity names it
 once.
@@ -1973,8 +2061,11 @@ once.
 
 - the sign-in is on another computer, or was removed;
 - it moved to another profile;
-- it is now someone else (`loginUserKey`);
-- it is Off, or out of the task's project.
+- it is now someone else (`loginUserKey`), or signs in at another address or to other sites;
+- it or its profile is Off, or out of the task's project.
+
+A row or profile set to Ask, and not approved for the project or thread, is `not-allowed` too, before
+any visit: nobody is there to answer.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
 uses Google's per-address session report for Google session rows. For other rows it visits the
@@ -1993,6 +2084,50 @@ failed navigation (the browser's `navigation_network` failure of the open itself
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
+
+**Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
+pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
+chosen row does at the same sign-in address, and usable by the task's project without asking, profile
+included, so one set to Ask counts only once approved for the project. It is looked at in its own profile but where the chosen row is checked (`lookBeforeRun`'s `insteadOf`),
+since it can list its sites in another order. One counts for nothing while another row here, not confirmed
+the same, has its username where a look could show it (`showTogether`: one's site holds or lies under
+the other's, or both are asked on one page, as all of Microsoft's are): the look reads a username, so it could
+take one tenant for the other. Google's own session rows are never another way: their state is what Google last
+said, which no look can renew. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+instead. Another way that shows someone else is only passed over: it is never used, and which way is
+looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
+below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
+swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
+saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
+already going stops, since nothing has looked at that way, as it is saved now, for it. A wait for the removed row, and what
+still asks the person about it, goes to the new one if it was seen signed out; otherwise the task waits
+for a `check` of it. Earlier builds ignore these fields
+and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
+sorted has to be sorted again after going back to one.
+
+**Saving a task with its account** (`accounts.saveTask`, `saveTaskAs`) is one server operation in the
+task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin and the
+task live in two stores, so while both are written the pin is `held`: an entry that says no account,
+which reads as one that can't be read and blocks the task. A refused save puts the old pin back; a stop
+half way, or a pin that can't be written, leaves the task waiting to be pinned, never running as the
+wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
+webhook-run) and drops the pin after. It takes the settings permission and the one an ordinary task
+save takes.
+
+Changing only how a task runs as its sign-in ("Only with…") edits its pin, so a run still waiting for
+that sign-in goes on waiting. Every pin write waits for a save going on (`updateTaskPin` runs in the
+task's edit lane), so none, a run's own verdict included, takes the held pin for no pin.
+
+Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
+and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
+the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
+choice who the sign-in was when it was chosen (`as`, its `choiceMark`: profile and sites too). One that names nobody only changes
+how the task runs as who it already does. A pin whose row is someone else's by now is shown with no
+account ("Sign-in unavailable"), never under whoever the row is. A task edited
+or paused while its gate looked never starts with what was read before: the row's `updated_at` is
+compared as the run is marked started, and the task is read and looked at again. One that became
+webhook-run by then sends nothing: only a delivery runs it.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -2023,9 +2158,10 @@ until the task waits anew; the same holds for the `sign-in:` entry. A sign-in wa
 finds the row signed out again starts a new wait, and asks once more: the sign-in that answered it
 settled its entry. A blocked run that changes nothing on the pin writes nothing, so it publishes
 no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
-of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+of those, or its pin can't be read, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
 Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
-(`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
+(`pinWaitsOf`) in its front lane, a saved password never used here included (its first look
+never types it): in the first turn after the wait began, then once an hour
 (`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
 the least recently looked at first, and a turn after one spent on such a row a row due its renewal
 goes first, so waits never starve renewals.
@@ -2036,8 +2172,23 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A run whose records the route can't read is `UNKNOWN_RUN`, which no website row or
-profile serves. API keys aren't bound.
+signs in, and a saved sign-in a connector uses is held to the pin on each request, a warm copy's too. A
+copy running for another run, a chat's included, holds that run's session: a request whose task and pin
+(`runsAs`) aren't the ones it was started for never reaches it. That copy stops, with what it still had
+running, and the request starts its own in the same agent session, as after any stop
+(`ensureProcess`), or gets the reason it may not have one. A
+connector has one session, so a run whose row names no profile is refused while new tabs open in another
+profile than Main, where the pin's check looked. A connector the person put with another account at the pin's service is refused
+(`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
+put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
+put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
+is. The runtime asks it of the record the request goes out with (`refuses`). A Source Control connector reporting a different login at that service is refused even before sorting.
+Other unsorted connectors may be anyone's and stay usable; one that sends several keys is asked of each, since any may be another account's. A plugin's own server that sends a saved key is asked the same by that key's row
+(`registerPluginKeyHttp`'s `usesAccounts`), though it is in no inventory to sort. Every setting its headers take is
+held to the binding it had when the server was prepared, one the plugin no longer declares a key included; a server
+with a setting that had none then is not offered, and one prepared after a setting was bound anew is a registration of its own. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. An agent that lists its
+tools once a session (OMP) may keep the empty list of a refused run until its session starts again. A run whose records
+the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a
 skipped delivery can't be replayed. The scheduler refuses an edit that makes a pinned task
@@ -2069,8 +2220,9 @@ pin it read already carried the claim, so that earlier run never takes the sign-
 Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
 the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
 pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
-can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
-the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
+can't be read once the task it names is gone (`dropUnreadable`); it lists the
+tasks again in that task's edit lane, so a pin written just before its new task is never taken for a
+deleted one's. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 
@@ -2147,18 +2299,26 @@ redirects. Nothing opens by itself. Server-hosted tabs report nothing.
 the way Chrome's `GaiaAuthFetcher` asks it, as a form POST from `https://www.google.com`) through
 `googleSessionsSeen`. `recordCheck` ignores Google rows, so cookie presence
 (`endedWebsiteSessions`), a bounced quiet visit (`accountsSessionEnded`), an agent's Check and a
-pinned run's look never write one. Those two take Google's last answer instead of looking. A row
-not already signed out, a new one included, that is answered absent or not valid keeps its state
-until a second answer, at least a minute later, says the same. `readGoogleSessions` answers `null`, unknown,
-in four cases:
+pinned run's look never write one. Those two take Google's last answer instead of looking. For an address previously active or new, one negative answer records
+`unknown` with `googlePending` and a timestamp. The server requests one follow-up for that
+profile a minute later. A second negative between one minute and one hour confirms sign-out.
+A positive clears the pending check. A lost answer records `unknown` with `unreachable` and
+resets the confirmation. A manual result supersedes an older background read. Deliberate
+sign-outs stay quiet. `readGoogleSessions` returns `null` in four cases:
 
 - the probe fails or doesn't answer within 15 s;
 - the answer can't be parsed, or any entry lacks its address or a 0/1 validity field;
 - Google lists no account while the jar still holds `SID` or `__Secure-1PSID`/`3PSID`;
 - the jar has no `accounts.google.com` cookie but still holds one of those.
 
-The watcher bounds each profile's read to 20 s, so one hung profile holds no other. It asks
-again in these cases:
+The watcher checks up to two profiles concurrently, with a 20 s deadline for each.
+It ignores answers from an earlier observed copy. **Check Google sign-in** requests
+a fresh result for one profile. It compares individual addresses and distinguishes
+a failed check from a missing session. While any address works, the dialog keeps
+replacement actions out of the way. A pending confirmation leaves positive matches visible.
+Recovery refresh stays in the selected profile. A targeted status check defers tab selection
+until the agent has rechecked the original tab, the visible address and access to the profile.
+The watcher checks again in these cases:
 
 - at startup;
 - after a sign-in, a row's Check or Check my accounts;

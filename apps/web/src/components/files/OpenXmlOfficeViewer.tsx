@@ -1,8 +1,9 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { lazyPanel } from "~/lib/lazyPanel";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { useMessages, msg, T, useGT } from "gt-react";
-import { useEffectEvent, lazy, Suspense, use, useEffect, useRef, useState } from "react";
+import { useEffectEvent, use, useEffect, useRef, useState } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
@@ -18,9 +19,10 @@ import { DocumentIdentityContext } from "~/scient/documentCache/documentIdentity
 import { useShelfPlace } from "~/scient/documentShelf/ScientDocumentShelf";
 import { acquireOfficeDocument, type OfficeDocument } from "~/scient/office/officeDocuments";
 // SCIENT-FORK:END
-const WordDocument = lazy(() => import("./office/WordDocument"));
-const Spreadsheet = lazy(() => import("./office/Spreadsheet"));
-const Presentation = lazy(() => import("./office/Presentation"));
+
+const WordDocument = lazyPanel(() => import("./office/WordDocument"), <FileSurfaceLoading />);
+const Spreadsheet = lazyPanel(() => import("./office/Spreadsheet"), <FileSurfaceLoading />);
+const Presentation = lazyPanel(() => import("./office/Presentation"), <FileSurfaceLoading />);
 // SCIENT-FORK:START — preparation resolves to the bounded bytes, so a kept document can skip it.
 function prepareOfficeFile(
   source: Pick<OfficeFileSource, "src" | "sizeBytes" | "allowLargeFile">,
@@ -252,18 +254,16 @@ export default function OfficeViewer(
           <T>Preview limited. Save it or open it in another app to read the full document.</T>
         </FileSurfaceNotice>
       ) : null}
-      <Suspense fallback={<FileSurfaceLoading />}>
-        {prepared.view ? (
-          <Spreadsheet
-            bytes={prepared.bytes}
-            view={prepared.view}
-            onDetails={setDetails}
-            onError={fail}
-          />
-        ) : (
-          viewer
-        )}
-      </Suspense>
+      {prepared.view ? (
+        <Spreadsheet
+          bytes={prepared.bytes}
+          view={prepared.view}
+          onDetails={setDetails}
+          onError={fail}
+        />
+      ) : (
+        viewer
+      )}
     </div>
   );
 }

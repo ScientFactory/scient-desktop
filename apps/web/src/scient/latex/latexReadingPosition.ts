@@ -27,7 +27,7 @@ export function rememberLatexReadingPosition(key: string, view: EditorView): voi
   if (!scroll || scroll.clientHeight <= 0) return;
   const box = scroll.getBoundingClientRect();
   const paper = view.dom.getBoundingClientRect();
-  const target = readLatexVisibleReadingTarget(view, box, paper);
+  const target = readLatexVisibleReadingTarget(view, scroll, box, paper);
   if (!target) return;
   let index: number;
   let start: number;

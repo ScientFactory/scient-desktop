@@ -1,15 +1,9 @@
 import { sourceStringChange } from "@scientfactory/scient-document";
 
-import { MarkdownLedgerRefusedError } from "../parsing/markdownLedgerWorker";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
-import type { ScientSourceUpdateOutcome } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
-import { viewCatchUpPatches } from "./viewCatchUp";
-import type {
-  MarkdownViewParticipant,
-  MarkdownViewPreparation,
-  MarkdownViewTarget,
-} from "./markdownViewSwitch";
+import type { MarkdownViewParticipant } from "./markdownViewSwitch";
+import type { RichCatchUp } from "./richCatchUp";
 
 /** The nearest scrolling ancestor of the rich document. */
 function scroller(element: HTMLElement): HTMLElement | null {
@@ -29,50 +23,10 @@ function mapSourceOffset(offset: number, before: string, after: string): number 
   return change.afterEnd;
 }
 
-/**
- * Brings a dormant rich view to `target`, keeping its blocks and undo; a long whole parse runs in
- * the worker, never on the main thread. Rejects when the parser refuses the text. False when
- * other work outdated or cancelled it: the switch prepares the newest version or offers Retry,
- * and the other view keeps input. The session keeps an outdated parse, so that is quick.
- */
-function prepareRichView(
-  controller: ScientMarkdownEditorView,
-  persistence: MarkdownPersistenceLease,
-  target: MarkdownViewTarget,
-  shownVersion: number,
-  signal?: AbortSignal,
-): MarkdownViewPreparation {
-  const finish = () => {
-    const snapshot = persistence.getSnapshot();
-    // Baseline, revision and conflict state follow; the source is already equal, so no reparse.
-    if (snapshot.editVersion === target.editVersion) controller.synchronizePersistence(snapshot);
-    return controller.session.session.draftSource === target.source;
-  };
-  if (signal?.aborted || controller.session.pendingWriteback !== null) return false;
-  const shown = controller.session.session.draftSource;
-  if (shown === target.source) return finish();
-  const result = controller.session.prepareSourceUpdate({
-    previousSource: shown,
-    source: target.source,
-    patches: viewCatchUpPatches(persistence, shown, shownVersion, target),
-    editVersion: target.editVersion,
-  });
-  const settle = (outcome: ScientSourceUpdateOutcome): boolean => {
-    if (outcome.kind === "failed") throw new MarkdownLedgerRefusedError(outcome.reason);
-    return outcome.kind === "ready" && controller.applyPreparedSourceUpdate(outcome) && finish();
-  };
-  if (result.kind !== "pending") return settle(result);
-  signal?.addEventListener("abort", result.cancel, { once: true });
-  return result.ready
-    .then(settle)
-    .finally(() => signal?.removeEventListener("abort", result.cancel));
-}
-
 interface RichViewParticipantBindings {
   readonly controller: ScientMarkdownEditorView;
+  readonly catchUp: RichCatchUp;
   readonly persistence: () => MarkdownPersistenceLease;
-  /** The accepted version the view last showed. */
-  readonly shownVersion: () => number;
   /** Records the version the view now shows, for its own edit and projection checks. */
   readonly onShown: (version: number) => void;
   readonly canEdit: () => boolean;
@@ -99,20 +53,8 @@ export function richViewParticipant(
         ? snapshot.editVersion
         : null;
     },
-    prepare: (target, signal) => {
-      const shown = (ready: boolean) => {
-        if (ready) bindings.onShown(target.editVersion);
-        return ready;
-      };
-      const prepared = prepareRichView(
-        controller,
-        bindings.persistence(),
-        target,
-        bindings.shownVersion(),
-        signal,
-      );
-      return typeof prepared === "boolean" ? shown(prepared) : prepared.then(shown);
-    },
+    // Keeps its blocks and undo; a long whole parse runs in the worker.
+    prepare: (_target, signal) => bindings.catchUp.prepare(signal),
     captureAnchor: () => {
       const element = viewport();
       return element ? controller.captureViewAnchor(element) : null;

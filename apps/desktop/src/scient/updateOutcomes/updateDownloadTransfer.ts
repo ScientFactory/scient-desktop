@@ -50,6 +50,12 @@ export interface DownloadTransfer {
   readonly bytes: number;
   /** Whether `bytes` covers every transfer from its start. */
   readonly accounted: boolean;
+  /** Observations across the attempt, not a guess at why a transfer changed. */
+  readonly firstReportNanos: bigint;
+  /** Absent until two reports arrive, even when both would have the same timestamp. */
+  readonly longestGapNanos: bigint | undefined;
+  readonly totalChanged: boolean;
+  readonly counterReset: boolean;
   /** The current transfer's last report. */
   readonly total: number;
   readonly transferred: number;
@@ -70,9 +76,19 @@ export function addProgress(
     onSome: ({ total, transferred, delta }) => {
       const continues =
         previous !== undefined && previous.total === total && transferred >= previous.transferred;
+      const gap = previous && nowNanos - previous.reportedAtNanos;
+      const longest = previous?.longestGapNanos;
       return {
         bytes: (previous?.bytes ?? 0) + (continues ? transferred - previous.transferred : delta),
+        longestGapNanos:
+          gap !== undefined && (longest === undefined || gap > longest) ? gap : longest,
         accounted: (previous?.accounted ?? true) && (continues || transferred === delta),
+        firstReportNanos: previous?.firstReportNanos ?? nowNanos,
+        totalChanged: previous !== undefined && (previous.totalChanged || previous.total !== total),
+        counterReset:
+          previous !== undefined &&
+          (previous.counterReset ||
+            (previous.total === total && transferred < previous.transferred)),
         total,
         transferred,
         reportedAtNanos: nowNanos,

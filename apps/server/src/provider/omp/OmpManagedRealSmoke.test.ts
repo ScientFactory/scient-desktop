@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { BUNDLED_MANAGED_RUNTIME_CATALOG } from "../../scient/providerLifecycle/ManagedRuntimeCatalog.ts";
 import { makeOmpManagedRuntimeResolution } from "../../scient/providerLifecycle/OmpManagedRuntimeActions.ts";
 import * as OmpExecutableGate from "./OmpExecutableGate.ts";
 import { ompLiveInstance, ompQualifyManaged } from "./OmpLive.testFixtures.ts";
@@ -52,12 +53,12 @@ describe.runIf(ompQualifyManaged)("real Oh My Pi managed runtime qualification",
 
       const plan = yield* resolution.actions.plan("install");
       expect(plan.action).toBe("install");
-      expect(plan.version).toBe("18.2.8");
+      expect(plan.version).toBe(BUNDLED_MANAGED_RUNTIME_CATALOG.providers.omp!.version);
       yield* resolution.actions.run("install", plan.catalogRevision, () => Effect.void);
       const installed = yield* resolution.actions.getSummary;
       expect(installed).toMatchObject({
         source: "scient_managed",
-        managedVersion: "18.2.8",
+        managedVersion: plan.version,
         availableManagedVersion: null,
       });
 
@@ -73,7 +74,7 @@ describe.runIf(ompQualifyManaged)("real Oh My Pi managed runtime qualification",
       expect(recreated.usesManagedPath).toBe(true);
       expect(recreated.summary).toMatchObject({
         source: "scient_managed",
-        managedVersion: "18.2.8",
+        managedVersion: plan.version,
       });
 
       yield* Effect.scoped(

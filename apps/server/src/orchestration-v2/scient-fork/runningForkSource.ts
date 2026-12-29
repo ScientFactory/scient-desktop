@@ -61,6 +61,7 @@ export const readCurrentRunningForkOwner = Effect.fnUntraced(function* (
     {
       turnItemRunIds: [owner.runId],
       turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+      turnItemStatuses: ["completed", "interrupted"],
     },
   );
   const project = yield* projectStore.get(current.thread.projectId);

@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { ServerConfig } from "../../config.ts";
 import {
   decryptBlob,
+  detailReplicaFor,
   helperAccount,
   nativeKeychain,
   moveJournal as journal,
@@ -90,7 +91,7 @@ export function recoverMove(dir: string, step: Step = () => {}) {
   clean(dir);
 }
 const protectedName =
-  /^(?:accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
+  /^(?:personal-details-v1$|personal-details-v2-|accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
 const sealedName = /^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u;
 export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   state: string,
@@ -126,10 +127,23 @@ export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
     if (file === check || file === fileKey || !file.endsWith(".bin")) continue;
     const name = file.slice(0, -4);
     const data = read(NodePath.join(dir, file));
-    const sealed = data[0] === 255;
+    const sealed = !name.startsWith("personal-details-") && data[0] === 255;
     const blob = sealed ? data.subarray(1) : data;
     // Authenticate every candidate using its name. Never silently skip a damaged known record.
-    const decrypted = yield* decryptBlob(source, name, blob).pipe(Effect.option);
+    let decrypted = yield* decryptBlob(source, name, blob).pipe(Effect.option);
+    if (Option.isNone(decrypted)) {
+      // The source sentinel is already verified. Stage a fresh copy under
+      // the damaged name and verify it like any other record before commit.
+      const peer = detailReplicaFor(name);
+      if (peer) {
+        const path = NodePath.join(dir, peer + ".bin");
+        if (NodeFS.lstatSync(path, { throwIfNoEntry: false }))
+          decrypted = yield* decryptBlob(source, peer, read(path)).pipe(Effect.option);
+      } else if (name === "personal-details-v2-pending") {
+        // This contains orphan cleanup refs only, never values or grants.
+        decrypted = Option.some(Redacted.make(new TextEncoder().encode("[]")));
+      }
+    }
     if (Option.isNone(decrypted)) {
       if (
         (protectedName.test(name) && (!name.startsWith("connector-") || data[0] === 1)) ||

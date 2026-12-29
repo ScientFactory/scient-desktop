@@ -10,6 +10,7 @@ import {
   downloadManagedRuntime,
   managedRuntimeTargetKey,
   materializeManagedRuntimeArtifact,
+  runtimeFilesystem,
   verifyManagedRuntimeChecksum,
   type ManagedRuntimeTarget,
 } from "@scientfactory/provider-runtime";
@@ -431,6 +432,8 @@ interface ManagedPythonProvisionerBase {
   readonly arch: NodeJS.Architecture;
   /** Injectable only for isolated artifact-integrity tests. */
   readonly uvArtifact?: ManagedPythonUvArtifact;
+  /** Moves folders, waiting out the brief locks Windows takes on files that just ran. */
+  readonly filesystem?: Pick<typeof runtimeFilesystem, "rename">;
 }
 
 /** A reviewed recipe supplies its own verifier; Scientific Python uses its adapter. */
@@ -457,6 +460,7 @@ export function makeManagedPythonProvisioner(options: ManagedPythonProvisionerOp
   readonly ensureUv: (signal: AbortSignal) => Promise<string>;
 } {
   const platform = options.platform;
+  const { rename } = options.filesystem ?? runtimeFilesystem;
   const target = detectManagedRuntimeTarget({ platform, arch: options.arch });
   const artifact = options.uvArtifact ?? managedPythonUvArtifactForTarget(target);
   let runSequence = 0;
@@ -581,7 +585,7 @@ export function makeManagedPythonProvisioner(options: ManagedPythonProvisionerOp
           versionRoot,
           `${targetKey}.invalid-${NodeCrypto.randomUUID()}`,
         );
-        await NodeFSP.rename(finalRoot, corrupt).catch(() => undefined);
+        await rename(finalRoot, corrupt, { signal }).catch(() => undefined);
         await NodeFSP.rm(corrupt, { recursive: true, force: true }).catch(() => undefined);
       }
     }
@@ -623,7 +627,8 @@ export function makeManagedPythonProvisioner(options: ManagedPythonProvisionerOp
       });
       await verifyUvPayload(payloadRoot);
       await smokeUv(stagedExecutable, signal);
-      await NodeFSP.rename(payloadRoot, finalRoot).catch(async (cause) => {
+      // Its check just ran this installer, and antivirus may still be reading it.
+      await rename(payloadRoot, finalRoot, { signal }).catch(async (cause) => {
         const winner = await NodeFSP.stat(finalExecutable).then(
           (stat) => stat.isFile(),
           () => false,

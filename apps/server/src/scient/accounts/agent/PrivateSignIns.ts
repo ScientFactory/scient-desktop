@@ -310,7 +310,7 @@ export class PrivateSignIns {
       };
       const attempt = this.protect(current);
       attempt.show(card.handoffId, card.site, Math.min(Date.parse(card.expiresAt), until));
-      current.expiry = this.expire(card.handoffId);
+      current.expiry = this.#expire(card.handoffId);
       if (this.#shared.size >= 256) this.#shared.delete(this.#shared.keys().next().value!);
       this.#shared.add(card.handoffId);
     },
@@ -328,7 +328,7 @@ export class PrivateSignIns {
   }
 
   // This link outlives the owner's RPC. Release even if neither browser comes back.
-  private expire(id: string) {
+  #expire(id: string) {
     const timer = setTimeout(() => this.cancel(id), LINK_MS);
     timer.unref();
     return () => clearTimeout(timer);
@@ -347,7 +347,7 @@ export class PrivateSignIns {
       const current: ProtectedTab = { ...input };
       const attempt = this.protect(current);
       attempt.show(id, input.site, (yield* Clock.currentTimeMillis) + LINK_MS);
-      current.expiry = this.expire(id);
+      current.expiry = this.#expire(id);
       const result = yield* this.status(id);
       if (result.state !== "ready") this.cancel(id);
       return result;
@@ -509,8 +509,24 @@ export class PrivateSignIns {
       : Effect.undefined;
   }
 
+  // Keep a successful or uncertain handoff until close. Only the attempt which
+  // reserved a clean tab can release it after a proven no-write response.
+  readonly #details = new Map<string, string>();
+  holdsDetails(tabId: string) {
+    return this.#details.has(tabId);
+  }
+  holdDetails(tabId: string, token: string) {
+    if (this.#tabs.has(tabId)) return false;
+    this.#details.set(tabId, this.#details.has(tabId) ? "" : token);
+    for (const viewer of this.#ordinary.get(tabId) ?? []) viewer.abort();
+    return true;
+  }
+  releaseDetails(tabId: string, token?: string) {
+    if (token === undefined || (token && this.#details.get(tabId) === token))
+      this.#details.delete(tabId);
+  }
   protected(tabId: string) {
-    return this.#tabs.has(tabId);
+    return this.holdsDetails(tabId) || this.#tabs.has(tabId);
   }
 
   /** Someone on another device was let in and is using this tab. */

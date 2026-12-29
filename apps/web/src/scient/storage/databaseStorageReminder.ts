@@ -1,7 +1,7 @@
 /** SCIENT-OWNED. Settings > Storage already offers to reclaim freed database space, but few
  * people look there. This reminds once per environment, until dismissed, when a database
  * holds at least the recommended amount of freed space, and leads to that existing control. */
-import { databaseReclaimMinutes } from "@t3tools/contracts/settings";
+import { databaseReclaimMinutes, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -15,15 +15,21 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSummaries } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 
+/** A database that shrinks on its own needs no restart, so it gets no reminder. */
+export const needsReclaimReminder = ({ status }: { readonly status: DatabaseStorageStatus }) =>
+  !status.incrementalVacuumEnabled;
+
 const reclaimableEnvironmentsAtom = Atom.make((get) => {
   const identities = get(environmentSummaries.identitiesAtom);
   const key = JSON.stringify(identities.map((identity) => identity.environmentId));
-  return get(serverEnvironment.databaseCompactionRecommendations(key)).map((recommendation) => ({
-    ...recommendation,
-    label:
-      identities.find((identity) => identity.environmentId === recommendation.environmentId)
-        ?.label ?? recommendation.environmentId,
-  }));
+  return get(serverEnvironment.databaseCompactionRecommendations(key))
+    .filter(needsReclaimReminder)
+    .map((recommendation) => ({
+      ...recommendation,
+      label:
+        identities.find((identity) => identity.environmentId === recommendation.environmentId)
+          ?.label ?? recommendation.environmentId,
+    }));
 }).pipe(Atom.withLabel("web-database-storage-reminders"));
 
 const dismissalKey = (environmentId: EnvironmentId) =>

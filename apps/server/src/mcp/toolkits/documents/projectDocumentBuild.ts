@@ -125,19 +125,21 @@ export class ProjectDocumentSourceError extends Schema.TaggedError<ProjectDocume
 export interface ResolvedProjectSourceFile {
   readonly canonicalRoot: string;
   readonly canonicalPath: string;
+  /** The requested file before link resolution, for display in the reader. */
+  readonly requestedFile: string;
   /** Project-relative and `/`-separated, after links resolve. */
   readonly sourcePath: string;
 }
 
 /**
  * The one source lookup for document builds: a project-relative or in-project absolute path to an
- * existing file with one of `extensions`, still inside the project once links resolve.
+ * existing file, still inside the project once links resolve. Presentation accepts any extension.
  */
 export const resolveProjectSourceFile = Effect.fn("ProjectDocumentBuild.resolveSourceFile")(
   function* (
     root: string,
     requestedPath: string,
-    source: { readonly label: string; readonly extensions: ReadonlyArray<string> },
+    source: { readonly label: string; readonly extensions: ReadonlyArray<string> } | "present",
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -159,48 +161,51 @@ export const resolveProjectSourceFile = Effect.fn("ProjectDocumentBuild.resolveS
     }
     if (
       relativePath.split(/[\\/]/u).some((segment) => segment === "..") ||
-      !source.extensions.includes(path.extname(relativePath).toLowerCase())
+      (source !== "present" &&
+        !source.extensions.includes(path.extname(relativePath).toLowerCase()))
     ) {
       return yield* sourceError(
         "invalid-source-path",
-        `sourcePath must identify a project ${source.extensions.join(", ")} file.`,
+        source === "present"
+          ? "Pass a file path inside the project."
+          : `sourcePath must identify a project ${source.extensions.join(", ")} file.`,
       );
     }
+    const requestedFile = path.resolve(canonicalRoot, relativePath);
+    const label = source === "present" ? "project" : source.label;
     const canonicalPath = yield* fileSystem
-      .realPath(path.resolve(canonicalRoot, relativePath))
+      .realPath(requestedFile)
       .pipe(
         Effect.mapError(() =>
           sourceError(
             "source-not-found",
-            `No file at ${requestedPath} in this project (${canonicalRoot}). Save the ${source.label} source there first, or pass its path relative to that folder.`,
+            `No file at ${requestedPath} in this project (${canonicalRoot}). Save the ${label} source there first, or pass its path relative to that folder.`,
           ),
         ),
       );
     if (!isInsideRoot(canonicalRoot, canonicalPath, path) || canonicalPath === canonicalRoot) {
       return yield* sourceError(
         "invalid-source-path",
-        `The ${source.label} source must remain inside the current project workspace.`,
+        `The ${label} source must remain inside the current project workspace.`,
       );
     }
     const info = yield* fileSystem
       .stat(canonicalPath)
       .pipe(
         Effect.mapError(() =>
-          sourceError(
-            "source-not-found",
-            `The ${source.label} source file could not be inspected.`,
-          ),
+          sourceError("source-not-found", `The ${label} source file could not be inspected.`),
         ),
       );
     if (info.type !== "File") {
       return yield* sourceError(
         "source-not-found",
-        `The ${source.label} source path does not identify a file.`,
+        `The ${label} source path does not identify a file.`,
       );
     }
     return {
       canonicalRoot,
       canonicalPath,
+      requestedFile,
       sourcePath: path.relative(canonicalRoot, canonicalPath).split(path.sep).join("/"),
     } satisfies ResolvedProjectSourceFile;
   },

@@ -106,6 +106,8 @@ describe("thread execution presentation", () => {
       lastError: "Plan limit reached",
       lastErrorClass: "usage_limit",
       lastErrorSource: "limit-error@2026-07-28T10:00:00.000Z",
+      // SCIENT-FORK: the exact failure, even when a second run later starts.
+      lastErrorRunId: failed.id,
     });
     // A retried run fails again through the same item, so only its failure time tells it apart.
     const later = DateTime.makeUnsafe("2026-07-28T10:05:00.000Z");
@@ -133,6 +135,11 @@ describe("thread execution presentation", () => {
     expect(source({ providerSessions: [session("Plan limit reached")] })).toBe(
       "limit-error@2026-07-28T10:00:00.000Z",
     );
+    // SCIENT-FORK: a different session error has no proven run for feedback.
+    expect(
+      deriveThreadRuntime({ ...projection, providerSessions: [session("Session failed")] })
+        ?.lastErrorRunId,
+    ).toBeUndefined();
     // Otherwise a session error belongs to the latest ended run, kept while a newer run starts.
     const ended = { ...failed, completedAt: now };
     const starting = [ended, run("next", 2, "starting")];

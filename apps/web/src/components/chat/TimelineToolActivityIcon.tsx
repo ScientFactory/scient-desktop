@@ -5,6 +5,7 @@ import {
   type ScientWorkEntryIconName as WorkEntryIconName,
 } from "~/scient/presentation/traceIconSet";
 import { remoteImageAddress } from "~/scient/presentation/remoteImageAddress";
+import { LRUCache } from "~/lib/lruCache";
 // SCIENT-FORK:END
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
@@ -158,7 +159,9 @@ function NativeAppToolActivityIcon(props: {
   );
 }
 
-const loadedToolActivityIconSrcs = new Map<string, string>();
+// SCIENT-FORK:START — icons can be inline data URLs; limit both string bytes and entry count.
+const loadedToolActivityIconSrcs = new LRUCache<string>(256, 4 * 1024 * 1024);
+// SCIENT-FORK:END
 
 function ToolActivityImageIcon(props: {
   cacheKey: string;
@@ -167,8 +170,8 @@ function ToolActivityImageIcon(props: {
   className: string;
   muted: boolean;
 }) {
-  const [displayedSrc, setDisplayedSrc] = useState<string | null>(
-    () => loadedToolActivityIconSrcs.get(props.cacheKey) ?? null,
+  const [displayedSrc, setDisplayedSrc] = useState<string | null>(() =>
+    loadedToolActivityIconSrcs.get(props.cacheKey),
   );
   const isLoading = displayedSrc !== props.src;
   const handleLoadError = (failedSrc: string) => {
@@ -215,7 +218,11 @@ function ToolActivityImageIcon(props: {
           referrerPolicy="no-referrer"
           className="hidden"
           onLoad={() => {
-            loadedToolActivityIconSrcs.set(props.cacheKey, props.src);
+            // SCIENT-FORK:START — don't charge for the same data URL twice.
+            const chars =
+              props.src.length + (props.cacheKey === props.src ? 0 : props.cacheKey.length);
+            loadedToolActivityIconSrcs.set(props.cacheKey, props.src, chars * 2);
+            // SCIENT-FORK:END
             setDisplayedSrc(props.src);
           }}
           onError={() => handleLoadError(props.src)}

@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
+import { startupBucket } from "../startupTiming/DesktopStartupTiming.ts";
 import * as DesktopUpdateFacts from "./DesktopUpdateFacts.ts";
 import {
   addProgress,
@@ -149,6 +150,8 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   readonly facts: Option.Option<DesktopUpdateFacts.DesktopUpdateFacts["Service"]>;
   readonly packageKind: UpdatePackageKind | undefined;
   readonly sourceKind: Effect.Effect<UpdateSourceKind | undefined>;
+  readonly downloadSource: Effect.Effect<UpdateSourceKind | undefined>;
+  readonly installSource: Effect.Effect<UpdateSourceKind | undefined>;
   readonly policyOff: boolean;
   /** When `version` first finished downloading, in this run or an earlier one. */
   readonly readySince?: (version: string) => Effect.Effect<number | undefined>;
@@ -164,12 +167,6 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     readonly startedAtNanos: bigint;
     readonly transfer: DownloadTransfer | undefined;
   }>({ startedAtNanos: 0n, transfer: undefined });
-  const context = options.sourceKind.pipe(
-    Effect.map((sourceKind) => ({
-      ...(options.packageKind === undefined ? {} : { packageKind: options.packageKind }),
-      ...(sourceKind === undefined ? {} : { sourceKind }),
-    })),
-  );
 
   const record = (
     name: "app.update.outcome" | "app.update.summary",
@@ -213,15 +210,25 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
       readonly durationMs?: number;
       readonly transfer?: DownloadTransferProperties;
       readonly skipReason?: InstallSkipReason;
+      readonly initialSource?: UpdateSourceKind | undefined;
     } = {},
   ) {
     const targetVersion = details.targetVersion ?? attempt.targetVersion;
+    const sourceKind = yield* {
+      download: options.downloadSource,
+      install: options.installSource,
+      check:
+        details.initialSource === undefined
+          ? options.sourceKind
+          : Effect.succeed(details.initialSource),
+    }[step];
     yield* record("app.update.outcome", {
       step,
       outcome: result,
       trigger: attempt.trigger,
       attemptRef: attempt.ref,
-      ...(yield* context),
+      ...(options.packageKind === undefined ? {} : { packageKind: options.packageKind }),
+      ...(sourceKind === undefined ? {} : { sourceKind }),
       ...(targetVersion === null ? {} : { targetVersion }),
       ...(attempt.installMode === undefined ? {} : { installMode: attempt.installMode }),
       ...(details.skipReason === undefined ? {} : { skipReason: details.skipReason }),
@@ -235,14 +242,35 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
     completed: boolean,
   ) {
     const { startedAtNanos, transfer } = yield* Ref.get(downloadRef);
-    return downloadTransferProperties({
+    const endedAtNanos = yield* Clock.monotonicTimeNanos;
+    const bucket = (ns: bigint) => startupBucket(Number(ns) / 1e6);
+    // No progress is not proof of a cache hit. It also happens when an attempt fails early.
+    const downloadElapsedBucket = bucket(endedAtNanos - startedAtNanos);
+    const metrics = downloadTransferProperties({
       transfer,
       packageKind: options.packageKind,
       packageSizes: yield* Ref.get(packageSizesRef),
       startedAtNanos,
       completed,
-      sourceKind: yield* options.sourceKind,
+      sourceKind: yield* options.downloadSource,
     });
+    if (!transfer) return { ...metrics, downloadElapsedBucket, progressPattern: "no-reports" };
+    return {
+      ...metrics,
+      downloadElapsedBucket,
+      firstProgressBucket: bucket(transfer.firstReportNanos - startedAtNanos),
+      ...(transfer.longestGapNanos === undefined
+        ? {}
+        : { longestProgressGapBucket: bucket(transfer.longestGapNanos) }),
+      progressToEndBucket: bucket(endedAtNanos - transfer.reportedAtNanos),
+      progressPattern: transfer.totalChanged
+        ? transfer.counterReset
+          ? "both"
+          : "total-changed"
+        : transfer.counterReset
+          ? "counter-reset"
+          : "no-change-observed",
+    };
   });
 
   /** Records the attempt's terminal outcome once, however many paths report its end. */
@@ -323,10 +351,10 @@ export const make = Effect.fn("DesktopUpdateOutcomes.make")(function* (options: 
   });
 
   return {
-    checkStarted: (reason: string) =>
+    checkStarted: (reason: string, initialSource: UpdateSourceKind | undefined) =>
       begin("check", null).pipe(
         Effect.provideService(CurrentUpdateTrigger, checkTrigger(reason)),
-        Effect.flatMap((attempt) => outcome("check", attempt, "started")),
+        Effect.flatMap((attempt) => outcome("check", attempt, "started", { initialSource })),
       ),
     checkFinished: (state: DesktopUpdateState) =>
       finish("check", "completed", {

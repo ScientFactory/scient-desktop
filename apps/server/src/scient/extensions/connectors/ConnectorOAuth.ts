@@ -285,6 +285,8 @@ interface PendingSignIn {
   readonly serverUrl: string;
   readonly redirectUri: string;
   readonly issuer: string;
+  /** Its metadata says every callback names the issuer. */
+  readonly promisesIssuer: boolean;
   readonly discovery: OAuthDiscoveryState;
   readonly client: OAuthClientInformationMixed;
   /** True when the client came from dynamic registration in this flow. */
@@ -292,6 +294,8 @@ interface PendingSignIn {
   readonly codeVerifier: string;
   readonly fetch: ConnectorFetch;
   readonly expiresAt: number;
+  /** How often the connector's sign-ins had been voided when this one started. */
+  readonly voidings: number;
 }
 
 export interface ClaimedSignIn {
@@ -299,7 +303,17 @@ export interface ClaimedSignIn {
   readonly pending: PendingSignIn;
 }
 
-const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
+interface StartedSignIn {
+  readonly authorizationUrl: string;
+  readonly expiresAt: number;
+  readonly state: string;
+}
+
+const clientMetadataFor = (
+  redirectUri: string,
+): OAuthClientMetadata & { application_type: string } => ({
+  // Servers may refuse a loopback address from a web app, which is what they assume otherwise.
+  application_type: redirectUri.startsWith("http:") ? "native" : "web",
   client_name: "Scient",
   redirect_uris: [redirectUri],
   grant_types: ["authorization_code", "refresh_token"],
@@ -310,6 +324,27 @@ const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
 const issuerOf = (state: OAuthDiscoveryState) =>
   state.authorizationServerMetadata?.issuer ?? state.authorizationServerUrl;
 
+/**
+ * RFC 8414 §3.3: metadata speaks for the server it was asked of only when it names that server
+ * as its issuer. The service chooses which server is asked, so a claimed issuer alone would hand
+ * a client registered with one server, and its secret, to another server's token endpoint. With
+ * no metadata nothing names the server, and the token endpoint is only guessed from its origin.
+ */
+const namesItsServer = (state: OAuthDiscoveryState) => {
+  const address = (url: string) => (URL.canParse(url) ? new URL(url).href : url).replace(/\/$/, "");
+  const issuer = state.authorizationServerMetadata?.issuer;
+  return issuer !== undefined && address(issuer) === address(state.authorizationServerUrl);
+};
+
+/**
+ * RFC 9207: whether a callback's `iss` is, character for character, the server this sign-in was
+ * sent to. One is required only from a server whose metadata promises it.
+ */
+export const isExpectedIssuer = ({ pending }: ClaimedSignIn, issuer: string | undefined): boolean =>
+  issuer === undefined ? !pending.promisesIssuer : issuer === pending.issuer;
+
+const METADATA_PATH = /\/\.well-known\/(?:oauth-authorization-server|openid-configuration)/u;
+
 export class ConnectorOAuthFlows {
   private readonly pending = new Map<string, PendingSignIn>();
   /**
@@ -318,6 +353,8 @@ export class ConnectorOAuthFlows {
    * or cancelled start never installs state.
    */
   private readonly starting = new Map<string, symbol>();
+  /** How often each connector's sign-ins were voided, claimed ones included. */
+  private readonly voidings = new Map<string, number>();
   private readonly now: () => number;
 
   constructor(now: () => number) {
@@ -339,6 +376,24 @@ export class ConnectorOAuthFlows {
     }
   }
 
+  /**
+   * The connector no longer waits for a sign-in: none begun before this lands, not even one whose
+   * callback was claimed and is exchanging its code (`isCurrent`).
+   */
+  voidConnector(connectorId: string): void {
+    this.cancelConnector(connectorId);
+    this.voidings.set(connectorId, (this.voidings.get(connectorId) ?? 0) + 1);
+  }
+
+  isCurrent({ connectorId, pending }: ClaimedSignIn): boolean {
+    return pending.voidings === (this.voidings.get(connectorId) ?? 0);
+  }
+
+  /** Forget one started sign-in, by the `state` its `start` returned. */
+  cancel(state: string): void {
+    this.pending.delete(state);
+  }
+
   async start(input: {
     readonly connectorId: string;
     readonly serverUrl: string;
@@ -349,7 +404,7 @@ export class ConnectorOAuthFlows {
     readonly policy: ConnectorEgressPolicy;
     readonly resourceMetadataUrl: URL | undefined;
     readonly scope: string | undefined;
-  }): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  }): Promise<StartedSignIn> {
     this.prune();
     this.cancelConnector(input.connectorId);
     if (this.pending.size + this.starting.size >= MAX_PENDING_SIGN_INS) {
@@ -373,7 +428,7 @@ export class ConnectorOAuthFlows {
   private async startReserved(
     input: Parameters<ConnectorOAuthFlows["start"]>[0],
     reservation: symbol,
-  ): Promise<{ readonly authorizationUrl: string; readonly expiresAt: number }> {
+  ): Promise<StartedSignIn> {
     const state = NodeCrypto.randomBytes(32).toString("base64url");
     const redirectUri = `${input.callbackOrigin}${CONNECTOR_OAUTH_CALLBACK_PATH}`;
     const ownClient = input.material.ownClient;
@@ -383,6 +438,20 @@ export class ConnectorOAuthFlows {
     let authorizationUrl: URL | undefined;
     let codeVerifier: string | undefined;
     let invalidatedRegistration = false;
+    // The SDK's metadata schemas drop this field, so it is read from the answers themselves.
+    const promisingIssuers = new Set<unknown>();
+    const discoveringFetch: ConnectorFetch = async (url, init) => {
+      const response = await input.fetch(url, init);
+      if (response.ok && METADATA_PATH.test(new URL(url).pathname)) {
+        const metadata = (await response
+          .clone()
+          .json()
+          .catch(() => undefined)) as Readonly<Record<string, unknown>> | null | undefined;
+        if (metadata?.authorization_response_iss_parameter_supported === true)
+          promisingIssuers.add(metadata.issuer);
+      }
+      return response;
+    };
     const provider: OAuthClientProvider = {
       get redirectUrl() {
         return redirectUri;
@@ -401,7 +470,8 @@ export class ConnectorOAuthFlows {
               : { client_secret: ownClient.clientSecret }),
           });
         }
-        if (discovery === undefined || invalidatedRegistration) return undefined;
+        if (discovery === undefined || invalidatedRegistration || !namesItsServer(discovery))
+          return undefined;
         const issuer = issuerOf(discovery);
         const stored = input.material.registrations.find(
           (entry) => entry.issuer === issuer && entry.redirectUri === redirectUri,
@@ -440,7 +510,7 @@ export class ConnectorOAuthFlows {
         ...(input.resourceMetadataUrl === undefined
           ? {}
           : { resourceMetadataUrl: input.resourceMetadataUrl }),
-        fetchFn: input.fetch,
+        fetchFn: discoveringFetch,
       });
       if (
         result !== "REDIRECT" ||
@@ -455,7 +525,18 @@ export class ConnectorOAuthFlows {
         });
       }
     } catch (error) {
-      throw classifyFailure(error, "Sign-in could not be started");
+      const failure = classifyFailure(error, "Sign-in could not be started");
+      // No metadata describes a sign-in, so the refusal came from an address the SDK guessed.
+      throw failure.reason === "sign-in-failed" &&
+        discovery !== undefined &&
+        discovery.resourceMetadata === undefined &&
+        discovery.authorizationServerMetadata === undefined
+        ? new ConnectorOAuthError({
+            reason: "sign-in-failed",
+            message:
+              "This service has no sign-in that Scient can find. If it needs a key, add it as a request header, or add the service again with an API key.",
+          })
+        : failure;
     }
     // The browser opens this page outside the socket guard, so it passes the same address rule.
     if (isConnectorEgressRejected(checkConnectorUrl(authorizationUrl, input.policy))) {
@@ -477,14 +558,17 @@ export class ConnectorOAuthFlows {
       serverUrl: input.serverUrl,
       redirectUri,
       issuer: issuerOf(discovery),
+      promisesIssuer: promisingIssuers.has(issuerOf(discovery)),
       discovery,
       client: usedClient,
-      registered: registeredClient !== undefined,
+      // Kept for the next sign-in only under an issuer the server was entitled to name.
+      registered: registeredClient !== undefined && namesItsServer(discovery),
       codeVerifier,
       fetch: input.fetch,
       expiresAt,
+      voidings: this.voidings.get(input.connectorId) ?? 0,
     });
-    return { authorizationUrl: authorizationUrl.href, expiresAt };
+    return { authorizationUrl: authorizationUrl.href, expiresAt, state };
   }
 
   /** Single claim: the state is consumed whether or not the exchange succeeds. */

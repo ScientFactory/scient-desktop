@@ -1101,8 +1101,9 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
             );
 
             assert.deepStrictEqual(yield* Ref.get(observedStatuses), [
+              // The refresh is published after the runtime settled, so it carries that state.
               "activating",
-              "activating",
+              "succeeded",
               "succeeded",
             ]);
             assert.strictEqual(

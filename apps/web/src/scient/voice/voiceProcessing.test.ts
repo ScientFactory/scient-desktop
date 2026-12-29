@@ -205,3 +205,34 @@ describe("voice job analytics lifecycle", () => {
     },
   );
 });
+
+it("measures committed stages independently of transcript delivery without copying content", async () => {
+  const observe = vi.fn();
+  const { input, deliver } = fixture({
+    measure: { observe, fields: { engineClass: "local-whisper" }, start: 0 },
+  });
+  await startVoiceJob(input).done;
+  expect(deliver).toHaveBeenCalled();
+  expect(observe).toHaveBeenCalledWith(
+    "transcribed",
+    expect.objectContaining({
+      recognitionMs: expect.any(Number),
+      flushMs: expect.any(Number),
+      audioMs: 3000,
+      spellingChanged: false,
+    }),
+  );
+  expect(JSON.stringify(observe.mock.calls)).not.toMatch(/private|synthetic|transcript"/);
+});
+it("distinguishes an empty recognition from a recording that never flushed", async () => {
+  const observe = vi.fn();
+  const measure = { observe, fields: {}, start: 0 };
+  await startVoiceJob(fixture({ measure, clip: Promise.resolve(null) }).input).done;
+  await startVoiceJob(
+    fixture({ measure, voiceBridge: { transcribe: async () => ({ text: "" }) } }).input,
+  ).done;
+  expect(observe.mock.calls.map(([step, fields]) => [step, fields.reason])).toEqual([
+    ["failed", "preparing"],
+    ["failed", "empty"],
+  ]);
+});

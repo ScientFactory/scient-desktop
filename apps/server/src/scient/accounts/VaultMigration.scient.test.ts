@@ -42,6 +42,8 @@ describe("Keychain migration at exclusive startup", () => {
     "none",
     "cancel",
     "corrupt",
+    "broken-details",
+    "broken-pair",
     "duplicate",
     "readback",
   ])("recovers after %s", (stop) =>
@@ -58,9 +60,15 @@ describe("Keychain migration at exclusive startup", () => {
           Buffer.concat([Buffer.from([0]), yield* encryptBlob(old, "accounts-vault", empty)]),
         );
         write("accounts-master-key", Redacted.value(old));
+        const a = "personal-details-v2-a-" + "1".repeat(36);
+        const b = "personal-details-v2-b-" + "1".repeat(36);
+        const pending = "personal-details-v2-pending";
         const names = [
+          a,
+          b,
           "accounts-state",
           "accounts-activity",
+          "personal-details-v1",
           "accounts-model-escrow-v1-test",
           "secret-request-" + "a".repeat(32),
           "future-record",
@@ -74,6 +82,12 @@ describe("Keychain migration at exclusive startup", () => {
         }
         write("unrelated", Buffer.from([255, 1, 2, 3]));
         if (stop === "corrupt") write("accounts-state", Buffer.from([1, 2]));
+        if (stop === "broken-details") write("personal-details-v1", Buffer.from([1, 2]));
+        if (stop === "none" || stop === "broken-pair") {
+          write(a, Buffer.from([255, 1]));
+          write(pending, Buffer.from([1]));
+          if (stop === "broken-pair") write(b, Buffer.from([1]));
+        }
         let reached = false;
         const open: OpenMacVault =
           stop === "cancel"
@@ -98,7 +112,17 @@ describe("Keychain migration at exclusive startup", () => {
           }),
         );
         expect(result._tag).toBe(stop === "none" ? "Success" : "Failure");
-        if (!["none", "cancel", "corrupt", "duplicate", "readback"].includes(stop))
+        if (
+          ![
+            "none",
+            "cancel",
+            "corrupt",
+            "broken-details",
+            "broken-pair",
+            "duplicate",
+            "readback",
+          ].includes(stop)
+        )
           expect(reached).toBe(true);
         recoverMove(dir);
         recoverMove(dir);
@@ -106,14 +130,20 @@ describe("Keychain migration at exclusive startup", () => {
         const moved = ["commit", "publish", "retired-key", "none"].includes(stop);
         expect(read("accounts-vault")[0]).toBe(moved ? 2 : 0);
         expect(NodeFS.existsSync(NodePath.join(dir, "accounts-master-key.bin"))).toBe(!moved);
+        if (stop === "none") {
+          const cleanup = yield* decryptBlob(fresh, pending, read(pending));
+          expect(new TextDecoder().decode(Redacted.value(cleanup))).toBe("[]");
+        }
         expect(read("unrelated")).toEqual(Buffer.from([255, 1, 2, 3]));
         for (const name of names) {
+          if (stop === "broken-pair" && (name === a || name === b)) continue;
           if (stop === "corrupt" && name === "accounts-state") continue;
-          const b = read(name).subarray(name.startsWith("secret-request") ? 1 : 0);
-          const decrypted = yield* decryptBlob(moved ? fresh : old, name, b);
+          if (stop === "broken-details" && name === "personal-details-v1") continue;
+          const bytes = read(name).subarray(name.startsWith("secret-request") ? 1 : 0);
+          const decrypted = yield* decryptBlob(moved ? fresh : old, name, bytes);
           expect(Buffer.from(Redacted.value(decrypted))).toEqual(Redacted.value(value));
           expect(
-            Option.isNone(yield* decryptBlob(moved ? old : fresh, name, b).pipe(Effect.option)),
+            Option.isNone(yield* decryptBlob(moved ? old : fresh, name, bytes).pipe(Effect.option)),
           ).toBe(true);
         }
       } finally {

@@ -49,6 +49,22 @@ describe("parseLatexDependencyDirectives", () => {
     expect([...parsed.incompleteReasons]).toContain("scan-limit");
   });
 
+  it("keeps dependency and document markers in a saved example opaque", () => {
+    const parsed = parseLatexDependencyDirectives(String.raw`
+\begin{SaveVerbatim}{example}
+\end{figure} \end{SaveVerbatim}
+\begin{document}
+\input{only-an-example}
+\end{document}
+\end{SaveVerbatim}
+\input{chapter}
+`);
+
+    expect(parsed.directives).toEqual([{ command: "input", directory: null, target: "chapter" }]);
+    expect(parsed.visibleSource).not.toContain(String.raw`\begin{document}`);
+    expect([...parsed.incompleteReasons]).toEqual([]);
+  });
+
   it("reads a literal bare \\input name as TeX's primitive does", () => {
     // The lab manual's form; a quoted name or one running into a macro stays unknown.
     const parsed = parseLatexDependencyDirectives("\\input 2_dc/dc.tex\n\\input epsf\n");
@@ -292,6 +308,31 @@ describe("resolveLatexDocument", () => {
       _tag: "resolved",
       rootRelativePath: "main.tex",
       reason: "context",
+    });
+  });
+
+  it("resolves an included file with a saved sample document to its real root", async () => {
+    const root = await workspace({
+      "main.tex": String.raw`\documentclass{article}
+\usepackage{fancyvrb}
+\begin{document}
+\input{chapter}
+\end{document}`,
+      "chapter.tex": String.raw`\begin{SaveVerbatim}{example}
+% !TEX root = sample.tex
+\documentclass{article}
+\begin{document}
+Sample.
+\end{document}
+\end{SaveVerbatim}
+Chapter text.`,
+    });
+
+    expect(await resolveSource(root, "chapter.tex")).toMatchObject({
+      _tag: "resolved",
+      rootRelativePath: "main.tex",
+      reason: "static-dependency",
+      complete: true,
     });
   });
 

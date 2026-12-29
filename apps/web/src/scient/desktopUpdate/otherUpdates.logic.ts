@@ -10,7 +10,7 @@ import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   collectProviderUpdateCandidates,
   hasOneClickUpdateProviderCandidate,
-} from "~/components/ProviderUpdateLaunchNotification.logic";
+} from "@t3tools/client-runtime/provider-update-all";
 import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
 import {
   currentConfirmedServerTargets,

@@ -123,6 +123,7 @@ vi.mock("~/state/threads", () => ({
 vi.mock("~/hooks/useSettings", () => ({ useEnvironmentSettings: () => false }));
 vi.mock("~/hooks/useCopyToClipboard", () => ({ useCopyToClipboard: () => ({}) }));
 vi.mock("../ProviderUpdatesAction", () => ({
+  useUncheckedProvidersNote: () => null,
   useProviderUpdates: () => ({
     machines: testState.providerMachines,
     updateAll: testState.updateProviders,

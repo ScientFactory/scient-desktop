@@ -30,7 +30,7 @@ twice before reporting the failure. Cancellation still stops installation, and d
 bytes must pass size, checksum, and runtime checks before activation.
 
 Until the first qualified release is published, setup explains that no release is available.
-You can use a locally built `scient-agent` executable (0.1.0 or newer): set **Binary path** if it
+You can use a locally built `scient-agent` executable (0.1.0 or newer): set **Command** if it
 is not on the server's `PATH`. Scient preserves an explicit custom path rather than replacing
 it with a managed installation. Linux with musl (Alpine) does not offer managed installation.
 
