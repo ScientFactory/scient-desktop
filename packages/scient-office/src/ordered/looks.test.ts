@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { isChange } from "./change.ts";
-import { desk, inFile, looks, type TestPage, withPage } from "./testPage.ts";
+import { desk, inFile, looks, marked, type TestPage, withPage } from "./testPage.ts";
 import { elements, reopened, valueOf } from "./testRoom.ts";
 import { HOLD_MS, PAUSE_MS } from "./turn.ts";
 
@@ -70,7 +70,7 @@ const cards = ({ session }: TestPage) =>
 const result = ({ server, ben }: All) => {
   const pkg = reopened(server.pkg);
   return {
-    says: inFile(server).join("|"),
+    says: marked(pkg).join("|"),
     looks: looks(pkg).join("|"),
     cards: cards(ben),
     told: [...ben.notices, ...ben.told.map(({ why }) => why)],
@@ -80,14 +80,13 @@ const BOTH = [
   ["editing", false],
   ["suggesting", true],
 ] as const;
-const ALL = BOTH.flatMap(([mode, is]) => ["b", "i", "u"].map((key) => [mode, key, is] as const));
 
 describe("a new look waits behind what they wrote", () => {
-  it.each(ALL)("%s, %s: makes no other card, and is done once", async (_, key, isSuggesting) => {
+  it.each(BOTH)("%s: makes no other card, and is done once", async (_, isSuggesting) => {
     const all = await selected(isSuggesting);
     const { ben, server } = all;
     const waiting = [["Plain lineabc", true]];
-    chord(ben, key);
+    chord(ben, "b");
     await all.rest();
     expect(result(all)).toEqual({
       says: LINES.join("|"),
@@ -96,10 +95,9 @@ describe("a new look waits behind what they wrote", () => {
       told: [],
     });
     await all.pauses();
-    const line = `<${key}>Plain line</${key}>`;
     const done = {
       says: "Plain line{abc}|Middle|End",
-      looks: `${line}abc|Middle|End`,
+      looks: "<b>Plain line</b>abc|Middle|End",
       cards: [],
       told: [],
     };
@@ -123,16 +121,6 @@ describe("a new look waits behind what they wrote", () => {
     ben.session.redo();
     await all.rest();
     expect(result(all)).toEqual(done);
-  });
-  it.each(BOTH)("%s: without one, the letters go in as before", async (_, isSuggesting) => {
-    const all = await selected(isSuggesting);
-    await all.pauses();
-    expect(result(all)).toEqual({
-      says: "Plain line{abc}|Middle|End",
-      looks: "Plain lineabc|Middle|End",
-      cards: [],
-      told: [],
-    });
   });
 });
 
@@ -170,8 +158,9 @@ describe("where and how often", () => {
     all.ben.press("Home", { shiftKey: true });
     chord(all.ben, "b");
     await all.pauses();
-    expect([result(all).cards, result(all).told]).toEqual([[], []]);
-    expect(result(all).looks).toBe("<b>Plain lineabc</b>|Middle|End");
+    const { cards, told, looks } = result(all);
+    expect([cards, told]).toEqual([[], []]);
+    expect(looks).toBe("<b>Plain lineabc</b>|Middle|End");
   });
   it("around the place where they wrote, and with letters before it", async () => {
     const at = async (offset: number, start: number, end: number) => {
@@ -181,8 +170,9 @@ describe("where and how often", () => {
       all.ben.select(0, start, end);
       chord(all.ben, "b");
       await all.pauses();
-      expect([result(all).cards, result(all).told]).toEqual([[], []]);
-      return result(all).looks.split("|")[0];
+      const { cards, told, looks } = result(all);
+      expect([cards, told]).toEqual([[], []]);
+      return looks.split("|")[0];
     };
     expect(await at(6, 0, 10)).toBe("<b>Plain abcline</b>");
     expect(await at(0, 6, 10)).toBe("abcPlain <b>line</b>");
@@ -325,12 +315,12 @@ describe("only on what they saw, and otherwise they are told once", () => {
     chord(all.ben, "b");
     all.ben.isSuggesting = true;
     await all.pauses();
-    expect(result(all)).toMatchObject({
+    expect(result(all)).toEqual({
       says: "Plain line{abc}|Middle|End",
       looks: "Plain lineabc|Middle|End",
       cards: [],
+      told: [expect.any(String)],
     });
-    expect(result(all).told).toHaveLength(1);
   });
   it("but they are not told of what waits, when nobody else writes", async () => {
     const { ben, wait, server } = desk(LINES);

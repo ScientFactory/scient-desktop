@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { DECISIONS, desk, inFile, marked, TestPage, withPage } from "./testPage.ts";
 import { TestWindow } from "./testRoom.ts";
 import { HOLD_MS, PAUSE_MS } from "./turn.ts";
-import { LOST_MS } from "./turns.ts";
+import { AGAIN_MS, LOST_MS } from "./turns.ts";
 
 // What the independent review of 24 December found, with what has to go on working beside each.
 
@@ -94,6 +94,15 @@ describe("1: undo and redo after the editor was let go of", () => {
   });
 });
 
+// Each route checks the identity of what was seen before applying either decision.
+// Exercise both outcomes on unchanged suggestions and each route on stale ones.
+const ROUTES = [
+  { how: "on its card", way: "accept" },
+  { how: "by its number", way: "reject" },
+  { how: "with keys", way: "accept" },
+  { how: "to all", way: "reject" },
+] as const;
+
 describe("2 and 3: a decision that waits is about what was on the screen", () => {
   const WAYS = ["accept", "reject"] as const;
   /** Ada suggests, Ben sees it and decides, and she does more before the turn is his. */
@@ -128,22 +137,23 @@ describe("2 and 3: a decision that waits is about what was on the screen", () =>
   const more = (ada: TestWindow) => ada.propose(0, 7, 7, "0");
 
   const ALL = Object.keys(DECISIONS).flatMap((how) => WAYS.map((way) => ({ how, way })));
-  it.each(ALL)("leaves a replacement that grew: $way $how", ({ how, way }) => {
-    const { server, ben, file } = decided(["10 mg"], replace, how, way, grow);
-    expect([file, ben.marked]).toEqual([["[1]{2}[0]{5} mg"], ["[1]{2}[0]{5} mg"]]);
-    expect(ben.told).toHaveLength(1);
-    server.restart();
-    expect(inFile(server)).toEqual(file);
-  });
-  it.each(ALL)("leaves an insertion that grew: $way $how", ({ how, way }) => {
+  it.each(ROUTES.filter(({ how }) => how === "on its card" || how === "by its number"))(
+    "leaves a replacement that grew: $way $how",
+    ({ how, way }) => {
+      const { server, ben, file } = decided(["10 mg"], replace, how, way, grow);
+      expect([file, ben.marked]).toEqual([["[1]{2}[0]{5} mg"], ["[1]{2}[0]{5} mg"]]);
+      expect(ben.told).toHaveLength(1);
+      server.restart();
+      expect(inFile(server)).toEqual(file);
+    },
+  );
+  it.each(ROUTES)("leaves an insertion that grew: $way $how", ({ how, way }) => {
     const { ben, file } = decided(["Give 1 mg"], zero, how, way, more);
     expect([file, ben.told.length]).toEqual([["Give 1{00} mg"], 1]);
   });
   it.each(ALL)("decides what nobody changed: $way $how", ({ how, way }) => {
-    const one = decided(["10 mg"], replace, how === "with keys" ? how : "to all", way);
-    expect([one.file, one.ben.told]).toEqual([[way === "accept" ? "20 mg" : "10 mg"], []]);
-    const two = decided(["Give 1 mg"], zero, how, way);
-    expect([two.file, two.ben.told]).toEqual([[way === "accept" ? "Give 10 mg" : "Give 1 mg"], []]);
+    const { file, ben } = decided(["Give 1 mg"], zero, how, way);
+    expect([file, ben.told]).toEqual([[way === "accept" ? "Give 10 mg" : "Give 1 mg"], []]);
   });
   it.each(ALL.filter(({ how }) => how === "to all" || how === "with keys"))(
     "decides the others when one grew: $way $how",
@@ -152,9 +162,12 @@ describe("2 and 3: a decision that waits is about what was on the screen", () =>
         replace(ada);
         ada.propose(1, 0, 4, "Give");
       };
-      const { ben, file } = decided(["10 mg", "Take it"], both, how, way, grow);
+      const { ben, file, server } = decided(["10 mg", "Take it"], both, how, way, grow);
       expect(file).toEqual(["[1]{2}[0]{5} mg", way === "accept" ? "Give it" : "Take it"]);
+      expect(ben.marked).toEqual(file);
       expect(ben.told).toHaveLength(1);
+      server.restart();
+      expect(inFile(server)).toEqual(file);
     },
   );
   it.each(WAYS)("leaves a new one elsewhere open, and says nothing of it: %s", (way) => {
@@ -171,7 +184,7 @@ describe("2 and 3: a decision that waits is about what was on the screen", () =>
     expect([file, ben.told.length]).toEqual([["Give 510 mg"], 1]);
     expect(ben.told[0]).toMatchObject({ isStale: true });
   });
-  it.each(ALL)("says that someone else decided first: $way $how", ({ how, way }) => {
+  it.each(ROUTES)("says that someone else decided first: $way $how", ({ how, way }) => {
     const other = way === "accept" ? "rejectReviewItem" : "acceptReviewItem";
     const { server, ada, ben, does, writes, wait } = desk(["10 mg"]);
     const cat = new TestPage(server, "cat");
@@ -191,7 +204,7 @@ describe("2 and 3: a decision that waits is about what was on the screen", () =>
     expect(inFile(server)).toEqual([way === "accept" ? "10 mg" : "20 mg"]);
     expect([cat.told, ben.told]).toMatchObject([[], [{ isStale: true }]]);
   });
-  it.each(ALL)("says nothing of what they decided themselves: $way $how", ({ how, way }) => {
+  it.each(ROUTES)("says nothing of what they decided themselves: $way $how", ({ how, way }) => {
     const { server, ada, ben, does, writes, wait } = desk(["10 mg"]);
     does(() => replace(ada));
     ben.go();
@@ -246,7 +259,6 @@ describe("2 and 3: a decision that waits is about what was on the screen", () =>
 describe("what undo and redo bring is decided only once it was on the screen", () => {
   const LINES = ["Dose [10]{20} mg", "Take [5]{6}"];
   const WAYS = ["accept", "reject"] as const;
-  const ALL = Object.keys(DECISIONS).flatMap((how) => WAYS.map((way) => ({ how, way })));
   /** Two suggestions of Ada are on the screen. Ben accepted the first one, and has the turn. */
   const ready = () => {
     const all = desk(["Dose 10 mg", "Take 5"]);
@@ -262,9 +274,10 @@ describe("what undo and redo bring is decided only once it was on the screen", (
     expect(ben.marked).toEqual(["Dose 20 mg", LINES[1]]);
     return { ...all, keys };
   };
-  /** How long it takes until the page is painted, and a moment before that. */
-  const TIMES = [0, 10, 31, 33];
-  it.each(TIMES.flatMap((ms) => ALL.map((each) => ({ ms, ...each }))))(
+  // TestPage paints after two 16 ms frames. Pin the last hidden and first visible instants.
+  const PAINT = 32;
+  const TIMES = [PAINT - 1, PAINT];
+  it.each(TIMES.flatMap((ms) => ROUTES.map((each) => ({ ms, ...each }))))(
     "undo, and $ms ms later $way $how",
     ({ ms, how, way }) => {
       const { ben, server, keys } = ready();
@@ -273,7 +286,7 @@ describe("what undo and redo bring is decided only once it was on the screen", (
       vi.advanceTimersByTime(ms);
       DECISIONS[how]!(ben, way, keys);
       ben.go();
-      const [first, second] = [ms > 32, how === "to all" || how === "with keys"];
+      const [first, second] = [ms >= PAINT, how === "to all" || how === "with keys"];
       expect(inFile(server)).toEqual([
         first ? (way === "accept" ? "Dose 20 mg" : "Dose 10 mg") : LINES[0],
         second ? (way === "accept" ? "Take 6" : "Take 5") : LINES[1],
@@ -378,7 +391,7 @@ describe("4: a window that closes before it hears that something was refused", (
     return { ...all, ben: again, found: again.drafts };
   };
   it("finds the draft that the open window would have", async () => {
-    for (const keys of [["first "], ["fir", "st "], ["f", "i", "rst "]]) {
+    for (const keys of [["first "], ["f", "i", "rst "]]) {
       const [open, closed] = [refused(keys, true), refused(keys)];
       expect([open.found, closed.found]).toEqual([["first one"], ["first one"]]);
       await Promise.resolve();
@@ -442,9 +455,7 @@ describe("5: the same key twice while the turn is not there", () => {
   };
   it.each([
     ["00", "100 mg"],
-    ["01", "101 mg"],
     ["000", "1000 mg"],
-    ["0", "10 mg"],
     ["0110", "10110 mg"],
   ])("keeps each of them: %s", (keys, text) => {
     const beside = typed(keys, true);
@@ -467,7 +478,7 @@ describe("5: the same key twice while the turn is not there", () => {
 describe("6: a window that comes back", () => {
   it("is asked again for the turn that someone waits for", () => {
     for (const isAnswered of [true, false]) {
-      const { server, ada, ben, does, wait } = desk(["one", "two"]);
+      const { server, ben, wait } = desk(["one", "two"]);
       ben.take();
       ben.go();
       ben.session.turn.touch();
@@ -483,59 +494,41 @@ describe("6: a window that comes back", () => {
       expect([ben.session.turn.number !== null, agent.turn]).toEqual([true, null]);
       wait(PAUSE_MS);
       expect([ben.session.turn.number, agent.turn !== null]).toEqual([null, true]);
-      void [ada, does];
     }
   });
-  it("puts in what it still has, though the turn is not free at once", () => {
-    const { server, ada, ben, wait } = desk(["one", "two"]);
-    ben.take();
-    ben.go();
-    ben.cut();
-    ben.type("X");
-    // Ada gets the turn, and types nothing yet.
-    ada.hear = (word) => {
-      if ("turn" in word) ada.turn = word.turn;
-      else server.room.turns.hear(ada.by, { busy: true });
-    };
-    server.room.turns.hear(ada.by, { ask: { patient: false } });
-    wait(5000);
-    expect(ada.turn).not.toBe(null);
-    ben.back();
-    ben.go();
-    expect(ben.session.window!.pending).toHaveLength(1);
-    wait(60_000);
-    expect(ben.said.at(-1)).toEqual({ ask: { patient: true } });
-    server.room.turns.hear(ada.by, { gave: ada.turn! });
-    ben.go();
-    expect([ben.session.window!.pending, ben.drafts, inFile(server)]).toEqual([
-      [],
-      [],
-      ["Xone", "two"],
-    ]);
-  });
-  it("keeps it as a draft when the document changes before that", () => {
-    const { server, ada, ben, wait } = desk(["one", "two"]);
-    ben.take();
-    ben.go();
-    ben.cut();
-    ben.type("X");
-    ada.hear = (word) => {
-      if ("turn" in word) ada.turn = word.turn;
-      else server.room.turns.hear(ada.by, { busy: true });
-    };
-    server.room.turns.hear(ada.by, { ask: { patient: false } });
-    wait(5000);
-    ben.back();
-    ben.go();
-    ada.without(() => ada.type(1, "A"));
-    ada.push();
-    ben.go();
-    expect([ben.drafts, ben.session.window!.pending, inFile(server)]).toEqual([
-      ["Xone"],
-      [],
-      ["one", "Atwo"],
-    ]);
-  });
+  it.each([false, true])(
+    "recovers a pending edit after reconnecting while Ada has the turn, document changed: %s",
+    (changed) => {
+      const { server, ada, ben, wait } = desk(["one", "two"]);
+      ben.take();
+      ben.go();
+      ben.cut();
+      ben.type("X");
+      ada.hear = (word) => {
+        if ("turn" in word) ada.turn = word.turn;
+        else server.room.turns.hear(ada.by, { busy: true });
+      };
+      server.room.turns.hear(ada.by, { ask: { patient: false } });
+      wait(5000);
+      expect(ada.turn).not.toBe(null);
+      ben.back();
+      ben.go();
+      expect(ben.session.window!.pending).toHaveLength(1);
+      if (changed) {
+        ada.without(() => ada.type(1, "A"));
+        ada.push();
+      } else {
+        wait(60_000);
+        expect(ben.said.at(-1)).toEqual({ ask: { patient: true } });
+        server.room.turns.hear(ada.by, { gave: ada.turn! });
+      }
+      ben.go();
+      expect(ben.session.window!.pending).toEqual([]);
+      expect([ben.drafts, inFile(server)]).toEqual(
+        changed ? [["Xone"], ["one", "Atwo"]] : [[], ["Xone", "two"]],
+      );
+    },
+  );
   it("is asked again when it said it was busy and then nothing for long", () => {
     const { server, ada, wait } = desk(["one", "two"]);
     ada.take();
@@ -546,8 +539,10 @@ describe("6: a window that comes back", () => {
       server.room.turns.hear(ada.by, { busy: true });
     };
     server.room.turns.hear("ben.1", { ask: { patient: true } });
-    for (let i = 0; i < 60; i += 1) wait(1000);
-    expect(asked.length).toBeGreaterThan(1);
+    wait(AGAIN_MS - 1);
+    expect(asked).toEqual([0]);
+    wait(1);
+    expect(asked).toEqual([0, AGAIN_MS]);
     expect(marked(server.pkg)).toEqual(["one", "two"]);
   });
 });

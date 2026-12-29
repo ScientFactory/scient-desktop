@@ -597,7 +597,7 @@
     pointer-events: none;
   }
 
-  .docx-dialog__input:has(+ .docx-dialog__unit),
+  .docx-dialog__row:has(> .docx-dialog__unit) > .docx-dialog__input,
   select.docx-dialog__input {
     padding-inline-end: 28px;
   }

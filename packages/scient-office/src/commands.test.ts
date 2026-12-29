@@ -2,11 +2,11 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { assert, describe, it } from "vite-plus/test";
 
 import { AgentDesk } from "./agentDesk.ts";
-import { applyAgentEdits, type OfficeAgentEdit } from "./agentEdits.ts";
+import type { OfficeAgentEdit } from "./agentEdits.ts";
 import { COMMAND_MS, OfficeDocument } from "./officeDocument.ts";
 import { elements, lettersIn, valueOf } from "./ordered/testRoom.ts";
 import { all, together } from "./testDocument.ts";
-import { citationXml, partOf, runXml, wordFile } from "./testPeers.ts";
+import { citationXml, partOf, runXml, smallFile, wordFile } from "./testPeers.ts";
 import { differences } from "./word/compare.ts";
 import { openWord } from "./word/open.ts";
 
@@ -20,18 +20,23 @@ function room(body: string[]) {
   const id = (index: number) => ids[index]!;
   const desks = new Map<string, AgentDesk>();
   const desk = (actor = "agent:1") => {
-    const known = desks.get(actor) ?? new AgentDesk(actor);
-    if (!desks.has(actor)) known.read(document.read(), document.read());
-    desks.set(actor, known);
-    return known;
+    const known = desks.get(actor);
+    if (known) return known;
+    const created = new AgentDesk(actor);
+    const current = document.read();
+    created.read(current, current);
+    desks.set(actor, created);
+    return created;
   };
   desk();
   /** All of it, or only these paragraphs. */
-  const read = (actor?: string, ...only: ReadonlyArray<string>) =>
+  const read = (actor?: string, ...only: ReadonlyArray<string>) => {
+    const current = document.read();
     desk(actor).read(
-      document.read().filter((each) => only.length === 0 || only.includes(each.id)),
-      document.read(),
+      current.filter((each) => only.length === 0 || only.includes(each.id)),
+      current,
     );
+  };
   const call = (edits: Edits, suggest = false, actor?: string) =>
     desk(actor).edit(edits(id), { ...by, suggest });
   const ask = async (...args: Parameters<typeof call>) => {
@@ -115,13 +120,6 @@ describe("an agent's command", () => {
       ],
     ],
     [
-      "the same words replaced twice",
-      (id) => [
-        { op: "replace", paragraph: id(0), old: "100", new: "200" },
-        { op: "replace", paragraph: id(0), old: "100", new: "300" },
-      ],
-    ],
-    [
       "a paragraph deleted and changed",
       (id) => [
         { op: "replace", paragraph: id(0), old: "100", new: "200" },
@@ -167,7 +165,7 @@ describe("an agent's command", () => {
   it("is one change, each part where it was meant, and one step to take back", async () => {
     const { document, agent, undo, everywhere } = room(["Dose 100 mg daily", "Old", "End"]);
     const { length } = document.record.log;
-    await agent((id) => [
+    const changed = await agent((id) => [
       { op: "replace", paragraph: id(0), old: "daily", new: "weekly" },
       { op: "replace", paragraph: id(0), old: "100", new: "200" },
       { op: "format", paragraph: id(0), text: "Dose", bold: true },
@@ -175,32 +173,15 @@ describe("an agent's command", () => {
       { op: "insert", after: id(1), text: ["First", "Second"] },
       { op: "insert", after: id(1), text: ["Third"], style: "Normal" },
     ]);
+    assert.deepEqual(
+      changed.map(({ text }) => text),
+      ["Dose 200 mg weekly", "First", "Second", "Third"],
+    );
     assert.deepEqual(everywhere(), all("Dose 200 mg weekly|First|Second|Third|End"));
     // The agent's window, and its change.
     assert.equal(document.record.log.length, length + 2);
     assert.isTrue(await undo());
     assert.deepEqual(everywhere(), all("Dose 100 mg daily|Old|End"));
-  });
-
-  it("works on after one that was refused, and in a file with other styles", async () => {
-    const { agent, everywhere } = room(["Dose 1 mg", "End"]);
-    for (let i = 1; i < 4; i += 1) {
-      assert.match(await why(agent(replace("nothing", "x"))), /now reads/u);
-      await agent(replace(`Dose ${i} mg`, `Dose ${i + 1} mg`));
-    }
-    assert.deepEqual(everywhere(), all("Dose 4 mg|End"));
-  });
-
-  it("says what it changed, as it is now", async () => {
-    const { agent } = room(["Dose 1 mg", "End"]);
-    const now = await agent((id) => [
-      { op: "replace", paragraph: id(0), old: "1", new: "2" },
-      { op: "insert", after: id(0), text: ["New"] },
-    ]);
-    assert.deepEqual(
-      now.map(({ text }) => text),
-      ["Dose 2 mg", "New"],
-    );
   });
 
   it.each([
@@ -233,8 +214,8 @@ describe("an agent's proposal on an earlier version", () => {
     ada.type(0, "0", 7);
     ada.sync();
     // The words it quotes are still there, but now they are half a number.
-    for (let times = 0; times < 3; times += 1)
-      assert.match(await why(agent(replace("10", "25"))), /Give 100 mg/u);
+    for (let times = 0; times < 2; times += 1)
+      assert.match(await why(agent(replace("10", "25"))), /now reads: Give 100 mg/u);
     assert.match(await why(agent(replace("100", "250"))), /changed since you read it/u);
     assert.deepEqual(everywhere(), all("Give 100 mg|End"));
     read();
@@ -251,32 +232,15 @@ describe("an agent's proposal on an earlier version", () => {
     assert.match(await done, /Give 100 mg/u);
     assert.deepEqual(everywhere(), all("Give 100 mg|End"));
   });
-  it("goes in when only another paragraph changed", async () => {
-    const { ada, agent, everywhere } = room(["Give 10 mg", "End"]);
-    ada.type(1, "The ", 0);
-    ada.sync();
-    await agent(replace("10", "25"));
-    assert.deepEqual(everywhere(), all("Give 25 mg|The End"));
-  });
-  it("does not delete what it never read", async () => {
-    const { shared, document, agent, everywhere } = room(["A", "B"]);
-    const { id } = document.read()[0]!;
-    const del = [{ op: "delete", paragraph: id }] as const;
-    const done = document.command("agent:2", (editor) =>
-      applyAgentEdits(editor, del, by, new Map()),
-    );
-    shared.go();
-    assert.match(await why(done), /was not read yet/u);
-    await agent(() => [...del]);
-    assert.deepEqual(everywhere(), all("B"));
-  });
 });
 
+const insert: Edits = (id) => [{ op: "insert", after: id(0), text: ["New"] }];
+const remove: Edits = (id) => [{ op: "delete", paragraph: id(0) }];
 /** Each kind of edit, and what one of it makes of `Give 10 mg|End`. */
 const KINDS: Array<readonly [string, Edits, string]> = [
   ["replace", replace("10", "100"), "Give 100 mg|End"],
-  ["insert", (id) => [{ op: "insert", after: id(0), text: ["New"] }], "Give 10 mg|New|End"],
-  ["delete", (id) => [{ op: "delete", paragraph: id(0) }], "End"],
+  ["insert", insert, "Give 10 mg|New|End"],
+  ["delete", remove, "End"],
 ];
 describe("an agent that asks again because no answer came", () => {
   it.each(KINDS)("hears what came of the first time: %s", async (_, edits, text) => {
@@ -304,24 +268,18 @@ describe("an agent that asks again because no answer came", () => {
       assert.deepEqual(everywhere(), all("Give 10 mg|End"));
     }
   });
-  it.each(KINDS)("does nothing on a paragraph that changed: %s", async (kind, edits) => {
+  it.each([
+    ["insert", insert],
+    ["delete", remove],
+  ] as const)("refuses a repeated %s on a changed paragraph", async (_, edits) => {
     const { ada, agent, everywhere } = room(["Give 10 mg", "End"]);
     ada.type(0, "0", 7);
     ada.sync();
     for (let times = 0; times < 2; times += 1)
-      assert.match(await why(agent(edits)), /now reads: Give 100 mg/u, kind);
+      assert.match(await why(agent(edits)), /now reads: Give 100 mg/u);
     assert.deepEqual(everywhere(), all("Give 100 mg|End"));
   });
-  it("does it once more when it has read what came of the first time", async () => {
-    const { agent, read, everywhere } = room(["One", "End"]);
-    const insert: Edits = (id) => [{ op: "insert", after: id(0), text: ["New"] }];
-    await agent(insert);
-    read();
-    await agent(insert);
-    assert.deepEqual(everywhere(), all("One|New|New|End"));
-  });
-  const insert: Edits = (id) => [{ op: "insert", after: id(0), text: ["New"] }];
-  it("is asking again also when it read while the first waited for the document", async () => {
+  it("retries one insert until its answer arrives and the agent reads the result", async () => {
     const { shared, document, call, read, everywhere } = room(["One", "End"]);
     const first = call(insert);
     read();
@@ -335,30 +293,32 @@ describe("an agent that asks again because no answer came", () => {
     assert.deepEqual(everywhere(), all("One|New|End"));
     for (const each of [first, again]) each.leave();
     read();
-    assert.isFalse(call(insert).isRepeated);
+    const next = call(insert);
+    assert.isFalse(next.isRepeated);
+    const inserted = next.run(document, "d");
+    shared.go();
+    await inserted;
+    next.leave();
+    assert.deepEqual(everywhere(), all("One|New|New|End"));
   });
-  it.each(["a person", "another agent"])(
-    "puts it in once more when it has read that %s took it out",
-    async (who) => {
-      const { ada, document, id, call, agent, read, everywhere } = room(["One", "End"]);
-      const [made] = await agent(insert);
-      if (who === "a person") {
-        ada.op({ op: "deleteBlock", blockId: ada.place(1) });
-        ada.sync();
-      } else await agent(() => [{ op: "delete", paragraph: made!.id }], false, "agent:2");
-      assert.deepEqual(everywhere(), all("One|End"));
-      // Of these it may not know yet that the new one is gone.
-      read("agent:1", id(0));
-      const again = call(insert);
-      const { changed } = await again.run(document, "d");
-      again.leave();
-      assert.deepEqual([again.isRepeated, changed[0]!.id], [true, made!.id]);
-      // With this it has read the rest, too.
-      read("agent:1", id(1));
-      await agent(insert);
-      assert.deepEqual(everywhere(), all("One|New|End"));
-    },
-  );
+  it("repeats an insertion only after reading that it was removed", async () => {
+    const { ada, document, id, call, agent, read, everywhere } = room(["One", "End"]);
+    const [made] = await agent(insert);
+    ada.op({ op: "deleteBlock", blockId: ada.place(1) });
+    ada.sync();
+
+    assert.deepEqual(everywhere(), all("One|End"));
+    // Of these it may not know yet that the new one is gone.
+    read("agent:1", id(0));
+    const again = call(insert);
+    const { changed } = await again.run(document, "d");
+    again.leave();
+    assert.deepEqual([again.isRepeated, changed[0]!.id], [true, made!.id]);
+    // With this it has read the rest, too.
+    read("agent:1", id(1));
+    await agent(insert);
+    assert.deepEqual(everywhere(), all("One|New|End"));
+  });
   it("hears of its undo what came of it, whatever it read since and only if it was its own", async () => {
     const { shared, document, ada, call, desk, read, everywhere } = room(["Give 10 mg", "End"]);
     const doing = call(replace("10", "100")).run(document, "d");
@@ -489,22 +449,31 @@ describe("an agent that asks again because no answer came", () => {
     },
   );
 
-  it("takes back nothing twice after a restart", async () => {
+  it("replays an undo after restart and requires a read before deleting the restored paragraph", async () => {
     const { shared, document, call } = room(["Give 10 mg", "End"]);
     const doing = call(replace("10", "100")).run(document, "d");
     shared.go();
     const { edit } = await doing;
     const again = new OfficeDocument(document.opening, document.record.log);
-    for (let times = 0; times < 2; times += 1) {
-      await new AgentDesk("agent:1").undo(edit!).run(again, "d");
-      assert.equal(again.read()[0]!.text, "Give 10 mg");
-    }
-    // It never read that document since.
-    const blind = new AgentDesk("agent:1").edit(
-      replace("10", "100")(() => again.read()[0]!.id),
-      by,
+    await new AgentDesk("agent:1").undo(edit!).run(again, "d");
+    const before = again.read();
+    assert.equal(before[0]!.text, "Give 10 mg");
+    const entries = again.entries;
+    const desk = new AgentDesk("agent:1");
+    assert.isTrue((await desk.undo(edit!).run(again, "d")).isRepeated);
+    assert.equal(again.entries, entries);
+    assert.deepEqual(again.read(), before);
+    // Replaying the undo gives the agent no implicit read of the restored paragraph.
+    const del = () => desk.edit([{ op: "delete", paragraph: before[0]!.id }], by).run(again, "d");
+    assert.match(await why(del()), /was not read yet/u);
+    assert.deepEqual(again.read(), before);
+    desk.read(before, before);
+    await del();
+    assert.deepEqual(
+      again.read().map((p) => p.text),
+      ["End"],
     );
-    assert.match(await why(blind.run(again, "d")), /was not read yet/u);
+    assert.deepEqual(again.save().faults, []);
   });
   it("is done for whoever still waits when another request for it stops", async () => {
     const { shared, document, call, everywhere } = room(["One", "End"]);
@@ -532,13 +501,15 @@ describe("an agent's turn", () => {
   it("comes in a pause, with one whole command, and people's letters stay in order", async () => {
     const { shared, document, ada, ask, everywhere } = room(["One", "Two"]);
     ada.type(0, "a", 3);
-    const done = ask(replace("Two", "Three", 1));
+    ada.sync();
     ada.type(0, "b", 4);
+    const done = ask(replace("Two", "Three", 1));
+    ada.type(0, "c", 5);
     assert.notInclude(document.read()[1]!.text, "Three");
     shared.go();
     await done;
-    ada.type(0, "c", 5);
-    assert.deepEqual(everywhere(), all("Oneabc|Three"));
+    ada.type(0, "d", 6);
+    assert.deepEqual(everywhere(), all("Oneabcd|Three"));
   });
   it("ends with an error when nobody pauses", async () => {
     const { shared, document, ada, ask } = room(["One", "Two"]);
@@ -573,6 +544,8 @@ describe("what an agent did", () => {
     const { ada, agent, undo, everywhere } = room(["One", "Two"]);
     await agent(replace("One", "1"));
     await agent(replace("Two", "2", 1));
+    assert.isFalse(await undo("agent:2"));
+    assert.deepEqual(everywhere(), all("1|2"));
     assert.isTrue(await undo());
     assert.deepEqual(everywhere(), all("1|Two"));
     assert.isTrue(await undo());
@@ -583,12 +556,6 @@ describe("what an agent did", () => {
     ada.sync();
     assert.isFalse(await undo());
     assert.deepEqual(everywhere(), all("xOne|2"));
-  });
-  it("is not taken back by another agent", async () => {
-    const { agent, undo, everywhere } = room(["One", "Two"]);
-    await agent(replace("One", "1"));
-    assert.isFalse(await undo("agent:2"));
-    assert.deepEqual(everywhere(), all("1|Two"));
   });
   it("can be taken back by a person, and made again", async () => {
     const { ada, agent, undo, everywhere } = room(["One", "Two"]);
@@ -630,20 +597,16 @@ describe("an agent and suggestions", () => {
         .map((each) => `${valueOf(each, "author")}: ${lettersIn(each)}`)
         .join(),
     );
-  it("suggests in its own name", async () => {
-    const { document, agent, everywhere } = room(["Give 10 mg", "End"]);
-    await agent(replace("10", "25"), true);
-    assert.deepEqual(marked(document), ["Scient agent: 10", "Scient agent: 25"]);
-    assert.deepEqual(everywhere(), {
-      ...all("Give 1025 mg|End"),
-      server: "Give 25 mg|End",
-      file: "Give 25 mg|End",
-      restarted: "Give 25 mg|End",
-    });
-  });
-  it("revises its own suggestion only with tracking on, even after a journal replay", async () => {
+  it("keeps authorship when an agent revises its own suggestion, even after replay", async () => {
     const { document, agent, everywhere } = room(["Give 10 mg", "End"]);
     await agent(replace("10", "20"), true);
+    assert.deepEqual(marked(document), ["Scient agent: 10", "Scient agent: 20"]);
+    assert.deepEqual(everywhere(), {
+      ...all("Give 1020 mg|End"),
+      server: "Give 20 mg|End",
+      file: "Give 20 mg|End",
+      restarted: "Give 20 mg|End",
+    });
     assert.match(await why(agent(replace("20", "30"))), /suggestion/u);
     assert.match(await why(agent(replace("20", "30"), true, "agent:2")), /suggestion/u);
     await agent(replace("20", "30"), true);
@@ -861,7 +824,7 @@ describe("an agent and suggestions", () => {
   it("refuses a stale review even when only the author's name changed", async () => {
     const open = (author: string) =>
       new OfficeDocument(
-        wordFile([
+        smallFile([
           `<w:p w14:paraId="11111111"><w:ins w:id="10" w:author="${author}">${runXml("20")}</w:ins></w:p>`,
         ]),
       );
@@ -931,7 +894,7 @@ it.each([false, true])("keeps a pasted citation if it was copied in Scient (%s)"
   const page = globalThis as Record<symbol, unknown>;
   page[copies] = { pasting: own, paste: (_: Uint8Array, run: () => unknown) => run() };
   try {
-    const fragmentBytes = wordFile([`<w:p>${citationXml("(Cohen 2024)")}</w:p>`]);
+    const fragmentBytes = smallFile([`<w:p>${citationXml("(Cohen 2024)")}</w:p>`]);
     const at = { paragraphId: ada.place(0), offset: 0, lastMarkCovered: false, priorOps: [] };
     const more = { fragmentBytes, actorId: ada.by };
     assert.isTrue(
@@ -970,7 +933,7 @@ describe("a window that sends what is no change", () => {
 });
 
 it("F7: notices a picture that is another one in the file", () => {
-  const files = unzipSync(wordFile(["Text"]));
+  const files = unzipSync(smallFile(["Text"]));
   files["word/media/image9.png"] = new Uint8Array([1, 2, 3]);
   files["[Content_Types].xml"] = strToU8(
     strFromU8(files["[Content_Types].xml"]!).replace(
@@ -979,8 +942,8 @@ it("F7: notices a picture that is another one in the file", () => {
     ),
   );
   const one = openWord(zipSync(files));
+  assert.deepEqual(differences(one, openWord(zipSync(files))), []);
   files["word/media/image9.png"] = new Uint8Array([1, 2, 4]);
-  assert.deepEqual(differences(one, one), []);
   assert.deepEqual(differences(one, openWord(zipSync(files))), [
     "/word/media/image9.png: another file",
   ]);

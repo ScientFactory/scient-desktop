@@ -1,14 +1,28 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { expect, it } from "vite-plus/test";
 import { AgentDesk } from "./agentDesk.ts";
 import type { OfficeAgentEdit } from "./agentEdits.ts";
 import { OfficeDocument, readWord } from "./officeDocument.ts";
-import { smallFile, wordFile, runXml, partOf } from "./testPeers.ts";
+import { smallFile, runXml, partOf } from "./testPeers.ts";
+
+// Keep Word's distinct IDs, display names and outline levels without the full manuscript.
+function withHeadings(body: string[]) {
+  const parts = unzipSync(smallFile(body));
+  const styles = [1, 2].map(
+    (level) =>
+      `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="${level - 1}"/></w:pPr></w:style>`,
+  );
+  const xml = strFromU8(parts["word/styles.xml"]!);
+  parts["word/styles.xml"] = strToU8(xml.replace("</w:styles>", `${styles.join("")}</w:styles>`));
+  return zipSync(parts);
+}
 
 function room(file: Uint8Array) {
   const doc = new OfficeDocument(file);
   const read = (name: string) => {
     const desk = new AgentDesk(name);
-    desk.read(doc.read(), doc.read());
+    const current = doc.read();
+    desk.read(current, current);
     return desk;
   };
   const agent = read("agent:1");
@@ -105,18 +119,6 @@ it("keeps section IDs across an edit, recognizes outline levels and grid spans",
   expect(other).toMatchObject({ section: paragraph, cell: { column: 3, columnSpan: 1 } });
 });
 
-it("sets an existing paragraph style and inserts before a paragraph", async () => {
-  const { paragraph, edit, reopened } = room(wordFile(["Root", "Body"]));
-  await edit([{ op: "setStyle", paragraph, style: "Heading1" }]);
-  expect(reopened()[0]?.headingLevel).toBe(1);
-  await edit([{ op: "insert", before: paragraph, text: ["First"], style: "Normal" }]);
-  expect(
-    reopened()
-      .slice(0, 3)
-      .map((p) => p.text),
-  ).toEqual(["First", "Root", "Body"]);
-});
-
 it("undoes a structured batch as a unit and rejects a ragged grid without writing", async () => {
   const { paragraph, agent, doc, edit, reopened } = room(smallFile(["Root"]));
   const at = "after";
@@ -186,7 +188,8 @@ it("addresses the same repeated substring independently in formatting and review
 });
 
 it("preserves styles and order around inserted headings and an existing title", async () => {
-  const { edit, paragraph, reopened } = room(wordFile(["Title", "Body"]));
+  const { edit, paragraph, reopened } = room(withHeadings(["Title", "Body"]));
+  await edit([{ op: "setStyle", paragraph, style: "Heading2" }]);
   await edit([
     {
       op: "insertBlocks",
@@ -199,18 +202,19 @@ it("preserves styles and order around inserted headings and an existing title", 
       ],
     },
   ]);
-  const paragraphs = reopened().slice(0, 4);
-  expect(paragraphs.map((p) => p.text)).toEqual(["Summary", "Alpha", "Beta", "Title"]);
-  expect(paragraphs.map((p) => p.headingLevel)).toEqual([1, undefined, undefined, undefined]);
+  const paragraphs = reopened();
+  expect(paragraphs.map((p) => p.text)).toEqual(["Summary", "Alpha", "Beta", "Title", "Body"]);
+  expect(paragraphs.map((p) => p.headingLevel)).toEqual([1, undefined, undefined, 2, undefined]);
+  expect(paragraphs[3]?.id).toBe(paragraph);
 });
 
 it("styles an entire batch and keeps both sides of an anchor in order", async () => {
-  const { edit, paragraph, reopened } = room(wordFile(["Title", "Body"]));
+  const { edit, paragraph, reopened } = room(withHeadings(["Title", "Body"]));
   const made = await edit([
     { op: "insert", before: paragraph, text: ["One", "Two", "Three"], style: "Heading1" },
     { op: "insert", after: paragraph, text: ["Four", "Five"], style: "Heading2" },
   ]);
-  const paragraphs = reopened().slice(0, 7);
+  const paragraphs = reopened();
   expect(paragraphs[3]?.id).toBe(paragraph);
   expect(made.changed.some((p) => p.id === paragraph)).toBe(false);
   expect(paragraphs.map((p) => p.text)).toEqual([
@@ -226,12 +230,13 @@ it("styles an entire batch and keeps both sides of an anchor in order", async ()
 });
 
 it("returns only the changed heading while guarding stale section targets", async () => {
-  const { paragraph, edit, doc, agent } = room(
-    wordFile(["Title", ...Array.from({ length: 300 }, (_, i) => String(i))]),
+  const { paragraph, edit, doc, agent, reopened } = room(
+    withHeadings(["Title", ...Array.from({ length: 300 }, (_, i) => String(i))]),
   );
   const second = doc.read()[1]!.id;
   const result = await edit([{ op: "setStyle", paragraph, style: "Heading1" }]);
   expect(result.changed.map((p) => p.id)).toEqual([paragraph]);
+  expect(reopened()[0]).toMatchObject({ id: paragraph, headingLevel: 1 });
   await expect(edit([{ op: "delete", paragraph: second }])).rejects.toThrow(/changed since/);
   const undo = agent.undo(result.edit!);
   try {

@@ -4,7 +4,7 @@ import { assert, describe, it } from "vite-plus/test";
 import { applyAgentEdits } from "./agentEdits.ts";
 import { OfficeDocument, type OfficeNews, readWord } from "./officeDocument.ts";
 import { all, Shared, textOf, together } from "./testDocument.ts";
-import { FIXTURE, wordFile } from "./testPeers.ts";
+import { FIXTURE, runXml, smallFile } from "./testPeers.ts";
 import { differences } from "./word/compare.ts";
 import { openWord } from "./word/open.ts";
 import { textAndReview } from "./word/read.ts";
@@ -72,15 +72,16 @@ describe("what becomes part of a document", () => {
   });
 
   it("notices text and names that a saved file would not hold", () => {
-    const name = (id: string) => (xml: string) => xml.replace("<w:p>", `<w:p w14:paraId="${id}">`);
-    const pkg = (text: string, id: string) => openWord(wordFile([text], name(id)));
-    assert.deepEqual(differences(pkg("abc", "00000001"), pkg("abc", "00000001")), []);
-    assert.lengthOf(differences(pkg("abc", "00000001"), pkg("abd", "00000001")), 1);
-    assert.lengthOf(differences(pkg("abc", "00000001"), pkg("abc", "00000002")), 1);
+    const pkg = (text: string, id: string) =>
+      openWord(smallFile([`<w:p w14:paraId="${id}">${runXml(text)}</w:p>`]));
+    const original = pkg("abc", "00000001");
+    assert.deepEqual(differences(original, pkg("abc", "00000001")), []);
+    assert.lengthOf(differences(original, pkg("abd", "00000001")), 1);
+    assert.lengthOf(differences(original, pkg("abc", "00000002")), 1);
   });
 
   it("works in a file that calls Word's names something else", () => {
-    const parts = unzipSync(wordFile(["abc"]));
+    const parts = unzipSync(smallFile(["abc"]));
     parts["word/document.xml"] = strToU8(
       '<x:document xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><x:body><x:p><x:r><x:t>abc</x:t></x:r></x:p></x:body></x:document>',
     );
@@ -136,9 +137,10 @@ describe("what becomes part of a document", () => {
 
 describe("a file changed outside", () => {
   const merged = async (base: string[], mine: string[], theirs: string[]) => {
-    const document = new OfficeDocument(wordFile(base));
-    await document.merge(wordFile(base), wordFile(mine));
-    const { conflicts } = await document.merge(wordFile(base), wordFile(theirs));
+    const opening = smallFile(base);
+    const document = new OfficeDocument(opening);
+    assert.deepEqual((await document.merge(opening, smallFile(mine))).conflicts, []);
+    const { conflicts } = await document.merge(opening, smallFile(theirs));
     const text = textOf(document.read());
     assert.deepEqual(document.save().faults, []);
     document.destroy();
@@ -159,7 +161,6 @@ describe("a file changed outside", () => {
       ["A", "B", "N", "C"],
       "A|N|B|N|C",
     ],
-    ["the same new one in the same place", ["A", "B"], ["A", "N", "B"], ["A", "N", "B"], "A|N|B"],
     ["the same new one twice", ["A", "B"], ["A", "N", "B"], ["A", "N", "N", "B"], "A|N|N|B"],
     ["an empty one", ["A", "B"], ["A", "B c"], ["A", "", "B"], "A||B c"],
     ["one in place of the first", ["A", "B"], ["A", "B c"], ["X", "Y", "B"], "X|Y|B c"],
@@ -182,7 +183,7 @@ describe("a file changed outside", () => {
       return zipSync(parts);
     };
     const file = withStyles(
-      wordFile([styled("One", "Q1"), styled("Two", "Q1"), styled("Three", "Q2")]),
+      smallFile([styled("One", "Q1"), styled("Two", "Q1"), styled("Three", "Q2")]),
       style("Q1", "Quote One"),
       style("Q2", "Quote Two"),
     );
@@ -195,12 +196,12 @@ describe("a file changed outside", () => {
     };
     const body = [styled("One", "A"), styled("Two", "A"), styled("Three", "A")];
     // The same style under another ID, and one paragraph that got another.
-    const ids = withStyles(wordFile(body), style("A", "Quote One"));
+    const ids = withStyles(smallFile(body), style("A", "Quote One"));
     assert.deepEqual(await styles(ids), {
       now: ["Quote One", "Quote One", "Quote One"],
       conflicts: [],
     });
-    const names = withStyles(wordFile(body), style("A", "quote one"));
+    const names = withStyles(smallFile(body), style("A", "quote one"));
     assert.deepEqual(await styles(names), {
       now: ["Quote One", "Quote One", "Quote One"],
       conflicts: ["style-changed Quote One → quote one"],

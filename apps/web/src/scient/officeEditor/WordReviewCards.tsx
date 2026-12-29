@@ -23,6 +23,7 @@ type Item = Exclude<ReturnType<WordEditor["getReviewItems"]>[number], { kind: "c
 const DRAFT = "draft";
 const WIDTH = 256;
 const GAP = 8;
+const MARKER_WIDTH = 24; // icon-xs
 
 interface Draft {
   readonly pin: ReturnType<WordEditor["retainSelection"]>;
@@ -112,7 +113,8 @@ function usePlace(
       const tops: Record<string, number> = {};
       const ends: Record<string, number> = {};
       const above: Record<string, number> = {};
-      for (const [id = "", ...own] of paragraphs) {
+      for (const paragraph of paragraphs) {
+        const [id = "", ...own] = paragraph;
         const parts = pages.querySelectorAll(`[data-paragraph-id="${CSS.escape(id)}"]`);
         const boxes = [...parts].map((part) => part.getBoundingClientRect());
         if (boxes.length === 0) continue;
@@ -141,7 +143,22 @@ function usePlace(
     const stop = observeResize([scroller, pages, ...cards.values()], measure, {
       box: "border-box",
     });
-    if (paragraphs.length === 0) return stop;
+    if (paragraphs.length === 0) {
+      if (!keys) return stop;
+      // A narrow page can scroll horizontally even at minimum zoom. Keep
+      // review markers reachable without measuring on ordinary vertical scroll.
+      let left = scroller.scrollLeft;
+      const follow = () => {
+        if (left === scroller.scrollLeft) return;
+        left = scroller.scrollLeft;
+        measure();
+      };
+      scroller.addEventListener("scroll", follow, { passive: true });
+      return () => {
+        scroller.removeEventListener("scroll", follow);
+        stop();
+      };
+    }
     // Only the pages in view are drawn, and what is typed above moves them.
     const drawn = new MutationObserver(measure);
     drawn.observe(pages, { childList: true, subtree: true });
@@ -507,7 +524,10 @@ export function WordReviewCards(props: {
               key={key}
               data-card={key}
               className="absolute z-10"
-              style={{ top: tops.get(key), insetInlineStart: beside }}
+              style={{
+                top: tops.get(key),
+                insetInlineStart: Math.min(beside, (place?.viewportEnd ?? 0) - GAP - MARKER_WIDTH),
+              }}
             >
               <Button
                 size="icon-xs"

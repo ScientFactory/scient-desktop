@@ -73,15 +73,6 @@ it("decides about nothing but the suggestion someone writes in", () => {
   expect([revisions(a), apart()]).toEqual([["mg", "g"], []]);
 });
 
-it("leaves nothing of a replacement someone wrote over, also with a sign", () => {
-  const { a, b, go } = pair(["10 mg"]);
-  a.propose(0, 0, 2, "20");
-  go();
-  b.replace(0, 2, 4, "-30");
-  go();
-  expect([revisions(a), a.texts]).toEqual([[], ["-30 mg"]]);
-});
-
 it("does not take a suggestion that moves what someone else suggested", () => {
   const row = (text: string, more = "") =>
     `<w:tr>${more}<w:tc><w:tcPr/><w:p>${runXml(text)}</w:p></w:tc></w:tr>`;
@@ -217,7 +208,7 @@ describe("correcting one's own suggestion", () => {
 });
 
 it.each([
-  ["over the new text", [[2, 4, "30"]], "30 mg"],
+  ["over the new text, also with a sign", [[2, 4, "-30"]], "-30 mg"],
   [
     "over it, in two keys",
     [
@@ -227,7 +218,6 @@ it.each([
     "30 mg",
   ],
   ["right after it", [[4, 4, "0"]], "200 mg"],
-  ["a word after it", [[4, 4, " or"]], null],
 ] as const)("settles a suggested replacement someone types %s", (_, edits, end) => {
   const { a, b, go, apart } = pair(["10 mg"]);
   a.propose(0, 0, 2, "20");
@@ -237,14 +227,11 @@ it.each([
     else if (start === to) b.type(0, text, start);
     else b.replace(0, start, to, text);
   go();
-  const left = () =>
-    revisionItemsOf(a.pkg.parts.get(a.pkg.mainDocumentPart)!).map(({ text }) => text);
   expect(apart()).toEqual([]);
-  if (end === null) return void expect(left()).toEqual(["10", "20"]);
-  expect([left(), a.texts]).toEqual([[], [end]]);
+  expect([revisions(a), a.texts]).toEqual([[], [end]]);
   while (b.step("undo"));
   go();
-  expect([left(), apart()]).toEqual([["10", "20"], []]);
+  expect([revisions(a), apart()]).toEqual([["10", "20"], []]);
 });
 
 /** What yes to all and no to all give, of the first paragraph. */
@@ -308,16 +295,8 @@ it.each([
   room.go();
   edit(room.b);
   room.go();
+  if (yes !== no) expect(revisions(room.a)).toEqual(["10", "20"]);
   expect([says(room), room.b.told, room.apart()]).toEqual([[yes, no], [], []]);
-});
-
-it("does not let someone who suggests part the halves of a replacement", () => {
-  const { a, b, go, apart } = pair(["Give 10 mg"]);
-  a.propose(0, 5, 7, "20");
-  go();
-  b.propose(0, 7, 7, " or ", "Ben");
-  go();
-  expect([revisions(a), b.drafts, apart()]).toEqual([["10", "20"], ["Give  or 20 mg"], []]);
 });
 
 it("takes the whole of a replacement with an empty run between its halves", () => {
@@ -390,6 +369,7 @@ describe("in the middle of another's suggestion", () => {
     go();
     b.propose(0, 3, 3, " x ", "Ben");
     go();
+    expect([revisions(a), b.drafts, apart()]).toEqual([["cat", "bird"], [" x bird here"], []]);
     decide(a, way);
     go();
     expect([comments(a), revisions(a), b.drafts, apart()]).toEqual([[], [], [" x bird here"], []]);

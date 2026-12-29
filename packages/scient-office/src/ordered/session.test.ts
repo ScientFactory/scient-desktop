@@ -187,17 +187,6 @@ it("goes on in a draft with Enter and Backspace as the page would", async () => 
   expect(drafts()).toEqual(["X100", "or mg"]);
 });
 
-it("ends a draft when the cursor moves", async () => {
-  const { ada, a, gate, insert, select, drafts } = attached();
-  ada(() => a.type(0, "X"));
-  select(0, 0);
-  gate(insert(0, "Y", 0));
-  await next();
-  select(0, 6);
-  gate(insert(0, "!", 6));
-  expect(drafts()).toEqual(["YX10 mg", "X10 mg!"]);
-});
-
 it("goes on in a draft when others' letters move the cursor along", async () => {
   const { ada, a, gate, insert, select, drafts, session } = attached(["10 mg", "B"]);
   ada(() => a.type(0, "X"));

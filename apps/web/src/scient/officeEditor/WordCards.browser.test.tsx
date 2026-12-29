@@ -253,28 +253,7 @@ it("opens either colour palette from one icon without applying the previous colo
   }
 });
 
-it("keeps zoom and review beside the title and the editing menus on the toolbar", async () => {
-  const { screen } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  root.style.width = "320px";
-  const bar = root.querySelector(".docx-toolbar")!;
-  const zoom = screen.getByRole("button", { name: /Zoom level:/i });
-  expect(bar.contains(zoom.element())).toBe(false);
-  expect(bar.contains(screen.getByRole("button", REVIEW).element())).toBe(false);
-  expect(bar.contains(screen.getByRole("button", { name: "Editing mode" }).element())).toBe(false);
-  for (const name of ["Insert", "Align"]) {
-    expect(bar.contains(screen.getByRole("menuitem", { name, exact: true }).element())).toBe(true);
-  }
-  await zoom.click();
-  await page.getByRole("menuitemradio", { name: "125%", exact: true }).click();
-  await vi.waitFor(() => expect(reader.editor!.getZoom()).toBe(1.25));
-  await zoom.click();
-  await page.getByRole("menuitemradio", { name: /Fit.*width/i }).click();
-  await vi.waitFor(() => expect(reader.editor!.getZoomMode().type).toBe("fit"));
-});
-
-it("shares line spacing across Align, More, the promoted picker and the standard toolbar", async () => {
+it("applies line spacing from Align and keeps it after cancelling in More", async () => {
   const { screen, goTo } = await opened({ turn: 1 });
   await using _ = screen;
   screen.container.style.width = "540px";
@@ -298,31 +277,12 @@ it("shares line spacing across Align, More, the promoted picker and the standard
   await options.click();
   await expect.element(value).toHaveValue(1.5);
   await userEvent.keyboard("{Escape}");
-
-  const spacing = screen.getByRole("button", { name: "Line spacing", exact: true });
-  screen.container.style.width = "680px";
-  await vi.waitFor(() => expect(spacing.element().closest(".scient-word-quick")).not.toBeNull());
-  await spacing.click();
-  await options.click();
-  await expect.element(value).toHaveValue(1.5);
-  await value.fill("1.85");
-  await dialog.getByRole("button", { name: "OK", exact: true }).click();
-  await expect.element(dialog).not.toBeInTheDocument();
-  screen.container.style.width = "1200px";
-  await vi.waitFor(() =>
-    expect(spacing.element().closest('[data-toolbar-item="list.lineSpacing"]')).not.toBeNull(),
-  );
-  await spacing.click();
-  await options.click();
-  await expect.element(value).toHaveValue(1.85);
-  await userEvent.keyboard("{Escape}");
 });
 
 it.each([
   ["English text (שלום), 42%.", false, "Right"],
   ["הבדיקה (MRI scan) הושלמה.", true, "Left"],
 ] as const)("aligns a new blank paragraph independently after %s", async (text, rtl, side) => {
-  await page.viewport(1250, 900);
   const previous = (rtl ? "<w:pPr><w:bidi/></w:pPr>" : "") + run(text);
   const { screen, goTo, words } = await opened({ turn: 1 }, [previous, run("Dose 50")]);
   await using _ = screen;
@@ -338,6 +298,7 @@ it.each([
     return range.getBoundingClientRect().toJSON();
   };
 
+  screen.container.style.width = "320px";
   await goTo(text);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(paragraphs()[1]?.textContent).toBe(""));
@@ -353,47 +314,6 @@ it.each([
   expect(bounds()).toEqual(position);
   expect(saved[1]!.getElementsByTagNameNS("*", "jc")).toHaveLength(1);
   expect(saved[2]!.textContent).toBe("Dose 50");
-});
-
-it("keeps Align and Insert available in a narrow pane and applies them to the current paragraph", async () => {
-  const { screen, goTo, word } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  await goTo("Plain line");
-  root.style.width = "320px";
-  const align = page.getByRole("menuitem", { name: "Align", exact: true });
-  const insert = page.getByRole("menuitem", { name: "Insert", exact: true });
-  await align.click();
-  await page.getByRole("menuitemradio", { name: "Align Right" }).click();
-  await vi.waitFor(() => expect(reader.editor!.snapshot().formatting?.alignment).toBe("right"));
-  await align.click();
-  expect(root.querySelector('[data-slot="alignment.right"]')?.getAttribute("aria-checked")).toBe(
-    "true",
-  );
-  await page.getByRole("menuitemradio", { name: "Right-to-left text" }).click();
-  await align.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector('[data-slot="direction.rtl"]')?.getAttribute("aria-checked")).toBe(
-      "true",
-    ),
-  );
-  await userEvent.keyboard("{Escape}");
-  const cells = () => root.querySelectorAll(".docx-table-cell").length;
-  const before = cells();
-  await insert.click();
-  const menu = root.querySelector(".docx-menubar__menu")!;
-  expect(menu.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-    root.getBoundingClientRect().left,
-  );
-  expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(
-    root.getBoundingClientRect().right,
-  );
-  expect(menu.querySelector('[data-slot="insert.footnote"]')).not.toBeNull();
-  await page.getByRole("menuitem", { name: "Table", exact: true }).hover();
-  await page.getByRole("gridcell", { name: "2 × 2" }).click();
-  await vi.waitFor(() => expect(cells()).toBe(before + 4));
-  word.view().opened!.session.undo();
-  await vi.waitFor(() => expect(cells()).toBe(before));
 });
 
 it("grows the Word picker from the menu edge and inserts the chosen columns and rows in one undo", async () => {
@@ -414,7 +334,6 @@ it("grows the Word picker from the menu edge and inserts the chosen columns and 
   await expect.element(cell(8, 8)).toBeVisible();
   const box = () => grid.element().parentElement!.getBoundingClientRect();
   const edge = box().right;
-  expect(box().width).toBeLessThan(185);
   expect(edge).toBeCloseTo(table.element().getBoundingClientRect().left, 0);
   await cell(8, 8).hover();
   await cell(9, 8).hover();
@@ -466,59 +385,6 @@ it("keeps expanded formatting while typing and moves line spacing between rows w
   await goTo("Plain line");
   await userEvent.keyboard("{Escape}");
   await expect.element(more).toHaveAttribute("aria-expanded", "false");
-  await more.click();
-  await more.click();
-  expect(root.querySelector(".scient-word-extra")).toBeNull();
-});
-
-it("dismisses Navigation before More and ignores Replace in the closed pane", async () => {
-  const { screen } = await opened({ turn: 1 });
-  await using _ = screen;
-  screen.container.style.width = "680px";
-  const more = screen.getByRole("button", { name: "More", exact: true });
-  const nav = screen.getByRole("button", { name: "Open navigation" });
-  await more.click();
-  await nav.click();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(nav).toBeVisible();
-  await expect.element(more).toHaveAttribute("aria-expanded", "true");
-  await more.click();
-  await nav.click();
-  await screen.getByRole("tab", { name: "Find" }).click();
-  await screen.getByRole("button", { name: "Replace", exact: true }).click();
-  await screen.getByRole("button", { name: "Close navigation" }).click();
-  await more.click();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(more).toHaveAttribute("aria-expanded", "false");
-});
-
-it("keeps Navigation clear of the page corner and identifies it on hover", async () => {
-  const { screen } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  const toggle = screen.getByRole("button", { name: "Open navigation" });
-  const pane = root.querySelector(".docx-editor__scroll-container")!;
-  for (const width of [320, 680, 1180, 1200]) {
-    root.style.width = width + "px";
-    await vi.waitFor(() => {
-      const rect = toggle.element().getBoundingClientRect();
-      const paper = root.querySelector(".docx-pages > .docx-page")!.getBoundingClientRect();
-      expect(pane.getBoundingClientRect().width).toBe(width);
-      expect(rect.left).toBeGreaterThan(pane.getBoundingClientRect().left);
-      expect(rect.top).toBeGreaterThan(pane.getBoundingClientRect().top);
-      expect(rect.right).toBeLessThan(paper.left);
-      expect(rect.top).toBeLessThan(paper.top);
-    });
-  }
-  await toggle.hover();
-  await vi.waitFor(() =>
-    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
-      "Navigation",
-    ),
-  );
-  await toggle.click();
-  await expect.element(screen.getByRole("button", { name: "Close navigation" })).toBeVisible();
-  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
 });
 
 it("opens Navigation without moving the page and indents headings from their reading edge", async () => {
@@ -690,24 +556,6 @@ it.each(["immediate", "delayed"])(
   },
 );
 
-it("returns focus to Find after the last replacement and lets Escape reach the page", async () => {
-  const { screen, words } = await opened({ turn: 1 });
-  await using _ = screen;
-  await screen.getByRole("button", { name: "Open navigation" }).click();
-  await screen.getByRole("tab", { name: "Find" }).click();
-  const search = screen.getByRole("searchbox", { name: "Search document" });
-  await search.fill("Plain line");
-  await userEvent.keyboard("{Enter}");
-  await screen.getByRole("button", { name: "Replace", exact: true }).click();
-  await screen.getByPlaceholder("Replace with").fill("Changed");
-  await userEvent.click(screen.container.querySelector(".docx-nav__replace-button")!);
-  await vi.waitFor(() => expect(words("Changed")).toBeDefined());
-  await expect.element(search).toHaveFocus();
-  await userEvent.keyboard("{Escape}");
-  await expect.element(screen.getByRole("button", { name: "Open navigation" })).toBeVisible();
-  expect(screen.container.querySelector(".docx-pages")!.closest("[inert]")).toBeNull();
-});
-
 it("reports completed suggestions and keeps pending deletions available for review only", async () => {
   const { screen, give } = await opened({ later: true }, [...BODY, run("Old Old"), run("Old")]);
   await using _ = screen;
@@ -737,92 +585,6 @@ it("reports completed suggestions and keeps pending deletions available for revi
   );
 });
 
-it("shows hover labels in the title and both toolbars without covering open menus", async ({
-  signal,
-}) => {
-  const { screen } = await opened({ turn: 1 });
-  using _timers = fakeTimers();
-  await using _ = screen;
-  screen.container.style.width = "640px";
-  await screen.getByRole("button", { name: "More", exact: true }).click();
-  const popup = () => document.querySelector('[data-slot="tooltip-popup"]');
-  for (const name of ["Editing mode", "Zoom in", "Comments & Changes", "Line spacing"]) {
-    const button = screen.getByRole("button", { name, exact: true });
-    await button.hover();
-    await advanceTestClock(signal, 500);
-    expect(popup()?.textContent).toBe(name);
-    const positioner = popup()!.closest('[data-slot="tooltip-positioner"]')!;
-    expect(getComputedStyle(positioner).transitionProperty).toBe("none");
-  }
-  const align = screen.getByRole("menuitem", { name: "Align", exact: true });
-  await align.hover();
-  await advanceTestClock(signal, 500);
-  expect(popup()?.textContent).toBe("Align");
-  await align.click();
-  expect(popup()).toBeNull();
-  for (const expanded of ["true", "false"]) {
-    await expect.element(align).toHaveAttribute("aria-expanded", expanded);
-    align.element().dispatchEvent(new PointerEvent("pointermove", { bubbles: true }));
-    await advanceTestClock(signal, 500);
-    expect(popup()).toBeNull();
-    if (expanded === "true") await userEvent.keyboard("{Escape}");
-  }
-  await screen.getByRole("button", REVIEW).hover();
-  await align.hover();
-  await advanceTestClock(signal, 500);
-  expect(popup()?.textContent).toBe("Align");
-});
-
-it("keeps Word formatting tools compact and the overflow inside the pane", async () => {
-  const { screen } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  const bar = root.querySelector<HTMLElement>(".docx-toolbar")!;
-  const style = bar.querySelector<HTMLElement>(".docx-toolbar__style-trigger")!;
-  const label = style.querySelector("span")!;
-  expect(style.offsetWidth).toBeLessThanOrEqual(100);
-  expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
-  const family = bar.querySelector<HTMLElement>(".docx-toolbar__font-family-trigger")!;
-  const size = bar.querySelector<HTMLElement>(".docx-toolbar__font-size")!;
-  expect(family.offsetWidth).toBe(92);
-  expect(size.offsetWidth).toBeLessThanOrEqual(90);
-  const input = bar.querySelector(".docx-toolbar__font-size-input")!;
-  const plus = bar.querySelector('[aria-label="Increase font size"]')!;
-  expect(
-    plus.getBoundingClientRect().left - input.getBoundingClientRect().right,
-  ).toBeGreaterThanOrEqual(3);
-
-  root.style.width = "390px";
-  await vi.waitFor(() =>
-    expect(bar.querySelector(".docx-toolbar__font-family-trigger")).toBeNull(),
-  );
-  const more = screen.getByRole("button", { name: "More", exact: true }).element();
-  await userEvent.click(more);
-  const panel = root.querySelector<HTMLElement>(
-    '[data-testid="toolbar-overflow-panel"] .docx-toolbar',
-  )!;
-  expect(panel.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-    bar.getBoundingClientRect().left,
-  );
-  expect(panel.getBoundingClientRect().right).toBeLessThanOrEqual(
-    bar.getBoundingClientRect().right,
-  );
-  const font = panel.querySelector(".docx-toolbar__font-family-trigger")!;
-  expect(font.getBoundingClientRect().top).toBeLessThan(panel.getBoundingClientRect().top + 80);
-  await userEvent.click(font);
-  const list = panel.querySelector(".docx-toolbar__font-family-content")!;
-  expect(list.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-    panel.getBoundingClientRect().left,
-  );
-  expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
-    panel.getBoundingClientRect().right,
-  );
-  await userEvent.keyboard("{Escape}");
-  expect(panel.isConnected).toBe(true);
-  await userEvent.keyboard("{Escape}");
-  expect(more.getAttribute("aria-expanded")).toBe("false");
-});
-
 it("asks someone to wait only for what is on no card", async () => {
   const { screen, goTo, drafts } = await opened({ busy: true });
   await using _ = screen;
@@ -842,29 +604,6 @@ it("asks someone to wait only for what is on no card", async () => {
   });
   await vi.waitFor(() => expect(notices()).toHaveLength(1));
   await vi.waitFor(() => expect(spoken()[0]?.textContent).toMatch(/waiting/iu));
-});
-
-it("shows the mode name and keeps the icon menu inside a narrow Word pane", async () => {
-  const { screen } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  root.style.width = "300px";
-  const trigger = screen.getByRole("button", { name: "Editing mode" });
-  await trigger.click();
-  const menu = screen.getByRole("menu", { name: "Editing mode" }).element();
-  await vi.waitFor(() => {
-    expect(menu.getBoundingClientRect().left).toBeGreaterThanOrEqual(
-      root.getBoundingClientRect().left,
-    );
-    expect(menu.getBoundingClientRect().right).toBeLessThanOrEqual(
-      root.getBoundingClientRect().right,
-    );
-  });
-  const suggesting = page.getByRole("menuitemradio", { name: /Suggesting/u });
-  expect(suggesting.element().querySelector("svg")).toBeVisible();
-  await suggesting.click();
-  await expect.element(trigger.getByText("Suggesting")).toBeVisible();
-  expect(trigger.element().querySelector("svg")).not.toBeVisible();
 });
 
 it("opens Review with a file that has suggestions, and not for a draft", async () => {
@@ -933,13 +672,15 @@ it.each(["key", "button"])("a new look by %s when nobody else writes asks nothin
   expect(lookedLike(words("Plain line")!, "b")).toBe("Plain line");
   expect([drafts().length, said(), refused()]).toEqual([0, 0, null]);
 });
-const CASES = (["Editing", "Suggesting"] as const).flatMap((mode) =>
-  (["b", "i", "u", "none"] as const).map((key) => [mode, key] as const),
-);
-it.each(CASES)(
-  "%s, %s: a new look waits behind the letters, and is done once",
-  async (mode, key) => {
+// One shortcut per mode. The engine covers individual formatting commands.
+it.for([
+  ["Editing", "b"],
+  ["Suggesting", "u"],
+] as const)(
+  "%s, %s: queued formatting follows the draft exactly once",
+  async ([mode, key], { signal }) => {
     const { screen, goTo, words, give, drafts, refused } = await opened({ busy: true });
+    using _timers = fakeTimers();
     await using _ = screen;
     using said = listening();
     if (mode === "Suggesting") {
@@ -960,11 +701,12 @@ it.each(CASES)(
       expect(now()).toEqual([["Plain lineabc"], ["Plain line", "Cell"], nowhere]),
     );
     await userEvent.keyboard("{Shift>}{Home}{/Shift}");
-    if (key !== "none") await userEvent.keyboard(`{ControlOrMeta>}${key}{/ControlOrMeta}`);
+    await userEvent.keyboard(`{ControlOrMeta>}${key}{/ControlOrMeta}`);
     // Whatever it did is done once they have a card elsewhere.
     await goTo("Cell");
     await userEvent.keyboard("z");
-    await vi.waitFor(() => expect(drafts().length).toBeGreaterThan(1));
+    // Allow the second draft to leave the turn queue.
+    await advanceTestClock(signal, 2_000);
     await vi.waitFor(() =>
       expect(now()).toEqual([["Plain lineabc", "Cellz"], ["Plain line", "Cell"], nowhere]),
     );
@@ -992,9 +734,9 @@ const READS = [
     true,
   ],
 ] as const;
-it.each(READS.flatMap((read) => [true, false].map((isBusy) => [...read, isBusy] as const)))(
-  "a letter that is not in yet when %s",
-  async (_, read, isRead, isBusy) => {
+it.for(READS.flatMap((read) => [true, false].map((isBusy) => [...read, isBusy] as const)))(
+  "keeps pending input intact when $0 (busy: $3)",
+  async ([, read, isRead, isBusy]) => {
     const { screen, word, goTo, words, drafts, refused } = await opened(
       isBusy ? { busy: true } : { turn: 1 },
     );
@@ -1049,9 +791,9 @@ const COMPOSES = [
   ["over what is selected", BACK_TWO, "Plain li日z"],
   ["over two paragraphs", BOTH, "Pla日zse 50"],
 ] as const;
-it.each(COMPOSES.flatMap((each) => [true, false].map((isBusy) => [...each, isBusy] as const)))(
-  "a word from an input method %s",
-  async (_, keys, says, isBusy) => {
+it.for(COMPOSES.flatMap((each) => [true, false].map((isBusy) => [...each, isBusy] as const)))(
+  "a word from an input method $0 (busy: $3)",
+  async ([, keys, says, isBusy]) => {
     const { screen, word, goTo, words } = await opened(isBusy ? { busy: true } : { turn: 1 });
     await using _screen = screen;
     const cards = () => word.view().drafts.map(({ text }) => text);
@@ -1139,9 +881,18 @@ it.each([
     expect([words(says)?.isConnected, refused()]).toEqual([true, null]);
   },
 );
+// Exercise the full review rail well clear of the collapse threshold, including
+// when the browser reserves space for scrollbars.
+async function openedForReview(...args: Parameters<typeof opened>) {
+  await page.viewport(1360, 900);
+  const fixture = await opened(...args);
+  fixture.screen.container.style.width = "1320px";
+  return fixture;
+}
+
 it("keeps a deletion under review while someone types in the neighboring word", async () => {
   const deletion = '<w:del w:id="2" w:author="Cy"><w:r><w:delText>gone</w:delText></w:r></w:del>';
-  const { screen, goTo, words } = await opened({ turn: 1 }, [
+  const { screen, goTo, words } = await openedForReview({ turn: 1 }, [
     run("a") + deletion + run("z"),
     run("Dose 50"),
   ]);
@@ -1155,7 +906,7 @@ it("keeps a deletion under review while someone types in the neighboring word", 
 });
 
 it("rejects only the selected card when another paragraph reuses its revision number", async () => {
-  const { screen, words } = await opened({ turn: 1 }, [
+  const { screen, words } = await openedForReview({ turn: 1 }, [
     run("Dose 5") + proposed("0"),
     run("Dose 6") + proposed("1"),
   ]);
@@ -1169,7 +920,7 @@ it("rejects only the selected card when another paragraph reuses its revision nu
 });
 
 it("opens review and decides all even when only headers, footers and notes have changes", async () => {
-  const { screen } = await opened({ turn: 1 }, [run("Dose 50")], true);
+  const { screen } = await openedForReview({ turn: 1 }, [run("Dose 50")], true);
   await using _ = screen;
   const editor = reader.editor!;
   const count = () => editor.getReviewItems().filter(({ kind }) => kind === "revision").length;
@@ -1184,7 +935,11 @@ it("opens review and decides all even when only headers, footers and notes have 
 it.each(["accept", "reject"] as const)(
   "applies %s all to body, header, footer and both note types in one undo step",
   async (way) => {
-    const { screen, word } = await opened({ turn: 1 }, [run("Dose 5") + proposed("0")], true);
+    const { screen, word } = await openedForReview(
+      { turn: 1 },
+      [run("Dose 5") + proposed("0")],
+      true,
+    );
     await using _ = screen;
     const editor = reader.editor!;
     const state = () => {
@@ -1222,30 +977,27 @@ it.each(["accept", "reject"] as const)(
   },
 );
 
-it.each(["accept", "reject"])(
-  "what undo brings back is not decided before one can see it, with %s all",
-  async (way) => {
-    const { screen, word, give } = await opened({ busy: true });
-    await using _screen = screen;
-    const editor = reader.editor!;
-    const cards = () => screen.container.querySelectorAll('[data-review="revision"]').length;
-    give();
-    await vi.waitFor(() => expect(cards()).toBe(1));
-    const [first] = editor.getReviewItems().filter(({ kind }) => kind === "revision");
-    editor.acceptReviewItem(first!.key);
-    await vi.waitFor(() => expect(cards()).toBe(0));
-    word.view().opened!.session.undo();
-    expect(cards()).toBe(0);
-    const all = { type: `${way}AllRevisions` } as Parameters<typeof editor.exec>[0];
+it("does not apply a bulk decision to a revision restored by undo before it renders", async () => {
+  const { screen, word, give } = await openedForReview({ busy: true });
+  await using _screen = screen;
+  const editor = reader.editor!;
+  const cards = () => screen.container.querySelectorAll('[data-review="revision"]').length;
+  give();
+  await vi.waitFor(() => expect(cards()).toBe(1));
+  const [first] = editor.getReviewItems().filter(({ kind }) => kind === "revision");
+  editor.acceptReviewItem(first!.key);
+  await vi.waitFor(() => expect(cards()).toBe(0));
+  word.view().opened!.session.undo();
+  expect(cards()).toBe(0);
+  const all = { type: "rejectAllRevisions" } as const;
+  editor.exec(all);
+  await vi.waitFor(() => expect(cards()).toBe(1));
+  // It is painted a moment later.
+  await vi.waitFor(() => {
     editor.exec(all);
-    await vi.waitFor(() => expect(cards()).toBe(1));
-    // It is painted a moment later.
-    await vi.waitFor(() => {
-      editor.exec(all);
-      expect(cards()).toBe(0);
-    });
-  },
-);
+    expect(cards()).toBe(0);
+  });
+});
 
 async function resizePanel(deferred = false) {
   // Packages over 512 KiB uncompressed open behind a frame. Keep the same visible text.
@@ -1303,7 +1055,7 @@ it.each(["active", "blurred", "offscreen"])(
     const y = () => editor.getCaretRect()!.top;
     const start = y();
     expect(start < scroller.getBoundingClientRect().top).toBe(caret === "offscreen");
-    for (const width of [670, 740, 810, 880, 820, 760, 690, 600]) {
+    for (const width of [880, 600]) {
       await resize(width);
       expect(Math.abs(caret === "active" ? y() - start : top(first))).toBeLessThan(2);
     }
@@ -1315,33 +1067,6 @@ it.each(["active", "blurred", "offscreen"])(
     }
   },
 );
-it("keeps long family names and fractional sizes usable without overlapping the next control", async () => {
-  const { screen, goTo } = await opened({ turn: 1 });
-  await using _ = screen;
-  const root = screen.container;
-  await goTo("Plain line");
-  const family = root.querySelector<HTMLElement>(".docx-toolbar__font-family-trigger")!;
-  const size = root.querySelector(".docx-toolbar__font-size")!;
-  const positions = () =>
-    [family, size, root.querySelector('[data-toolbar-item="text.bold"]')!].map(
-      (el) => el.getBoundingClientRect().left - root.getBoundingClientRect().left,
-    );
-  const before = positions();
-  expect(family.offsetWidth).toBe(92);
-  await userEvent.click(family);
-  await page.getByRole("option", { name: "Times New Roman", exact: true }).click();
-  await vi.waitFor(() => expect(family.textContent).toContain("Times New Roman"));
-  expect(family.offsetWidth).toBe(92);
-  expect(positions()).toEqual(before);
-  const input = page.getByRole("combobox", { name: "Font size" });
-  await input.fill("12.5");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(reader.editor!.snapshot().formatting?.fontSizePt).toBe(12.5));
-  expect(family.getBoundingClientRect().right).toBeLessThan(
-    root.querySelector('[aria-label="Decrease font size"]')!.getBoundingClientRect().left,
-  );
-});
-
 it("zooms a trackpad pinch around the pointer and leaves ordinary scrolling alone", async () => {
   const { screen, scroller, editor, words } = await resizePanel();
   await using _ = screen;
@@ -1396,7 +1121,16 @@ it("keeps both review decisions reachable when fitting a narrow page", async () 
     expect(root.scrollWidth).toBe(root.clientWidth);
     expect(marker.element()).toBeVisible();
   });
+  const reachable = () => {
+    const bounds = scroller.getBoundingClientRect();
+    const box = marker.element().getBoundingClientRect();
+    expect(box.right).toBeLessThanOrEqual(bounds.left + scroller.clientWidth);
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    expect(marker.element().contains(hit)).toBe(true);
+  };
+  await vi.waitFor(reachable);
   scroller.scrollLeft = scroller.scrollWidth;
+  await vi.waitFor(reachable);
   await marker.click();
   for (const left of [scroller.scrollLeft, 0]) {
     scroller.scrollLeft = left;

@@ -13,7 +13,7 @@ import { ScientSystematicReviewsToolkit } from "./toolkits/systematicReviews/too
 
 const ScientSourcesListTool = ScientSourcesToolkit.tools.scient_sources_list;
 
-it("preserves automatic Sources writes independently of the Browser grant", () => {
+it("keeps document and Sources operations scoped independently of the Browser grant", () => {
   const baseline = new Set(["documents:build", "sources:read", "sources:write"] as const);
   const available = scientOperationCatalog
     .list()
@@ -37,6 +37,11 @@ it("preserves automatic Sources writes independently of the Browser grant", () =
   });
   expect(available).toContain(scientOperationCatalog.get("documents.runtime"));
   expect(available).toContain(scientOperationCatalog.get("documents.docx.trackedReplace"));
+  for (const tool of office) {
+    const operation = scientOperationCatalog.forTool(tool.name)!;
+    expect(available).toContain(operation);
+    expect(operation.requiredCapabilities).toEqual(["documents:build"]);
+  }
   for (const tool of sources) {
     const operation = scientOperationCatalog.forTool(tool.name)!;
     expect(available).toContain(operation);

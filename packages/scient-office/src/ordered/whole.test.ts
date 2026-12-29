@@ -44,7 +44,7 @@ it("takes the other end of a range or field with the paragraph that held one", (
   expect(kinds.length === 0 || kinds.join() === "begin,separate,end").toBe(true);
 });
 
-it("refuses a bookmark's name twice, however it is written, and a link to a file that is not there", () => {
+it("refuses a duplicate bookmark name even with different capitalization", () => {
   const [start, end] = range(1, "Dose");
   const { server, a } = pair([`<w:p>${start}${runXml("10")}${end}</w:p>`, "B"]);
   const put = (localName: string, name: string): Effect[] => [
@@ -137,7 +137,7 @@ it("refuses what would stand in two places", () => {
   expect(elements(server.pkg, "p").map(lettersIn)).toEqual(["one", "two"]);
 });
 
-it("shows a formula, a field and a picture as such in a draft", () => {
+it("shows a formula and a field as such in a draft", () => {
   const empty = `${field("begin")}<w:r><w:instrText> SEQ Figure </w:instrText></w:r>${field("end")}`;
   const { a, b, go } = pair([`<w:p>${runXml("A")}${formula}${empty}${runXml("208")}</w:p>`]);
   a.type(0, "X");
@@ -210,9 +210,10 @@ it.each(tracked)("brings all back when someone says no to a tracked %s", (_, op)
   const done = a.op({ ...op(a), revision } as Parameters<TestWindow["op"]>[0]);
   go();
   expect(done).toBe(true);
+  expect(revisions(b).length).toBeGreaterThan(0);
   decide(b, "reject");
   go();
-  expect([b.why, b.told, apart()]).toEqual([[], [], []]);
+  expect([revisions(a), b.why, b.told, apart()]).toEqual([[], [], [], []]);
   expect(a.texts.filter((text) => text !== "")).toEqual(before);
 });
 
@@ -319,8 +320,9 @@ it("tells everyone of a bookmark that moved along with its text", () => {
   expect(a.drag(0, 5, 1)).toBe(true);
   go();
   expect(a.texts).toEqual(["", "10 mgB"]);
+  const saved = reopened(server.pkg);
   for (const mark of ["bookmarkStart", "bookmarkEnd"])
-    expect(elements(reopened(server.pkg), mark)).toHaveLength(1);
+    expect(elements(saved, mark)).toHaveLength(1);
   expect(apart()).toEqual([]);
 });
 
@@ -497,11 +499,13 @@ it("gives two windows numbers that never meet, and refuses a window that was not
   ])
     expect(new Set(all).size).toBe(2);
 
-  let twin = 0;
-  while (seriesOf(`twin.${twin}`) !== seriesOf(a.by)) twin += 1;
-  const other = new TestWindow(server, "", undefined, `twin.${twin}`);
+  // A previously opened window owns this series. A different name must still be refused.
+  const [opened, twin] = ["twin.1298", "twin.2004"] as const;
+  expect(seriesOf(twin)).toBe(seriesOf(opened));
+  server.room.replay([{ opened }]);
+  const other = new TestWindow(server, "", undefined, twin);
   other.type(1, "x");
   other.push();
   other.pull();
-  expect(other.why).toEqual([`twin.${twin} was not named here`]);
+  expect(other.why).toEqual([`${twin} was not named here`]);
 });

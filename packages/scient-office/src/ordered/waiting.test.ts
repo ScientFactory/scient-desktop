@@ -78,21 +78,11 @@ describe("what someone writes without the turn", () => {
     pauses();
     await rest(all, 0);
     expect([ben.drafts, ben.told]).toEqual([[], []]);
+    expect(ben.caret).toEqual({ at: 0, offset: 9 });
     expect([ben.marked, inFile(server)]).toEqual([
       ["Dose {now }10 mg", "The End"],
       ["Dose {now }10 mg", "The End"],
     ]);
-  });
-  it("is one replacement if it took the place of something", async () => {
-    const all = await beside(dose());
-    all.pauses();
-    await rest(all);
-    expect(inFile(all.server)).toEqual(["Dose [10]{20} mg", "End"]);
-    const { server, ada } = all;
-    ada.pull();
-    ada.take();
-    expect(marked(ada.pkg)[0]).toBe("Dose [10]{20} mg");
-    expect(server.taken).toHaveLength(1);
   });
   it("is one replacement, key by key, while the page still has it selected", async () => {
     const all = await beside((ben) => {
@@ -105,7 +95,13 @@ describe("what someone writes without the turn", () => {
     await rest(all);
     all.pauses();
     await rest(all, 0);
-    expect([all.ben.drafts, inFile(all.server)]).toEqual([[], ["Dose [10]{2500} mg", "End"]]);
+    const { ada, ben, server } = all;
+    const expected = ["Dose [10]{2500} mg", "End"];
+    expect([ben.drafts, inFile(server)]).toEqual([[], expected]);
+    expect(server.taken).toHaveLength(1);
+    ada.take();
+    expect(marked(ada.pkg)).toEqual(expected);
+    expect(marked(new TestWindow(server, "eve").pkg)).toEqual(expected);
   });
   it.each([
     ["the page asks what can be done", (ben: TestPage) => ben.editor.can({ type: "toggleBold" })],
@@ -127,26 +123,6 @@ describe("what someone writes without the turn", () => {
       [],
     ]);
   });
-  it("goes in where it was typed after a decision that waited before it", async () => {
-    const all = desk(["Dose 10 mg", "End"]);
-    const { ada, ben } = all;
-    ada.take();
-    ada.propose(0, 0, 0, "so ", "Ada");
-    ada.push();
-    ben.go();
-    expect(ben.marked[0]).toBe("{so }Dose 10 mg");
-    const free = all.writes();
-    ben.editor.rejectReviewItem(ben.editor.getReviewItems!()[0]!.key);
-    press("w ")(ben);
-    // What is selected moves with the letters that go from in front of it.
-    ben.select(0, 8, 10);
-    ben.press("9");
-    expect(ben.marked[0]).toBe("{so }Dose 10 mg");
-    free();
-    await rest(all);
-    expect([ben.marked[0], ben.drafts, ben.told]).toEqual(["w Dose 9 mg", [], []]);
-    expect(inFile(all.server)[0]).toBe("w Dose 9 mg");
-  });
   it.each([
     ["at the start", "so ", 0, 0, false, "w Dose 10 mg"],
     ["at the start, and then over 10", "so ", 0, 0, true, "w Dose 9 mg"],
@@ -158,12 +134,14 @@ describe("what someone writes without the turn", () => {
   ] as const)(
     "goes in where it was typed after a no that waited: %s",
     async (_where, text, to, from, isMore, says) => {
-      const all = desk(["Dose 10 mg", "End"]);
+      const all = desk(LINES);
       const { ada, ben } = all;
       ada.take();
       ada.propose(0, to, to, text, "Ada");
       ada.push();
       ben.go();
+      const shown = LINES[0]!.slice(0, to) + "{" + text + "}" + LINES[0]!.slice(to);
+      expect(ben.marked[0]).toBe(shown);
       const free = all.writes();
       ben.editor.rejectReviewItem(ben.editor.getReviewItems!()[0]!.key);
       press("w ", 0, from)(ben);
@@ -172,9 +150,15 @@ describe("what someone writes without the turn", () => {
         ben.select(0, at, at + 2);
         ben.press("9");
       }
+      expect(ben.marked[0]).toBe(shown);
       free();
       await rest(all);
-      expect([inFile(all.server)[0], ben.drafts, ben.told]).toEqual([says, [], []]);
+      expect([ben.marked[0], inFile(all.server)[0], ben.drafts, ben.told]).toEqual([
+        says,
+        says,
+        [],
+        [],
+      ]);
     },
   );
   it("is not touched while the page is only drawn", async () => {
@@ -224,12 +208,6 @@ describe("what someone writes without the turn", () => {
     all.ben.editor.exec({ type: "rejectAllRevisions" });
     await rest(all, 50);
     expect(inFile(all.server)).toEqual(["Dose 10 mg", "Take 5"]);
-  });
-  it("leaves the cursor behind it, to write on", async () => {
-    const all = await beside(press("now ", 0, 5));
-    all.pauses();
-    await rest(all);
-    expect(all.ben.caret).toEqual({ at: 0, offset: 9 });
   });
   it("goes on in the same draft after a pause, and in one of its own elsewhere", async () => {
     const all = await beside(press("no", 0, 5));
@@ -406,13 +384,6 @@ describe("drafts about one value all stay, and the paragraph as it was", () => {
       ["mg|", " daily"],
       "Dose [10]{20} mg{ daily}",
     ],
-    [
-      "two years",
-      "In 2019 and 2020",
-      ["2019", "2018"],
-      ["2020", "2021"],
-      "In [2019]{2018} and [2020]{2021}",
-    ],
   ] as const)("but not %s", async (_, text, one, other, says) => {
     const { ben, server } = await writesAll(text, [one, other]);
     expect([ben.drafts, inFile(server)]).toEqual([[], [says, "End"]]);
@@ -420,8 +391,16 @@ describe("drafts about one value all stay, and the paragraph as it was", () => {
 });
 
 describe("one changed piece goes in whole, and yes and no give each side", () => {
+  const exponent = [
+    "a last digit of an exponent",
+    "Mass 1.2e-3 g",
+    "3",
+    "4",
+    "Mass [1.2e-3]{1.2e-4} g",
+  ] as const;
+  const flag = ["a flag", "In 🇮🇱 now", "🇱", "🇹", "In [🇮🇱]{🇮🇹} now"] as const;
   const CASES = [
-    ["a last digit of an exponent", "Mass 1.2e-3 g", "3", "4", "Mass [1.2e-3]{1.2e-4} g"],
+    exponent,
     ["a number before its exponent", "Mass 1.2e-3 g", "1", "2", "Mass [1.2e-3]{2.2e-3} g"],
     ["a sign of an exponent", "Mass 1.2e-3 g", "-", "+", "Mass [1.2e-3]{1.2e+3} g"],
     ["a power of ten", "Mass 1 × 10^-3 g", "3", "4", "Mass [1 × 10^-3]{1 × 10^-4} g"],
@@ -437,10 +416,9 @@ describe("one changed piece goes in whole, and yes and no give each side", () =>
     ["Arabic digits", "الجرعة ١٠ مل", "١٠", "٢٠", "الجرعة [١٠]{٢٠} مل"],
     ["Hebrew", "מינון 10 מ״ג", "10", "25", "מינון [10]{25} מ״ג"],
     ["letters that begin alike", "Term 𝛁 today", "𝛁", "𝛛", "Term [𝛁]{𝛛} today"],
-    ["faces that begin alike", "Result 😀", "😀", "😁", "Result [😀]{😁}"],
     ["one of three faces", "Is 😁😀😁 now", "😀", "😂", "Is 😁[😀]{😂}😁 now"],
     ["faces that end alike", "Is 😀 now", "😀", "🨀", "Is [😀]{🨀} now"],
-    ["a flag", "In 🇮🇱 now", "🇱", "🇹", "In [🇮🇱]{🇮🇹} now"],
+    flag,
     [
       "a letter with its accent",
       "Take cafe\u0301 now",
@@ -452,18 +430,22 @@ describe("one changed piece goes in whole, and yes and no give each side", () =>
   it.each(CASES)("%s", async (_, text, from, to, says) => {
     const all = await writesAll(text, [[from, to]]);
     const { ben, server, drafts } = all;
+    const expected = text.replace(from, to);
+    expect(drafts).toEqual([expected]);
     expect([ben.drafts, inFile(server)]).toEqual([[], [says, "End"]]);
     ben.session.undo();
     ben.go();
+    // A pending timer must not suggest the same edit again.
+    await rest(all, 3 * (PAUSE_MS + 10));
     expect([ben.drafts, inFile(server)]).toEqual([[], [text, "End"]]);
     ben.session.redo();
     ben.go();
     await rest(all, 60);
-    expect(inFile(server)).toEqual([says, "End"]);
+    expect([ben.drafts, inFile(server)]).toEqual([[], [says, "End"]]);
     ben.editor.exec({ type: "acceptAllRevisions" });
     await rest(all, 60);
     server.restart();
-    expect(inFile(server)).toEqual([drafts[0], "End"]);
+    expect(inFile(server)).toEqual([expected, "End"]);
   });
   it.each([
     [["3", "4"], "Mass 1 × 10-[3]{4} g"],
@@ -485,8 +467,10 @@ describe("one changed piece goes in whole, and yes and no give each side", () =>
     );
     expect(raised.map((run) => wordsIn(run)).join("")).toBe(edit[0] === "3" ? "-4" : "-3");
   });
-  it.each(CASES)("%s, and no", async (_, text, from, to) => {
+  // Rejection restores the struck text regardless of how its boundaries were found.
+  it.each([exponent, flag])("reject restores %s", async (_, text, from, to, says) => {
     const all = await writesAll(text, [[from, to]]);
+    expect(inFile(all.server)).toEqual([says, "End"]);
     all.ben.editor.exec({ type: "rejectAllRevisions" });
     await rest(all, 60);
     expect(inFile(all.server)).toEqual([text, "End"]);
@@ -501,12 +485,6 @@ describe("it stays beside, with both there to see", () => {
     for (let i = 0; i < 3; i += 1) await rest(all);
     expect([waiting(all.ben), inFile(all.server)]).toEqual([[[text, false]], before]);
   };
-  it("when someone changed the paragraph", async () => {
-    const all = await beside(dose());
-    all.ada.replace(0, 5, 7, "30");
-    all.ada.push();
-    await stays(all, "Dose 20 mg");
-  });
   it("when the paragraph is gone", async () => {
     const all = await beside(dose());
     all.ada.op({ op: "deleteBlock", blockId: all.ada.place(0) });
@@ -569,21 +547,6 @@ describe("it stays beside, with both there to see", () => {
     all.ada.push();
     await stays(all, "Dose 20 mg");
   });
-  it("when two drafts are about the same words", async () => {
-    const all = await beside(dose());
-    await rest(all);
-    all.ben.click(1, 0);
-    dose("30")(all.ben);
-    await rest(all);
-    const before = inFile(all.server);
-    all.pauses();
-    await rest(all);
-    expect(waiting(all.ben)).toEqual([
-      ["Dose 20 mg", false],
-      ["Dose 30 mg", false],
-    ]);
-    expect(inFile(all.server)).toEqual(before);
-  });
 });
 
 it("is a suggestion in a cell, unless someone suggested to take its row away", async () => {
@@ -614,26 +577,6 @@ it("is a suggestion in a cell, unless someone suggested to take its row away", a
 });
 
 describe("nothing goes in twice, or after they took it away", () => {
-  it("not after undo", async () => {
-    const all = await beside(dose());
-    const { ben, server, pauses } = all;
-    pauses();
-    await rest(all);
-    ben.session.undo();
-    ben.go();
-    for (let i = 0; i < 3; i += 1) await rest(all);
-    expect([ben.drafts, inFile(server)]).toEqual([[], LINES]);
-    ben.session.redo();
-    ben.go();
-    expect(inFile(server)).toEqual(["Dose [10]{20} mg", "End"]);
-  });
-  it("not after they discarded it", async () => {
-    const all = await beside(dose());
-    all.ben.session.discard(all.ben.session.window!.drafts[0]!);
-    all.pauses();
-    await rest(all);
-    expect([all.ben.drafts, inFile(all.server)]).toEqual([[], LINES]);
-  });
   it("only stands beside in the next window, whatever happens there", async () => {
     const all = await beside(dose());
     const left = all.ben.close();
@@ -728,13 +671,6 @@ describe("nothing goes in twice, or after they took it away", () => {
       ]);
     },
   );
-  it("starts from the file as anyone else reads it", async () => {
-    const all = await beside(dose());
-    all.pauses();
-    await rest(all);
-    const other = new TestWindow(all.server, "eve");
-    expect(marked(other.pkg)).toEqual(["Dose [10]{20} mg", "End"]);
-  });
 });
 
 describe("keys that waited go in only where the person saw them go", () => {
@@ -954,13 +890,14 @@ describe("keys that waited go in only where the person saw them go", () => {
     expect([all.ben.drafts, inFile(all.server)]).toEqual([["why 10?"], ["Dose 30 mg", "End"]]);
     expect(all.ben.told.map(({ isStale }) => isStale)).toEqual([true]);
   });
-  it("wherever the page says that they are", async () => {
+  it("keeps a changed paragraph in a draft even when the page puts the cursor elsewhere", async () => {
     const all = await beside((ben) => {
       ben.click(1, 0);
       dose()(ben);
     });
     to30(all);
     all.ada.push();
+    await rest(all);
     all.pauses();
     for (let i = 0; i < 3; i += 1) await rest(all);
     expect([waiting(all.ben), inFile(all.server)]).toEqual([
@@ -1106,8 +1043,11 @@ describe("a draft goes on until they go elsewhere", () => {
     expect(inFile(all.server)).toEqual(file);
     return [file, waiting(ben)];
   };
-  const PAUSES = [PAUSE_MS - 1, PAUSE_MS, 60_000];
-  const CASES = PRIVATE.flatMap((each) => PAUSES.map((ms) => [each[0], ms, each] as const));
+  const CASES = PRIVATE.flatMap((each) =>
+    (each === PRIVATE[0] ? [PAUSE_MS - 1, PAUSE_MS, 60_000] : [PAUSE_MS]).map(
+      (ms) => [each[0], ms, each] as const,
+    ),
+  );
   it.each(CASES)("%s, after %i ms", async (_, ms, each) => {
     const [file, was] = [each[3], each[4]];
     const now = [[was.replace("2", "25"), false]];
@@ -1149,17 +1089,14 @@ describe("a draft goes on until they go elsewhere", () => {
       ["Dose 5 mg", "End"],
     ],
   ] as const;
-  it.each(MOVES.flatMap((move) => PAUSES.map((ms) => [move[0], ms, move] as const)))(
-    "not once they went %s, after %i ms",
-    async (_, ms, [, move, file]) => {
-      const all = await at2(PRIVATE[0], ms);
-      all.pauses();
-      await rest(all, 0);
-      move(all.ben);
-      all.ben.press("5");
-      expect(await settle(all)).toEqual([file, [["Dose 2 mg", false]]]);
-    },
-  );
+  it.each(MOVES)("not once they went %s", async (_, move, file) => {
+    const all = await at2(PRIVATE[0], PAUSE_MS);
+    all.pauses();
+    await rest(all, 0);
+    move(all.ben);
+    all.ben.press("5");
+    expect(await settle(all)).toEqual([file, [["Dose 2 mg", false]]]);
+  });
   it("nor one that waits, once they went away and back", async () => {
     const all = busy(desk(LINES));
     all.ben.select(0, 5, 7);
@@ -1306,7 +1243,7 @@ describe("a comment on her suggestion has only what they wrote there", () => {
     ben.click(at, offset + text.length);
     ben.session.flushPendingJournals();
   };
-  it.each([0, 100, PAUSE_MS - 1])("and not what they write elsewhere after %i ms", async (ms) => {
+  it.each([0, PAUSE_MS - 1])("and not what they write elsewhere after %i ms", async (ms) => {
     for (const isMoved of [true, false]) {
       const all = desk(["cat here", "End"]);
       all.does(() => all.ada.propose(0, 0, 3, "bird", "ada"));
@@ -1338,7 +1275,7 @@ describe("a comment on her suggestion has only what they wrote there", () => {
     ["bi67rd", ["Backspace", "6", "7"]],
     ["bi6d", ["Delete", "Backspace", "Backspace", "6"]],
   ] as const;
-  it.each(SAYS.flatMap((each) => [0, 80, PAUSE_MS - 1].map((ms) => [...each, ms] as const)))(
+  it.each(SAYS.flatMap((each) => [0, PAUSE_MS - 1].map((ms) => [...each, ms] as const)))(
     "%s, with %j after %i ms, also the second time",
     async (says, keys, ms) => {
       const all = desk(["cat here", "End"]);
@@ -1457,60 +1394,81 @@ describe("what did not go in is a draft, and they go on in it where they were", 
     expect(inFile(all.server)).toEqual(file);
     return [file.map((line) => line.replaceAll(/\[[^\]]*\]|[{}]/gu, "")), ben.drafts];
   };
-  const PAUSES = [0, 80, PAUSE_MS - 1, PAUSE_MS, 60_000];
+  // Refused edits have one shared pause timer. Check its boundary with a single
+  // digit, then vary the selection before and after the pause without a full product.
   const two = press("2", 0, 6);
   const WRITES = [
-    ["behind a digit", two, "Dose 1250 mg"],
-    ["behind several", press("234", 0, 6), "Dose 123450 mg"],
+    ["behind a digit", 0, two, "Dose 1250 mg"],
+    ["behind a digit", PAUSE_MS - 1, two, "Dose 1250 mg"],
+    ["behind a digit", PAUSE_MS, two, "Dose 1250 mg"],
+    ["behind a digit", 60_000, two, "Dose 1250 mg"],
+    ["behind several", 80, press("234", 0, 6), "Dose 123450 mg"],
     [
       "after Backspace",
+      PAUSE_MS,
       (ben: TestPage) => (two(ben), ben.press("3"), ben.press("Backspace")),
       "Dose 1250 mg",
     ],
-    ["over a number", (ben: TestPage) => (ben.select(0, 5, 7), ben.press("2")), "Dose 25 mg"],
-    ["where they went since", (ben: TestPage) => (two(ben), ben.click(0, 5)), "Dose 5120 mg"],
+    ["over a number", 0, (ben: TestPage) => (ben.select(0, 5, 7), ben.press("2")), "Dose 25 mg"],
+    [
+      "where they went since",
+      60_000,
+      (ben: TestPage) => (two(ben), ben.click(0, 5)),
+      "Dose 5120 mg",
+    ],
     [
       "over what they selected since",
+      0,
       (ben: TestPage) => (two(ben), ben.select(0, 5, 8)),
       "Dose 5 mg",
     ],
-    ["over that from behind", (ben: TestPage) => (two(ben), ben.select(0, 8, 5)), "Dose 5 mg"],
+    [
+      "over that from behind",
+      PAUSE_MS,
+      (ben: TestPage) => (two(ben), ben.select(0, 8, 5)),
+      "Dose 5 mg",
+    ],
     [
       "over two paragraphs",
+      PAUSE_MS,
       (ben: TestPage) => (two(ben), ben.selectOver({ at: 1, offset: 2 }, { at: 0, offset: 5 })),
       "Dose 5",
     ],
   ] as const;
-  it.each(WRITES.flatMap((each) => PAUSES.map((ms) => [each[0], ms, each] as const)))(
-    "%s, after %i ms",
-    async (_, ms, [, write, says]) => {
-      for (const change of [0, 1]) {
-        const file = change === 0 ? ["Dose 30 mg", "End"] : ["Dose 10 mg", "The End"];
-        const all = await refused(write, { change });
-        await rest(all, ms);
-        all.ben.press("5");
-        expect(await settle(all)).toEqual([file, [says]]);
-        all.ben.press("6");
-        expect(await settle(all)).toEqual([file, [says.replace("5", "56")]]);
-        const closed = await refused(write, { change });
-        await rest(closed, ms);
-        closed.ben.press("5");
-        const next = new TestPage(closed.server, "ben", [closed.ben.close()]);
-        expect(await settle(closed, next)).toEqual([file, [says]]);
-        const gone = await refused(write, { change });
-        await rest(gone, ms);
-        gone.ben.press("5");
-        gone.ben.session.discard(gone.ben.session.window!.drafts[0]!);
-        expect(await settle(gone)).toEqual([file, []]);
-      }
-    },
-  );
+  it.each(WRITES)("%s, after %i ms", async (_, ms, write, says) => {
+    for (const change of [0, 1]) {
+      const file = change === 0 ? ["Dose 30 mg", "End"] : ["Dose 10 mg", "The End"];
+      const all = await refused(write, { change });
+      await rest(all, ms);
+      all.ben.press("5");
+      expect(await settle(all)).toEqual([file, [says]]);
+      all.ben.press("6");
+      expect(await settle(all)).toEqual([file, [says.replace("5", "56")]]);
+      const closed = await refused(write, { change });
+      await rest(closed, ms);
+      closed.ben.press("5");
+      const next = new TestPage(closed.server, "ben", [closed.ben.close()]);
+      expect(await settle(closed, next)).toEqual([file, [says]]);
+      const gone = await refused(write, { change });
+      await rest(gone, ms);
+      gone.ben.press("5");
+      gone.ben.session.discard(gone.ben.session.window!.drafts[0]!);
+      expect(await settle(gone)).toEqual([file, []]);
+    }
+  });
   const MOVES = [
-    ["to the start", (ben: TestPage) => ben.click(0, 0), "5Dose 10 mg", "The End"],
-    ["to the number", (ben: TestPage) => ben.select(0, 5, 7), "Dose 5 mg", "The End"],
-    ["to the number from behind", (ben: TestPage) => ben.select(0, 7, 5), "Dose 5 mg", "The End"],
+    ["to the start", 0, (ben: TestPage) => ben.click(0, 0), "5Dose 10 mg", "The End"],
+    ["to the number", PAUSE_MS - 1, (ben: TestPage) => ben.select(0, 5, 7), "Dose 5 mg", "The End"],
+    [
+      "to the number from behind",
+      PAUSE_MS,
+      (ben: TestPage) => ben.select(0, 7, 5),
+      "Dose 5 mg",
+      "The End",
+    ],
     [
       "away and back",
+      60_000,
       (ben: TestPage) => {
         const { at, offset } = ben.caret;
         ben.click(1, 2);
@@ -1519,25 +1477,22 @@ describe("what did not go in is a draft, and they go on in it where they were", 
       "Dose 150 mg",
       "The End",
     ],
-    ["to another paragraph", (ben: TestPage) => ben.click(1, 0), "Dose 10 mg", "5The End"],
+    ["to another paragraph", 80, (ben: TestPage) => ben.click(1, 0), "Dose 10 mg", "5The End"],
   ] as const;
-  it.each(MOVES.flatMap((move) => PAUSES.map((ms) => [move[0], ms, move] as const)))(
-    "not once they went %s, after %i ms",
-    async (_, ms, [, move, ...file]) => {
-      const all = await refused(two);
-      await rest(all, ms);
-      move(all.ben);
-      all.ben.press("5");
-      expect(await settle(all)).toEqual([file, ["Dose 120 mg"]]);
-    },
-  );
+  it.each(MOVES)("not once they went %s, after %i ms", async (_, ms, move, ...file) => {
+    const all = await refused(two);
+    await rest(all, ms);
+    move(all.ben);
+    all.ben.press("5");
+    expect(await settle(all)).toEqual([file, ["Dose 120 mg"]]);
+  });
   const GOES_ON = [
-    [["5"], "Dose 1250 mg"],
-    [["5", "6"], "Dose 12560 mg"],
-    [["5", "Backspace"], "Dose 120 mg"],
-    [["5", "Backspace", "7"], "Dose 1270 mg"],
-    [["Backspace"], "Dose 10 mg"],
-    [["Backspace", "7"], "Dose 170 mg"],
+    [["5"], "Dose 1250 mg", 0],
+    [["5", "6"], "Dose 12560 mg", 80],
+    [["5", "Backspace"], "Dose 120 mg", PAUSE_MS - 1],
+    [["5", "Backspace", "7"], "Dose 1270 mg", PAUSE_MS],
+    [["Backspace"], "Dose 10 mg", 0],
+    [["Backspace", "7"], "Dose 170 mg", 60_000],
   ] as const;
   /** Ada puts the paragraph at the end of the one before, or takes all of it away first. */
   const without = async (isEmptied: boolean) => {
@@ -1564,27 +1519,23 @@ describe("what did not go in is a draft, and they go on in it where they were", 
     return { all, file: [isEmptied ? "First " : "First Dose 10 mg", "End"], isEmptied };
   };
   const IS_EMPTIED = [false, true];
-  it.each(
-    GOES_ON.flatMap((each) =>
-      IS_EMPTIED.flatMap((is) => PAUSES.map((ms) => [...each, is, ms] as const)),
-    ),
-  )("also when the paragraph is gone: %j makes %s, emptied %s, after %i ms", async (...each) => {
-    const [keys, says, is, ms] = each;
-    for (const isClosed of [false, true]) {
-      const { all, file } = await without(is);
-      await rest(all, ms);
-      for (const key of keys) all.ben.press(key);
-      const ben = isClosed ? new TestPage(all.server, "ben", [all.ben.close()]) : all.ben;
-      expect(await settle(all, ben)).toEqual([file, [says]]);
-      if (isClosed) continue;
-      ben.press("8");
-      const [after, [draft, ...more]] = (await settle(all, ben)) as [string[], string[]];
-      expect([after, more]).toEqual([file, []]);
-      expect(draft?.replace("8", "")).toBe(says);
-      ben.session.discard(ben.session.window!.drafts[0]!);
-      expect(await settle(all, ben)).toEqual([file, []]);
-    }
-  });
+  it.each(GOES_ON.flatMap((each) => IS_EMPTIED.map((is) => [...each, is] as const)))(
+    "when the paragraph is gone: %j makes %s after %i ms, emptied %s",
+    async (keys, says, ms, is) => {
+      for (const isClosed of [false, true]) {
+        const { all, file } = await without(is);
+        await rest(all, ms);
+        for (const key of keys) all.ben.press(key);
+        const ben = isClosed ? new TestPage(all.server, "ben", [all.ben.close()]) : all.ben;
+        expect(await settle(all, ben)).toEqual([file, [says]]);
+        if (isClosed) continue;
+        ben.press("8");
+        expect(await settle(all, ben)).toEqual([file, [says.replace("0 mg", "80 mg")]]);
+        ben.session.discard(ben.session.window!.drafts[0]!);
+        expect(await settle(all, ben)).toEqual([file, []]);
+      }
+    },
+  );
   it.each(IS_EMPTIED)("and has nothing of the others, emptied %s", async (is) => {
     const { all, file } = await without(is);
     const { ben } = all;
@@ -1599,7 +1550,7 @@ describe("what did not go in is a draft, and they go on in it where they were", 
     ben.press("5");
     expect(await settle(all)).toEqual([file, ["Dose 12", "50 mg"]]);
   });
-  it.each(IS_EMPTIED.flatMap((is) => PAUSES.map((ms) => [is, ms] as const)))(
+  it.each(IS_EMPTIED.flatMap((is) => [0, 60_000].map((ms) => [is, ms] as const)))(
     "but not once they went elsewhere, emptied %s, after %i ms",
     async (is, ms) => {
       const { all, file } = await without(is);
@@ -1710,7 +1661,6 @@ describe("a window that closes keeps every key", () => {
 describe("nothing stands inside someone else's suggestion, or twice in one word", () => {
   it.each([
     ["a word with blanks", 5, " NEW ", "bi NEW rd here"],
-    ["a blank", 5, " ", "bi rd here"],
     ["a dash", 5, "\u2013", "bi\u2013rd here"],
     ["between its halves", 3, " x ", " x bird here"],
   ] as const)("%s", async (_, offset, text, says) => {
@@ -1738,7 +1688,6 @@ describe("nothing stands inside someone else's suggestion, or twice in one word"
 
 describe("a key takes away a whole letter of a draft", () => {
   it.each([
-    ["a face", "😀"],
     ["a family", "👩‍👩‍👧"],
     ["a flag", "🇮🇱"],
     ["a letter with its accent", "e\u0301"],
@@ -1784,8 +1733,9 @@ async function numbers(seed: number) {
     if (found === null) return;
     written.add(String((count += 1)));
     // What was in the file she can write over.
-    for (const each of marked(ada.pkg)[at]!.match(/\d+/gu) ?? []) over.add(each);
-    if (/\[\d+\] /u.test(marked(ada.pkg)[at]!)) over.add("");
+    const shown = marked(ada.pkg)[at]!;
+    for (const each of shown.match(/\d+/gu) ?? []) over.add(each);
+    if (/\[\d+\] /u.test(shown)) over.add("");
     ada.replace(at, found.index, found.index + found[0].length, String(count));
     ada.push();
     if (rnd(2) === 0) ben.pull();

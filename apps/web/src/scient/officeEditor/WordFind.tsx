@@ -100,11 +100,9 @@ export function WordFind({ active }: { readonly active: boolean }) {
     let outcome = result;
     if ("afterTurn" in result) {
       setWaiting(true);
-      try {
-        outcome = (await result.afterTurn) as typeof outcome;
-      } finally {
-        setWaiting(false);
-      }
+      outcome = (await Promise.resolve(result.afterTurn).finally(() =>
+        setWaiting(false),
+      )) as typeof outcome;
     }
     if (current !== attempt.current) return;
     const counts = outcome.replacements;

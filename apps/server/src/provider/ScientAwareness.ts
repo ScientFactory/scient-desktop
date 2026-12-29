@@ -31,10 +31,10 @@ export const buildScientBrowserAwareness = (tools: ScientToolProjection): string
     ) + (tools.browserNote === undefined ? "" : ` ${tools.browserNote}`);
 
 /** Included only when the session may build project documents. */
-const buildScientDocumentAwareness = (tools: ScientToolProjection): string => `## Opening files
-When asked to open or show a project file, use \`${tools.name("scient_file_open")}\` in this conversation's side panel.${tools.deferred ? " Find it with `ToolSearch` first." : ""} Use an external app or OS open command only if explicitly requested. If unavailable or unconfirmed, give a clickable absolute file link and say you couldn't confirm opening. Reading or editing alone leaves the panel alone.
+const buildScientDocumentAwareness = (tools: ScientToolProjection): string => `## Project files
+When asked to open or show files, use the Scient side panel with \`${tools.name("scient_file_open")}\`. Use an external app or OS open command only if explicitly requested. If unconfirmed, say so and link the absolute path.
 
-For an open DOCX or selection, find it with \`${tools.name("scient_word_context")}\`. For an existing project DOCX, use \`${tools.name("scient_word_read")}\` for the live draft and \`${tools.name("scient_word_edit")}\` for supported edits. Use \`${tools.name("scient_word_undo")}\` to undo your edit by ID.${tools.deferred ? " Find these tools with `ToolSearch`." : ""} Use query (phrase or array), batch edits and verify changed and saved. Reread by ids for conflicts or missing context. Use \`${tools.name("scient_word_view")}\` on request or once after layout-sensitive changes, targeting affected paragraphs or pages. Never overwrite an open draft from a script.
+For DOCX, \`${tools.name("scient_word_context")}\` identifies the open file or selection. Use \`${tools.name("scient_word_read")}\` for live text, \`${tools.name("scient_word_edit")}\` for edits and \`${tools.name("scient_word_undo")}\` to undo by ID. Check changed and saved. Never overwrite an open draft with a script. Use \`${tools.name("scient_word_view")}\` on request or after layout changes.${tools.deferred ? " Find these tools with `ToolSearch` first." : ""}
 
 ## Scient PDF builds
 For a requested PDF deliverable, use \`${tools.name("scient_pdf_build")}\` to build an existing project HTML source, \`${tools.name("scient_latex_build")}\` to build an existing project LaTeX source, and \`${tools.name("scient_document_export")}\` to export an existing project Markdown document.${tools.deferred ? ` If any is deferred, load its exact name through \`ToolSearch\` first.` : ""}`;

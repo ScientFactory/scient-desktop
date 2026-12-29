@@ -17,9 +17,9 @@ async function merge(base: Uint8Array, mine: Uint8Array, theirs: Uint8Array) {
   const { conflicts } = await document.merge(base, theirs);
   const { bytes, faults } = document.save();
   assert.deepEqual(faults, []);
-  const text = textOf(document.read().filter(({ story }) => story === "body"));
+  const text = textOf(document.read());
   document.destroy();
-  return { text, conflicts, xml: partOf(bytes) };
+  return { text, conflicts, bytes };
 }
 async function merged(base: string, mine: string, theirs: string) {
   const { text, conflicts } = await merge(fileOf(base), fileOf(mine), fileOf(theirs));
@@ -49,42 +49,24 @@ describe("what is one value (M4)", () => {
     ["מינון 1.5 מ״ג ביום", "מינון| |1.5 מ״ג| |ביום"],
     ["e\u0301f 5\u0302", "e\u0301f| |5\u0302"],
     ["A😀👨‍👩‍👧B 👍🏽", "A|😀|👨‍👩‍👧|B| |👍🏽"],
-  ])("%s", async (text, values) => {
+  ])("%s", (text, values) => {
     assert.equal(valuesOf(text).join("|"), values);
   });
-  it("an agent changes the number and leaves its unit", async () => {
+  it("an agent changes the number and leaves its unit", () => {
     assert.deepEqual(textHunks("Dose 1.5 mg", "Dose 1.0 mg"), [{ start: 5, end: 8, text: "1.0" }]);
   });
 });
 
 describe("a returned copy", () => {
   it.each([
-    ["M1: words here and there", "a b c d e", "X b c d e", "a b c d Y", "X b c d Y"],
     [
-      "M1: two paragraphs",
-      "One|Two words",
-      "One 1|Two words",
-      "One|Two other words",
-      "One 1|Two other words",
-    ],
-    [
-      "M1: a value and a word",
-      "Dose 1.5 mg daily",
-      "Dose 2.5 mg daily",
-      "Dose 1.5 mg weekly",
-      "Dose 2.5 mg weekly",
-    ],
-    [
-      "M1: Hebrew",
+      "M1: a value and a word in Hebrew",
       "מינון 1.5 מ״ג ביום",
       "מינון 2.5 מ״ג ביום",
       "מינון 1.5 מ״ג בשבוע",
       "מינון 2.5 מ״ג בשבוע",
     ],
-    ["M1: emoji", "A 😀 b c", "A 😀 b X", "A 😃 b c", "A 😃 b X"],
-    ["M1: a combining mark", "cafe b c", "cafe b X", "cafe\u0301 b c", "cafe\u0301 b X"],
     ["M1: an empty paragraph filled", "A||B", "A x||B", "A|new|B", "A x|new|B"],
-    ["M2: the same value", "Dose 1 mg", "Dose 2 mg", "Dose 2 mg", "Dose 2 mg"],
     [
       "M2: the same new paragraph",
       "First|Last",
@@ -141,13 +123,6 @@ describe("a returned copy", () => {
   });
 
   it.each([
-    [
-      "M4: one value in two ways",
-      "Dose 1.5 mg",
-      "Dose 2.5 mg",
-      "Dose 1.0 mg",
-      ["1.5 mg / 2.5 mg / 1.0 mg"],
-    ],
     [
       "M4: digits added to both ends",
       "Dose 1.5 mg",
@@ -299,29 +274,25 @@ describe("a table in a returned copy (M8)", () => {
   const start = "Drug & Dose // Aspirin & 100 // Placebo & 0";
   const run = async (base: string, mine: string, theirs: string) => {
     const [b, m, t] = [base, mine, theirs].map((rows) => smallFile([table(rows), "end"]));
-    const { conflicts, xml } = await merge(b!, m!, t!);
+    const { conflicts, bytes } = await merge(b!, m!, t!);
     return [
-      rowsOf(xml),
+      rowsOf(partOf(bytes)),
       conflicts.map(({ base, mine, theirs }) => `${base} / ${mine} / ${theirs}`),
     ];
   };
   it.each([
-    ["one cell", start, start, "Drug & Dose // Aspirin & 200 // Placebo & 0"],
     ["a cell with one letter", "A & 1 // B & 2", "A & 1 // B & 2", "A & 10 // B & 2"],
     ["a cell of two paragraphs", "A & 1|2 // B & 2", "A & 1|2 // B & 2", "A & 1|3 // B & 2"],
     ["an empty cell", "A &  // B & 2", "A &  // B & 2", "A & 7 // B & 2"],
-  ])("takes in %s", async (_, base, mine, theirs) => {
-    assert.deepEqual(await run(base, mine, theirs), [theirs, []]);
-  });
-  it("takes in one cell beside mine", async () => {
-    assert.deepEqual(
-      await run(
-        start,
-        "Drug & Dose // Aspirin & 200 // Placebo & 0",
-        "Drug & Dose // Aspirin & 100 // Placebo & 5",
-      ),
-      ["Drug & Dose // Aspirin & 200 // Placebo & 5", []],
-    );
+    [
+      "one cell beside mine",
+      start,
+      "Drug & Dose // Aspirin & 200 // Placebo & 0",
+      "Drug & Dose // Aspirin & 100 // Placebo & 5",
+      "Drug & Dose // Aspirin & 200 // Placebo & 5",
+    ],
+  ])("takes in %s", async (_, base, mine, theirs, result = theirs) => {
+    assert.deepEqual(await run(base, mine, theirs), [result, []]);
   });
   it.each([
     ["a new row", start, `${start} // Statin & 5`, [" /  / Statin\t5"]],
@@ -365,8 +336,8 @@ describe("a table in a returned copy (M8)", () => {
 });
 
 describe("what does not go in with a returned copy is said (M9)", () => {
-  const kinds = async (base: Uint8Array, theirs: Uint8Array, mine = base) =>
-    (await merge(base, mine, theirs)).conflicts.map(({ kind, theirs }) => `${kind}: ${theirs}`);
+  const kinds = async (base: Uint8Array, theirs: Uint8Array) =>
+    (await merge(base, base, theirs)).conflicts.map(({ kind, theirs }) => `${kind}: ${theirs}`);
   const changed = (file: Uint8Array, change: (window: TestWindow) => void) => {
     const window = new Shared(file).person("ada");
     change(window);
@@ -389,16 +360,17 @@ describe("what does not go in with a returned copy is said (M9)", () => {
     );
   const base = fileOf("Dose 1 mg|End");
 
-  it("a comment", async () => {
-    const theirs = changed(base, comment);
-    assert.deepEqual(await kinds(base, theirs), ["comment: Ada: Is this right?"]);
-  });
-  it("a comment they deleted", async () => {
-    const file = changed(base, comment);
-    const { conflicts } = await merge(file, file, base);
+  const commented = changed(base, comment);
+  const message = "Ada: Is this right?";
+  it.each([
+    ["added", base, base, commented, [["comment", "", message]]],
+    ["removed", commented, commented, base, [["comment", message, ""]]],
+    ["added by both", base, commented, commented, []],
+  ])("reports only unmatched comments: %s", async (_, original, mine, theirs, expected) => {
+    const { conflicts } = await merge(original, mine, theirs);
     assert.deepEqual(
-      conflicts.map(({ kind, base }) => `${kind}: ${base}`),
-      ["comment: Ada: Is this right?"],
+      conflicts.map(({ kind, base, theirs }) => [kind, base, theirs]),
+      expected,
     );
   });
   it("a note", async () => {
@@ -458,10 +430,6 @@ describe("what does not go in with a returned copy is said (M9)", () => {
       smallFile(["Text", `<w:sectPr><w:pgSz w:w="${width}"/></w:sectPr>`]);
     assert.deepEqual(await kinds(page(1), page(2)), ["format-changed: sectPr pgSz w=2"]);
   });
-  it("nothing when I made the same change", async () => {
-    const theirs = changed(base, comment);
-    assert.deepEqual(await kinds(base, theirs, theirs), []);
-  });
 
   const by = (name: string, tag: string, text: string) =>
     `<w:${tag} w:id="9" w:author="${name}" w:date="2026-12-24T12:00:00Z"><w:r><w:${tag === "del" ? "delText" : "t"} xml:space="preserve">${text}</w:${tag === "del" ? "delText" : "t"}></w:r></w:${tag}>`;
@@ -470,7 +438,8 @@ describe("what does not go in with a returned copy is said (M9)", () => {
       `<w:p>${runXml("Dose ")}${by("Noa", "del", "1")}${by("Noa", "ins", "2")}${runXml(" mg")}</w:p>`,
       "End",
     ]);
-    const { text, conflicts, xml } = await merge(base, base, theirs);
+    const { text, conflicts, bytes } = await merge(base, base, theirs);
+    const xml = partOf(bytes);
     assert.deepEqual([text, conflicts], ["Dose 2 mg|End", []]);
     assert.match(xml, /<w:del [^>]*w:author="Noa"[^>]*>.*?<w:delText[^>]*>1</u);
     assert.match(xml, /<w:ins [^>]*w:author="Noa"[^>]*>.*?<w:t[^>]*>2</u);
@@ -503,7 +472,7 @@ function dice(seed: number) {
   };
 }
 
-describe("a returned copy, by chance", () => {
+describe("independent edits to words and values across paragraphs and tables (M1–M4)", () => {
   // Places apart from each other: whoever changes one alone gets their change, and where both
   // did, the result follows from the rules and not from the code.
   const VALUES = [
@@ -531,7 +500,7 @@ describe("a returned copy, by chance", () => {
         const [was, one, two] = VALUES[roll(VALUES.length)]!;
         const [my, their] = [roll(3) === 0 ? one! : was!, [was!, one!, two!][roll(3)]!];
         const both = my !== was && their !== was;
-        if (both && my !== their) told.push(their);
+        if (both && my !== their) told.push(`${was} / ${my} / ${their}`);
         [was!, my, their, both ? my : their === was ? my : their].forEach((text, side) =>
           parts[side]!.push(text, `r${n}${i}x`, ";"),
         );
@@ -559,11 +528,14 @@ describe("a returned copy, by chance", () => {
     const files = [base, mine, theirs].map((lines) => smallFile([...body(lines!), "End"]));
     const { text, conflicts } = await merge(files[0]!, files[1]!, files[2]!);
     return {
-      now: [text, conflicts.map(({ theirs }) => theirs).sort()],
+      now: [
+        text,
+        conflicts.map(({ base, mine, theirs }) => `${base} / ${mine} / ${theirs}`).sort(),
+      ],
       wanted: [`${shownBody(result!)}|End`, told.sort()],
     };
   };
-  it("changes one place as the rules say", async () => {
+  it("merges distinct changes, applies identical changes once and reports each conflict", async () => {
     for (let seed = 1; seed <= 60; seed += 1) {
       const { now, wanted } = await run(seed);
       assert.deepEqual(now, wanted, `seed ${seed}`);

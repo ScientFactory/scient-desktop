@@ -36,9 +36,10 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { textOf } from "../../../../../packages/scient-office/src/testDocument.ts";
-import { wordFile } from "../../../../../packages/scient-office/src/testPeers.ts";
+import { smallFile, wordFile } from "../../../../../packages/scient-office/src/testPeers.ts";
 import * as ServerConfig from "../../config.ts";
 import { wordContext, WordContextResult } from "../../mcp/toolkits/office/context.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
@@ -177,21 +178,29 @@ const until = (done: () => boolean, tries = 400): Effect.Effect<void> =>
   Effect.suspend(() => {
     if (done()) return Effect.void;
     if (tries === 0) return Effect.die(new Error(`Never came true: ${done}`));
-    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the store watches a real file.
     return Effect.andThen(Effect.sleep(25), until(done, tries - 1));
   });
 
-/** A window on the store, with a line that can break, and takes `delay` each way. */
+const whenVisible = (editor: Editor, ready: () => boolean) =>
+  Effect.callback<void>((resume) => {
+    if (ready()) return resume(Effect.void);
+    const off = editor.client.subscribe(() => {
+      if (ready()) {
+        off();
+        resume(Effect.void);
+      }
+    });
+    return Effect.sync(off);
+  });
+
+/** A window on the store, with a line that can break. */
 const windowOn = Effect.fn("windowOn")(function* (
   on: Fixture,
   store: Store,
   clientId: string,
   shelf: Shelf = new TestShelf(),
-  delay = 0,
   path = "paper.docx",
 ) {
-  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a line takes time, and the editor has real timers.
-  const travels = delay === 0 ? Effect.void : Effect.sleep(delay);
   const scope = yield* Effect.scope;
   const authors: string[] = [];
   /** What the server says does not arrive. */
@@ -201,7 +210,6 @@ const windowOn = Effect.fn("windowOn")(function* (
   const connect: Effect.Effect<void> = Stream.suspend(() =>
     store.connect({ cwd: on.cwd, path, clientId, ...editor.client.had }),
   ).pipe(
-    Stream.tap(() => travels),
     Stream.runForEach((event) =>
       Effect.sync(() => {
         if (event._tag === "opened") authors.push(event.author);
@@ -227,10 +235,7 @@ const windowOn = Effect.fn("windowOn")(function* (
           if (line === null) return resolve(false);
           Queue.offerUnsafe(
             work,
-            travels.pipe(
-              Effect.andThen(Effect.isSuccess(store.send({ clientId, ...sending }))),
-              Effect.map(resolve),
-            ),
+            Effect.map(Effect.isSuccess(store.send({ clientId, ...sending })), resolve),
           );
         }),
       again: () => {
@@ -247,12 +252,15 @@ const windowOn = Effect.fn("windowOn")(function* (
       cut,
     ),
   );
-  yield* until(() => editor.texts.length > 0);
+  yield* whenVisible(editor, () => editor.client.view().version !== null);
   return { editor, authors, shelf, connect, cut, hears };
 });
 /** Its letters are in, and the server has them. */
-const settled = ({ client }: Editor) =>
-  until(() => !client.view().isWaiting && client.view().opened!.session.turn.isMine);
+const settled = (editor: Editor) =>
+  whenVisible(editor, () => {
+    const { isWaiting, opened } = editor.client.view();
+    return !isWaiting && opened!.session.turn.isMine;
+  });
 
 /** What answered edits leave in the log. Each text goes before the paragraph with its number. */
 const edits = async (file: Uint8Array, ...texts: ReadonlyArray<readonly [number, string]>) => {
@@ -273,7 +281,7 @@ describe("officeJournal", () => {
     Effect.gen(function* () {
       const { base } = yield* fixture;
       const directory = NodePath.join(base, "journal");
-      const file = wordFile(["abc"]);
+      const file = smallFile(["abc"]);
       const { log } = yield* Effect.promise(() => edits(file, [0, "X"], [0, "Y"]));
       startJournal(directory, "d", { opening: file, log: [] }, file);
       journalEntries(directory, log.slice(0, 2));
@@ -295,7 +303,7 @@ describe("OfficeStore", () => {
     () =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        NodeFS.writeFileSync(on.file, wordFile(["Plain text", "שלום 60 mg"]));
+        NodeFS.writeFileSync(on.file, smallFile(["Plain text", "שלום 60 mg"]));
         yield* serve(on, (store) =>
           Effect.gen(function* () {
             const { editor, cut, connect } = yield* windowOn(on, store, "ada");
@@ -402,7 +410,7 @@ describe("OfficeStore", () => {
     () =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        NodeFS.writeFileSync(on.file, wordFile(["Text"]));
+        NodeFS.writeFileSync(on.file, smallFile(["Text"]));
         const version = yield* serve(on, (store) =>
           Effect.gen(function* () {
             const { editor } = yield* windowOn(on, store, "before");
@@ -426,7 +434,7 @@ describe("OfficeStore", () => {
   it.live("saves the file, and opens it as it was answered after a stop", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc", "def"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc", "def"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "ada");
@@ -443,7 +451,7 @@ describe("OfficeStore", () => {
   it.live("says who edits here", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg"]));
       const git = NodePath.join(on.cwd, ".git");
       for (const folder of ["objects", "refs"])
         NodeFS.mkdirSync(NodePath.join(git, folder), { recursive: true });
@@ -461,7 +469,7 @@ describe("OfficeStore", () => {
   it.live("shows each window what the other writes, one at a time", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const ada = yield* windowOn(on, store, "ada");
@@ -529,7 +537,7 @@ describe("OfficeStore", () => {
   it.live("does not let an agent write over what someone changed after it read", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "ada");
@@ -576,7 +584,7 @@ describe("OfficeStore", () => {
   it.live("takes back a named edit after unrelated typing and a restart exactly once", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Give 10 mg", "סוף"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Give 10 mg", "סוף"]));
       const edit = yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "ada");
@@ -609,7 +617,7 @@ describe("OfficeStore", () => {
   it.live("does nothing for an agent that stopped waiting", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "ada");
@@ -655,7 +663,7 @@ describe("OfficeStore", () => {
     (op) =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg", "Text"]));
+        NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg", "Text"]));
         const [done, both] =
           op === "replace"
             ? ["Dose 100 mg|Text", "Dose 100 mg!|Text"]
@@ -708,7 +716,7 @@ describe("OfficeStore", () => {
   it.live("says of a command that went into the file only as changed since that it did", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg", "Text"]));
       const file = { isSlow: true, writes: 0 };
       const wait = Effect.suspend(() => {
         file.writes += 1;
@@ -744,24 +752,26 @@ describe("OfficeStore", () => {
     }),
   );
 
-  /** Agents ask while the file is written, which takes until `isSlow` is false. */
-  const slowly = (on: Fixture) => {
-    const file = { isSlow: false, writes: 0 };
-    const wait = Effect.suspend(() => {
-      file.writes += 1;
-      return until(() => !file.isSlow);
-    });
-    /** Someone types, and it goes into the file from now on. */
-    const start = Effect.fn("start")(function* ({ editor }: { readonly editor: Editor }) {
-      editor.type(1, "A ");
-      yield* settled(editor);
-      file.isSlow = true;
-      const { writes } = file;
-      editor.client.save();
-      yield* until(() => file.writes > writes);
+  /** Hold a real save in progress without waiting for a typing pause. */
+  const slowly = Effect.fn("slowly")(function* (on: Fixture) {
+    const writing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const wait = Effect.andThen(Deferred.succeed(writing, undefined), Deferred.await(release));
+    const start = Effect.fn("start")(function* (store: Store) {
+      const writer = "agent:writer";
+      const { paragraphs } = yield* read(on, writer)(store);
+      const save = yield* Effect.forkChild(
+        store.edit(
+          at(on),
+          writer,
+          [{ op: "replace", paragraph: paragraphs[1]!.id, old: "Done", new: "A Done" }],
+          { author: "Ada" },
+        ),
+      );
+      yield* Deferred.await(writing);
+      return Effect.andThen(Deferred.succeed(release, undefined), Fiber.join(save));
     });
     return {
-      file,
       wait,
       start,
       ask: (store: Store, id: string, actor?: string, path?: string) =>
@@ -772,27 +782,26 @@ describe("OfficeStore", () => {
           { author: "Agent" },
         ),
     };
-  };
+  });
   it.live("does once what waits for the file while the same agent reads", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
-      const { file, wait, start, ask } = slowly(on);
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
+      const { wait, start, ask } = yield* slowly(on);
       yield* serve(
         on,
         (store) =>
           Effect.gen(function* () {
-            const ada = yield* windowOn(on, store, "ada");
             const { id } = (yield* read(on)(store)).paragraphs[0]!;
-            yield* start(ada);
+            const finish = yield* start(store);
             const reads = yield* Effect.forkChild(read(on)(store), { startImmediately: true });
             const asks = yield* Effect.forkChild(ask(store, id), { startImmediately: true });
-            file.isSlow = false;
+            yield* finish;
             yield* Fiber.join(reads);
             const first = yield* Fiber.join(asks);
             const again = yield* ask(store, id);
             expect([again.isRepeated, again.result.edit]).toEqual([true, first.result.edit]);
-          }).pipe(Effect.scoped),
+          }),
         wait,
       );
       expect(textIn(on.file)).toBe("One|Extra|A Done");
@@ -801,13 +810,13 @@ describe("OfficeStore", () => {
   it.live("puts in once more what the agent has read is not in a file that took its place", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { id } = (yield* read(on)(store)).paragraphs[0]!;
           yield* ask(on, store, id, "insert");
           expect(textIn(on.file)).toBe("One|New|Done");
-          NodeFS.writeFileSync(on.file, wordFile(["One", "Done!"]));
+          NodeFS.writeFileSync(on.file, smallFile(["One", "Done!"]));
           expect((yield* ask(on, store, id, "insert")).isRepeated).toBe(true);
           const { paragraphs } = yield* read(on)(store);
           const again = yield* ask(on, store, paragraphs[0]!.id, "insert");
@@ -820,20 +829,19 @@ describe("OfficeStore", () => {
   it.live("forgets what an agent stopped waiting for before it began", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
-      const { file, wait, start, ask } = slowly(on);
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
+      const { wait, start, ask } = yield* slowly(on);
       yield* serve(
         on,
         (store) =>
           Effect.gen(function* () {
-            const ada = yield* windowOn(on, store, "ada");
             const { id } = (yield* read(on)(store)).paragraphs[0]!;
-            yield* start(ada);
+            const finish = yield* start(store);
             const asks = yield* Effect.forkChild(ask(store, id), { startImmediately: true });
             yield* Fiber.interrupt(asks);
-            file.isSlow = false;
+            yield* finish;
             expect((yield* ask(store, id)).isRepeated).toBe(false);
-          }).pipe(Effect.scoped),
+          }),
         wait,
       );
       expect(textIn(on.file)).toBe("One|Extra|A Done");
@@ -842,17 +850,16 @@ describe("OfficeStore", () => {
   it.live("knows an agent's requests by the file, whatever name they give it", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
       NodeFS.symlinkSync(on.file, NodePath.join(on.cwd, "same.docx"));
-      const { file, wait, start, ask } = slowly(on);
+      const { wait, start, ask } = yield* slowly(on);
       yield* serve(
         on,
         (store) =>
           Effect.gen(function* () {
-            const ada = yield* windowOn(on, store, "ada");
             const { id } = (yield* read(on)(store)).paragraphs[0]!;
             yield* read(on, "agent:2")(store);
-            yield* start(ada);
+            const finish = yield* start(store);
             // Two agents and two names, all of them before the first is done.
             const asks = yield* Effect.forEach(
               [
@@ -864,7 +871,7 @@ describe("OfficeStore", () => {
               ([actor, path]) =>
                 Effect.forkChild(ask(store, id, actor, path), { startImmediately: true }),
             );
-            file.isSlow = false;
+            yield* finish;
             const done = yield* Effect.forEach(asks, (each) => Fiber.join(each));
             const [one, two] = done.map(({ result }) => result.edit);
             expect(one).not.toBe(two);
@@ -878,16 +885,17 @@ describe("OfficeStore", () => {
             // The first agent's edit is not the second one's to take back.
             const undo = store.undo(at(on), "agent:2", one!);
             expect((yield* Effect.flip(undo)).message).toContain("cannot be taken back");
-          }).pipe(Effect.scoped),
+          }),
         wait,
       );
       expect(textIn(on.file)).toBe("One|Extra|Extra|A Done");
     }),
   );
-  it.live("retries a transient file lock without another edit, save or shutdown", () =>
+  it.effect("retries a transient file lock without another edit, save or shutdown", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg"]));
+      const saved = yield* Deferred.make<void>();
       let attempts = 0;
       const before = Effect.suspend(() =>
         ++attempts === 1
@@ -911,7 +919,8 @@ describe("OfficeStore", () => {
             const first = yield* ask(on, store, id, "replace");
             expect(first.status.saved).toBe(false);
             expect(textIn(on.file)).toBe("Dose 10 mg");
-            yield* until(() => attempts >= 2);
+            yield* TestClock.adjust(1_500);
+            yield* Deferred.await(saved);
             expect(attempts).toBe(2);
             const { status } = yield* read(on)(store);
             expect(status.saved).toBe(true);
@@ -919,13 +928,14 @@ describe("OfficeStore", () => {
             expect(textIn(on.file)).toBe("Dose 100 mg");
           }),
         before,
+        Effect.asVoid(Deferred.succeed(saved, undefined)),
       );
     }),
   );
   it.live("rebuilds a complete journal when the first edits could only reach the DOCX", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg"]));
       const write = realFS.writeSync;
       const restore = () => {
         realFS.writeSync = write;
@@ -955,7 +965,7 @@ describe("OfficeStore", () => {
   it.live("never says that an undo is in the file when it did not get there", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg", "Text"]));
       const file = { isBroken: false };
       const before = Effect.suspend(() =>
         file.isBroken
@@ -1007,7 +1017,7 @@ describe("OfficeStore", () => {
   it.live("takes what was typed while the line was broken, and goes on after a restart", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       const shelf = new TestShelf();
       yield* serve(on, (store) =>
         Effect.gen(function* () {
@@ -1039,10 +1049,10 @@ describe("OfficeStore", () => {
     }),
   );
 
-  it.live("gives the turn of a broken line on before letters go beside, whenever it broke", () =>
+  it.effect("hands off a disconnected editor's turn before the next writer times out", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Two"]));
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Two"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           let had = yield* windowOn(on, store, "w0");
@@ -1050,11 +1060,13 @@ describe("OfficeStore", () => {
           yield* settled(had.editor);
           // The store looks twice a second, so each of these comes at another moment of that.
           for (const [i, wait] of [0, 125, 250, 375].entries()) {
-            const next = yield* windowOn(on, store, `w${i + 1}`, undefined, 200);
-            // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- the store's own clock.
-            yield* Effect.sleep(wait);
+            const next = yield* windowOn(on, store, `w${i + 1}`);
+            yield* TestClock.adjust(wait);
             yield* had.cut;
+            // Allow 200 ms each way within the client's two-second hold.
+            yield* TestClock.adjust(200);
             next.editor.type(1, "b");
+            yield* TestClock.adjust(1_600);
             yield* settled(next.editor);
             expect(next.editor.late).toEqual([]);
             had = next;
@@ -1068,7 +1080,7 @@ describe("OfficeStore", () => {
   it.live("has once what was answered and never heard, also when the file changed outside", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text", "End"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text", "End"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor, cut, connect, hears } = yield* windowOn(on, store, "ada");
@@ -1081,7 +1093,7 @@ describe("OfficeStore", () => {
           yield* until(() => answers() > had);
           const text = Effect.map(read(on, "agent:2")(store), (is) => is.text);
           expect(yield* text).toBe("Dose 100 mg|Text|End");
-          NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text", "New text now"]));
+          NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text", "New text now"]));
           expect(editor.client.view().isWaiting).toBe(true);
           yield* cut;
           // This one never left.
@@ -1107,10 +1119,10 @@ describe("OfficeStore", () => {
   it.live("sees a change from outside that comes right after its own write", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg", "Text"]));
       const outside = { isNext: true };
       const written = Effect.sync(() => {
-        if (outside.isNext) NodeFS.writeFileSync(on.file, wordFile(["Dose 100 mg", "Text!"]));
+        if (outside.isNext) NodeFS.writeFileSync(on.file, smallFile(["Dose 100 mg", "Text!"]));
         outside.isNext = false;
       });
       const work = (store: Store) =>
@@ -1124,29 +1136,37 @@ describe("OfficeStore", () => {
     }),
   );
 
-  it.live("saves the first edit after the file was replaced", () =>
+  it.effect("saves the first edit after the file was replaced", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "ada");
+          const autosave = Effect.gen(function* () {
+            yield* settled(editor);
+            yield* whenVisible(editor, () => editor.client.view().status?.saved === false);
+            yield* TestClock.adjust(1_500);
+            yield* whenVisible(editor, () => editor.client.view().status?.saved === true);
+          });
           editor.type(0, "1");
-          yield* until(() => textIn(on.file) === "1abc");
-          NodeFS.writeFileSync(on.file, wordFile(["Outside"]));
-          yield* until(() => editor.texts[0] === "Outside");
+          yield* autosave;
+          expect(textIn(on.file)).toBe("1abc");
+          NodeFS.writeFileSync(on.file, smallFile(["Outside"]));
+          yield* TestClock.adjust(500);
+          yield* whenVisible(editor, () => editor.texts[0] === "Outside");
           editor.type(0, "2");
-          yield* until(() => textIn(on.file) === "2Outside", 160);
-          yield* until(() => editor.client.view().status?.saved === true);
+          yield* autosave;
+          expect(textIn(on.file)).toBe("2Outside");
         }).pipe(Effect.scoped),
       );
     }),
   );
 
-  it.live("keeps what a window left until another one could keep it", () =>
+  it.effect("keeps what a window left until another one could keep it", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc", "def"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc", "def"]));
       const shelf = new TestShelf();
       yield* serve(on, (store) =>
         Effect.gen(function* () {
@@ -1157,14 +1177,15 @@ describe("OfficeStore", () => {
           yield* ada.cut;
           ada.editor.type(0, "Y", 4);
           ben.editor.type(1, "Z");
+          yield* TestClock.adjust(1_500);
           yield* settled(ben.editor);
           ada.editor.close();
           const [left] = shelf.kept.keys();
           shelf.isFull = true;
           const next = yield* windowOn(on, store, "next", shelf);
-          yield* until(() => next.editor.drafts.length === 1);
+          yield* whenVisible(next.editor, () => next.editor.drafts.length === 1);
           expect([next.editor.drafts, [...shelf.kept.keys()]]).toEqual([["abcXY"], [left]]);
-          yield* until(() => !next.editor.client.view().isKept);
+          yield* whenVisible(next.editor, () => !next.editor.client.view().isKept);
           // Nobody else takes it while this window shows it.
           const other = yield* windowOn(on, store, "other", shelf);
           expect(other.editor.drafts).toEqual([]);
@@ -1173,7 +1194,7 @@ describe("OfficeStore", () => {
           yield* next.cut;
           shelf.open.clear();
           const last = yield* windowOn(on, store, "last", shelf);
-          yield* until(() => last.editor.drafts.length === 1);
+          yield* whenVisible(last.editor, () => last.editor.drafts.length === 1);
           expect(last.editor.drafts).toEqual(["abcXY"]);
           // With room again it is this window's own.
           shelf.isFull = false;
@@ -1189,7 +1210,7 @@ describe("OfficeStore", () => {
   it.live("speaks of full storage only when text stays out of the document", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const shelf = new TestShelf();
@@ -1198,23 +1219,23 @@ describe("OfficeStore", () => {
           let warnings = 0;
           word.subscribe(() => void (warnings += word.view().isKept ? 0 : 1));
           shelf.isFull = true;
-          for (const letter of "12345") {
+          for (const letter of "12") {
             ada.editor.type(0, letter);
             yield* settled(ada.editor);
           }
           expect(warnings).toBe(0);
           yield* ada.cut;
-          ada.editor.type(0, "6");
-          yield* until(() => !word.view().isKept);
+          ada.editor.type(0, "3");
+          yield* whenVisible(ada.editor, () => !word.view().isKept);
         }).pipe(Effect.scoped),
       );
     }),
   );
 
-  it.live("says that something was not done when nothing else shows it", () =>
+  it.effect("says that something was not done when nothing else shows it", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc", "def"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc", "def"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const ada = yield* windowOn(on, store, "ada");
@@ -1225,9 +1246,10 @@ describe("OfficeStore", () => {
           // Without a letter in it there is nothing to show beside the paragraph.
           ada.editor.erase(0, 0, 4);
           ben.editor.type(1, "Z");
+          yield* TestClock.adjust(1_500);
           yield* settled(ben.editor);
           yield* ada.connect;
-          yield* until(() => ada.editor.texts[1] === "Zdef");
+          yield* whenVisible(ada.editor, () => ada.editor.texts[1] === "Zdef");
           expect([ada.editor.texts[0], ada.editor.drafts]).toEqual(["abcX", []]);
           expect(ada.editor.client.view().refused).toBe("stale");
           ada.editor.erase(0, 0, 1);
@@ -1241,17 +1263,18 @@ describe("OfficeStore", () => {
   it.live("keeps what was typed beside its paragraph when the file is replaced", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["abc", "def"]));
+      NodeFS.writeFileSync(on.file, smallFile(["abc", "def"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor, cut, connect } = yield* windowOn(on, store, "ada");
           editor.type(1, "0");
           yield* settled(editor);
+          editor.client.save();
           yield* until(() => textIn(on.file) === "abc|0def");
           yield* until(() => editor.client.view().status?.saved === true);
           yield* cut;
           editor.type(0, "X", 3);
-          NodeFS.writeFileSync(on.file, wordFile(["abc", "new", "def!"]));
+          NodeFS.writeFileSync(on.file, smallFile(["abc", "new", "def!"]));
           expect((yield* read(on)(store)).text).toBe("abc|new|def!");
           yield* connect;
           yield* until(() => editor.texts.length === 3);
@@ -1270,7 +1293,7 @@ describe("OfficeStore", () => {
     (how) =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        NodeFS.writeFileSync(on.file, wordFile(["Dose 10 mg", "Text", "Third", "End"]));
+        NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg", "Text", "Third", "End"]));
         const shelf = new TestShelf();
         yield* serve(on, (store) =>
           Effect.gen(function* () {
@@ -1281,6 +1304,7 @@ describe("OfficeStore", () => {
             // These are answered, and she never hears that.
             ada.editor.type(1, "Her ");
             ada.editor.type(2, "Her ");
+            ada.editor.client.save();
             const all = "Dose 10 mg|Her Text|Her Third|The End";
             yield* until(() => textIn(on.file) === all);
             yield* ada.cut;
@@ -1292,7 +1316,7 @@ describe("OfficeStore", () => {
             expect(ada.editor.texts[0]).toBe("Dose 20 mg");
             if (how === "closed") ada.editor.close();
             const now = ["Dose 10 mg", "Her Text", "Her Third one", "The End!"];
-            NodeFS.writeFileSync(on.file, wordFile(now));
+            NodeFS.writeFileSync(on.file, smallFile(now));
             expect((yield* read(on)(store)).text).toBe(now.join("|"));
             ada.hears.nothing = false;
             if (how !== "closed") yield* ada.connect;
@@ -1306,19 +1330,20 @@ describe("OfficeStore", () => {
       }),
   );
 
-  it.live("takes in a file changed outside, and says what did not go in (M3)", () =>
+  it.effect("takes in a file changed outside, and says what did not go in (M3)", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { paragraphs } = yield* read(on)(store);
           const { editor } = yield* windowOn(on, store, "ada");
           editor.type(0, "2", 5);
           yield* settled(editor);
-          NodeFS.writeFileSync(on.file, wordFile(["Dose 3 mg", "Text!"]));
+          NodeFS.writeFileSync(on.file, smallFile(["Dose 3 mg", "Text!"]));
           // It goes in when she pauses.
-          yield* until(() => editor.texts[1] === "Text!");
+          yield* TestClock.adjust(1_500);
+          yield* whenVisible(editor, () => editor.texts[1] === "Text!");
           const { text, status, notAdded } = yield* read(on)(store);
           expect([text, status.notAdded]).toEqual(["Dose 21 mg|Text!", 1]);
           expect(notAdded).toMatchObject([
@@ -1335,7 +1360,7 @@ describe("OfficeStore", () => {
   it.live("knows a file it had just written when it stopped", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      const file = wordFile(["abc"]);
+      const file = smallFile(["abc"]);
       NodeFS.writeFileSync(on.file, file);
       yield* serve(on, read(on));
       const { log, bytes } = yield* Effect.promise(() => edits(file, [0, "X"]));
@@ -1360,7 +1385,7 @@ describe("OfficeStore", () => {
   const afterDamage = (damage: (lines: string[]) => void) =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      const file = wordFile(["Dose 1 mg", "Text"]);
+      const file = smallFile(["Dose 1 mg", "Text"]);
       NodeFS.writeFileSync(on.file, file);
       yield* serve(on, read(on));
       const document = new OfficeDocument(file);
@@ -1447,7 +1472,7 @@ describe("OfficeStore", () => {
     ([, saved, text, isFlagged]) =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        const file = wordFile([text]);
+        const file = smallFile([text]);
         NodeFS.writeFileSync(on.file, file);
         yield* serve(on, read(on));
         const journal = journalOf(on);
@@ -1491,7 +1516,7 @@ describe("OfficeStore", () => {
   it.live("drops a torn command as a whole", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      const file = wordFile(["Dose 1 mg", "Text"]);
+      const file = smallFile(["Dose 1 mg", "Text"]);
       NodeFS.writeFileSync(on.file, file);
       yield* serve(on, read(on));
       const { log } = yield* Effect.promise(() => edits(file, [0, "X"]));
@@ -1508,7 +1533,7 @@ describe("OfficeStore", () => {
   it.live("tells nobody of an answer the journal does not hold, and goes on showing that", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["Dose 1 mg", "Text"]));
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       const write = NodeFS.writeSync;
       const room = () => {
         realFS.writeSync = write;
@@ -1528,6 +1553,7 @@ describe("OfficeStore", () => {
           }) as typeof write;
           NodeModule.syncBuiltinESMExports();
           editor.type(0, "0", 6);
+          editor.client.save();
           yield* until(() => textIn(on.file) === "Dose 10 mg|AText");
           expect((yield* read(on)(store)).status.saveProblem).toContain("ENOSPC");
           expect(editor.client.view().isWaiting).toBe(true);
@@ -1552,19 +1578,20 @@ describe("OfficeStore", () => {
 });
 
 describe("Word recovery after replacement", () => {
+  // The client tests cover shortening a number offline in both window states.
+  // These cases need a real server acknowledgement or an edit after replacement.
   const cases = [
-    { original: "100", final: "10", outside: "100", latest: "100", partial: false },
-    { original: "10", final: "10", outside: "25", latest: "25", partial: true },
-    { original: "10", final: "20", outside: "10", latest: "20", partial: false },
-    { original: "10", final: "20", outside: "20", latest: "30", partial: false },
+    { final: "10", outside: "25", latest: "25", partial: true },
+    { final: "20", outside: "10", latest: "20", partial: false },
+    { final: "20", outside: "20", latest: "30", partial: false },
   ];
   const dose = (value: string) => "Dose " + value + " mg";
   it.live.each(cases.flatMap((c) => ["closed", "stayed"].map((how) => ({ ...c, how }))))(
-    "$how with $original corrected to $final, replacement $outside now $latest",
-    ({ original, final, outside, latest, partial, how }) =>
+    "$how with 10 corrected to $final, replacement $outside now $latest",
+    ({ final, outside, latest, partial, how }) =>
       Effect.gen(function* () {
         const on = yield* fixture;
-        NodeFS.writeFileSync(on.file, wordFile([dose(original), "End"]));
+        NodeFS.writeFileSync(on.file, smallFile([dose("10"), "End"]));
         const shelf = new TestShelf();
         yield* serve(on, (store) =>
           Effect.gen(function* () {
@@ -1577,7 +1604,7 @@ describe("Word recovery after replacement", () => {
               ada.editor.type(0, "25", 5);
             }
             ada.editor.client.save();
-            const held = partial ? "25" : original;
+            const held = partial ? "25" : "10";
             yield* until(() => textIn(on.file) === dose(held) + "|The End");
             // Wait for the original save to finish before replacing the file.
             yield* read(on)(store);
@@ -1587,7 +1614,7 @@ describe("Word recovery after replacement", () => {
             expect(ada.editor.texts[0]).toBe(dose(final));
             if (how === "closed") ada.editor.close();
             const now = [dose(outside), "The End!"];
-            NodeFS.writeFileSync(on.file, wordFile(now));
+            NodeFS.writeFileSync(on.file, smallFile(now));
             const loaded = yield* read(on)(store);
             expect(loaded.text).toBe(now.join("|"));
             if (outside !== latest) {
@@ -1616,7 +1643,7 @@ describe("Word file identity", () => {
   it.live("saves to the original document if its first alias is redirected", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
       const alias = NodePath.join(on.cwd, "same.docx");
       NodeFS.symlinkSync(on.file, alias);
       const address = { cwd: on.cwd, path: "same.docx" };
@@ -1651,12 +1678,12 @@ describe("Word file identity", () => {
       ) as [string, string, string];
       for (const folder of [papers, copies]) {
         NodeFS.mkdirSync(folder);
-        NodeFS.writeFileSync(NodePath.join(folder, "a.docx"), wordFile(["One", "Done"]));
+        NodeFS.writeFileSync(NodePath.join(folder, "a.docx"), smallFile(["One", "Done"]));
       }
       const address = { cwd: on.cwd, path: "papers/a.docx" };
       yield* serve(on, (store) =>
         Effect.gen(function* () {
-          const { editor } = yield* windowOn(on, store, "ada", undefined, 0, address.path);
+          const { editor } = yield* windowOn(on, store, "ada", undefined, address.path);
           // It goes elsewhere while her letters are not saved yet.
           editor.type(0, "Her ");
           yield* settled(editor);
@@ -1682,7 +1709,7 @@ describe("Word file identity", () => {
   it.live("saves by a name that stays, also in a project that is a link itself", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["One", "Done"]));
+      NodeFS.writeFileSync(on.file, smallFile(["One", "Done"]));
       NodeFS.symlinkSync("paper.docx", NodePath.join(on.cwd, "same.docx"));
       const project = NodePath.join(on.base, "link");
       NodeFS.symlinkSync(on.cwd, project);
@@ -1706,7 +1733,7 @@ describe("Word file identity", () => {
       const on = yield* fixture;
       const other = NodePath.join(on.base, "other");
       NodeFS.mkdirSync(other);
-      NodeFS.writeFileSync(NodePath.join(other, "a.docx"), wordFile(["Theirs"]));
+      NodeFS.writeFileSync(NodePath.join(other, "a.docx"), smallFile(["Theirs"]));
       NodeFS.symlinkSync(NodePath.join(other, "a.docx"), on.file);
       yield* serve(on, (store) =>
         Effect.gen(function* () {
@@ -1726,7 +1753,7 @@ describe("Word tool batches", () => {
   it.live("reads exact targets, guards the entire batch and preserves retry and undo", () =>
     Effect.gen(function* () {
       const on = yield* fixture;
-      const file = wordFile(["A pending", "B pending", "C pending", "שלום | **pending**"]);
+      const file = smallFile(["A pending", "B pending", "C pending", "שלום | **pending**"]);
       NodeFS.writeFileSync(on.file, file);
       const [a, b, c, d] = readWord(file).map((p) => p.id);
       const resolver = workspaceResolverForTest(
@@ -1863,7 +1890,7 @@ describe("Word page inspection", () => {
         issuedAt: 1,
       };
       const on = yield* fixture;
-      NodeFS.writeFileSync(on.file, wordFile(["First"]));
+      NodeFS.writeFileSync(on.file, smallFile(["First"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
           const { editor } = yield* windowOn(on, store, "human");

@@ -170,10 +170,10 @@ export class ScientFileOpenError extends Schema.TaggedError<ScientFileOpenError>
 
 const ScientFileOpenTool = Tool.make("scient_file_open", {
   description:
-    "Show an existing project file in this conversation’s Scient side panel. Use when asked to open or show a file, including Word documents. Reuses an open tab. Confirms tab selection only. If unconfirmed, link the returned path. Skip for reading or editing alone.",
+    "When asked to open a project file (including DOCX), select it in this chat’s Scient panel. If unconfirmed, link the path. Skip for reads and edits.",
   parameters: Schema.Struct({
     path: FilePathString.check(Schema.isMaxLength(4096)).annotate({
-      description: "Path to a file in this project, relative or absolute.",
+      description: "Project file, relative or absolute.",
     }),
   }),
   success: Schema.Struct({

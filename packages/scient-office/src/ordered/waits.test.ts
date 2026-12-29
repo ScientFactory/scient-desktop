@@ -45,10 +45,10 @@ function newIn({ pkg, place }: TestWindow, at: number): boolean[] {
     .flatMap((each) => go(each, false));
 }
 
-async function run(seed: number, canUndo: boolean) {
+async function run(seed: number, canUndo: boolean, file: Uint8Array) {
   const rnd = random(seed);
   const some = <T>(list: ReadonlyArray<T>) => list[rnd(list.length)]!;
-  const server = new TestServer(smallFile(["Give 10 mg now", "Take 20 ml", "End 30"]));
+  const server = new TestServer(file.slice());
   const [ada, agent] = [new TestWindow(server, "ada"), new TestWindow(server, "agent")];
   let ben = new TestPage(server, "ben");
   const faults: string[] = [];
@@ -147,11 +147,20 @@ async function run(seed: number, canUndo: boolean) {
   watch();
 
   const wait = async (ms: number) => {
-    for (let left = ms; left > 0; left -= 500) {
-      await vi.advanceTimersByTimeAsync(Math.min(500, left));
-      server.clock += Math.min(500, left);
+    for (let left = ms; left > 0;) {
+      // Keep the half-second delivery cadence while anything can change. Once an idle
+      // tick has drained the page, advance both clocks through the quiet interval at once.
+      const idle =
+        left < ms &&
+        vi.getTimerCount() === 0 &&
+        server.room.turns.until === null &&
+        ben.sent.length === 0;
+      const step = idle ? left : Math.min(500, left);
+      await vi.advanceTimersByTimeAsync(step);
+      server.clock += step;
+      left -= step;
       // What its own timers did can be painted by now.
-      if (!away) look(server.clock - Math.min(500, left));
+      if (!away) look(server.clock - step);
       server.room.turns.tick();
       if (!cut && !away) ben.go();
       if (!away) look();
@@ -327,17 +336,16 @@ async function run(seed: number, canUndo: boolean) {
   check();
   const { window, turn } = ben.session;
   if (window!.pending.length > 0) fault("something still waits");
-  if (JSON.stringify(ben.marked) !== JSON.stringify(marked(server.pkg))) fault("the copies differ");
-  if (JSON.stringify(inFile(server)) !== JSON.stringify(marked(server.pkg)))
+  const final = marked(server.pkg);
+  if (JSON.stringify(ben.marked) !== JSON.stringify(final)) fault("the copies differ");
+  if (JSON.stringify(inFile(server)) !== JSON.stringify(final))
     fault("the file says something else");
-  const all = [...marked(server.pkg), ...ben.drafts].join("\n");
+  const all = [...final, ...ben.drafts].join("\n");
   if (!undone)
     for (const each of words.ben)
       if (!all.includes(each) && !refused.has(each)) fault(`Ben's ${each} is lost: ${all}`);
   // What is struck out says so once more.
-  const read = marked(server.pkg)
-    .join("\n")
-    .replaceAll(/\[[^\]]*\]/gu, "");
+  const read = final.join("\n").replaceAll(/\[[^\]]*\]/gu, "");
   for (const each of words.ben)
     if (read.split(each).length > 2) fault(`Ben's ${each} went in twice: ${all}`);
   agent.take();
@@ -373,8 +381,9 @@ describe("everything that can come between", () => {
     "loses nothing and decides nothing unseen, with undo: %s",
     async (canUndo) => {
       const [faults, did]: [string[], Record<string, number>] = [[], {}];
+      const file = smallFile(["Give 10 mg now", "Take 20 ml", "End 30"]);
       for (let seed = FIRST; seed < FIRST + SEEDS; seed += 1) {
-        const made = await run(seed, canUndo);
+        const made = await run(seed, canUndo, file);
         faults.push(...made.faults);
         for (const [name, n] of Object.entries(made.did)) did[name] = (did[name] ?? 0) + n;
       }

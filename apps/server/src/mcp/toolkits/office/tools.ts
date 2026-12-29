@@ -13,9 +13,9 @@ import { ScientOperation, type OperationDefinition } from "../../ScientOperation
 
 const NonEmpty = Schema.String.check(isTrimmedUnadvertised(), Schema.isNonEmpty());
 const DocxPath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4_096)).annotate({
-  description: "Project-relative .docx path.",
+  description: "Project-relative DOCX.",
 });
-const ParagraphId = NonEmpty.annotate({ description: "A paragraph id from scient_word_read." });
+
 const dependencies = [
   AgentInvocationContext.AgentInvocationContext,
   WorkspaceBindingResolver,
@@ -24,7 +24,7 @@ const dependencies = [
 const operation = (id: string): OperationDefinition => ({
   id,
   scope: "workspace",
-  requiredCapabilities: [],
+  requiredCapabilities: ["documents:build"],
 });
 
 export class ScientOfficeToolError extends Schema.TaggedError<ScientOfficeToolError>()(
@@ -125,11 +125,10 @@ const Done = {
   }),
   saveProblem: Status.saveProblem,
 };
-const EditName = NonEmpty.annotate({ description: "The edit field of a scient_word_edit result." });
 
 const ScientWordContextTool = Tool.make("scient_word_context", {
   description:
-    "Find the Word documents in this conversation and the visible selection, if current. Use before resolving 'this document' or 'this selection'. When pending or selectionStale, check again. Read the target before editing.",
+    "Identify this conversation's open DOCX files and selection. Recheck pending or selectionStale before use.",
   parameters: Schema.Struct({ path: Schema.optionalKey(DocxPath) }),
   success: WordContextResult,
   failure: ScientOfficeToolError,
@@ -144,11 +143,11 @@ const ScientWordContextTool = Tool.make("scient_word_context", {
 
 const ScientWordViewTool = Tool.make("scient_word_view", {
   description:
-    "Inspect the current Word draft as page images in Scient. Requires a connected desktop. Request around a paragraph ID or up to four 1-based pages (default first). Pass the edit or read version for exact verification. Use on request and once after layout-sensitive edits. Check notices and actual pixels. This does not verify Microsoft Word layout.",
+    "Inspect DOCX pages in Scient desktop when requested or after layout edits. Pass read/edit version and a paragraph ID (around) or 1-based pages (default 1). Check images and notices.",
   parameters: Schema.Struct({
     path: DocxPath,
     version: Schema.optionalKey(NonEmpty),
-    around: Schema.optionalKey(ParagraphId),
+    around: Schema.optionalKey(NonEmpty),
     pages: Schema.optionalKey(
       Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))).check(
         Schema.isMinLength(1),
@@ -158,7 +157,7 @@ const ScientWordViewTool = Tool.make("scient_word_view", {
     mode: Schema.optionalKey(Schema.Literals(["proposed", "original", "all-markup"])),
     layoutOnly: Schema.optionalKey(
       Schema.Boolean.annotate({
-        description: "Return page locations and font notices without images.",
+        description: "Locations and font notices only.",
       }),
     ),
   }),
@@ -181,21 +180,15 @@ const ScientWordViewTool = Tool.make("scient_word_view", {
 
 const ScientWordReadTool = Tool.make("scient_word_read", {
   description:
-    "Read a project Word file as paragraphs with ids, as it is now, with edits people have not saved yet. Use query to locate text, ids to verify specific changes and compact for long reads. Text shows proposed wording. Pending inline suggestions include the original wording, author and revision id. Use it instead of reading the .docx. ￼ stands for a citation, image, note or other object.",
+    "Read live DOCX text and paragraph IDs, including unsaved edits. Text shows proposed wording (￼ = object). Check every target before editing.",
   parameters: Schema.Struct({
     path: DocxPath,
-    view: Schema.optionalKey(
-      Schema.Literals(["text", "outline", "tables", "comments", "changes"]).annotate({
-        description:
-          "Filter to headings, table cells (one-based), anchored comment threads or pending changes. Default text includes all paragraphs.",
-      }),
-    ),
-    section: Schema.optionalKey(ParagraphId.annotate({ description: "Heading ID from outline." })),
-    table: Schema.optionalKey(NonEmpty.annotate({ description: "Table ID from cell.table." })),
+    view: Schema.optionalKey(Schema.Literals(["text", "outline", "tables", "comments", "changes"])),
+    section: Schema.optionalKey(NonEmpty.annotate({ description: "Outline heading ID." })),
+    table: Schema.optionalKey(NonEmpty.annotate({ description: "cell.table ID." })),
     around: Schema.optionalKey(
-      ParagraphId.annotate({
-        description:
-          "Center the result on this paragraph, with nearby context. Defaults to five paragraphs.",
+      NonEmpty.annotate({
+        description: "Paragraph ID for nearby context.",
       }),
     ),
     query: Schema.optionalKey(
@@ -203,20 +196,15 @@ const ScientWordReadTool = Tool.make("scient_word_read", {
         NonEmpty,
         Schema.Array(NonEmpty).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
       ]).annotate({
-        description:
-          "Case-insensitive literal search in text and comments. Pass a string or a JSON array of phrases (any match). A string is always literal.",
+        description: "Literal text or comment search. Any phrase, ignoring case.",
       }),
     ),
     ids: Schema.optionalKey(
-      Schema.Array(ParagraphId).check(Schema.isMinLength(1), Schema.isMaxLength(100)).annotate({
-        description:
-          "Reread specific paragraphs in document order. Other filters still apply. Check that all intended IDs are present.",
-      }),
+      Schema.Array(NonEmpty).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
     ),
     compact: Schema.optionalKey(
       Schema.Boolean.annotate({
-        description:
-          "Return [id, text] rows with optional third object for style (Normal omitted), section, cell, comments, revisions or readOnlyPart. Text is literal.",
+        description: "[id, text, metadata?] rows.",
       }),
     ),
     offset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -255,18 +243,16 @@ const ScientWordReadTool = Tool.make("scient_word_read", {
 
 const Occurrence = Schema.optionalKey(
   Schema.Int.check(Schema.isGreaterThan(0)).annotate({
-    description:
-      "One-based occurrence of repeated text in this paragraph. Omit for a unique match.",
+    description: "1-based for repeated matches.",
   }),
 );
 const Edit = Schema.Union([
   Schema.Struct({
     op: Schema.Literal("replaceAcross"),
-    paragraphs: Schema.Array(ParagraphId)
+    paragraphs: Schema.Array(NonEmpty)
       .check(Schema.isMinLength(1), Schema.isMaxLength(100))
       .annotate({
-        description:
-          "Distinct paragraph IDs already read. Replace one exact match per paragraph. Each counts toward the 100-edit batch limit.",
+        description: "One match per distinct ID, up to 100 edits total.",
       }),
     old: NonEmpty,
     new: Schema.String,
@@ -274,20 +260,20 @@ const Edit = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("replyComment"),
-    paragraph: ParagraphId,
+    paragraph: NonEmpty,
     commentId: NonEmpty,
     text: NonEmpty,
   }),
   Schema.Struct({
     op: Schema.Literal("resolveComment"),
-    paragraph: ParagraphId,
+    paragraph: NonEmpty,
     commentId: NonEmpty,
     resolved: Schema.Boolean,
   }),
-  Schema.Struct({ op: Schema.Literal("setStyle"), paragraph: ParagraphId, style: NonEmpty }),
+  Schema.Struct({ op: Schema.Literal("setStyle"), paragraph: NonEmpty, style: NonEmpty }),
   Schema.Struct({
     op: Schema.Literal("insertBlocks"),
-    paragraph: ParagraphId,
+    paragraph: NonEmpty,
     at: Schema.Literals(["before", "after"]),
     blocks: Schema.Array(
       Schema.Union([
@@ -305,31 +291,31 @@ const Edit = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("insert"),
-    before: Schema.optionalKey(ParagraphId),
-    after: Schema.optionalKey(ParagraphId),
-    text: Schema.Array(Schema.String).annotate({ description: "One entry per new paragraph." }),
+    before: Schema.optionalKey(NonEmpty),
+    after: Schema.optionalKey(NonEmpty),
+    text: Schema.Array(Schema.String),
     style: Schema.optionalKey(NonEmpty),
   }),
   Schema.Struct({
     op: Schema.Literal("review"),
-    paragraph: ParagraphId,
+    paragraph: NonEmpty,
     revision: NonEmpty.annotate({
-      description: "One revisions[].id with reviewable true from scient_word_read.",
+      description: "Reviewable revisions[].id.",
     }),
     decision: Schema.Literals(["accept", "reject"]),
   }),
   Schema.Struct({
     op: Schema.Literal("replace"),
     occurrence: Occurrence,
-    paragraph: ParagraphId,
-    old: NonEmpty.annotate({ description: "Exact text now in the paragraph." }),
+    paragraph: NonEmpty,
+    old: NonEmpty,
     new: Schema.String,
   }),
-  Schema.Struct({ op: Schema.Literal("delete"), paragraph: ParagraphId }),
+  Schema.Struct({ op: Schema.Literal("delete"), paragraph: NonEmpty }),
   Schema.Struct({
     op: Schema.Literal("format"),
     occurrence: Occurrence,
-    paragraph: ParagraphId,
+    paragraph: NonEmpty,
     text: NonEmpty,
     bold: Schema.optionalKey(Schema.Boolean),
     italic: Schema.optionalKey(Schema.Boolean),
@@ -338,15 +324,15 @@ const Edit = Schema.Union([
   Schema.Struct({
     op: Schema.Literal("comment"),
     occurrence: Occurrence,
-    paragraph: ParagraphId,
-    text: NonEmpty.annotate({ description: "The words to comment on." }),
+    paragraph: NonEmpty,
+    text: NonEmpty,
     comment: NonEmpty,
   }),
 ]);
 
 const ScientWordEditTool = Tool.make("scient_word_edit", {
   description:
-    "Edit a project Word file directly, in the same document people may have open. Read every paragraph you name first, including insertion anchors. Use paragraph for a single target, replaceAcross with paragraphs for a shared old/new pair, insert with either before or after and a text array, insertBlocks with paragraph, at and blocks for tables or styled paragraphs. Use text for format or comment targets and root comment IDs to reply or resolve. All edits apply, or none. It waits until whoever is typing pauses. When a paragraph changed since you read it, nothing is done: read it again. When no answer came, call it again with the same edits: they are not done twice. Saving is automatic. You can revise your own suggestions with suggest enabled. Leave others intact or comment on them. Only if asked to accept or reject one, send a single review operation without suggest, then edit separately. Set suggest only when the user asks for tracked changes. Never write the .docx with a script while it is open.",
+    "Edit live DOCX atomically. Read paragraph IDs first, including anchors. Reread stale targets. Retry lost replies identically. Check saved. Never script an open file. Use paragraph except for replaceAcross (paragraphs) or insert (before or after ID + text array). insertBlocks needs paragraph, at, blocks. Replace exact old with new. Target format/comment by text, reply/resolve by root commentId. Only on request, suggest changes or send one review alone without suggest. Preserve others' suggestions.",
   parameters: Schema.Struct({
     path: DocxPath,
     edits: Schema.Array(Edit).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
@@ -369,9 +355,8 @@ const ScientWordEditTool = Tool.make("scient_word_edit", {
   .annotate(ScientOperation, operation("office.word.edit"));
 
 const ScientWordUndoTool = Tool.make("scient_word_undo", {
-  description:
-    "Undo your scient_word_edit by its edit ID. Unrelated edits can survive. If a conflict blocks Undo, reread the affected paragraphs before proposing a reversal.",
-  parameters: Schema.Struct({ path: DocxPath, edit: EditName }),
+  description: "Undo your DOCX edit by scient_word_edit ID. On conflict reread before reversing.",
+  parameters: Schema.Struct({ path: DocxPath, edit: NonEmpty }),
   success: Schema.Struct(Done),
   failure: ScientOfficeToolError,
   dependencies,

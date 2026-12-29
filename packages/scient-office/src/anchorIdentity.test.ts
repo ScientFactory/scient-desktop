@@ -2,14 +2,16 @@ import { expect, it } from "vite-plus/test";
 import { AgentDesk, type AgentCall } from "./agentDesk.ts";
 import type { OfficeAgentEdit } from "./agentEdits.ts";
 import { OfficeDocument, readWord } from "./officeDocument.ts";
-import { all, together } from "./testDocument.ts";
+import { textOf, together } from "./testDocument.ts";
+import { differences } from "./word/compare.ts";
 import { runXml, citationXml, partOf } from "./testPeers.ts";
 
 function room(first = "Anchor") {
-  const { shared, document, ada, ben, everywhere } = together([first, "End"]);
-  const paragraph = document.read()[0]!.id;
+  const { shared, document, ada, ben } = together([first, "End"]);
   const agent = new AgentDesk("agent:1");
-  agent.read(document.read(), document.read());
+  const opening = document.read();
+  agent.read(opening, opening);
+  const paragraph = opening[0]!.id;
   const run = async (call: AgentCall) => {
     try {
       const done = call.run(document, "d");
@@ -22,24 +24,30 @@ function room(first = "Anchor") {
   const edit = (edits: OfficeAgentEdit[], suggest = false) =>
     run(agent.edit(edits, { author: "Scient", suggest }));
   const verify = (words: string, portText = words) => {
-    expect(everywhere()).toEqual({
-      ...all(words),
-      ada: portText,
-      ben: portText,
-    });
+    shared.go();
+    const live = document.read();
+    const ids = live.map((p) => p.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(textOf(live)).toBe(words);
+    for (const peer of [ada, ben]) {
+      expect(peer.texts.join("|")).toBe(portText);
+      expect(peer.port.paragraphs().map((p) => p.paragraphId)).toEqual(ids);
+      expect(differences(document.pkg, peer.window.shown.pkg)).toEqual([]);
+    }
     const saved = document.save();
-    const restart = new OfficeDocument(document.opening, document.record.log);
+    expect(saved.faults).toEqual([]);
+    const reopened = readWord(saved.bytes);
+    const log = JSON.parse(JSON.stringify(document.record.log)) as typeof document.record.log;
+    const restart = new OfficeDocument(document.opening, log);
     try {
-      const ids = document.read().map((p) => p.id);
-      expect(new Set(ids).size).toBe(ids.length);
-      expect(readWord(saved.bytes).map((p) => p.id)).toEqual(ids);
-      expect(restart.read().map((p) => p.id)).toEqual(ids);
-      for (const peer of [ada, ben])
-        expect(peer.port.paragraphs().map((p) => p.paragraphId)).toEqual(ids);
+      for (const paragraphs of [reopened, restart.read()]) {
+        expect(textOf(paragraphs)).toBe(words);
+        expect(paragraphs.map((p) => p.id)).toEqual(ids);
+      }
     } finally {
       restart.destroy();
     }
-    return readWord(saved.bytes);
+    return reopened;
   };
   return { paragraph, document, edit, verify, undo: (id: string) => run(agent.undo(id)) };
 }
@@ -83,16 +91,6 @@ it("keeps a full-range thread anchored to the original text following a split", 
   await edit([{ op: "replyComment", paragraph, commentId: id, text: "Checked" }]);
   expect(verify("First|Anchor|End")[1]?.comments?.[1]?.parentId).toBe(id);
 });
-it("keeps imported citation content on the original paragraph", async () => {
-  const { paragraph, edit, verify, document } = room(
-    "<w:p>" + runXml("Study ") + citationXml("Ref") + "</w:p>",
-  );
-  const text = document.read()[0]!.text;
-  await edit([{ op: "insert", before: paragraph, text: ["New"] }]);
-  // The collaboration port counts the whole citation as one object.
-  expect(verify("New|" + text + "|End", "New|Study \uFFFC|End")[1]?.id).toBe(paragraph);
-  expect(partOf(document.save().bytes)).toContain("ZOTERO_ITEM");
-});
 it("keeps tracked insertions separate from the original and undoes them as a unit", async () => {
   const { paragraph, edit, verify, undo } = room();
   const insert = await edit([{ op: "insert", before: paragraph, text: ["New"] }], true);
@@ -133,16 +131,17 @@ it("can insert at an empty paragraph without giving its ID to new text", async (
   await edit([{ op: "insert", before: paragraph, text: ["Title"] }]);
   expect(verify("Title||End")[1]?.id).toBe(paragraph);
 });
-it("does not move a leading citation into the new paragraph", async () => {
+it("keeps leading and trailing citations on the original paragraph", async () => {
   const { paragraph, document, edit, verify } = room(
-    "<w:p>" + citationXml("Ref") + runXml(" anchor") + "</w:p>",
+    "<w:p>" + citationXml("First") + runXml(" anchor ") + citationXml("Last") + "</w:p>",
   );
   const text = document.read()[0]!.text;
   await edit([{ op: "insert", before: paragraph, text: ["New"] }]);
-  expect(verify("New|" + text + "|End", "New|\uFFFC anchor|End")[1]?.id).toBe(paragraph);
+  // The collaboration port counts each citation as one object.
+  expect(verify("New|" + text + "|End", "New|\uFFFC anchor \uFFFC|End")[1]?.id).toBe(paragraph);
   const xml = partOf(document.save().bytes).split("</w:p>");
   expect(xml[0]).not.toContain("fldChar");
-  expect(xml[1]).toContain("ZOTERO_ITEM");
+  expect(xml[1]?.match(/ZOTERO_ITEM/gu)).toHaveLength(2);
 });
 
 it("leaves the anchor ID on the original paragraph after a table-only insertion", async () => {

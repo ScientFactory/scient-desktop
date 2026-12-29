@@ -9,7 +9,7 @@ const KEY = "scient-office-copies";
  * cannot write this list, so a paste whose content is on it keeps them. Every Scient window reads
  * the same list. The editor's patch calls these.
  */
-export const ownCopies = {
+const ownCopies = {
   own: new WeakSet<Uint8Array>(),
   pasting: false,
   list(): string[] {

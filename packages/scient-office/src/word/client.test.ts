@@ -12,6 +12,7 @@ const settled = async () => {
 };
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const DOSE = ["Dose 100 mg", "End"];
+const OUTSIDE = ["Outside", "End"];
 
 /** A window that has the turn, on a server that never answers. */
 async function open(
@@ -33,53 +34,47 @@ async function open(
   await become(documentId, lines);
   return Object.assign(page, { become });
 }
-const EDITS: Readonly<Record<string, (page: TestClient) => void>> = {
-  "its last digit deleted": (page) => page.erase(0, 7, 8),
-  "erased and typed anew": (page) => {
+const edits = {
+  deleteDigit: (page: TestClient) => page.erase(0, 7, 8),
+  retype: (page: TestClient) => {
     page.erase(0, 5, 8);
     page.type(0, "10", 5);
   },
 };
-/** What the next one shows, when the file was replaced after the window closed or while it was open. */
+
+/** Both the live session and the shelf hand edits to the same draft comparison. */
 async function replaced(
-  how: string,
+  how: "closed" | "open",
   edit: (page: TestClient) => void,
   lines: ReadonlyArray<string>,
-  had: ReadonlyArray<string> = DOSE,
 ) {
   const shelf = new TestShelf();
-  const first = await open(shelf, "one", "old", had);
+  const first = await open(shelf, "one");
   edit(first);
   if (how === "closed") first.close();
   else await first.become("new", lines);
   const page = how === "closed" ? await open(shelf, "two", "new", lines) : first;
   expect(page.texts).toEqual(lines);
-  return page;
+  return [page.drafts, page.view.refused];
 }
 
-describe.each(["closed", "open"])("a file that is replaced while the window is %s", (how) => {
-  it.each(Object.entries(EDITS))("leaves a number that got shorter: %s", async (_, edit) => {
-    const page = await replaced(how, edit, ["Outside", "End"]);
-    expect([page.drafts, page.view.refused]).toEqual([["Dose 10 mg"], null]);
+describe("a file replaced while edits were pending", () => {
+  it.each([
+    ["closed", "deleteDigit", OUTSIDE, ["Dose 10 mg"]],
+    ["open", "retype", OUTSIDE, ["Dose 10 mg"]],
+    ["closed", "retype", ["Dose 10 mg", "End"], []],
+    ["open", "deleteDigit", ["Dose 10 mg daily", "End"], []],
+  ] as const)("keeps only a missing dose correction (%s, %s)", async (how, edit, lines, drafts) => {
+    expect(await replaced(how, edits[edit], lines)).toEqual([drafts, null]);
   });
-  it.each(Object.entries(EDITS))("says nothing when it is in there: %s", async (_, edit) => {
-    for (const line of ["Dose 10 mg", "Dose 10 mg daily"]) {
-      const page = await replaced(how, edit, [line, "End"]);
-      expect([page.drafts, page.view.refused]).toEqual([[], null]);
-    }
-  });
-  it("says that a paragraph was not emptied, unless it is empty or gone there", async () => {
+  it("reports a failed erasure unless the paragraph is empty or gone", async () => {
     const empty = (page: TestClient) => page.erase(1, 0, 3);
-    const there = await replaced(how, empty, ["Dose 100 mg", "End"]);
-    expect([there.drafts, there.view.refused]).toEqual([[], "stale"]);
-    for (const lines of [["Dose 100 mg", ""], ["Dose 100 mg"]]) {
-      const page = await replaced(how, empty, lines);
-      expect([page.drafts, page.view.refused]).toEqual([[], null]);
-    }
+    expect(await replaced("closed", empty, DOSE)).toEqual([[], "stale"]);
+    for (const lines of [["Dose 100 mg", ""], ["Dose 100 mg"]])
+      expect(await replaced("closed", empty, lines)).toEqual([[], null]);
   });
-  it("says that something else than text was not done", async () => {
-    const page = await replaced(how, (each) => each.bold(0), ["Outside", "End"]);
-    expect([page.drafts, page.view.refused]).toEqual([[], "stale"]);
+  it("reports formatting that could not be carried over", async () => {
+    expect(await replaced("open", (page) => page.bold(0), OUTSIDE)).toEqual([[], "stale"]);
   });
   it("leaves what they changed back, if someone changed that place", async () => {
     const edit = (page: TestClient) => {
@@ -93,8 +88,7 @@ describe.each(["closed", "open"])("a file that is replaced while the window is %
       ["Dose 5100 mg", ["Dose 100 mg"]],
       ["Dose 250 mg", ["Dose 100 mg"]],
     ] as const) {
-      const page = await replaced(how, edit, [line, "End"]);
-      expect([page.drafts, page.view.refused]).toEqual([drafts, null]);
+      expect(await replaced("closed", edit, [line, "End"])).toEqual([drafts, null]);
     }
   });
 });
@@ -120,7 +114,6 @@ async function older(draft?: string) {
   };
   return { shelf, window, isThere };
 }
-const OUTSIDE = ["Outside", "End"];
 
 it.each(["old", "new"])(
   "says once that a new look was not done before the last window closed: %s",
