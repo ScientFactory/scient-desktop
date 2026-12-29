@@ -333,6 +333,12 @@ function installSource(source, directory, platform) {
   return executable;
 }
 
+// electron-builder writes the rehearsal's three-part version with a zero Windows revision.
+export function matchesWindowsProductVersion(installed, version) {
+  const productVersion = installed.split("+")[0];
+  return productVersion === version || productVersion === `${version}.0`;
+}
+
 function installedTarget(executable, platform, target) {
   try {
     if (platform === "linux") {
@@ -367,7 +373,7 @@ function installedTarget(executable, platform, target) {
         env: { ...process.env, SCIENT_CANDIDATE: executable },
       },
     ).trim();
-    return installed.split("+")[0] === target.manifest.version;
+    return matchesWindowsProductVersion(installed, target.manifest.version);
   } catch {
     // The bundle or executable can briefly disappear during replacement.
     return false;
@@ -698,13 +704,58 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     NodePath.resolve(executable).toLowerCase(),
     "Refusing to stop a PID not owned by the installed qualification app",
   );
-  // Without /F, taskkill asks the windows to close; the app then quits as it does for any window close.
-  if (platform === "win32")
-    NodeChildProcess.execFileSync("taskkill", ["/PID", String(pid)], {
-      stdio: "pipe",
-      timeout: STEP_TIMEOUT,
-    });
-  else process.kill(pid, "SIGTERM");
+  if (platform === "win32") {
+    // A window close isn't Quit. Exercise the default hold-to-quit shortcut on the disposable
+    // runner and hold process handles so we can distinguish lost traces from a surviving backend.
+    const result = JSON.parse(
+      powershell(`${windowsCapture}
+      $ErrorActionPreference = 'Stop'
+      $app = [System.Diagnostics.Process]::GetProcessById(${pid})
+      $null = $app.Handle
+      $children = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' |
+        Where-Object { $_.CommandLine -like '*--bootstrap-fd*' -and $_.ExecutablePath -eq $app.MainModule.FileName })
+      if ($children.Count -ne 1) { throw 'Expected one local backend before Quit' }
+      $backend = [System.Diagnostics.Process]::GetProcessById($children[0].ProcessId)
+      $null = $backend.Handle
+      [ScientWindows]::Quit($app.MainWindowHandle, ${pid})
+      if (-not $app.WaitForExit(45000)) { throw 'Updated app did not quit' }
+      @{
+        exitCode = $app.ExitCode
+        backendExited = $backend.HasExited
+        backendStoppedBeforeExit = $backend.HasExited -and ($backend.ExitTime -le $app.ExitTime)
+      } | ConvertTo-Json -Compress
+    `),
+    );
+    console.log("Native Windows Quit:", result);
+    NodeAssert.equal(result.exitCode, 0, "The updated Windows app must exit cleanly");
+    NodeAssert.ok(result.backendStoppedBeforeExit, "Backend outlived the Windows main process");
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+}
+
+export function requireWindowsShutdown(text) {
+  const spans = text
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const quit = spans.find(
+    (span) =>
+      span.name === "desktop.lifecycle.beforeQuit" &&
+      span.events?.some((event) => event.name === "before-quit received"),
+  );
+  NodeAssert.ok(quit?.spanId && quit.exit?._tag === "Success", "Missing successful before-quit");
+  NodeAssert.ok(
+    spans.some(
+      (span) =>
+        span.name === "desktop.lifecycle.requestShutdownAndWait" &&
+        span.parentSpanId === quit.spanId &&
+        span.exit?._tag === "Success",
+    ),
+    "Quit did not complete backend shutdown",
+  );
+  NodeAssert.doesNotMatch(text, /exiting before shutdown completed/);
 }
 
 // /proc/<pid>/stat is "pid (comm) state ppid …"; comm may itself contain ") ".
@@ -1030,6 +1081,34 @@ async function appVersion(page) {
   return (await page.evaluate(() => window.desktopBridge.getUpdateState())).currentVersion;
 }
 
+// change() arms autosave immediately, but restoreJournal() can re-arm it after insertText
+// returns if the first edit raced the initial draft read. Cover the entire unsaved-edit
+// observation, not just the keystroke. Restore normal timers before asking for a restart.
+export async function insertUnsavedEdit(page, text, observe) {
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    let blocked = 0;
+    window.__qualificationRestoreTimers = () => {
+      window.setTimeout = schedule;
+      delete window.__qualificationRestoreTimers;
+      return blocked;
+    };
+    window.setTimeout = (handler, delay, ...args) => {
+      if (delay !== 500) return schedule(handler, delay, ...args);
+      blocked++;
+      return 0;
+    };
+  });
+  let blocked;
+  try {
+    await page.keyboard.insertText(text);
+    await observe?.();
+  } finally {
+    blocked = await page.evaluate(() => window.__qualificationRestoreTimers());
+  }
+  NodeAssert.ok(blocked > 0, "The edit did not arm the expected autosave timer");
+}
+
 // The same reach the product's own restart receipt observes (workspaceReadiness.ts), on this
 // launch: the project's breadcrumb control and the chat composer, enabled and on top.
 async function requireRestoredWorkspace(page, projectName) {
@@ -1213,6 +1292,29 @@ public static class ScientWindows {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  public static void Quit(IntPtr window, uint pid) {
+    uint owner;
+    GetWindowThreadProcessId(window, out owner);
+    if (owner != pid || !IsWindowVisible(window)) throw new Exception("No owned main window");
+    SetForegroundWindow(window);
+    if (GetForegroundWindow() != window) throw new Exception("Scient is not foreground");
+    const byte control = 0x11, q = 0x51;
+    const uint up = 2;
+    try {
+      keybd_event(control, 0, 0, UIntPtr.Zero);
+      // The Windows shortcut requires repeated keydowns, not just a delay before keyup.
+      for (int i = 0; i < 17 && GetForegroundWindow() == window; i++) {
+        keybd_event(q, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+      }
+    } finally {
+      keybd_event(q, 0, up, UIntPtr.Zero);
+      keybd_event(control, 0, up, UIntPtr.Zero);
+    }
+  }
   public static string List(uint pid) {
     SetProcessDPIAware();
     var rows = new List<string>();
@@ -1657,6 +1759,12 @@ async function qualify(options) {
     }
     if (options.scenario === "automatic-quit") {
       NodeAssert.equal(await page.evaluate(() => window.desktopBridge.getAutomaticUpdates()), true);
+      if (platform === "win32") {
+        NodeAssert.ok(
+          installedTarget(executable, platform, source),
+          "The Windows version probe must recognize the installed source before quitting",
+        );
+      }
       await app.quit();
       // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
       const deadline = Date.now() + TIMEOUT;
@@ -1771,6 +1879,13 @@ async function qualify(options) {
         passed: true,
       };
     } else {
+      if (platform === "win32") {
+        NodeAssert.equal(
+          await page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+          true,
+          "The source must use the default Windows background setting",
+        );
+      }
       const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
       const observation = new AbortController();
       const completion = waitForTrace(
@@ -1788,38 +1903,26 @@ async function qualify(options) {
       const editedSentinel = `${sentinel}Unsaved edit must survive native restart.\n`;
       try {
         await page.keyboard.press("ControlOrMeta+p");
-        await page.getByPlaceholder("Search files…", { exact: true }).fill("sentinel.txt");
-        await page.getByText("sentinel.txt", { exact: true }).first().click();
+        // The fixture has just one file. Narrowing the search keeps the old row visible
+        // but ignores clicks until the second query completes.
+        await page.getByRole("option", { name: /sentinel\.txt/ }).click({ timeout: TIMEOUT });
         // The file editor, found by the file's own text: the chat composer is a textbox too.
         const editor = page
           .locator("[data-content]")
           .filter({ hasText: "Synthetic restart qualification" })
           .first();
         await editor.waitFor({ state: "visible", timeout: TIMEOUT });
-        // Autosave (a 500 ms debounce) would save the edit by itself and hide a broken save
-        // barrier, so its timer is dropped while the edit is typed; every other timer and RPC
-        // runs normally. The barrier is then the only thing that can save this edit.
-        await page.evaluate(() => {
-          const schedule = window.setTimeout;
-          window.__qualificationRestoreTimers = () => {
-            window.setTimeout = schedule;
-          };
-          window.setTimeout = (handler, delay, ...args) =>
-            delay === 500 ? 0 : schedule(handler, delay, ...args);
-        });
         await editor.locator("[data-line]").first().click();
         await page.keyboard.press("ControlOrMeta+a");
-        await page.keyboard.insertText(editedSentinel);
-        await page.evaluate(() => window.__qualificationRestoreTimers());
-        await page
+        const editedLine = page
           .locator("[data-content] > [data-line]")
-          .filter({
-            hasText: "Unsaved edit must survive native restart.",
-          })
-          .first()
-          .waitFor({ state: "visible", timeout: TIMEOUT });
-        // Long enough for any autosave that escaped to have written the file.
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+          .filter({ hasText: "Unsaved edit must survive native restart." })
+          .first();
+        await insertUnsavedEdit(page, editedSentinel, async () => {
+          await editedLine.waitFor({ state: "visible", timeout: TIMEOUT });
+          // Long enough for any autosave that escaped to have written the file.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        });
         NodeAssert.equal(
           NodeFS.readFileSync(NodePath.join(project, "sentinel.txt"), "utf8"),
           sentinel,
@@ -1846,22 +1949,10 @@ async function qualify(options) {
             /Saving your work/,
             "The second edit must be made before the final save starts",
           );
-          await page.evaluate(() => {
-            const schedule = window.setTimeout;
-            window.__qualificationRestoreTimers = () => {
-              window.setTimeout = schedule;
-            };
-            window.setTimeout = (handler, delay, ...args) =>
-              delay === 500 ? 0 : schedule(handler, delay, ...args);
-          });
-          await page
-            .locator("[data-content] > [data-line]")
-            .filter({ hasText: "Unsaved edit must survive native restart." })
-            .first()
-            .click();
+          await editedLine.click();
           await page.keyboard.press("Meta+ArrowDown");
-          await page.keyboard.insertText(duringPreparation);
-          await page.evaluate(() => window.__qualificationRestoreTimers());
+          // The first save has already finished journal initialization.
+          await insertUnsavedEdit(page, duringPreparation);
         }
         await completion;
         // The settled receipt follows readiness by about a second plus a trace flush; when it
@@ -1905,17 +1996,29 @@ async function qualify(options) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         NodeAssert.equal(processAlive(sourceMainPid), false, "The old app must exit after handoff");
         captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+        // Do not let the old app's quit or the subsequent manual launch supply these receipts.
+        const beforeClose = platform === "win32" ? NodeFS.statSync(trace).size : undefined;
         quitOwnedUpdatedProcess(updatedPid, executable, platform);
         NodeAssert.ok(
           await waitForExit(updatedPid, STEP_TIMEOUT),
           "The natively relaunched app must quit normally",
         );
         updatedPidQuit = true;
+        if (beforeClose !== undefined) {
+          requireWindowsShutdown(NodeFS.readFileSync(trace).subarray(beforeClose).toString("utf8"));
+        }
         // The natively relaunched app was started without switches, so its restored workspace is
         // checked in the next ordinary launch of the installed target.
         relaunched = await launch("relaunched-app");
         requireSingleMain(relaunched.pid, executable, platform);
         NodeAssert.equal(await appVersion(relaunched.page), target.manifest.version);
+        if (platform === "win32") {
+          NodeAssert.equal(
+            await relaunched.page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+            true,
+            "The Windows upgrade must preserve the default background setting",
+          );
+        }
         await requireRestoredWorkspace(relaunched.page, NodePath.basename(project));
         await relaunched.page.screenshot({
           path: NodePath.join(evidence, "restored-workspace.png"),
@@ -1930,6 +2033,14 @@ async function qualify(options) {
           sourceSha512: source.file.sha512,
           targetSha512: target.file.sha512,
           ...(macDownload && { download: macDownload }),
+          ...(platform === "win32" && {
+            windowsRelaunch: {
+              backgroundRunning: true,
+              quitMethod: "hold-ctrl-q",
+              exitCode: 0,
+              backendShutdownConfirmed: true,
+            },
+          }),
           signatures:
             platform === "linux"
               ? "manifest-sha512"

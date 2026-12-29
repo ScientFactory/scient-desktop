@@ -3583,6 +3583,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
+    // SCIENT-FORK:START — reset ZIP compression around stable files inside the signed ASAR.
+    if (target === "dmg" || target === "zip") {
+      buildConfig.artifactBuildCompleted = path.join(repoRoot, "scripts/scient/macUpdateZip.ts");
+    }
+    // SCIENT-FORK:END
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",

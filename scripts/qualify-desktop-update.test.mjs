@@ -6,24 +6,99 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   browserProcessId,
   createQualificationFeedHandler,
   devToolsActivePort,
   devToolsEndpoint,
+  insertUnsavedEdit,
   launchInstalled,
   linuxMainCandidates,
   observeMacRecovery,
+  matchesWindowsProductVersion,
   payload,
   prepareMacUpdateCache,
   qualifyTiming,
   requireGracefulQuit,
   requireMacDeferral,
+  requireWindowsShutdown,
   timingEvents,
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
+
+test("Windows window close needs a completed shutdown from that same Quit", () => {
+  const quit = JSON.stringify({
+    name: "desktop.lifecycle.beforeQuit",
+    spanId: "quit",
+    exit: { _tag: "Success" },
+    events: [{ name: "before-quit received" }],
+  });
+  const shutdown = (parentSpanId, result) =>
+    JSON.stringify({
+      name: "desktop.lifecycle.requestShutdownAndWait",
+      parentSpanId,
+      exit: { _tag: result },
+    });
+  const complete = `${shutdown("quit", "Success")}\n${quit}\n`;
+  requireWindowsShutdown(complete);
+  NodeAssert.throws(() => requireWindowsShutdown(quit), /backend shutdown/);
+  NodeAssert.throws(() => requireWindowsShutdown(shutdown("quit", "Success")), /before-quit/);
+  for (const other of [shutdown("old", "Success"), shutdown("quit", "Failure")]) {
+    NodeAssert.throws(() => requireWindowsShutdown(`${other}\n${quit}`), /backend shutdown/);
+  }
+  NodeAssert.throws(() =>
+    requireWindowsShutdown(
+      `${complete}{"name":"desktop main process exiting before shutdown completed"}`,
+    ),
+  );
+});
+
+test("recognizes the Windows revision suffix without accepting an old or different build", () => {
+  for (const installed of ["0.0.215", "0.0.215.0", "0.0.215.0+build"]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), true);
+  }
+  for (const installed of ["0.0.214.0", "0.0.215.1", "0.0.215.0.0", "0.0.215-beta", ""]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), false);
+  }
+});
+
+test("holds a late journal autosave until the unsaved edit is checked, then restores timers", async () => {
+  const scheduled = [];
+  const schedule = (callback, delay, ...args) => scheduled.push({ callback, delay, args });
+  const save = () => {};
+  const render = () => {};
+  const page = {
+    evaluate: async (fn) => fn(),
+    keyboard: { insertText: async () => window.setTimeout(save, 500) },
+  };
+  vi.stubGlobal("window", { setTimeout: schedule });
+  try {
+    await insertUnsavedEdit(page, "first", async () => {
+      // restoreJournal finishes with pending changes after keyboard.insertText has resolved.
+      window.setTimeout(save, 500);
+      window.setTimeout(render, 16, "frame");
+    });
+    NodeAssert.deepEqual(scheduled, [{ callback: render, delay: 16, args: ["frame"] }]);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await insertUnsavedEdit(page, "during preparation");
+    NodeAssert.equal(scheduled.length, 1);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await NodeAssert.rejects(
+      insertUnsavedEdit(page, "failed", async () => {
+        throw new Error("editor disappeared");
+      }),
+      /editor disappeared/,
+    );
+    NodeAssert.equal(window.setTimeout, schedule);
+    page.keyboard.insertText = async () => window.setTimeout(save, 600);
+    await NodeAssert.rejects(insertUnsavedEdit(page, "changed debounce"), /did not arm/);
+    NodeAssert.equal(window.setTimeout, schedule);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("only seeds a fresh updater cache named by the signed app", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-cache-"));
