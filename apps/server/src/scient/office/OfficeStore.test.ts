@@ -23,6 +23,7 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import * as DocumentBroker from "../documents/DocumentHostBroker.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { OfficeDocument, readWord } from "@scientfactory/scient-office";
 import type {
   OfficeEvent,
@@ -255,6 +256,18 @@ const windowOn = Effect.fn("windowOn")(function* (
   yield* whenVisible(editor, () => editor.client.view().version !== null);
   return { editor, authors, shelf, connect, cut, hears };
 });
+// The browser's turn uses Date for typing activity. Simulate a pause after
+// acknowledgement without replacing the server's timers or its filesystem.
+const typingClock = Effect.acquireRelease(
+  Effect.sync(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    return () => {
+      vi.advanceTimersByTime(2_000);
+    };
+  }),
+  () => Effect.sync(() => vi.useRealTimers()),
+);
+
 /** Its letters are in, and the server has them. */
 const settled = (editor: Editor) =>
   whenVisible(editor, () => {
@@ -540,11 +553,13 @@ describe("OfficeStore", () => {
       NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
+          const pause = yield* typingClock;
           const { editor } = yield* windowOn(on, store, "ada");
           const before = yield* read(on)(store);
           const [dose, text] = before.paragraphs.map(({ id }) => id) as [string, string];
           editor.type(0, "0", 6);
           yield* settled(editor);
+          pause();
           const reads = read(on)(store);
           const propose = (old: string) =>
             store.edit(
@@ -572,6 +587,7 @@ describe("OfficeStore", () => {
           yield* until(() => editor.texts[1] === "Summary");
           editor.type(1, "A ");
           yield* settled(editor);
+          pause();
           const no = yield* Effect.flip(store.undo(at(on), AGENT, again.edit!));
           expect(no.message).toContain("cannot be taken back alone");
           expect(editor.texts).toEqual(["Dose 10 g", "A Summary"]);
@@ -670,6 +686,7 @@ describe("OfficeStore", () => {
             : ["Dose 10 mg|New|Text", "Dose 10 mg!|New|Text"];
         yield* serve(on, (store) =>
           Effect.gen(function* () {
+            const pause = yield* typingClock;
             const { editor } = yield* windowOn(on, store, "ada");
             const [first] = (yield* read(on)(store)).paragraphs;
             yield* read(on, "agent:2")(store);
@@ -698,6 +715,7 @@ describe("OfficeStore", () => {
             yield* until(() => editor.texts.join("|") === done);
             editor.type(0, "!", editor.texts[0]!.length);
             yield* settled(editor);
+            pause();
             // What came of it is still told, with what someone made of it since.
             const last = yield* ask(on, store, id, op);
             expect([last.isRepeated, last.superseded.length]).toEqual([
@@ -1238,6 +1256,7 @@ describe("OfficeStore", () => {
       NodeFS.writeFileSync(on.file, smallFile(["abc", "def"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
+          const pause = yield* typingClock;
           const ada = yield* windowOn(on, store, "ada");
           const ben = yield* windowOn(on, store, "ben");
           ada.editor.type(0, "X", 3);
@@ -1248,6 +1267,7 @@ describe("OfficeStore", () => {
           ben.editor.type(1, "Z");
           yield* TestClock.adjust(1_500);
           yield* settled(ben.editor);
+          pause();
           yield* ada.connect;
           yield* whenVisible(ada.editor, () => ada.editor.texts[1] === "Zdef");
           expect([ada.editor.texts[0], ada.editor.drafts]).toEqual(["abcX", []]);
@@ -1336,10 +1356,12 @@ describe("OfficeStore", () => {
       NodeFS.writeFileSync(on.file, smallFile(["Dose 1 mg", "Text"]));
       yield* serve(on, (store) =>
         Effect.gen(function* () {
+          const pause = yield* typingClock;
           const { paragraphs } = yield* read(on)(store);
           const { editor } = yield* windowOn(on, store, "ada");
           editor.type(0, "2", 5);
           yield* settled(editor);
+          pause();
           NodeFS.writeFileSync(on.file, smallFile(["Dose 3 mg", "Text!"]));
           // It goes in when she pauses.
           yield* TestClock.adjust(1_500);

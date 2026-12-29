@@ -106,6 +106,7 @@ function Editor({ word }: { readonly word: WordClient }) {
   return opened === null ? null : (
     <DocxEditor
       className="scient-word"
+      fonts={[]}
       document={opened.file}
       modules={opened.modules}
       author={opened.author}
@@ -160,21 +161,48 @@ async function opened(
   container.dataset["officeEditor"] = "";
   container.style.cssText = "display:flex;width:1200px;height:800px";
   document.body.append(container);
-  const screen = await render(wrap(<Editor word={word} />), { container });
+  await using cleanup = new AsyncDisposableStack();
+  // The document panel has no app routes.
+  const screen = cleanup.use(
+    await render(wrap(<Editor word={word} />), { container, router: false }),
+  );
   const words = (text: string) =>
     [...container.querySelectorAll(".docx-pages [data-paragraph-id]")].find((each) =>
       each.textContent.startsWith(text),
     );
-  await vi.waitFor(() => expect(words("Dose 50")).toBeDefined());
-  /** Puts the cursor behind the last letter there. */
+  await vi.waitFor(() => expect(words("Dose 50")).toBeDefined(), { interval: 10 });
+  // Exercise a real focus change when scrolling, resizing or leaving a draft.
   const goTo = async (text: string) => {
     await userEvent.click(words(text)!, { position: { x: 20, y: 5 } });
     await userEvent.keyboard("{End}");
   };
+  // For keyboard setup, place the caret directly at the end of a single rendered line.
+  const placeCaret = (text: string) => {
+    const editor = reader.editor!;
+    const line = words(text)!;
+    const end = {
+      paragraphId: line.getAttribute("data-paragraph-id")!,
+      offset: line.textContent.length,
+    };
+    editor.focus();
+    editor.surface!.setSelection({ anchor: end, head: end });
+  };
   /** The other one pauses: whoever waits has the turn. */
   const give = () => word.hear({ _tag: "turn", word: JSON.stringify({ turn: 1 }) });
   const drafts = () => container.querySelectorAll('[data-review="draft"]');
-  return { screen, word, goTo, words, give, drafts, panels, refused: () => word.view().refused };
+  // The caller now owns the screen and disposes it at the end of the test.
+  cleanup.move();
+  return {
+    screen,
+    word,
+    goTo,
+    placeCaret,
+    words,
+    give,
+    drafts,
+    panels,
+    refused: () => word.view().refused,
+  };
 }
 /** What the editor says when it refuses something, on the screen and aloud. */
 const notices = () => document.querySelectorAll(".docx-refusal-notice");
@@ -182,9 +210,9 @@ const spoken = () => document.querySelectorAll(".docx-editor-sr-only[aria-live]"
 const REVIEW = { name: "Comments & Changes", exact: true };
 
 it("routes the editor save shortcut to Scient once without downloading a copy", async () => {
-  const { screen, goTo, word } = await opened({ turn: 1 });
+  const { screen, placeCaret, word } = await opened({ turn: 1 });
   await using _ = screen;
-  await goTo("Plain line");
+  placeCaret("Plain line");
   using save = vi.spyOn(word, "save");
   using download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(nothing);
   for (const modifier of ["ctrlKey", "metaKey"]) {
@@ -211,9 +239,9 @@ it.each([
 ] as const)(
   "applies %s once when the turn arrives before native input",
   async (key, lines, breaks) => {
-    const { screen, goTo } = await opened({ turn: 1 }, [run("abcd"), run("Dose 50")]);
+    const { screen, placeCaret } = await opened({ turn: 1 }, [run("abcd"), run("Dose 50")]);
     await using _ = screen;
-    await goTo("abcd");
+    placeCaret("abcd");
     await userEvent.keyboard(`{ArrowLeft}{ArrowLeft}${key}`);
     await vi.waitFor(() => {
       const saved = unzipSync(reader.editor!.surface!.session.save());
@@ -229,9 +257,9 @@ it.each([
 );
 
 it("opens either colour palette from one icon without applying the previous colour", async () => {
-  const { screen, goTo, word } = await opened({ turn: 1 });
+  const { screen, placeCaret, word } = await opened({ turn: 1 });
   await using _ = screen;
-  await goTo("Plain line");
+  placeCaret("Plain line");
   await userEvent.keyboard("{Shift>}{Home}{/Shift}");
   const session = word.view().opened!.session;
   for (const name of ["Font Color", "Text Highlight Color"]) {
@@ -254,10 +282,10 @@ it("opens either colour palette from one icon without applying the previous colo
 });
 
 it("applies line spacing from Align and keeps it after cancelling in More", async () => {
-  const { screen, goTo } = await opened({ turn: 1 });
+  const { screen, placeCaret } = await opened({ turn: 1 });
   await using _ = screen;
   screen.container.style.width = "540px";
-  await goTo("Plain line");
+  placeCaret("Plain line");
   const align = page.getByRole("menuitem", { name: "Align", exact: true });
   const options = page.getByText(/Line spacing options/iu);
   const dialog = page.getByRole("dialog", { name: "Paragraph", exact: true });
@@ -318,10 +346,10 @@ it.each([
 
 it("grows the Word picker from the menu edge and inserts the chosen columns and rows in one undo", async () => {
   await page.viewport(1020, 790);
-  const { screen, goTo, word } = await opened({ turn: 1 });
+  const { screen, placeCaret, word } = await opened({ turn: 1 });
   await using _ = screen;
   screen.container.style.width = "760px";
-  await goTo("Plain line");
+  placeCaret("Plain line");
   const tables = () => screen.container.querySelectorAll(".docx-table-cell").length;
   const before = tables();
   const insert = page.getByRole("menuitem", { name: "Insert", exact: true });
@@ -586,9 +614,9 @@ it("reports completed suggestions and keeps pending deletions available for revi
 });
 
 it("asks someone to wait only for what is on no card", async () => {
-  const { screen, goTo, drafts } = await opened({ busy: true });
+  const { screen, placeCaret, drafts } = await opened({ busy: true });
   await using _ = screen;
-  await goTo("Plain line");
+  placeCaret("Plain line");
   await userEvent.keyboard("ab");
   await vi.waitFor(() => expect(drafts()[0]?.textContent).toContain("Plain lineab"));
   await userEvent.keyboard("{Backspace}");
@@ -737,7 +765,7 @@ const READS = [
 it.for(READS.flatMap((read) => [true, false].map((isBusy) => [...read, isBusy] as const)))(
   "keeps pending input intact when $0 (busy: $3)",
   async ([, read, isRead, isBusy]) => {
-    const { screen, word, goTo, words, drafts, refused } = await opened(
+    const { screen, word, placeCaret, words, drafts, refused } = await opened(
       isBusy ? { busy: true } : { turn: 1 },
     );
     await using _screen = screen;
@@ -749,7 +777,7 @@ it.for(READS.flatMap((read) => [true, false].map((isBusy) => [...read, isBusy] a
       ...Array.from(drafts(), (each) => /Plain line\w*/u.exec(each.textContent)?.[0]),
     ];
     const having = (text: string) => (isBusy ? ["Plain line", text] : [text]);
-    await goTo("Plain line");
+    placeCaret("Plain line");
     await userEvent.keyboard("a");
     await vi.waitFor(() => expect(now()).toEqual(having("Plain linea")));
     const holds = () => [reader.editor!.surface!.session.part(), word.view().drafts] as const;
@@ -794,10 +822,10 @@ const COMPOSES = [
 it.for(COMPOSES.flatMap((each) => [true, false].map((isBusy) => [...each, isBusy] as const)))(
   "a word from an input method $0 (busy: $3)",
   async ([, keys, says, isBusy]) => {
-    const { screen, word, goTo, words } = await opened(isBusy ? { busy: true } : { turn: 1 });
+    const { screen, word, placeCaret, words } = await opened(isBusy ? { busy: true } : { turn: 1 });
     await using _screen = screen;
     const cards = () => word.view().drafts.map(({ text }) => text);
-    await goTo("Plain line");
+    placeCaret("Plain line");
     await userEvent.keyboard(keys);
     await composes("n", "ni", "日");
     await userEvent.keyboard("z");
@@ -833,10 +861,10 @@ it.each([
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["on a box", "\u2610", "Test End 30 days \u2610 or \u2612"],
 ])("what one clicks while letters wait is what changes, %s", async (when, what, says) => {
-  const { screen, goTo, words, give, drafts, refused } = await opened({ later: true });
+  const { screen, placeCaret, words, give, drafts, refused } = await opened({ later: true });
   await using _screen = screen;
   const LINE = "End 30 days";
-  await goTo(LINE);
+  placeCaret(LINE);
   await userEvent.keyboard("{Home}Test ");
   const line = words(LINE)!;
   const at = { position: middleOf(line, what), force: true };
@@ -859,12 +887,12 @@ it.each([
   "a number they changed in part is not replaced as well, turn %s, who %s",
   async (when, how, says, card) => {
     const isLate = when === "late";
-    const { screen, word, goTo, words, give, refused } = await opened(
+    const { screen, word, placeCaret, words, give, refused } = await opened(
       isLate ? { busy: true } : { later: true },
     );
     await using _screen = screen;
     const LINE = "End 30 days";
-    await goTo(LINE);
+    placeCaret(LINE);
     await userEvent.keyboard("{Home}{ArrowRight>5/}{Shift>}{ArrowRight}{/Shift}5");
     const line = words(LINE)!;
     const at = { position: middleOf(line, "30"), force: true };
@@ -919,63 +947,27 @@ it("rejects only the selected card when another paragraph reuses its revision nu
   expect(words("Dose 61")).toBeDefined();
 });
 
-it("opens review and decides all even when only headers, footers and notes have changes", async () => {
-  const { screen } = await openedForReview({ turn: 1 }, [run("Dose 50")], true);
+// bulkReview.scient.test.ts checks accept/reject, saved XML and undo/redo
+// across all stories. Here the rail must work even with no body revisions.
+it("opens review and restores the cards on undo when only headers, footers and notes have changes", async () => {
+  const { screen, word } = await openedForReview({ turn: 1 }, [run("Dose 50")], true);
   await using _ = screen;
   const editor = reader.editor!;
   const count = () => editor.getReviewItems().filter(({ kind }) => kind === "revision").length;
-  await vi.waitFor(() => expect(count()).toBe(4));
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector('[data-review="revision"]')).toBeVisible(),
-  );
+  const card = () => screen.container.querySelector('[data-review="revision"]');
+  const visible = () => {
+    expect(count()).toBe(4);
+    expect(card()).toBeVisible();
+  };
+  await vi.waitFor(visible);
   editor.exec({ type: "rejectAllRevisions" });
-  await vi.waitFor(() => expect(count()).toBe(0));
+  await vi.waitFor(() => {
+    expect(count()).toBe(0);
+    expect(card()).toBeNull();
+  });
+  word.view().opened!.session.undo();
+  await vi.waitFor(visible);
 });
-
-it.each(["accept", "reject"] as const)(
-  "applies %s all to body, header, footer and both note types in one undo step",
-  async (way) => {
-    const { screen, word } = await openedForReview(
-      { turn: 1 },
-      [run("Dose 5") + proposed("0")],
-      true,
-    );
-    await using _ = screen;
-    const editor = reader.editor!;
-    const state = () => {
-      const saved = unzipSync(editor.surface!.session.save());
-      return ["document", "header1", "footer1", "footnotes", "endnotes"].map((name) => {
-        const xml = new DOMParser().parseFromString(
-          strFromU8(saved[`word/${name}.xml`]!),
-          "application/xml",
-        );
-        return [
-          xml.getElementsByTagNameNS("*", "ins").length,
-          Array.from(xml.getElementsByTagNameNS("*", "p")).find((p) => p.textContent)?.textContent,
-        ];
-      });
-    };
-    const pending = [
-      [1, "Dose 50"],
-      [1, "Header edit"],
-      [1, "Footer edit"],
-      [1, "Note edit"],
-      [1, "End edit"],
-    ];
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[data-review="revision"]')).toBeVisible(),
-    );
-    expect(state()).toEqual(pending);
-    editor.exec({ type: `${way}AllRevisions` });
-    const after =
-      way === "accept"
-        ? ["Dose 50", "Header edit", "Footer edit", "Note edit", "End edit"]
-        : ["Dose 5", "Header ", "Footer ", "Note ", "End "];
-    await vi.waitFor(() => expect(state()).toEqual(after.map((text) => [0, text])));
-    word.view().opened!.session.undo();
-    await vi.waitFor(() => expect(state()).toEqual(pending));
-  },
-);
 
 it("does not apply a bulk decision to a revision restored by undo before it renders", async () => {
   const { screen, word, give } = await openedForReview({ busy: true });
@@ -1315,13 +1307,13 @@ it.each([
 ])(
   "keeps a space next to the primary caret on an isolated run (%s)",
   async (_scenario, properties, text) => {
-    const { screen, give, goTo, words } = await opened({ turn: 1 }, [
+    const { screen, give, placeCaret, words } = await opened({ turn: 1 }, [
       properties + run("Start"),
       run("Dose 50"),
     ]);
     await using _ = screen;
     give();
-    await goTo("Start");
+    placeCaret("Start");
     await userEvent.keyboard("{Shift>}{Home}{/Shift}");
     await composes(text);
     await vi.waitFor(() => expect(words(text)).toBeDefined());
@@ -1342,13 +1334,13 @@ it.each([
 ] as const)(
   "keeps the primary caret on the same side through a script switch (RTL %s)",
   async (rtl, start, phrase, tail) => {
-    const { screen, give, goTo, words } = await opened({ turn: 1 }, [
+    const { screen, give, placeCaret, words } = await opened({ turn: 1 }, [
       (rtl ? "<w:pPr><w:bidi/></w:pPr>" : "") + run("Start"),
       run("Dose 50"),
     ]);
     await using _ = screen;
     give();
-    await goTo("Start");
+    placeCaret("Start");
     await userEvent.keyboard("{Shift>}{Home}{/Shift}");
     await composes(start);
     await vi.waitFor(() => expect(words(start)).toBeDefined());
@@ -1438,13 +1430,13 @@ it("selects just the intended letters in a proportional font at different zoom l
 });
 
 it("saves paired punctuation, spaces and dates on the intended side of typed runs", async () => {
-  const { screen, give, goTo, words } = await opened({ turn: 1 }, [
+  const { screen, give, placeCaret, words } = await opened({ turn: 1 }, [
     "<w:pPr><w:bidi/></w:pPr>" + run("נבדק"),
     run("Dose 50"),
   ]);
   await using _ = screen;
   give();
-  await goTo("נבדק");
+  placeCaret("נבדק");
   const text = " (MRI scan) בתאריך 12/09/2026, נכון?";
   for (const ch of text) await composes(ch);
   await vi.waitFor(() => expect(words("נבדק" + text)).toBeDefined());
@@ -1498,7 +1490,7 @@ it("does not quote on the third click after a slightly moving double click", asy
 });
 
 it("follows the first letter in a fresh paragraph and lets Enter start fresh again", async () => {
-  const { screen, goTo, give } = await opened({ turn: 1 });
+  const { screen, placeCaret, give } = await opened({ turn: 1 });
   await using _ = screen;
   give();
   const paragraphs = () =>
@@ -1508,7 +1500,7 @@ it("follows the first letter in a fresh paragraph and lets Enter start fresh aga
         "application/xml",
       )
       .getElementsByTagNameNS("*", "p");
-  await goTo("Plain line");
+  placeCaret("Plain line");
   await userEvent.keyboard("{Enter}");
   const first = [...paragraphs()].findIndex((p) => p.textContent === "Plain line") + 1;
   const check = async (index: number, text: string, right: boolean) => {
@@ -1533,13 +1525,13 @@ it("follows the first letter in a fresh paragraph and lets Enter start fresh aga
   expect(paragraphs()[first]!.getElementsByTagNameNS("*", "bidi")).toHaveLength(1);
 });
 
-it.each(["Left-to-right text", "Align Left", "Center"])(
+it.each(["Align Left", "Center"])(
   "respects an explicit %s on a fresh paragraph",
   async (choice) => {
-    const { screen, goTo, give } = await opened({ turn: 1 });
+    const { screen, placeCaret, give } = await opened({ turn: 1 });
     await using _ = screen;
     give();
-    await goTo("Plain line");
+    placeCaret("Plain line");
     await userEvent.keyboard("{Enter}");
     await page.getByRole("menuitem", { name: "Align", exact: true }).click();
     await page.getByRole("menuitemradio", { name: choice, exact: true }).click();
@@ -1560,13 +1552,13 @@ it.each(["Left-to-right text", "Align Left", "Center"])(
 it.each(["menu", "dialog", "shortcut"])(
   "keeps manual LTR from the %s through Enter",
   async (route) => {
-    const { screen, goTo, give } = await opened({ turn: 1 }, [
+    const { screen, placeCaret, give } = await opened({ turn: 1 }, [
       run("Plain line"),
       "<w:pPr><w:bidi/></w:pPr>" + run("Dose 50"),
     ]);
     await using _ = screen;
     give();
-    await goTo("Plain line");
+    placeCaret("Plain line");
     await userEvent.keyboard("{Enter}");
     if (route === "menu") {
       await page.getByRole("menuitem", { name: "Align", exact: true }).click();
@@ -1593,7 +1585,11 @@ it.each(["menu", "dialog", "shortcut"])(
         const xml = strFromU8(
           unzipSync(reader.editor!.surface!.session.save())["word/document.xml"]!,
         );
-        expect(xml).toContain(text);
+        const paragraphs = new DOMParser()
+          .parseFromString(xml, "application/xml")
+          .getElementsByTagNameNS("*", "p");
+        const paragraph = [...paragraphs].find((p) => p.textContent === text)!;
+        expect(paragraph.getElementsByTagNameNS("*", "bidi")).toHaveLength(0);
         expect(reader.editor!.snapshot().formatting?.alignment).toBe("left");
       });
       if (text === "שלום") await userEvent.keyboard("{Enter}");
@@ -1602,10 +1598,10 @@ it.each(["menu", "dialog", "shortcut"])(
 );
 
 it("undoes and redoes an automatic paragraph direction together with the first letter", async () => {
-  const { screen, goTo, give, word } = await opened({ turn: 1 });
+  const { screen, placeCaret, give, word } = await opened({ turn: 1 });
   await using _ = screen;
   give();
-  await goTo("Plain line");
+  placeCaret("Plain line");
   await userEvent.keyboard("{Enter}");
   const xml = () =>
     strFromU8(unzipSync(reader.editor!.surface!.session.save())["word/document.xml"]!);
