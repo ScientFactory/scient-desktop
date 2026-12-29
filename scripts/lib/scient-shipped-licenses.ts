@@ -18,9 +18,10 @@ import {
 const LICENSE_MANIFEST_PATH = `apps/server/dist/client/${THIRD_PARTY_LICENSES_FILE_NAME}`;
 // Installed in the stage, but the packager leaves them out of the Windows app.
 const STAGED_BUT_NOT_SHIPPED = /^@anthropic-ai\/claude-agent-sdk-|-win32-ia32(?:-|$)/u;
-// Greedy, so a nested package's files belong to it rather than to the package around it.
-// Names never start with a dot, which leaves out pnpm's own node_modules/.pnpm files.
-const PACKAGE_FILE = /^((?:.*\/)?node_modules\/((?:@[^/]+\/)?[^./][^/]*)\/)(.+)$/u;
+// A nested package's files belong to it rather than to the package around it. Excluding "." and "@"
+// first leaves out pnpm's node_modules/.pnpm files and a scope folder read as a package.
+const PACKAGE_FILE =
+  /^((?:.*\/)?node_modules\/((?:@[^/]+\/)?[^.@/][^/]*)\/)((?!(?:.*\/)?node_modules\/).+)$/u;
 const NOT_CODE =
   /(?:\.d\.[cm]?ts|\.md|\.map|(?:^|\/)(?:package|tsconfig[^/]*)\.json|(?:^|\/)(?:licen[cs]e|notice)(?:\.txt)?)$/iu;
 

@@ -118,10 +118,13 @@ describe("staged Windows packages", () => {
 });
 
 it("reports packaged code that the license list omits, wherever it ships", async () => {
-  await write(`server/${LICENSES}`, licenseList("listed"));
+  await write(`server/${LICENSES}`, licenseList("listed", "@zip.js/zip.js"));
   await installPackage("server/node_modules", "listed", {});
   await installPackage("server/node_modules/listed/node_modules", "@scope/nested", {});
   await installPackage("server/node_modules", "@t3tools/shared", {});
+  // Archive listings include the folder itself, whose name looks like a file.
+  await installPackage("server/node_modules", "@zip.js/zip.js", {});
+  await installPackage("server/node_modules/only-types/node_modules", "@zip.js/zip.js", {});
   await write("server/node_modules/only-types/package.json", {
     name: "only-types",
     version: "1.0.0",
