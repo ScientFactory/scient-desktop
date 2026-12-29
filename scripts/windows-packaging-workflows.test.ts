@@ -54,9 +54,9 @@ it("sets archive compression only for the PR slim installer command", () => {
       { encoding: "utf8", env: { GITHUB_WORKSPACE: ".", ...env } },
     );
   for (const tier of ["pr", "full", ""])
-    expect(compressionAtBuild(slim.run!, { QUALIFICATION_TIER: tier })).toBe(
-      tier === "pr" ? "1" : "unset",
-    );
+    expect(
+      compressionAtBuild(slim.run!, { QUALIFICATION_TIER: tier, WEB_CLIENT_DOWNLOAD: "" }),
+    ).toBe(tier === "pr" ? "1" : "unset");
   expect(
     compressionAtBuild(releaseBuild.run!, {
       RELEASE_PLATFORM: "win",
@@ -67,3 +67,50 @@ it("sets archive compression only for the PR slim installer command", () => {
     }),
   ).toBe("unset");
 });
+
+// SCIENT-FORK:START
+it("packages without a web build only once the Linux-built client was downloaded", () => {
+  const build = installer.find(
+    (step) => step.name === "Build and validate the real NSIS installer",
+  )!;
+  const commandsWith = (download: string) =>
+    NodeChildProcess.execFileSync(
+      "bash",
+      [
+        "-eu",
+        "-c",
+        `
+      vp() { echo "vp $*"; }
+      zstd() { :; }
+      tar() { cat >/dev/null; echo "tar $*"; }
+      ${build.run!}
+    `,
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          GITHUB_WORKSPACE: ".",
+          RUNNER_TEMP: ".",
+          QUALIFICATION_TIER: "pr",
+          WEB_CLIENT_DOWNLOAD: download,
+        },
+      },
+    )
+      .trim()
+      .split("\n");
+  // Not ready, refused, or an event that never looks for it: the packager builds everything.
+  for (const download of ["", "skipped", "failure"]) {
+    const commands = commandsWith(download);
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toContain("dist:desktop:artifact");
+    expect(commands[0]).not.toContain("--skip-build");
+  }
+  const commands = commandsWith("success");
+  expect(commands.slice(0, -1)).toEqual([
+    "tar -C apps/web -xf -",
+    "vp run build:desktop:with-web-client",
+  ]);
+  expect(commands.at(-1)).toMatch(/^vp run dist:desktop:artifact .* --skip-build$/);
+});
+// SCIENT-FORK:END

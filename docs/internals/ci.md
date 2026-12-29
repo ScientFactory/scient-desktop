@@ -152,6 +152,9 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   manifest that only gains `exports` entries.
   The PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
   Full qualification and Windows release builds use the builder's default compression.
+  On pull requests and in the queue, a Linux job builds the installer's web client, as releases
+  do. The installer job takes it if it is ready in time and otherwise builds the client itself.
+  Nightly, main and manual runs always build it on Windows.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`
