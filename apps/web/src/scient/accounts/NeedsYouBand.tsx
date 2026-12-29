@@ -1,20 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  ACCOUNTS_PROTOCOL_2,
-  type AccountId,
-  type AccountNeedsYou,
-  type AccountSummary,
-  type AccountsSnapshot,
+import type {
+  AccountId,
+  AccountNeedsYou,
+  AccountSummary,
+  AccountsSnapshot,
 } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
 import { XIcon } from "lucide-react";
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import { Button } from "~/components/ui/button";
+import { useEnvironment } from "~/state/environments";
+import { useProjects } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatShortTimestamp } from "~/timestampFormat";
 import { environmentShell } from "~/state/shell";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { ConnectorNeedRepair } from "../extensions/ConnectorRecoveryAction";
@@ -22,6 +27,9 @@ import {
   observeCredentialRepair,
   type CredentialRepairOutcome,
 } from "../analytics/accountBrowserAnalytics";
+import { PaperActions } from "./PaperRequests";
+import { ConnectionReview, useConnectionReview } from "./ConnectionReview";
+import { waitingTasksByNeed } from "./accountContinuity";
 import { AccountApprovals } from "./AccountApprovals";
 import { accountsState } from "./accountsState";
 import { accountRepairPrompt, startedOutcome } from "./credentialRepair";
@@ -29,6 +37,7 @@ import { HandoffSignInLink } from "./SignInLink";
 import { HandoffCodeButtons } from "./HandoffCodes";
 import { useAccountCommand } from "./useAccounts";
 import { useSignIn } from "./useSignIn";
+import { activeAccountRequests } from "./accountRequests";
 
 /**
  * Everything waiting for the person, in one place: approvals and sign-ins handed to them, each
@@ -42,10 +51,7 @@ export function NeedsYouBand({
   onEdit,
 }: {
   environmentId: EnvironmentId;
-  snapshot: Pick<
-    AccountsSnapshot,
-    "approvals" | "handoffs" | "needsYou" | "accountsProtocol" | "pendingSecrets" | "accounts"
-  >;
+  snapshot: AccountsSnapshot;
   canWrite: boolean;
   /** Opens a login's editor, where an API key is replaced. */
   onEdit: (account: AccountSummary) => void;
@@ -59,18 +65,26 @@ export function NeedsYouBand({
   const pending = useAccountCommand(accountsState.pending, environmentId);
   const signIn = useSignIn(environmentId);
   const shell = useAtomValue(environmentShell.stateValueAtom(environmentId));
-  const handoffs = snapshot.handoffs ?? [];
-  // Entries and their Dismiss are protocol 2's.
-  const needs =
-    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_2 ? (snapshot.needsYou ?? []) : [];
-  const waiting = snapshot.pendingSecrets ?? [];
-  if (
-    snapshot.approvals.length === 0 &&
-    handoffs.length === 0 &&
-    needs.length === 0 &&
-    waiting.length === 0
-  )
-    return null;
+  const { handoffs, needs, waiting, queues, hasRequests } = activeAccountRequests(snapshot);
+  const machine = useEnvironment(environmentId);
+  const live = machine?.connection?.phase === "connected";
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const review = useConnectionReview(environmentId, snapshot);
+  const projects = useProjects().filter((project) => project.environmentId === environmentId);
+  const pins = snapshot.taskPins ?? [];
+  const tasks = useEnvironmentQuery(
+    live && needs.length && pins.some((pin) => pin.waiting)
+      ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
+      : null,
+  );
+  if (!hasRequests && (!live || !review.total)) return null;
+  if (!live)
+    return (
+      <SettingsSection id="accounts-needs-you" title={gt`Needs you`} headerAction={machine?.label}>
+        <SettingsRow title={gt`Waiting for this computer to reconnect`} />
+      </SettingsSection>
+    );
+  const byNeed = waitingTasksByNeed(pins, tasks.error ? [] : (tasks.data?.tasks ?? []), needs);
   const nameOf = (accountId: AccountId) => {
     const row = snapshot.accounts.find((account) => account.accountId === accountId);
     return row?.details.kind === "website" ? (row.details.username ?? row.name) : (row?.name ?? "");
@@ -110,7 +124,13 @@ export function NeedsYouBand({
     return repair ? observeCredentialRepair(environmentId, repair, action, run, outcomeOf) : run();
   };
   return (
-    <SettingsSection id="accounts-needs-you" title={gt`Needs you`}>
+    <SettingsSection
+      id="accounts-needs-you"
+      title={gt`Needs you`}
+      headerAction={
+        <span className="truncate text-xs text-muted-foreground">{machine?.label}</span>
+      }
+    >
       {snapshot.approvals.map((approval) => (
         <SettingsRow
           key={approval.approvalId}
@@ -129,6 +149,7 @@ export function NeedsYouBand({
           key={handoff.handoffId}
           title={handoff.accountName}
           description={accountHandoffInstruction(handoff, messages)}
+          status={gt`Expires ${{ time: formatShortTimestamp(handoff.expiresAt, timestampFormat) }}`}
           control={
             <span className="flex flex-wrap items-center gap-2">
               <HandoffSignInLink
@@ -163,13 +184,44 @@ export function NeedsYouBand({
           }
         />
       ))}
+      {queues.map((queue) => {
+        const owner = queue.threadId && isChat(queue.threadId) ? queue.threadId : undefined;
+        const name = projects.find((project) => project.workspaceRoot === queue.root)?.title;
+        return (
+          <SettingsRow
+            key={queue.root}
+            title={name ? gt`Library · ${{ project: name }}` : gt`Library`}
+            control={owner ? openChat(owner) : null}
+          >
+            <div className="grid gap-2 py-2">
+              {/* Settings uses the standalone sign-in window. A thread-bound panel would open behind Settings. */}
+              <PaperActions environmentId={environmentId} queue={queue} canWrite={canWrite} />
+            </div>
+          </SettingsRow>
+        );
+      })}
       {needs.map((need) => {
         const row = need.accountId
           ? snapshot.accounts.find((account) => account.accountId === need.accountId)
           : undefined;
+        const linked = byNeed.get(need.needId) ?? [];
         return (
           <SettingsRow
             key={need.needId}
+            status={
+              linked.length ? (
+                <span className="flex flex-wrap gap-2">
+                  {linked.map((task) => (
+                    <Link
+                      className="break-words underline underline-offset-2"
+                      key={task.id}
+                      to="/settings/scheduled-tasks"
+                      search={{ environmentId, taskId: task.id }}
+                    >{gt`Open task · ${{ title: task.title }}`}</Link>
+                  ))}
+                </span>
+              ) : undefined
+            }
             title={need.name}
             description={need.detail}
             control={
@@ -320,6 +372,9 @@ export function NeedsYouBand({
           />
         );
       })}
+      {review.total > 0 ? (
+        <ConnectionReview environmentId={environmentId} canWrite={canWrite} review={review} />
+      ) : null}
     </SettingsSection>
   );
 }

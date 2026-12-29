@@ -29,14 +29,7 @@ import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { DraftInput } from "~/components/ui/draft-input";
-import {
-  ArrowRightIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  ChevronDownIcon,
-  PlusIcon,
-  RefreshCwIcon,
-} from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronRightIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import {
   Menu,
   MenuTrigger,
@@ -90,7 +83,15 @@ import { useProfileOperations } from "./profileOperations";
 import { recordImportedSessions } from "./importedSessions";
 import { protectedNotice } from "./importSummary";
 import { copySignInIntoMain } from "./mainFill";
-import { ChromeProfiles } from "./ChromeProfiles";
+import { browserProfileTarget } from "./accountContinuity";
+import { GoogleProfileRecovery } from "./GoogleProfileRecovery";
+import {
+  GoogleCheckFinished,
+  checkGoogle,
+  googleAddresses,
+  missingGoogleAddresses,
+} from "./googleRecovery";
+import { ChromeProfiles, useCanConnectChrome } from "./ChromeProfiles";
 import { useChromeSignIn } from "./ChromeSignIn";
 import {
   BrowserConnectStep,
@@ -114,7 +115,6 @@ import {
   cookiesLabel,
   importedLabel,
   renamedSourceLabel,
-  signedOutOfGoogle,
   isBrowserSignIn,
   unlistedProfiles,
   sitesToKeep,
@@ -966,114 +966,6 @@ function RenamedSource({ name, source }: { name: string; source: BrowserProfileR
 /** Google signed this profile out; Google refuses signing in from Scient's browser, so the way back is a browser's sign-in. */
 export const GOOGLE_SIGNED_OUT = msg("Signed out of Google.");
 
-/**
- * What a signed-out profile offers: one "Sign in again". With a Chrome window, it is a choice of
- * two clearly different ways back: a new Google sign-in of Scient's own, or copying the browser's
- * sign-ins again (Copy from another profile, or Import, where it has no browser). Without one,
- * the button takes the remaining way at once.
- */
-function googleRecovery(
-  source: BrowserProfileRecord["source"],
-  actions: {
-    readonly refresh: () => void;
-    readonly importProfile: () => void;
-    readonly copyFrom?: { readonly name: string; readonly run: () => void } | undefined;
-    readonly chromeWindow?: (() => void) | undefined;
-  },
-  resolve: MessageResolver,
-) {
-  const copyAgain = source
-    ? {
-        action: resolve(msg`Copy again from ${{ browser: browserName(source.browser) }}`),
-        onAction: actions.refresh,
-      }
-    : actions.copyFrom
-      ? {
-          action: resolve(msg`Copy from ${{ name: actions.copyFrom.name }}`),
-          onAction: actions.copyFrom.run,
-        }
-      : { action: resolve(msg("Import from a browser…")), onAction: actions.importProfile };
-  return {
-    routes: actions.chromeWindow
-      ? [{ action: resolve(msg("New Google sign-in")), onAction: actions.chromeWindow }, copyAgain]
-      : [copyAgain],
-  };
-}
-
-/** The line under a profile's name: its address and, when Google signed it out, Sign in again. */
-function ProfileDetail({
-  email,
-  signedOut,
-  recover,
-}: {
-  email: string | undefined;
-  signedOut: boolean;
-  recover?: ReturnType<typeof googleRecovery> | undefined;
-}) {
-  const gt = useGT();
-  if (!email && !signedOut) return null;
-  if (signedOut && recover) {
-    const [only] = recover.routes;
-    const button = (
-      <Button
-        size="micro"
-        variant="link"
-        className="-my-0.5 shrink-0"
-        aria-label={gt`Sign in to Google again`}
-      />
-    );
-    const label = (
-      <span className="inline-flex items-center gap-0.5 text-xs text-foreground">
-        <T>Sign in again</T>
-        {recover.routes.length > 1 ? <ChevronDownIcon className="size-3" /> : null}
-      </span>
-    );
-    return (
-      <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-        {email ? <span className="min-w-0 truncate">{email}</span> : null}
-        {email ? (
-          <span aria-hidden className="shrink-0">
-            ·
-          </span>
-        ) : null}
-        {recover.routes.length > 1 ? (
-          <Menu>
-            <MenuTrigger render={button}>{label}</MenuTrigger>
-            <MenuPopup align="start">
-              {recover.routes.map((route) => (
-                <MenuItem key={route.action} onClick={route.onAction}>
-                  {route.action}
-                </MenuItem>
-              ))}
-            </MenuPopup>
-          </Menu>
-        ) : (
-          <Button
-            size="micro"
-            variant="link"
-            className="-my-0.5 shrink-0"
-            aria-label={gt`Sign in to Google again`}
-            onClick={only!.onAction}
-          >
-            {label}
-          </Button>
-        )}
-      </span>
-    );
-  }
-  return (
-    <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-      {email ? <span className="truncate">{email}</span> : null}
-      {signedOut ? (
-        <span className="shrink-0">
-          {email ? "· " : ""}
-          <T>Signed out of Google</T>
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
 export function BrowserProfiles({
   environmentId,
   snapshot,
@@ -1092,7 +984,13 @@ export function BrowserProfiles({
   renderSignIn: RenderSignIn;
   onImport: () => void;
   /** Signs the profile in to Google in a Chrome window; absent where the desktop can't. */
-  onChromeWindow?: ((profile: { readonly id: string; readonly name: string }) => void) | undefined;
+  onChromeWindow?:
+    | ((profile: {
+        readonly id: string;
+        readonly name: string;
+        readonly expectedGoogle?: readonly string[];
+      }) => void)
+    | undefined;
 }) {
   const settings = useClientSettings();
   const hydrated = useClientSettingsHydrated();
@@ -1125,6 +1023,9 @@ export function BrowserProfiles({
   const [busy, setBusy] = useState(false);
   const gt = useGT();
   const messages = useMessages();
+  const seen = useAccountCommand(accountsState.googleSessionsSeen, environmentId);
+  const setup = useState(false);
+  const canConnect = useCanConnectChrome(environmentId);
   const listed = mergeProfiles(settings.browserProfiles, snapshot.profiles);
   const unlisted = unlistedProfiles(snapshot, listed);
   const isUnlisted = (profileId: string) => unlisted.some((profile) => profile.id === profileId);
@@ -1163,31 +1064,58 @@ export function BrowserProfiles({
     );
     for (const env of environments) forgetGoogleCopy(env.environmentId, profileId);
   };
-  /** For Main signed out of Google: another listed profile whose Google works, to copy from. */
-  const googleToCopy = (profileId: string) => {
-    if (profileId !== DEFAULT_BROWSER_PROFILE_ID) return undefined;
-    const row = snapshot.accounts.find(
-      ({ details, signIn }) =>
+  /** Offer a source for Main only if it reports the same Google address. */
+  const googleToCopy = (profileId: string, missing: readonly string[]) => {
+    if (profileId !== DEFAULT_BROWSER_PROFILE_ID || !missing.length) return undefined;
+    const candidates = snapshot.accounts.filter(
+      ({ details, signIn, secrets }) =>
         details.kind === "website" &&
+        !secrets.password &&
         details.profileId !== undefined &&
         details.profileId !== DEFAULT_BROWSER_PROFILE_ID &&
-        details.sites.includes(GOOGLE_SITE) &&
+        details.sites.length === 1 &&
+        details.sites[0] === GOOGLE_SITE &&
+        missing.some((email) => email.toLowerCase() === details.username?.toLowerCase()) &&
         signIn?.state === "signed-in",
     );
-    const from = listed.find(
-      (profile) => row?.details.kind === "website" && profile.id === row.details.profileId,
-    );
-    if (!row || !from) return undefined;
+    // Don't choose among source profiles on the user's behalf.
+    const [row] = candidates;
+    if (candidates.length !== 1 || row?.details.kind !== "website") return undefined;
+    const { username, profileId: sourceId } = row.details;
+    const from = listed.find((profile) => profile.id === sourceId);
+    if (!username || !from) return undefined;
     return {
-      name: from.name,
+      label: gt`Copy from ${{ name: from.name }}`,
       run: () =>
         void act(async () => {
+          const source = await checkGoogle(from.id, environmentId);
+          const absent = missingGoogleAddresses([username], source);
+          const target = await checkGoogle(profileId, environmentId);
+          if (!absent || absent.length > 0 || !target || target.some((session) => session.valid)) {
+            window.dispatchEvent(new Event("scient-accounts-session-changed"));
+            toastManager.add({
+              type: "info",
+              title: gt`Google sign-ins changed or couldn’t be checked. Nothing was copied.`,
+            });
+            return;
+          }
           const outcome = await copySignInIntoMain(environmentId, row);
           if (outcome === "copied" || outcome === "same") {
-            toastManager.add({
-              type: "success",
-              title: messages(msg`Copied ${{ from: from.name }}'s Google sign-in into Main`),
-            });
+            const remaining = missingGoogleAddresses(
+              missing,
+              await checkGoogle(profileId, environmentId),
+            );
+            if (!remaining || remaining.length)
+              toastManager.add({
+                type: "info",
+                title: gt`Couldn’t confirm all Google sign-ins`,
+                description: (remaining ?? missing).join(", "),
+              });
+            else
+              toastManager.add({
+                type: "success",
+                title: messages(msg`Copied ${{ from: from.name }}'s Google sign-in into Main`),
+              });
             window.dispatchEvent(new Event("scient-accounts-session-changed"));
           } else profileError(messages);
         }),
@@ -1227,7 +1155,10 @@ export function BrowserProfiles({
         }))
       : Promise.resolve();
   /** Everything the source browser has for these profiles: sign-ins, saved passwords and details. */
-  const refresh = async (targets: ReadonlyArray<{ id: string; record: BrowserProfileRecord }>) => {
+  const refresh = async (
+    targets: ReadonlyArray<{ id: string; record: BrowserProfileRecord }>,
+    recovery = false,
+  ) => {
     if (!previewBridge) return;
     if (importRunning) {
       toastManager.add({
@@ -1238,8 +1169,7 @@ export function BrowserProfiles({
     }
     const sources = await loadSourceProfiles();
     const running = new Set<string>();
-    /** Profiles whose browser was signed out of Google too: the refresh had nothing to bring. */
-    const stillOut: Array<{ readonly name: string; readonly browser: string }> = [];
+    const unconfirmed = new Set<string>();
     const renames: Array<{ id: string; from: string; to: string }> = [];
     let failed = false;
     let protectedSkipped = 0;
@@ -1293,17 +1223,25 @@ export function BrowserProfiles({
           });
         }
         // Asked now: Accounts may not have seen yet that Google signed this profile out.
-        const google = await window.desktopBridge?.accounts
-          ?.googleSessions?.(id, environmentId)
-          .catch(() => null);
+        const google = await checkGoogle(id, environmentId);
+        const expected = googleAddresses(snapshot.accounts, id).map((row) => row.email);
+        // Google cookies cover all addresses together. Never overwrite a working
+        // session, including a new one that hasn't made it to Accounts yet.
+        const preserve = google === null || google.some((session) => session.valid);
+        if (recovery && preserve) {
+          window.dispatchEvent(new Event("scient-accounts-session-changed"));
+          toastManager.add({
+            type: "info",
+            title: gt`Google sign-ins changed or couldn’t be checked. Nothing was copied.`,
+          });
+          return;
+        }
+        const keepSites = sitesToKeep(snapshot.accounts, id, preserve);
+        if (preserve && !keepSites.includes(GOOGLE_SITE)) keepSites.push(GOOGLE_SITE);
         const result = await importBrowserCookiesIntoTarget(previewBridge, source, environmentId, {
           sourceProfileDirectory: profile.directory,
           target: { kind: "existing", profileId: id, name: linked.profileName },
-          keepSites: sitesToKeep(
-            snapshot.accounts,
-            id,
-            google ? google.some((session) => session.valid) : undefined,
-          ),
+          keepSites,
           fillMain: false,
         });
         protectedSkipped += result.protectedSkipped ?? 0;
@@ -1323,19 +1261,17 @@ export function BrowserProfiles({
           });
         else if (result.kind === "blocked") failed = true;
         else refreshed = true;
-        if (refreshed && google && !google.some((session) => session.valid)) {
-          const after = await window.desktopBridge?.accounts
-            ?.googleSessions?.(id, environmentId)
-            .catch(() => null);
-          if (after?.length && !after.some((session) => session.valid))
-            stillOut.push({ name: profile.name, browser: source.name });
+        if (refreshed && expected.length) {
+          const after = preserve ? google : await checkGoogle(id, environmentId);
+          for (const email of missingGoogleAddresses(expected, after) ?? expected)
+            unconfirmed.add(email);
         }
       }
       const metadata = sourceRecord(id, source.id, profile, linked.importedAt);
       if (Option.isSome(metadata)) await updateRecord(metadata.value);
       if (profile.name !== linked.profileName)
         renames.push({ id, from: linked.profileName, to: profile.name });
-      if (includePasswords && readPasswords && profile.passwordCount !== undefined) {
+      if (!recovery && includePasswords && readPasswords && profile.passwordCount !== undefined) {
         const saved = await readPasswords({
           sourceId: source.id,
           directory: profile.directory,
@@ -1345,7 +1281,7 @@ export function BrowserProfiles({
         if (!saved?.result) failed = true;
       }
       await recordImportedSessions(environmentId, id, `${source.name} · ${profile.name}`, {
-        fillMain: refreshed,
+        fillMain: refreshed && !recovery,
       });
     }
     await followSourceNames(renames);
@@ -1365,21 +1301,20 @@ export function BrowserProfiles({
         title: messages(msg`Couldn't refresh sign-ins from ${{ browser: andList(protectedOnly) }}`),
         description: browserImportFailureMessage("appBoundEncryption", messages),
       });
-    else if (stillOut.length)
+    else if (unconfirmed.size)
       toastManager.add({
         type: "info",
-        title: messages(
-          msg`Sign in to Google in ${{ browser: andList(new Set(stillOut.map(({ browser }) => browser))) }}, then Refresh`,
-        ),
-        description: stillOut.map(({ name }) => name).join(", "),
+        title: gt`Couldn’t confirm all Google sign-ins`,
+        description: andList(unconfirmed),
       });
     else if (running.size)
       toastManager.add({
         type: "info",
         title: messages(msg`Quit ${{ browser: andList(running) }} to refresh sign-ins too`),
-        description: includePasswords
-          ? messages(msg("Passwords, pictures and names are up to date."))
-          : gt`Passwords were left unchanged.`,
+        description:
+          !recovery && includePasswords
+            ? messages(msg("Passwords, pictures and names are up to date."))
+            : gt`Passwords were left unchanged.`,
       });
     else {
       const notice = protectedNotice(protectedSkipped, messages);
@@ -1389,6 +1324,78 @@ export function BrowserProfiles({
         ...(notice ? { description: notice } : {}),
       });
     }
+  };
+  const profileDetails = (profile: (typeof profiles)[number]) => {
+    const source = profile.record.source;
+    const addresses = googleAddresses(snapshot.accounts, profile.id);
+    if (!source?.email && !addresses.length) return null;
+    const missing = addresses.filter((row) => row.state !== "signed-in").map((row) => row.email);
+    return (
+      <span className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground empty:hidden">
+        {source?.email ? <span className="truncate">{source.email}</span> : null}
+        {addresses.some((row) => row.state === "signed-out") ? (
+          <T>Signed out of Google</T>
+        ) : addresses.some((row) => row.state === "pending") ? (
+          <T>Checking again within a minute</T>
+        ) : missing.length ? (
+          <T>Couldn't check</T>
+        ) : null}
+        {previewBridge && window.desktopBridge?.accounts?.googleSessions ? (
+          <GoogleProfileRecovery
+            key={browserProfileTarget(environmentId, profile.id)}
+            environmentId={environmentId}
+            profileId={profile.id}
+            name={profile.name}
+            states={addresses}
+            addresses={addresses.map((row) => row.email)}
+            newProfile={
+              settings.browserProfiles.length < BROWSER_PROFILE_MAX_COUNT
+                ? () =>
+                    void act(async () => {
+                      await addBrowserProfile(environmentId);
+                    })
+                : undefined
+            }
+            onChecked={async (sessions) => {
+              const response = await seen(
+                { profileId: BrowserProfileId.make(profile.id), sessions },
+                { quiet: true },
+              );
+              if (!response.ok) return false;
+              const delay = response.value?.recheckAfterMs;
+              window.dispatchEvent(new GoogleCheckFinished(environmentId, profile.id, delay));
+              return delay ? "pending" : true;
+            }}
+            disabled={disabled}
+            connectChrome={canConnect ? () => setup[1](true) : undefined}
+            signIn={
+              onChromeWindow
+                ? () =>
+                    onChromeWindow({
+                      id: profile.id,
+                      name: profile.name,
+                      expectedGoogle: addresses.map((row) => row.email),
+                    })
+                : undefined
+            }
+            copy={
+              source
+                ? {
+                    label: gt`Refresh from ${{ browser: browserName(source.browser) }}`,
+                    run: () => void act(() => refresh([profile], true)),
+                  }
+                : (googleToCopy(
+                    profile.id,
+                    addresses.map((row) => row.email),
+                  ) ?? {
+                    label: gt`Import from a browser…`,
+                    run: onImport,
+                  })
+            }
+          />
+        ) : null}
+      </span>
+    );
   };
   const linkSource = async (profileId: string, match: SourceMatch) => {
     const metadata = sourceRecord(profileId, match.source.id, match.profile);
@@ -1544,6 +1551,7 @@ export function BrowserProfiles({
       {profiles.map((profile) => (
         <SettingsRow
           key={profile.id}
+          id={browserProfileTarget(environmentId, profile.id)}
           {...clickableAccountRow(() => setViewingSites(profile.id))}
           aria-label={gt`Signed-in sites for ${{ name: profile.name }}`}
           title={
@@ -1591,27 +1599,7 @@ export function BrowserProfiles({
                       </span>
                     ) : null}
                   </span>
-                  <ProfileDetail
-                    email={profile.record.source?.email}
-                    signedOut={signedOutOfGoogle(snapshot.accounts, profile.id)}
-                    recover={
-                      previewBridge
-                        ? googleRecovery(
-                            profile.record.source,
-                            {
-                              refresh: () => void act(() => refresh([profile])),
-                              importProfile: onImport,
-                              copyFrom: googleToCopy(profile.id),
-                              chromeWindow:
-                                onChromeWindow && !disabled
-                                  ? () => onChromeWindow(profile)
-                                  : undefined,
-                            },
-                            messages,
-                          )
-                        : undefined
-                    }
-                  />
+                  {profileDetails(profile)}
                 </span>
               )}
             </div>
@@ -1841,6 +1829,7 @@ export function BrowserProfiles({
         />
       ))}
       <ChromeProfiles
+        setup={setup}
         environmentId={environmentId}
         disabled={disabled}
         records={snapshot.profiles}

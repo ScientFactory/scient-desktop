@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { onTestFinished } from "vite-plus/test";
+import { onTestFinished, vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +20,8 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../../app/DesktopObservability.ts";
 import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
+import * as Tracer from "effect/Tracer";
+import * as WindowsStartup from "./WindowsStartup.ts";
 import * as DesktopStartupTiming from "./DesktopStartupTiming.ts";
 
 function environmentLayer(home: string, appVersion: string) {
@@ -55,6 +57,7 @@ function launchLayer(home: string, appVersion: string) {
 function launch(home: string, appVersion: string, analytics: "true" | "false") {
   return Effect.gen(function* () {
     const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+    yield* (yield* WindowsStartup.WindowsStartup).mark("backend-requested", 0);
     yield* timing.backendReady;
     // What startup recovery does once the primary backend is ready, whatever analytics says.
     const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
@@ -69,7 +72,15 @@ function launch(home: string, appVersion: string, analytics: "true" | "false") {
     return facts;
   }).pipe(
     Effect.scoped,
-    Effect.provide(launchLayer(home, appVersion)),
+    Effect.provide(
+      Layer.merge(
+        launchLayer(home, appVersion),
+        WindowsStartup.layer(
+          Tracer.make({ span: (input) => new Tracer.NativeSpan(input) }),
+          Effect.succeed("launch"),
+        ),
+      ),
+    ),
     Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: analytics }),
   );
 }
@@ -164,6 +175,12 @@ describe("DesktopStartupTiming layer", () => {
           assert.equal(facts[0]?.appVersion, version);
           kinds.push(facts[0]?.properties.launchKind);
           assert.equal(facts[0]?.properties.platform, "windows");
+          assert.equal(facts[0]?.properties.shellBucket, "under-2s");
+          assert.equal(
+            facts[0]?.properties.backendWaitBucket,
+            facts[0]?.properties.backendReadyBucket,
+          );
+          assert.isString(facts[0]?.properties.restoreBucket);
           // Only buckets reach the journal, never a raw time.
           assert.include(
             ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "1-3m"],
@@ -173,6 +190,43 @@ describe("DesktopStartupTiming layer", () => {
         }
         assert.deepEqual(kinds, ["first-after-install", "later", "first-after-update", "later"]);
       }),
+  );
+
+  it.effect("buckets the gap to readiness from each first milestone before rounding", () =>
+    Effect.gen(function* () {
+      const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+      using clock = vi.spyOn(performance, "now").mockReturnValue(16_000);
+      yield* timing.backendReady;
+      clock.mockReturnValue(22_000);
+      yield* timing.windowShown;
+      clock.mockReturnValue(24_999);
+      yield* timing.windowShown;
+      yield* (yield* timing.workspaceReady({ projectRestored: true }))(undefined);
+      const [fact] = yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).pending;
+      assert.equal(fact?.properties.uiReadyBucket, "15-30s");
+      assert.equal(fact?.properties.windowShownBucket, "15-30s");
+      assert.equal(fact?.properties.windowToReadyBucket, "2-4s");
+      assert.equal(fact?.properties.restoreBucket, "8-15s");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(launchLayer(temporaryHome(), "1.2.3")),
+      Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: "true" }),
+    ),
+  );
+
+  it.effect("does not invent wait times when no earlier milestones were observed", () =>
+    Effect.gen(function* () {
+      const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+      yield* (yield* timing.workspaceReady({ projectRestored: false }))(undefined);
+      const [fact] = yield* (yield* DesktopUpdateFacts.DesktopUpdateFacts).pending;
+      assert.exists(fact);
+      assert.notProperty(fact.properties, "windowToReadyBucket");
+      assert.notProperty(fact.properties, "restoreBucket");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(launchLayer(temporaryHome(), "1.2.3")),
+      Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: "true" }),
+    ),
   );
 
   it.effect("records nothing while analytics is off; the next launch still counts as later", () =>

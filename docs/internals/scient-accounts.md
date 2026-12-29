@@ -514,7 +514,16 @@ stays in its profile and the note lists which profiles were denied, need a sign-
 tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
 
-Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+For an explicit Google address (`authuser=email`), profile discovery checks only
+permitted sessions for that address. The automatic retry covers ordinary HTTPS views
+listed in `googleRequest`. It skips actions, unknown parameters and sign-in redirects.
+A fresh tab without a selected login or profile can recover using another permitted
+Scient profile. It requires a matching visible account on the same origin during
+discovery and again in the reopened tab. This leaves the site default unchanged.
+Chrome tabs still require explicit selection. An imported browser name cannot
+identify a shared Chrome profile.
+
+Without an explicit address, Google pages are tried by account address. A `/u/N` path counts only one browser's
 order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
 the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
 from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
@@ -971,10 +980,36 @@ new tab while it still has control. If the connection is lost, the page can
 remain open. Turning off access or excluding the current project in Accounts
 ends live Desktop control immediately and leaves the page open.
 
+## Personal details
+
+The desktop bootstrap session with settings write access manages local details through `accounts.details`. The `cards` array contains profile names and optional roles separated by `/`. Browser profile references are separate. The two browse modes project the same detail IDs. A profile rename updates matching memberships in one revision. Removing a role retains its parent. Save includes a valid profile draft. Editing an ordinary detail can tolerate an unrelated revision change when the item version still matches. A conflicting edit offers reload, while an unreadable value permits replacement. A link never grants access. Profiles are local groupings and convey no verified affiliation.
+
+The encrypted `personal-details-v1` entry now contains a format 2 metadata index with immutable value references. Each value has two separately sealed local records. Reads of lists and suggestions avoid opening values after migration. A selected record can recover from one damaged copy. If both copies are lost, the owner can replace or remove that record. Other values remain independently readable. This is local redundancy. Loss of the device, key or both indexes requires independent recovery.
+
+The writer prepares new values, retires the previous index mirror and publishes the new index before recreating the mirror. A pending cleanup list permits removal of unreferenced files after interruption. If cleanup metadata is unreadable, ordinary reads remain available and some orphan files may remain. The first read converts the old single record while retaining detail IDs, versions and sharing settings. Older builds reject the new format. Never switch to a previous writer after conversion. Vault migration repairs a damaged replica from its independently authenticated peer in the staging area. If neither copy authenticates, the migration stops before publication. A damaged cleanup list alone can be reset after verifying the vault. An unmarked vault still requires proof of the existing key before recovery. Development identity imports leave these records local.
+
+`scient_personal_details` derives its project from the invoking thread and checks the Accounts switch and the detail's project list on every lookup. Browse with optional `type`, `informationProfile` (a parent includes roles, empty means unassigned), `accountId` and `profileId`. The last filter refers to a browser profile. Results include the note, memberships and session-visible links. Browse returns eight metadata records at a time. A unique keyword match, explicit ID or qualifying field lookup can return shared text. Field and keyword matching exclude recognized negative purpose clauses. A billing request needs positive evidence. Treat these language hints as suggestions only. Project grants control access. Protected items are excluded. A lookup grants no permission to sign, submit or share further.
+
+### Browser suggestions and one-use fills
+
+The desktop preview preload uses the dependency-light `scientDetailField.ts`. Keep runtime Accounts imports out of that module. Electron wraps the sandboxed preload with its own globals and a bundled runtime declaring the same global can prevent every preload listener from loading. Verify the bundled guest in Electron in addition to testing the classifier.
+
+On trusted interaction the isolated main frame reports a short field label, type, autocomplete, required state, geometry and a task hint (legend, form label, heading or page title). Only HTTPS and local loopback HTTP are eligible. The main process resolves the registered persistent guest, origin, profile and owner window. The active local host draws the list outside the page. The native browser surface clips around it. Do not use the guest's document visibility as the visibility of a native surface. Recordings suppress suggestions. Focus alone grants no read or fill to page scripts.
+
+`rankDetails` considers field purpose, explicit role and task, then weak hints from the signed-in account, profile and host. A generic field name alone earns no purpose bonus. Negative wording and subject checks are conservative hints with a limited vocabulary. Custom text requires a normalized label match. Manual memory reorders compatible candidates or moves a remembered alternative ahead of other conflicting options. Up to 256 choices use a digest of origin, browser profile, field kind, lowercased label, section and project. Unscoped older keys will not override scoped choices. Equivalent repeated fields disable memory. Agent lookup never reads this preference or resolves a semantic tie from a weak hint.
+
+`scient_personal_details` accepts a field label, optional task and browser tab ID. Tab context comes from authorized preview status. Project and global access checks precede retrieval. Only a single qualifying result includes a value. Ties provide metadata. Use `none_shared_here` without telling the agent whether the book contains an unshared record. A purpose conflict gives `purpose_mismatch`. A private ID or signature gives `manual` irrespective of the contents of the book. An agent can use existing form tools for a shared value. Hand the private step to the person and leave the form unsubmitted.
+
+The owner chooses the item, then confirms each ID or PNG separately. Notes never fill. Before releasing a value outside the project's shared set the server reserves the tab through PrivateSignIns and revokes ordinary viewers. The browser's existing private-history check withholds an in-flight agent result or error when a tab becomes private. Only a proven no-write for the original attempt can release a clean tab. A changed value, missing receipt or timeout keeps it private until close. A second reservation cannot undo the first. Keep the profile and project separate. A browser link confers no access.
+
+The server seals a single-use delivery bound to the selected revision, runtime, origin, profile, field and review state. Desktop checks the registered guest and consumes the approval on insertion. The owner UI receives a masked ID or a reduced, marked signature thumbnail during review. The thumbnail remains recognizable. The original goes through the desktop process to the selected field. An explicit Show in settings remains a separate owner action. A one-use token expires after 60 seconds. The preload rechecks the same connected, visible, empty, active node, label, URL, form and field constraints. It checks a clone before setting text or attaches a PNG File, dispatches input and change and rechecks after 80 ms. Sites may react immediately, including by uploading or submitting on change. Never retry an uncertain delivery automatically. Protected inputs are excluded from sign-in capture. Never log the payload, take a screenshot of a real private fill or use a real account for this smoke test.
+
+For a release check, use synthetic details on an isolated desktop. Exercise invoice and academic emails, an ambiguous email, a second profile, and a supervisor field. Check the preference after changing the saved value and after removing a grant. Test cancellation, a field changed during review, keyboard access to a PNG upload, an incompatible input, scrolling, dark mode and closing the tab. Run the shared suggestion, desktop loginForm, server personalDetails, PrivateSignIns and analytics contract suites. See the [analytics guide](scient-product-analytics.md#personal-details-and-autofill).
+
 ## Agent tools
 
 Family `accounts`, capability `accounts`, granted to every provider session by
-`prepareMcpSession`. Values never appear in tool output, thread items, logs, errors or exports.
+`prepareMcpSession`. Keep credential values out of tool output, thread items, logs, errors and exports. Project-shared ordinary personal details are explicitly readable and can enter the conversation.
 
 | Tool                             | What it does                                                                                                                                                                                                                                                                                           |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -2264,18 +2299,26 @@ redirects. Nothing opens by itself. Server-hosted tabs report nothing.
 the way Chrome's `GaiaAuthFetcher` asks it, as a form POST from `https://www.google.com`) through
 `googleSessionsSeen`. `recordCheck` ignores Google rows, so cookie presence
 (`endedWebsiteSessions`), a bounced quiet visit (`accountsSessionEnded`), an agent's Check and a
-pinned run's look never write one. Those two take Google's last answer instead of looking. A row
-not already signed out, a new one included, that is answered absent or not valid keeps its state
-until a second answer, at least a minute later, says the same. `readGoogleSessions` answers `null`, unknown,
-in four cases:
+pinned run's look never write one. Those two take Google's last answer instead of looking. For an address previously active or new, one negative answer records
+`unknown` with `googlePending` and a timestamp. The server requests one follow-up for that
+profile a minute later. A second negative between one minute and one hour confirms sign-out.
+A positive clears the pending check. A lost answer records `unknown` with `unreachable` and
+resets the confirmation. A manual result supersedes an older background read. Deliberate
+sign-outs stay quiet. `readGoogleSessions` returns `null` in four cases:
 
 - the probe fails or doesn't answer within 15 s;
 - the answer can't be parsed, or any entry lacks its address or a 0/1 validity field;
 - Google lists no account while the jar still holds `SID` or `__Secure-1PSID`/`3PSID`;
 - the jar has no `accounts.google.com` cookie but still holds one of those.
 
-The watcher bounds each profile's read to 20 s, so one hung profile holds no other. It asks
-again in these cases:
+The watcher checks up to two profiles concurrently, with a 20 s deadline for each.
+It ignores answers from an earlier observed copy. **Check Google sign-in** requests
+a fresh result for one profile. It compares individual addresses and distinguishes
+a failed check from a missing session. While any address works, the dialog keeps
+replacement actions out of the way. A pending confirmation leaves positive matches visible.
+Recovery refresh stays in the selected profile. A targeted status check defers tab selection
+until the agent has rechecked the original tab, the visible address and access to the profile.
+The watcher checks again in these cases:
 
 - at startup;
 - after a sign-in, a row's Check or Check my accounts;

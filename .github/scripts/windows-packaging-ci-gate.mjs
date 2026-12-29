@@ -92,6 +92,8 @@ const WINDOWS_SCRIPT_PREFIXES = [
 
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
+  // Read by the license list generator, which the builder imports.
+  "apps/server/src/device/deviceToolVersions.json",
   "packages/shared/src/HostProcess.ts",
   "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
@@ -148,6 +150,8 @@ export function windowsPackagingTier(paths, context = null) {
     if (WINDOWS_BUILDER_INPUTS.has(path)) return "full";
     if (!needsWindowsPackaging([path], context)) continue;
     if (path.startsWith(".github/")) return "full";
+    // The shorter proof packages the app and checks its license list.
+    if (path.startsWith("third-party-licenses")) continue;
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
@@ -193,6 +197,8 @@ export function needsWindowsPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    // Packaging fails when a staged package has no notice.
+    "third-party-licenses.config.json",
     "infra/task-cache/src/remoteCache.ts",
   ]);
   const prefixes = [
@@ -203,6 +209,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "packages/",
     "native/",
     "patches/",
+    "third-party-licenses/",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;
@@ -413,6 +420,8 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/scripts/lockfile-impact.mjs",
     "apps/server/src/config.ts",
     "apps/server/src/overleaf-packaging-probe.ts",
+    // Read by the license list generator, which the desktop builder imports.
+    "apps/server/src/device/deviceToolVersions.json",
     "pnpm-workspace.yaml",
     ".npmrc",
     ".pnpmfile.cjs",

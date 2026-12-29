@@ -27,6 +27,7 @@
     "build": "vp run --fail-if-no-match --filter \"./apps/*\" --filter \"!@t3tools/docs\" --filter \"./packages/*\" --filter \"./oxlint-plugin-t3code\" --filter \"./scripts\" build",
     "build:marketing": "vp run --filter @t3tools/marketing build",
     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",
+    "build:desktop:with-web-client": "vp run --ignore-depends-on --filter t3 build && vp run --ignore-depends-on --filter @t3tools/desktop build",
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "build:file-exchange": "node scripts/stage-file-exchange.ts",

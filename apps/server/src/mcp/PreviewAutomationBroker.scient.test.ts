@@ -1,3 +1,4 @@
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -122,4 +123,37 @@ it.effect("routes internal document builds only to a host that advertises the re
       }),
     ).toBe("controlled-renderer");
   }),
+);
+
+it.effect("keeps the original assignment until Accounts commits a verified status", () =>
+  Effect.gen(function* () {
+    const broker = yield* makeBroker;
+    const before = PreviewTabId.make("before");
+    const candidate = PreviewTabId.make("candidate");
+    const requests = requestsFrom(yield* broker.connect(makeHost(), { preferred: true }));
+    yield* Stream.runForEach(requests, (request) =>
+      broker.respond({
+        clientId: "client-1",
+        connectionId: request.connectionId,
+        requestId: request.requestId,
+        ok: true,
+        result: { available: true, tabId: request.tabId ?? before },
+      }),
+    ).pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    const status = { scope, operation: "status" as const, input: {} };
+    yield* broker.invoke({ ...status, tabId: before });
+    let commit: Effect.Effect<void> = Effect.void;
+    yield* broker.invoke({
+      ...status,
+      tabId: candidate,
+      deferTabSelection: (select) => {
+        commit = select;
+      },
+    });
+    const read = broker.invoke<{ tabId: string }>({ ...status, updateCurrentTab: false });
+    expect((yield* read).tabId).toBe(before);
+    yield* commit;
+    expect((yield* read).tabId).toBe(candidate);
+  }).pipe(Effect.scoped),
 );

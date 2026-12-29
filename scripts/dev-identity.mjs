@@ -945,6 +945,7 @@ function vaultSealedNames(secretsDir) {
     if (!NodeFS.lstatSync(path).isFile()) return false;
     const first = readBytes(path)?.[0];
     // A connector record from before the vault is plain JSON and needs no key.
+    if (record === "personal-details-v1" || record.startsWith("personal-details-v2-")) return true;
     if (VAULT_RECORD.test(record)) return !(record.startsWith("connector-") && first !== 1);
     return first === SEALED && SEALED_RECORD.test(record);
   });

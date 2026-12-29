@@ -271,6 +271,24 @@ function representativeInput(
   name: string,
   overrides: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
+  if (name === "work.observed")
+    return {
+      signal: "terminal",
+      workOrigin: "direct",
+      result: "completed",
+      provider: "codex",
+      runRef: "0123456789abcdef",
+      children: 2,
+      pending: 1,
+      unsuccessful: 0,
+      queued: true,
+      started: true,
+      overlap: 3,
+      queueMs: 5,
+      firstProgressMs: 750,
+      elapsedMs: 8400,
+      longestGapMs: 3000,
+    };
   const sample: Record<string, unknown> = { ...representativeProperties, ...overrides };
   const used = normalizedKeys(name, sample, context);
   return {
@@ -305,6 +323,64 @@ export function buildAnalyticsConformanceFixture() {
       : [fixtureCase("fallbacks", name, undefined)]),
     fixtureCase("representative", name, representativeInput(name)),
   ]);
+  cases.push(
+    fixtureCase("dictation-admission", "work.observed", {
+      signal: "dictation",
+      step: "accepted",
+      edit: "minor",
+      engineClass: "local-whisper",
+      clips: 2,
+      autoSend: true,
+      languageGroup: "he",
+      clientOs: "Windows",
+      route: "linked",
+      correction: "disabled",
+      elapsedMs: 680,
+      mixedTyping: true,
+      transcript: "not retained",
+    }),
+    fixtureCase("delivery-checkpoint", "work.observed", {
+      signal: "checkpoint",
+      completed: 21,
+      failed: 1,
+      interrupted: 0,
+      cancelled: 3,
+    }),
+    fixtureCase("speech-speed", "work.observed", {
+      signal: "speech",
+      step: "inference",
+      backend: "cpu",
+      cold: true,
+      queueMs: 125,
+      loadMs: 830,
+      inferenceMs: 3456,
+      modelSize: "large",
+      fallback: true,
+    }),
+    fixtureCase("machine-load", "work.observed", {
+      signal: "machine",
+      step: "stall",
+      available: "low",
+      cores: "le8",
+      memoryTier: "le16",
+      load: "busy",
+      lagMs: 6010,
+      diskMs: 64,
+    }),
+    fixtureCase("responsive", "work.observed", {
+      signal: "experience",
+      step: "switch_ready",
+      elapsedMs: 370,
+      route: "local",
+      clientOs: "macOS",
+    }),
+    fixtureCase("severe-stall", "work.observed", {
+      signal: "event_loop_stall",
+      delayMaxMs: 5200,
+      rssMb: 512,
+      databaseMb: 3072,
+    }),
+  );
   for (const captureSource of ["interactive", "run-file"]) {
     cases.push(
       fixtureCase(`capture-v2-${captureSource}-started`, "scient.operation.started", {
@@ -520,7 +596,14 @@ export function buildAnalyticsConformanceFixture() {
       httpStatus: 4040,
       retryAttempts: -1,
     }),
+    fixtureCase("delegated-references", "mcp.delegated_task.finished", {
+      status: "completed",
+      taskRef: "1234567890abcdef",
+      parentRef: "6543210987abcdef",
+    }),
     fixtureCase("delegated-failure-hostile", "mcp.delegated_task.finished", {
+      taskRef: "PRIVATE-TASK",
+      parentRef: "PRIVATE-PARENT",
       status: "failed",
       callerProvider: "claudeAgent",
       targetProvider: "scient",
@@ -576,6 +659,11 @@ export function buildAnalyticsConformanceFixture() {
       durationMs: 14_000,
       downloadMode: "differential",
       downloadedBytes: 24 * 1024 ** 2,
+      downloadElapsedBucket: "8-15s",
+      firstProgressBucket: "2-4s",
+      longestProgressGapBucket: "4-8s",
+      progressToEndBucket: "under-2s",
+      progressPattern: "no-change-observed",
       bytesPerSecond: 1_800_000,
     }),
     fixtureCase("download-full", "app.update.outcome", {
@@ -722,6 +810,10 @@ export function buildAnalyticsConformanceFixture() {
       architecture: "x64",
       uiReadyBucket: "30-60s",
       backendReadyBucket: "30-60s",
+      shellBucket: "2-4s",
+      backendWaitBucket: "30-60s",
+      restoreBucket: "8-15s",
+      windowToReadyBucket: "2-4s",
       windowShownBucket: "30-60s",
       projectRestored: false,
     }),
@@ -1650,6 +1742,7 @@ export function buildAnalyticsConformanceFixture() {
       tools: ["scient_compute_run", "scient_theme_set", "request_secret"],
       toolCalls: [3, 2, 1],
       toolFailures: [1, 1, 0],
+      toolRecovered: [1, 0, 0],
       toolCancelled: [0, 0, 0],
       toolMs: [9_000, 400, 30_000],
       toolMaxMs: [6_000, 300, 30_000],

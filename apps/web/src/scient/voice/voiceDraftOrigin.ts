@@ -23,7 +23,7 @@ export function useScientVoiceDraftOrigin(input: {
   readonly environmentId: EnvironmentId;
   readonly title: string | null;
   readonly acceptsDraftText: boolean;
-  readonly insert: (text: string) => boolean;
+  readonly insert: (text: string, measure?: import("./dictationMeasure").Dictation) => boolean;
   /** The composer's own send guards: provider, send-disabled, busy, scope. */
   readonly sendReady: () => boolean;
   readonly submit: () => void;
@@ -47,7 +47,7 @@ export function useScientVoiceDraftOrigin(input: {
       registerVoiceDraftEndpoint(key, {
         acceptsDraftText: () => latestRef.current.acceptsDraftText,
         environmentId: () => latestRef.current.environmentId,
-        insert: (text) => latestRef.current.insert(text),
+        insert: (text, measure) => latestRef.current.insert(text, measure),
         canSubmit: () => latestRef.current.sendReady(),
         submit: () => latestRef.current.submit(),
       }),

@@ -54,6 +54,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "provider.turn.completed",
   "provider.turn.failed",
   "provider.turn.stopped",
+  "work.observed",
   "provider.turn.interrupted",
   "provider.request.responded",
   "provider.conversation.rolled_back",
@@ -2106,6 +2107,7 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       toolCount: "count",
       otherToolCalls: "count",
       otherToolFailures: "count",
+      otherToolRecovered: "count",
       otherToolCancelled: "count",
     }),
     ...(Array.isArray(buckets) &&
@@ -2117,13 +2119,20 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       input,
       "tools",
       (value) => (isIdentifier(value) ? value : undefined),
-      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      ["toolCalls", "toolFailures", "toolRecovered", "toolCancelled", "toolMs", "toolMaxMs"],
       MAX_TOOL_SUMMARY_ITEMS,
     ),
   };
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+const PROGRESS_PATTERNS = [
+  "no-reports",
+  "no-change-observed",
+  "total-changed",
+  "counter-reset",
+  "both",
+];
 /** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
 const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
 /** Why a Quit or a launch with a downloaded update left it. */
@@ -2177,6 +2186,19 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
           ...optionalClosed(input, "downloadMode", DOWNLOAD_MODES),
           ...optionalBucket(input, "downloadedBytes", "downloadSizeBucket", downloadSizeBucket),
           ...optionalBucket(input, "bytesPerSecond", "throughputBucket", throughputBucket),
+          ...(outcome === "completed" || outcome === "failed"
+            ? {
+                ...optionalClosed(input, "downloadElapsedBucket", STAGE_BUCKETS),
+                ...optionalClosed(input, "progressPattern", PROGRESS_PATTERNS),
+                ...(property(input, "progressPattern") === "no-reports"
+                  ? {}
+                  : {
+                      ...optionalClosed(input, "firstProgressBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "longestProgressGapBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "progressToEndBucket", STAGE_BUCKETS),
+                    }),
+              }
+            : {}),
         }),
   };
 }
@@ -2252,7 +2274,11 @@ function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
     architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
     uiReadyBucket: closedCategory(property(input, "uiReadyBucket"), STARTUP_BUCKETS),
     ...startupStage(input, "backendReadyBucket"),
+    ...startupStage(input, "shellBucket"),
+    ...startupStage(input, "backendWaitBucket"),
+    ...startupStage(input, "restoreBucket"),
     ...startupStage(input, "windowShownBucket"),
+    ...optionalClosed(input, "windowToReadyBucket", STAGE_BUCKETS),
     ...optionalClosed(input, "restartReadyBucket", STAGE_BUCKETS),
     projectRestored: normalizedBoolean(property(input, "projectRestored")),
   };
@@ -2982,6 +3008,130 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  // Older clients may still emit these events. A successful protected offer alone can
+  // reveal that an owner keeps a sensitive item, even without its label or value.
+  if (
+    name === "feature.used" &&
+    ((feature === "accounts.autofill" && input.kind === "protected") ||
+      (feature === "accounts.detail_lookup" &&
+        (input.result === "manual" || input.basis === "manual")))
+  )
+    return null;
+  // Never pass through page text, field labels, detail contents or identifiers.
+  if (
+    name === "feature.used" &&
+    (feature === "accounts.personal_details" || feature === "accounts.detail_lookup")
+  ) {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      variant: closedCategory(
+        input.variant,
+        feature === "accounts.personal_details"
+          ? ["list", "save", "show", "remove", "insert", "remember", "release", "suggest"]
+          : ["field", "query", "chosen", "browse"],
+      ),
+      outcome: closedCategory(input.outcome, ["ok", "error", "cancelled"]),
+      ...optionalBucket(input, "durationMs", "durationBucket", durationBucket),
+      ...(input.outcome === "error"
+        ? {
+            failureClass: closedCategory(input.failureClass, [
+              "denied",
+              "unavailable",
+              "invalid-input",
+              "conflict",
+              "not-found",
+              "locked",
+              "storage",
+              "unknown",
+            ]),
+          }
+        : {}),
+      ...(feature === "accounts.detail_lookup" && input.outcome === "ok"
+        ? {
+            result: closedCategory(input.result, ["manual", "none", "unique", "ambiguous"]),
+            basis: closedCategory(input.basis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "manual",
+              "none",
+              "none_shared_here",
+              "purpose_mismatch",
+              "unsupported",
+            ]),
+          }
+        : {}),
+    });
+  }
+  if (name === "feature.used" && feature === "accounts.autofill") {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      browserPlatform: closedCategory(input.browserPlatform, ["macos", "windows", "linux"]),
+      stage: closedCategory(input.stage, [
+        "detected",
+        "offered",
+        "no_match",
+        "dismissed",
+        "selected",
+        "confirmed",
+        "cancelled",
+        "filled",
+        "failed",
+        "edited",
+        "remembered",
+      ]),
+      kind: closedCategory(input.kind, ["phone", "name", "email", "text", "address", "protected"]),
+      basis: closedCategory(input.basis, [
+        "remembered",
+        "purpose",
+        "account",
+        "type",
+        "profile",
+        "task",
+        "site",
+        "ambiguous",
+        "conflict",
+      ]),
+      choices: closedCategory(input.choices, ["one", "two", "many"]),
+      position: closedCategory(input.position, ["first", "other"]),
+      required: input.required === true,
+      ...(input.chosenBasis !== undefined
+        ? {
+            chosenBasis: closedCategory(input.chosenBasis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "conflict",
+            ]),
+          }
+        : {}),
+      outcome: closedCategory(input.outcome, [
+        "stale",
+        "invalid",
+        "changed",
+        "vault",
+        "bridge",
+        "recording",
+        "timeout",
+        "preference",
+        "release",
+        "hidden",
+        "expired",
+        "unknown",
+      ]),
+      speed: closedCategory(input.speed, ["fast", "normal", "slow"]),
+    });
+  }
   // No open fields on authenticator setup events, even if a caller passes an entire response.
   if (
     name === "feature.used" &&
@@ -3417,6 +3567,12 @@ function normalizeEvent(
       });
     case "mcp.delegated_task.finished":
       return event(name, "product", "summary", {
+        ...whenPresent(input, "taskRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { taskRef: value } : {},
+        ),
+        ...whenPresent(input, "parentRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { parentRef: value } : {},
+        ),
         status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
         callerProvider: normalizedProvider(property(input, "callerProvider")),
         targetProvider: normalizedProvider(property(input, "targetProvider")),
@@ -3644,6 +3800,279 @@ function normalizeEvent(
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
+    case "work.observed": {
+      closedEvent(input);
+      const parent = property(input, "parentRef");
+      const previous = property(input, "previousProvider");
+      const signal = closedCategory(property(input, "signal"), [
+        "checkpoint",
+        "dictation",
+        "experience",
+        "machine",
+        "speech",
+        "event_loop_stall",
+        "agent_artifact",
+        "artifact",
+        "terminal",
+        "drained",
+        "startup",
+        "shutdown",
+        "voice",
+        "document",
+        "navigation",
+        "attention",
+        "redirect",
+      ]);
+      if (signal === "checkpoint") {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalProperties(input, {
+            completed: "count",
+            failed: "count",
+            interrupted: "count",
+            cancelled: "count",
+          }),
+        });
+      }
+      if (
+        signal === "dictation" ||
+        signal === "experience" ||
+        signal === "machine" ||
+        signal === "speech"
+      ) {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalClosed(input, "step", [
+            "exposed",
+            "activated",
+            "setup",
+            "setup_ready",
+            "setup_failed",
+            "dismissed",
+            "unavailable",
+            "requested",
+            "recording",
+            "mic_failed",
+            "interrupted",
+            "cancelled",
+            "committed",
+            "transcribed",
+            "failed",
+            "inserted",
+            "saved",
+            "lost",
+            "held",
+            "discarded",
+            "dispatched",
+            "blocked",
+            "accepted",
+            "queued",
+            "rejected",
+            "unconfirmed",
+            "retry",
+            "restored",
+            "expired",
+            "composer_ready",
+            "switch_ready",
+            "input_paint",
+            "first_visible",
+            "renderer_gap",
+            "renderer_sample",
+            "disconnected",
+            "reconnected",
+            "request_ack",
+            "send_failed",
+            "sample",
+            "stall",
+            "inference",
+            "startup",
+          ]),
+          ...optionalClosed(input, "engineClass", [
+            "local-whisper",
+            "chatgpt",
+            "other",
+            "auto",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "reason", [
+            "no-microphone",
+            "permission-denied",
+            "device-in-use",
+            "unsupported",
+            "unknown",
+            "empty",
+            "preparing",
+            "engine",
+            "delivery",
+            "recording",
+            "transcribing",
+            "correcting",
+            "track-ended",
+            "automatic",
+            "manual",
+            "route",
+            "unmounted",
+          ]),
+          ...optionalClosed(input, "languageGroup", [
+            "auto",
+            "en",
+            "he",
+            "ar",
+            "es",
+            "fr",
+            "de",
+            "zh",
+            "other",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "correction", [
+            "disabled",
+            "unknown",
+            "unavailable",
+            "corrected",
+            "fallback",
+            "bypassed",
+            "cancelled",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "edit", [
+            "none",
+            "punctuation",
+            "minor",
+            "substantial",
+            "removed",
+            "unknown",
+          ]),
+          ...optionalClosed(input, "destination", ["composer", "field"]),
+          ...optionalClosed(input, "clientDeviceType", ["desktop", "phone", "tablet", "unknown"]),
+          ...optionalClosed(input, "clientOs", [
+            "macOS",
+            "Windows",
+            "Linux",
+            "iOS",
+            "Android",
+            "ChromeOS",
+            "unknown",
+            "other",
+          ]),
+          ...optionalClosed(input, "route", ["local", "linked", "unknown"]),
+          ...optionalClosed(input, "backend", ["cpu", "accelerated", "unknown"]),
+          ...optionalClosed(input, "modelSize", ["small", "medium", "large", "unknown"]),
+          ...optionalClosed(input, "memoryTier", ["le8", "le16", "le32", "gt32"]),
+          ...optionalClosed(input, "cores", ["le4", "le8", "le16", "gt16"]),
+          ...optionalClosed(input, "available", ["critical", "low", "normal"]),
+          ...optionalClosed(input, "load", ["light", "moderate", "busy"]),
+          ...optionalClosed(input, "quality", ["quiet", "clipping", "normal", "unknown"]),
+          ...optionalBucket(input, "audioMs", "audioDurationBucket", durationBucket),
+          ...optionalProperties(input, {
+            elapsedMs: "count",
+            flushMs: "count",
+            vocabularyMs: "count",
+            recognitionMs: "count",
+            correctionMs: "count",
+            queueMs: "count",
+            loadMs: "count",
+            inferenceMs: "count",
+            lagMs: "count",
+            rssMb: "count",
+            databaseMb: "count",
+            diskMs: "count",
+            databaseMs: "count",
+            clips: "count",
+            overlapping: "count",
+            mixedTyping: "boolean",
+            resubmitted: "boolean",
+            spellingChanged: "boolean",
+            fallback: "boolean",
+            cold: "boolean",
+            autoSend: "boolean",
+            switched: "boolean",
+            recovered: "boolean",
+            waiting: "boolean",
+            active: "boolean",
+          }),
+        });
+      }
+      const summary = [
+        "attention",
+        "navigation",
+        "document",
+        "voice",
+        "agent_artifact",
+        "artifact",
+      ].includes(signal);
+      return event(name, "product", summary ? "summary" : "core", {
+        signal,
+        ...optionalClosed(input, "workOrigin", [
+          "direct",
+          "agent",
+          "system",
+          "delivery",
+          "monitor",
+          "notification",
+          "scheduled",
+          "answer",
+          "fork",
+          "restart",
+          "manual",
+          "limit",
+          "delegated",
+          "unknown",
+        ]),
+        ...optionalClosed(input, "result", [
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted",
+          "rolled_back",
+          "submitted",
+          "edited",
+          "opened",
+          "pinned",
+          "interactive",
+          "saved",
+          "exported",
+          "created",
+          "switched",
+          "inserted",
+          "download",
+        ]),
+        ...(input.provider === undefined ? {} : { provider }),
+        ...(previous === undefined ? {} : { previousProvider: normalizedProvider(previous) }),
+        ...turnRunProperties(input),
+        ...(typeof parent === "string" && /^[0-9a-f]{16}$/u.test(parent)
+          ? { parentRef: parent }
+          : {}),
+        ...optionalProperties(input, {
+          localOrdinal: "count",
+          delayMaxMs: "count",
+          rssMb: "count",
+          databaseMb: "count",
+          children: "count",
+          pending: "count",
+          unsuccessful: "count",
+          overlap: "count",
+          queued: "boolean",
+          steer: "boolean",
+          truncated: "boolean",
+          started: "boolean",
+          afterInterruption: "boolean",
+          samples: "count",
+          visible: "count",
+          focused: "count",
+          recent: "count",
+          queueMs: "count",
+          elapsedMs: "count",
+          firstProgressMs: "count",
+          longestGapMs: "count",
+          terminalizedRuns: "count",
+          stoppedSessions: "count",
+          closedRequests: "count",
+          retiredEffects: "count",
+          requeuedEffects: "count",
+        }),
+      });
+    }
     case "provider.turn.stopped":
       return event(name, "product", "core", {
         provider,

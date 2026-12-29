@@ -27,6 +27,8 @@ import {
   AccountFillValues,
   AccountFillValuesInput,
   AccountRememberHujiIdInput,
+  PersonalDetailsInput,
+  PersonalDetailsResult,
   AccountRevealInput,
   AccountRemovePasswordVersionResult,
   AccountRestorePasswordVersionInput,
@@ -220,6 +222,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsImportPasswords: "accounts.importPasswords",
   accountsFillValues: "accounts.fillValues",
   accountsRememberHujiId: "accounts.rememberHujiId",
+  accountsDetails: "accounts.details",
   accountsReveal: "accounts.reveal",
   accountsUsePassword: "accounts.usePassword",
   accountsRemovePasswordVersion: "accounts.passwordVersions.remove",
@@ -319,7 +322,11 @@ export const WsAccountsSignInSeenRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
 
 export const WsAccountsGoogleSessionsSeenRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsGoogleSessionsSeen,
-  { payload: AccountGoogleSessions, success: Empty, error: AccountsRpcError },
+  {
+    payload: AccountGoogleSessions,
+    success: Schema.Struct({ recheckAfterMs: Schema.optional(Schema.Int) }),
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsSessionEndedRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSessionEnded, {
@@ -613,6 +620,11 @@ export const WsAccountsRememberHujiIdRpc = Rpc.make(
   { payload: AccountRememberHujiIdInput, success: Schema.Boolean, error: AccountsRpcError },
 );
 
+export const WsAccountsDetailsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsDetails, {
+  payload: PersonalDetailsInput,
+  success: PersonalDetailsResult,
+  error: AccountsRpcError,
+});
 export const WsAccountsRevealRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsReveal, {
   payload: AccountRevealInput,
   success: AccountRevealResult,

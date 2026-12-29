@@ -22,6 +22,8 @@
     "./scientAccountIdentity": "./src/scientAccountIdentity.ts",
     "./scientLoginIdentity": "./src/scientLoginIdentity.ts",
     "./scientLoginFields": "./src/scientLoginFields.ts",
+    "./scientDetailField": "./src/scientDetailField.ts",
+    "./scientDetailSuggestions": "./src/scientDetailSuggestions.ts",
     "./scientAuthenticatorExport": "./src/scientAuthenticatorExport.ts",
     "./scientSetupQr": "./src/scientSetupQr.ts",
     "./scientSetupPage": "./src/scientSetupPage.ts",

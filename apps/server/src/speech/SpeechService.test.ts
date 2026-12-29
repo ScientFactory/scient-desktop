@@ -10,6 +10,10 @@ import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+// SCIENT-FORK:START — observe only fixed local speech stage metadata in these tests.
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
+// SCIENT-FORK:END
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -104,6 +108,46 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
 };
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
+
+// SCIENT-FORK:START — mark a GPU load retry only on the job that loaded the model.
+it.effect("reports cold CPU recovery once, without repeating it on warm dictations", () => {
+  const { native, loadNative, layer } = makeHarness(FALLBACK_MODEL_ID);
+  loadNative.mockImplementationOnce(async () =>
+    Object.assign(native, { backend: "CPU", loadedAfterCpuRetry: true }),
+  );
+  const record = vi.fn<AnalyticsService["Service"]["record"]>(() => Effect.succeed(true));
+  const analytics = Layer.succeed(AnalyticsService, { ...disabledAnalyticsService, record });
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    for (let job = 0; job < 2; job++) {
+      yield* speech.dictateLocal(FALLBACK_MODEL_ID, pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    }
+    expect(loadNative).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls).toEqual([
+      [
+        "work.observed",
+        expect.objectContaining({
+          signal: "speech",
+          step: "inference",
+          backend: "cpu",
+          fallback: true,
+          cold: true,
+        }),
+      ],
+      [
+        "work.observed",
+        expect.objectContaining({
+          signal: "speech",
+          step: "inference",
+          backend: "cpu",
+          fallback: false,
+          cold: false,
+        }),
+      ],
+    ]);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(analytics))));
+});
+// SCIENT-FORK:END
 
 it("decodes a pooled Node Buffer without reading adjacent bytes", () => {
   const pool = Buffer.allocUnsafe(64);

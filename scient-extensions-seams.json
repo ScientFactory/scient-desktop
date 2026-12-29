@@ -564,6 +564,16 @@
       "purpose": "Read Extensions connector summaries as read-only Accounts rows linked to their owning Settings page."
     },
     {
+      "path": "apps/web/src/scient/accounts/ConnectionReview.tsx",
+      "anchor": "ManageConnectorsLink",
+      "purpose": "Read connector summaries on the selected host and open the existing Extensions repair action."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountContinuity.ts",
+      "anchor": "connectionRepairs",
+      "purpose": "List enabled connectors that need sign-in or a key, excluding requests already shown in Needs you."
+    },
+    {
       "path": "apps/server/src/scient/accounts/mailboxCodeSource.ts",
       "anchor": "runtime.callForCodes",
       "purpose": "Read sign-in codes from a connected mailbox the person allowed in Accounts, through the connector runtime's own call."

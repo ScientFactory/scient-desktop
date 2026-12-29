@@ -141,6 +141,23 @@ export function qualifyTiming(events, fromVersion, targetVersion) {
   };
 }
 
+// The isolated profile must show exactly one consented Quit, not a failed or already handed-off
+// update. A timeout alone is never evidence of deferral.
+export function requireMacDeferral(events, ready, fromVersion, targetVersion) {
+  NodeAssert.deepEqual(events.map(({ event }) => event).sort(), ["abandoned", "confirmed"]);
+  const abandoned = events.find(({ event }) => event === "abandoned");
+  NodeAssert.equal(abandoned.reason, "native-unconfirmed");
+  NodeAssert.ok(abandoned.attemptId);
+  for (const event of events) {
+    NodeAssert.equal(event.attemptId, abandoned.attemptId);
+    NodeAssert.equal(event.fromVersion, fromVersion);
+    NodeAssert.equal(event.targetVersion, targetVersion);
+  }
+  NodeAssert.equal(ready.version, targetVersion);
+  NodeAssert.ok(ready.launchAttempted === undefined || ready.launchAttempted === false);
+  return abandoned.attemptId;
+}
+
 function digestFile(filename, algorithm, encoding) {
   const hash = NodeCrypto.createHash(algorithm);
   const fd = NodeFS.openSync(filename, "r");
@@ -316,6 +333,12 @@ function installSource(source, directory, platform) {
   return executable;
 }
 
+// electron-builder writes the rehearsal's three-part version with a zero Windows revision.
+export function matchesWindowsProductVersion(installed, version) {
+  const productVersion = installed.split("+")[0];
+  return productVersion === version || productVersion === `${version}.0`;
+}
+
 function installedTarget(executable, platform, target) {
   try {
     if (platform === "linux") {
@@ -350,7 +373,7 @@ function installedTarget(executable, platform, target) {
         env: { ...process.env, SCIENT_CANDIDATE: executable },
       },
     ).trim();
-    return installed.split("+")[0] === target.manifest.version;
+    return matchesWindowsProductVersion(installed, target.manifest.version);
   } catch {
     // The bundle or executable can briefly disappear during replacement.
     return false;
@@ -575,13 +598,15 @@ function serveFeed(root, port, corrupt, overrides, tlsDir, macTransfer) {
   });
 }
 
+class ReceiptTimeout extends Error {}
+
 function waitForTrace(filename, predicate, signal, timeout = TIMEOUT) {
   return new Promise((resolve, reject) => {
     const directory = NodePath.dirname(filename);
     NodeFS.mkdirSync(directory, { recursive: true });
     const watcher = NodeFS.watch(directory, inspect);
     const deadline = setTimeout(
-      () => finish(new Error("Timed out waiting for a native restart receipt")),
+      () => finish(new ReceiptTimeout("Timed out waiting for a native restart receipt")),
       timeout,
     );
     const abort = () => finish(new Error("Native receipt observation cancelled"));
@@ -679,13 +704,58 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     NodePath.resolve(executable).toLowerCase(),
     "Refusing to stop a PID not owned by the installed qualification app",
   );
-  // Without /F, taskkill asks the windows to close; the app then quits as it does for any window close.
-  if (platform === "win32")
-    NodeChildProcess.execFileSync("taskkill", ["/PID", String(pid)], {
-      stdio: "pipe",
-      timeout: STEP_TIMEOUT,
-    });
-  else process.kill(pid, "SIGTERM");
+  if (platform === "win32") {
+    // A window close isn't Quit. Exercise the default hold-to-quit shortcut on the disposable
+    // runner and hold process handles so we can distinguish lost traces from a surviving backend.
+    const result = JSON.parse(
+      powershell(`${windowsCapture}
+      $ErrorActionPreference = 'Stop'
+      $app = [System.Diagnostics.Process]::GetProcessById(${pid})
+      $null = $app.Handle
+      $children = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' |
+        Where-Object { $_.CommandLine -like '*--bootstrap-fd*' -and $_.ExecutablePath -eq $app.MainModule.FileName })
+      if ($children.Count -ne 1) { throw 'Expected one local backend before Quit' }
+      $backend = [System.Diagnostics.Process]::GetProcessById($children[0].ProcessId)
+      $null = $backend.Handle
+      [ScientWindows]::Quit($app.MainWindowHandle, ${pid})
+      if (-not $app.WaitForExit(45000)) { throw 'Updated app did not quit' }
+      @{
+        exitCode = $app.ExitCode
+        backendExited = $backend.HasExited
+        backendStoppedBeforeExit = $backend.HasExited -and ($backend.ExitTime -le $app.ExitTime)
+      } | ConvertTo-Json -Compress
+    `),
+    );
+    console.log("Native Windows Quit:", result);
+    NodeAssert.equal(result.exitCode, 0, "The updated Windows app must exit cleanly");
+    NodeAssert.ok(result.backendStoppedBeforeExit, "Backend outlived the Windows main process");
+    return;
+  }
+  process.kill(pid, "SIGTERM");
+}
+
+export function requireWindowsShutdown(text) {
+  const spans = text
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const quit = spans.find(
+    (span) =>
+      span.name === "desktop.lifecycle.beforeQuit" &&
+      span.events?.some((event) => event.name === "before-quit received"),
+  );
+  NodeAssert.ok(quit?.spanId && quit.exit?._tag === "Success", "Missing successful before-quit");
+  NodeAssert.ok(
+    spans.some(
+      (span) =>
+        span.name === "desktop.lifecycle.requestShutdownAndWait" &&
+        span.parentSpanId === quit.spanId &&
+        span.exit?._tag === "Success",
+    ),
+    "Quit did not complete backend shutdown",
+  );
+  NodeAssert.doesNotMatch(text, /exiting before shutdown completed/);
 }
 
 // /proc/<pid>/stat is "pid (comm) state ppid …"; comm may itself contain ") ".
@@ -718,6 +788,17 @@ export function linuxMainCandidates(processes, executableName) {
     .map(({ pid, command }) => ({ pid, command }));
 }
 
+function macProcesses() {
+  return NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+    encoding: "utf8",
+    timeout: STEP_TIMEOUT,
+  })
+    .split("\n")
+    .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
+    .filter((row) => row !== null)
+    .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+}
+
 function requireSingleMain(pid, executable, platform) {
   let candidates;
   let parentOf;
@@ -743,14 +824,7 @@ function requireSingleMain(pid, executable, platform) {
       )
       .map((row) => ({ pid: row.ProcessId, command: row.CommandLine }));
   } else if (platform === "darwin") {
-    const rows = NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
-      encoding: "utf8",
-      timeout: STEP_TIMEOUT,
-    })
-      .split("\n")
-      .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
-      .filter((row) => row !== null)
-      .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+    const rows = macProcesses();
     const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
     parentOf = (child) => parents.get(child) ?? 0;
     candidates = rows.filter((row) => row.command === executable);
@@ -1007,6 +1081,34 @@ async function appVersion(page) {
   return (await page.evaluate(() => window.desktopBridge.getUpdateState())).currentVersion;
 }
 
+// change() arms autosave immediately, but restoreJournal() can re-arm it after insertText
+// returns if the first edit raced the initial draft read. Cover the entire unsaved-edit
+// observation, not just the keystroke. Restore normal timers before asking for a restart.
+export async function insertUnsavedEdit(page, text, observe) {
+  await page.evaluate(() => {
+    const schedule = window.setTimeout;
+    let blocked = 0;
+    window.__qualificationRestoreTimers = () => {
+      window.setTimeout = schedule;
+      delete window.__qualificationRestoreTimers;
+      return blocked;
+    };
+    window.setTimeout = (handler, delay, ...args) => {
+      if (delay !== 500) return schedule(handler, delay, ...args);
+      blocked++;
+      return 0;
+    };
+  });
+  let blocked;
+  try {
+    await page.keyboard.insertText(text);
+    await observe?.();
+  } finally {
+    blocked = await page.evaluate(() => window.__qualificationRestoreTimers());
+  }
+  NodeAssert.ok(blocked > 0, "The edit did not arm the expected autosave timer");
+}
+
 // The same reach the product's own restart receipt observes (workspaceReadiness.ts), on this
 // launch: the project's breadcrumb control and the chat composer, enabled and on top.
 async function requireRestoredWorkspace(page, projectName) {
@@ -1190,6 +1292,29 @@ public static class ScientWindows {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr window, IntPtr hdc, uint flags);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+  public static void Quit(IntPtr window, uint pid) {
+    uint owner;
+    GetWindowThreadProcessId(window, out owner);
+    if (owner != pid || !IsWindowVisible(window)) throw new Exception("No owned main window");
+    SetForegroundWindow(window);
+    if (GetForegroundWindow() != window) throw new Exception("Scient is not foreground");
+    const byte control = 0x11, q = 0x51;
+    const uint up = 2;
+    try {
+      keybd_event(control, 0, 0, UIntPtr.Zero);
+      // The Windows shortcut requires repeated keydowns, not just a delay before keyup.
+      for (int i = 0; i < 17 && GetForegroundWindow() == window; i++) {
+        keybd_event(q, 0, 0, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(100);
+      }
+    } finally {
+      keybd_event(q, 0, up, UIntPtr.Zero);
+      keybd_event(control, 0, up, UIntPtr.Zero);
+    }
+  }
   public static string List(uint pid) {
     SetProcessDPIAware();
     var rows = new List<string>();
@@ -1287,6 +1412,114 @@ function captureWindow(pid, filename, platform) {
     });
   }
   NodeAssert.ok(NodeFS.statSync(filename).size > 0, "The relaunched window capture is empty");
+}
+
+// A failed readiness assertion must not strand the native app. Register its PID for
+// cleanup at launch, but still require the entire restart and both workspace receipts.
+export async function observeMacRecovery(
+  trace,
+  { quitId, from, to, onLaunch, signal },
+  stepTimeout = STEP_TIMEOUT,
+) {
+  let seenLaunch = false;
+  const observe = (milestone) => (events) => {
+    const attempt = events.filter(
+      (row) => row.attemptId !== quitId && row.fromVersion === from && row.targetVersion === to,
+    );
+    const launched = attempt.find((row) => row.event === "launched");
+    if (!seenLaunch && Number.isSafeInteger(launched?.processId) && launched.processId > 0) {
+      seenLaunch = true;
+      onLaunch(launched.processId);
+    }
+    return attempt.some((row) => row.event === milestone || row.event === "abandoned");
+  };
+  let events;
+  try {
+    await waitForTrace(trace, observe("workspace-ready"), signal);
+    signal.throwIfAborted();
+    events = await waitForTrace(trace, observe("workspace-settled"), signal, stepTimeout);
+  } catch (error) {
+    if (!(error instanceof ReceiptTimeout)) throw error;
+    events = timingEvents(NodeFS.readFileSync(trace, "utf8"));
+    observe("workspace-settled")(events);
+  }
+  return qualifyTiming(
+    events.filter((row) => row.attemptId !== quitId),
+    from,
+    to,
+  );
+}
+
+// This launch must exit into ShipIt before the app loads. Don't attach DevTools or send Quit:
+// either could mask a failed launch install by triggering another install opportunity.
+async function recoverMacQuit({
+  executable,
+  appEnv,
+  evidence,
+  profiles,
+  source,
+  target,
+  onLaunch,
+}) {
+  const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
+  const ready = JSON.parse(
+    NodeFS.readFileSync(
+      NodePath.join(profiles.baseDir, "runtime", "desktop-update-ready.json"),
+      "utf8",
+    ),
+  );
+  const from = source.manifest.version;
+  const to = target.manifest.version;
+  const quitId = requireMacDeferral(
+    timingEvents(NodeFS.readFileSync(trace, "utf8")),
+    ready,
+    from,
+    to,
+  );
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", source),
+    "The signed source must still be installed",
+  );
+  verifySignature(NodePath.resolve(executable, "../../.."), "darwin");
+  NodeAssert.ok(
+    !macProcesses().some(({ command }) => command === executable),
+    "Quit reopened Scient",
+  );
+
+  const output = NodeFS.openSync(NodePath.join(evidence, "deferred-launch-output.log"), "w");
+  let child;
+  try {
+    child = NodeChildProcess.spawn(executable, [], {
+      env: appEnv,
+      stdio: ["ignore", output, output],
+    });
+  } finally {
+    NodeFS.closeSync(output);
+  }
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const observation = new AbortController();
+  let timings;
+  try {
+    [timings] = await Promise.all([
+      observeMacRecovery(trace, { quitId, from, to, onLaunch, signal: observation.signal }),
+      deadline(exited, TIMEOUT, "The next launch did not hand off").then((exit) =>
+        NodeAssert.deepEqual(exit, { code: 0, signal: null }),
+      ),
+    ]);
+  } finally {
+    observation.abort();
+    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  NodeAssert.notEqual(timings.processId, child.pid);
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", target),
+    "The next launch must install the target",
+  );
+  requireSingleMain(timings.processId, executable, "darwin");
+  return { quitId, timings };
 }
 
 async function qualify(options) {
@@ -1428,7 +1661,8 @@ async function qualify(options) {
       await skipOnboarding.click();
     }
     await addProject.click();
-    await page.getByText("Local folder", { exact: true }).click();
+    // "Open folder" launches the native dialog. Use the in-app picker to type the fixture path.
+    await page.getByText("Browse in Scient", { exact: true }).click();
     // The picker fills in its starting folder once it has read it; a path typed before that is
     // merged into it (seen once on Windows), so wait for it, then require the typed path.
     const pathInput = page.getByRole("combobox");
@@ -1525,13 +1759,40 @@ async function qualify(options) {
     }
     if (options.scenario === "automatic-quit") {
       NodeAssert.equal(await page.evaluate(() => window.desktopBridge.getAutomaticUpdates()), true);
+      if (platform === "win32") {
+        NodeAssert.ok(
+          installedTarget(executable, platform, source),
+          "The Windows version probe must recognize the installed source before quitting",
+        );
+      }
       await app.quit();
       // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
       const deadline = Date.now() + TIMEOUT;
+      let recovery;
       while (!installedTarget(executable, platform, target)) {
-        NodeAssert.ok(Date.now() < deadline, "The downloaded update did not apply on quit");
+        if (Date.now() >= deadline) {
+          NodeAssert.equal(platform, "darwin", "The downloaded update did not apply on quit");
+          recovery = await recoverMacQuit({
+            executable,
+            appEnv,
+            evidence,
+            profiles,
+            source,
+            target,
+            onLaunch: (pid) => {
+              updatedPid = pid;
+            },
+          });
+          captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+          quitOwnedUpdatedProcess(updatedPid, executable, platform);
+          NodeAssert.ok(await waitForExit(updatedPid, STEP_TIMEOUT), "Recovered app did not quit");
+          updatedPidQuit = true;
+          break;
+        }
         await delay(1000);
       }
+      if (platform === "darwin")
+        verifySignature(NodePath.resolve(executable, "../../.."), platform);
       // A force-relaunched single-instance app would own the profile and prevent this launch.
       await delay(5000);
       relaunched = await launch("relaunched-app");
@@ -1547,6 +1808,8 @@ async function qualify(options) {
         sourceVersion: source.manifest.version,
         targetVersion: target.manifest.version,
         quitGracefully: true,
+        installedAt: recovery ? "next-launch" : "quit",
+        recovery,
         passed: true,
       };
     } else if (options.scenario === "ordinary-quit") {
@@ -1616,6 +1879,13 @@ async function qualify(options) {
         passed: true,
       };
     } else {
+      if (platform === "win32") {
+        NodeAssert.equal(
+          await page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+          true,
+          "The source must use the default Windows background setting",
+        );
+      }
       const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
       const observation = new AbortController();
       const completion = waitForTrace(
@@ -1633,38 +1903,26 @@ async function qualify(options) {
       const editedSentinel = `${sentinel}Unsaved edit must survive native restart.\n`;
       try {
         await page.keyboard.press("ControlOrMeta+p");
-        await page.getByPlaceholder("Search files…", { exact: true }).fill("sentinel.txt");
-        await page.getByText("sentinel.txt", { exact: true }).first().click();
+        // The fixture has just one file. Narrowing the search keeps the old row visible
+        // but ignores clicks until the second query completes.
+        await page.getByRole("option", { name: /sentinel\.txt/ }).click({ timeout: TIMEOUT });
         // The file editor, found by the file's own text: the chat composer is a textbox too.
         const editor = page
           .locator("[data-content]")
           .filter({ hasText: "Synthetic restart qualification" })
           .first();
         await editor.waitFor({ state: "visible", timeout: TIMEOUT });
-        // Autosave (a 500 ms debounce) would save the edit by itself and hide a broken save
-        // barrier, so its timer is dropped while the edit is typed; every other timer and RPC
-        // runs normally. The barrier is then the only thing that can save this edit.
-        await page.evaluate(() => {
-          const schedule = window.setTimeout;
-          window.__qualificationRestoreTimers = () => {
-            window.setTimeout = schedule;
-          };
-          window.setTimeout = (handler, delay, ...args) =>
-            delay === 500 ? 0 : schedule(handler, delay, ...args);
-        });
         await editor.locator("[data-line]").first().click();
         await page.keyboard.press("ControlOrMeta+a");
-        await page.keyboard.insertText(editedSentinel);
-        await page.evaluate(() => window.__qualificationRestoreTimers());
-        await page
+        const editedLine = page
           .locator("[data-content] > [data-line]")
-          .filter({
-            hasText: "Unsaved edit must survive native restart.",
-          })
-          .first()
-          .waitFor({ state: "visible", timeout: TIMEOUT });
-        // Long enough for any autosave that escaped to have written the file.
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+          .filter({ hasText: "Unsaved edit must survive native restart." })
+          .first();
+        await insertUnsavedEdit(page, editedSentinel, async () => {
+          await editedLine.waitFor({ state: "visible", timeout: TIMEOUT });
+          // Long enough for any autosave that escaped to have written the file.
+          await new Promise((resolve) => setTimeout(resolve, 2_000));
+        });
         NodeAssert.equal(
           NodeFS.readFileSync(NodePath.join(project, "sentinel.txt"), "utf8"),
           sentinel,
@@ -1691,22 +1949,10 @@ async function qualify(options) {
             /Saving your work/,
             "The second edit must be made before the final save starts",
           );
-          await page.evaluate(() => {
-            const schedule = window.setTimeout;
-            window.__qualificationRestoreTimers = () => {
-              window.setTimeout = schedule;
-            };
-            window.setTimeout = (handler, delay, ...args) =>
-              delay === 500 ? 0 : schedule(handler, delay, ...args);
-          });
-          await page
-            .locator("[data-content] > [data-line]")
-            .filter({ hasText: "Unsaved edit must survive native restart." })
-            .first()
-            .click();
+          await editedLine.click();
           await page.keyboard.press("Meta+ArrowDown");
-          await page.keyboard.insertText(duringPreparation);
-          await page.evaluate(() => window.__qualificationRestoreTimers());
+          // The first save has already finished journal initialization.
+          await insertUnsavedEdit(page, duringPreparation);
         }
         await completion;
         // The settled receipt follows readiness by about a second plus a trace flush; when it
@@ -1750,17 +1996,29 @@ async function qualify(options) {
           await new Promise((resolve) => setTimeout(resolve, 500));
         NodeAssert.equal(processAlive(sourceMainPid), false, "The old app must exit after handoff");
         captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+        // Do not let the old app's quit or the subsequent manual launch supply these receipts.
+        const beforeClose = platform === "win32" ? NodeFS.statSync(trace).size : undefined;
         quitOwnedUpdatedProcess(updatedPid, executable, platform);
-        updatedPidQuit = true;
         NodeAssert.ok(
-          await waitForExit(updatedPid, 60_000),
+          await waitForExit(updatedPid, STEP_TIMEOUT),
           "The natively relaunched app must quit normally",
         );
+        updatedPidQuit = true;
+        if (beforeClose !== undefined) {
+          requireWindowsShutdown(NodeFS.readFileSync(trace).subarray(beforeClose).toString("utf8"));
+        }
         // The natively relaunched app was started without switches, so its restored workspace is
         // checked in the next ordinary launch of the installed target.
         relaunched = await launch("relaunched-app");
         requireSingleMain(relaunched.pid, executable, platform);
         NodeAssert.equal(await appVersion(relaunched.page), target.manifest.version);
+        if (platform === "win32") {
+          NodeAssert.equal(
+            await relaunched.page.evaluate(() => window.desktopBridge.getKeepRunningInBackground()),
+            true,
+            "The Windows upgrade must preserve the default background setting",
+          );
+        }
         await requireRestoredWorkspace(relaunched.page, NodePath.basename(project));
         await relaunched.page.screenshot({
           path: NodePath.join(evidence, "restored-workspace.png"),
@@ -1775,6 +2033,14 @@ async function qualify(options) {
           sourceSha512: source.file.sha512,
           targetSha512: target.file.sha512,
           ...(macDownload && { download: macDownload }),
+          ...(platform === "win32" && {
+            windowsRelaunch: {
+              backgroundRunning: true,
+              quitMethod: "hold-ctrl-q",
+              exitCode: 0,
+              backendShutdownConfirmed: true,
+            },
+          }),
           signatures:
             platform === "linux"
               ? "manifest-sha512"
@@ -1816,7 +2082,10 @@ async function qualify(options) {
       await relaunched?.stop().catch((error) => console.error("Could not stop the app:", error));
       await app?.stop().catch((error) => console.error("Could not stop the app:", error));
     } finally {
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
       // After the app stopped, so its trace is complete.
       const logs = NodePath.join(profiles.baseDir, "userdata", "logs");
       if (NodeFS.existsSync(logs))

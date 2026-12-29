@@ -1,3 +1,4 @@
+import { googleAddresses, missingGoogleAddresses } from "./googleRecovery";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -164,6 +165,48 @@ describe("Accounts decisions", () => {
     expect(signedOutOfGoogle([google("signed-out")], "work")).toBe(true);
     expect(signedOutOfGoogle([google("signed-out"), google("signed-in")], "work")).toBe(false);
     expect(signedOutOfGoogle([google("signed-out", "home")], "work")).toBe(false);
+    const other = google("signed-out");
+    other.details.username = "b@example.org";
+    const saved = {
+      ...google("signed-out"),
+      secrets: { password: { source: { type: "scient" as const } } },
+    };
+    saved.details.username = "password@example.org";
+    const addresses = googleAddresses(
+      [google("signed-in"), other, saved, google("signed-out", "home")],
+      "work",
+    );
+    expect(addresses).toEqual([
+      { email: "a@example.com", state: "signed-in" },
+      { email: "b@example.org", state: "signed-out" },
+    ]);
+    const intentional = google("signed-out");
+    expect(
+      googleAddresses(
+        [{ ...intentional, signIn: { ...intentional.signIn, by: "action" } }],
+        "work",
+      ),
+    ).toEqual([]);
+    expect(
+      googleAddresses(
+        [
+          {
+            ...intentional,
+            signIn: { ...intentional.signIn, state: "unknown", unreachable: true },
+          },
+        ],
+        "work",
+      ),
+    ).toEqual([{ email: "a@example.com", state: "unknown" }]);
+    const emails = addresses.map((row) => row.email);
+    expect(missingGoogleAddresses(emails, null)).toBeNull();
+    expect(missingGoogleAddresses(emails, [])).toEqual(emails);
+    expect(
+      missingGoogleAddresses(emails, [
+        { email: "A@example.com", valid: true },
+        { email: "b@example.org", valid: false },
+      ]),
+    ).toEqual(["b@example.org"]);
     expect(signedOutOfGoogle([], "work")).toBe(false);
   });
 

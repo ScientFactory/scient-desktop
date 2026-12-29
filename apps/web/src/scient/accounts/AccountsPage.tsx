@@ -30,6 +30,8 @@ import {
   CheckIcon,
   ChevronRightIcon,
   EllipsisIcon,
+  ContactRoundIcon,
+  WorkflowIcon,
   GraduationCapIcon,
   SmartphoneIcon,
   KeyRoundIcon,
@@ -39,7 +41,7 @@ import {
   PlusIcon,
   SearchIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   SettingsPageContainer,
@@ -1787,6 +1789,8 @@ export function SignInCodesDialog({
   );
 }
 
+const UsageDialog = lazy(() => import("./UsageDialog"));
+
 function AccountsContent({
   environmentId,
   snapshot,
@@ -1799,6 +1803,7 @@ function AccountsContent({
   link: AccountsLink;
 }) {
   const chromeSignIn = useChromeSignIn(environmentId);
+  const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
   const linked = snapshot.accounts.find(({ accountId }) => accountId === link.account) ?? null;
@@ -1809,6 +1814,7 @@ function AccountsContent({
         ? ("passwords" as const)
         : null;
   const [dialog, setDialog] = useState<
+    | "usage"
     | "services"
     | "university"
     | "verification"
@@ -1863,19 +1869,21 @@ function AccountsContent({
   // Outlives the page: a full check takes minutes, and the person may look elsewhere meanwhile.
   const checking = useAtomValue(accountsState.checkingAll(environmentId));
   const setChecking = useAtomSet(accountsState.checkingAll(environmentId));
-  const [plainKeys, setPlainKeys] = useState<ReadonlyArray<AccountPlainKey>>([]);
+  const [plainScan, setPlainScan] = useState<{ roots: string; rows: readonly AccountPlainKey[] }>();
+
   const projectRoots = useProjects()
     .filter((project) => project.environmentId === environmentId)
     .map((project) => project.workspaceRoot);
   const findPlainKeys = useAccountCommand(accountsState.plainKeys, environmentId);
   const scannedRoots = projectRoots.join("\u0000");
+  const plainKeys = canWrite && plainScan?.roots === scannedRoots ? plainScan.rows : [];
   const scanPlainKeys = useEffectEvent((roots: ReadonlyArray<string>) => findPlainKeys({ roots }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Looks once per set of projects when the page opens; the files aren't watched.
   useEffect(() => {
     if (!canWrite) return;
     let live = true;
     void scanPlainKeys(scannedRoots ? scannedRoots.split("\u0000") : []).then((result) => {
-      if (live && result.ok) setPlainKeys(result.value);
+      if (live) setPlainScan(result.ok ? { roots: scannedRoots, rows: result.value } : undefined);
     });
     return () => {
       live = false;
@@ -2044,6 +2052,15 @@ function AccountsContent({
         ]
       : []),
   ];
+  const primaryDetails = usePrimaryEnvironmentId();
+  const detailsTitle =
+    canWrite &&
+    (window.desktopBridge || import.meta.env.MODE === "test") &&
+    environmentId === primaryDetails
+      ? gt`Personal details`
+      : null;
+  const detailsMatch = detailsTitle && detailsTitle.toLowerCase().includes(query);
+  const usageMatch = gt`Used by`.toLowerCase().includes(query);
   const codesMatch =
     supportsCodes &&
     canWrite &&
@@ -2182,12 +2199,38 @@ function AccountsContent({
         !matchingLogins.length &&
         !matchingKeys.length &&
         !servicesFound.length &&
+        !detailsMatch &&
+        !usageMatch &&
         !codesMatch &&
         !appsMatch ? (
           <EmptySearch>
             <T>No matching saved accounts, keys or secrets</T>
           </EmptySearch>
         ) : null}
+        {detailsMatch && (
+          <ListRow
+            icon={<ContactRoundIcon />}
+            title={detailsTitle}
+            openLabel={detailsTitle}
+            detail={gt`On this computer`}
+            onOpen={() =>
+              void navigate({
+                to: "/settings/accounts",
+                search: (prev) => ({ ...prev, personalDetails: "saved" as const }),
+              })
+            }
+          />
+        )}
+        {usageMatch && (
+          <ListRow
+            icon={<WorkflowIcon />}
+            title={gt`Used by`}
+            openLabel={gt`Used by`}
+            detail={gt`Connections and tasks`}
+            longDetail
+            onOpen={() => setDialog("usage")}
+          />
+        )}
         {servicesFound.length ? (
           <ListRow
             id="accounts-services"
@@ -2199,15 +2242,13 @@ function AccountsContent({
           />
         ) : null}
         {!query && canWrite && !universities.length && (
-          <SettingsRow
-            className="accounts-inline"
+          <ListRow
+            icon={<GraduationCapIcon />}
             title={gt`University access`}
-            control={
-              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
-                <GraduationCapIcon />
-                {gt`Connect university`}
-              </Button>
-            }
+            openLabel={gt`Connect university`}
+            detail={gt`Connect university`}
+            longDetail
+            onOpen={() => setDialog("university")}
           />
         )}
         {listedAccounts.map((account) => {
@@ -2511,7 +2552,12 @@ function AccountsContent({
           onClose={() => {
             setEditing(null);
             // Editing from a list returns to it.
-            if (dialog !== "services" && dialog !== "passwords" && dialog !== "api-keys")
+            if (
+              dialog !== "usage" &&
+              dialog !== "services" &&
+              dialog !== "passwords" &&
+              dialog !== "api-keys"
+            )
               setDialog(null);
           }}
         />
@@ -2525,6 +2571,29 @@ function AccountsContent({
           onClose={() => setDialog(null)}
         />
       ) : null}
+      {dialog === "usage" && (
+        <Suspense fallback={null}>
+          <UsageDialog
+            key={environmentId}
+            environmentId={environmentId}
+            snapshot={snapshot}
+            profiles={profiles}
+            keys={keys}
+            plainKeys={plainKeys}
+            canWrite={canWrite}
+            localDetails={!!detailsTitle}
+            incomplete={
+              !serverSettings ||
+              !inventory.data ||
+              Boolean(inventory.error) ||
+              !canWrite ||
+              plainScan?.roots !== scannedRoots
+            }
+            edit={setEditing}
+            onClose={() => setDialog(null)}
+          />
+        </Suspense>
+      )}
       {dialog === "services" ? (
         <ServicesDialog
           environmentId={environmentId}
@@ -2576,10 +2645,14 @@ function AccountsContent({
           onEdit={setEditing}
           onActivity={setActivity}
           onKept={(file, name) =>
-            setPlainKeys((current) =>
-              current.map((item) =>
-                item.file === file && item.name === name ? { ...item, kept: true } : item,
-              ),
+            setPlainScan(
+              (current) =>
+                current && {
+                  ...current,
+                  rows: current.rows.map((item) =>
+                    item.file === file && item.name === name ? { ...item, kept: true } : item,
+                  ),
+                },
             )
           }
           onClose={() => setDialog(null)}
