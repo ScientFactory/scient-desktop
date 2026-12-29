@@ -62,7 +62,7 @@ const ACTION_LABELS: Readonly<Record<PaperRequest["kind"], string | Msg>> = {
 };
 
 /** One line per thing only the user can do; acting on it releases every paper waiting on it. */
-function Requests({
+export function PaperActions({
   environmentId,
   queue,
   papers,
@@ -360,7 +360,7 @@ export function PaperQueueBand({
           ) : null}
         </div>
       ) : null}
-      <Requests
+      <PaperActions
         papers={papers}
         environmentId={environmentId}
         queue={queue}
@@ -402,7 +402,7 @@ export function ThreadPaperRequests({
 }) {
   return (
     <div className="mb-2 grid gap-1.5 rounded-lg border bg-card p-3">
-      <Requests
+      <PaperActions
         environmentId={environmentId}
         queue={queue}
         canWrite={canWrite}

@@ -15,9 +15,7 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { useGT, useMessages } from "gt-react";
-// SCIENT-FORK:START — expand and collapse all moved into the Files menu
-// SCIENT-FORK:END
+import { part, plural, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 // SCIENT-FORK:START — the file actions receive the tree model before paint
 import { useLayoutEffect } from "react";
@@ -101,6 +99,7 @@ interface FileBrowserPanelProps {
   onOpenFileSource: (relativePath: string, line?: number, options?: OpenFileOptions) => void;
   // SCIENT-FORK:END
   onOpenFilePreview?: (relativePath: string) => void;
+  onSelectedFilesChange?: (paths: readonly string[]) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   hostFolder?: boolean;
@@ -128,6 +127,7 @@ export default function FileBrowserPanel({
   onOpenFile,
   onOpenFileSource,
   onOpenFilePreview,
+  onSelectedFilesChange,
   onRefreshSelectedFile,
   workspaceMutationId,
   hostFolder = false,
@@ -171,6 +171,7 @@ export default function FileBrowserPanel({
   const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
   const syncingSelectionRef = useRef(false);
+  const selectedFilesRef = useRef<readonly string[]>([]);
   const treeSelectionPathRef = useRef<string | null>(null);
   // SCIENT-FORK:START — New document and Connect for a folder (scient/files)
   const folderActions = useScientFolderActions({
@@ -221,9 +222,7 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(
-        hostFolder ? hostEntryPath(relativePath) : relativePath,
-      );
+      const mention = serializeComposerFileLink(panelPath(relativePath));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -242,6 +241,9 @@ export default function FileBrowserPanel({
       const inboxItems = folderActions.inboxItems(relativePath);
       // SCIENT-FORK:END
       const isFile = entryKindsRef.current.get(relativePath) === "file";
+      const selectedFiles = selectedFilesRef.current;
+      const downloadPaths = selectedFiles.includes(item.path) ? selectedFiles : [item.path];
+      const count = downloadPaths.length;
       const canOpenPreview =
         onOpenFilePreview !== undefined && isFile && isMarkdownPreviewFile(relativePath);
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
@@ -273,7 +275,15 @@ export default function FileBrowserPanel({
                   { id: "copy-mention", label: gt`Copy mention` },
                 ]),
             ...(downloadFile && item.kind !== "directory"
-              ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
+              ? [
+                  {
+                    id: "download",
+                    label:
+                      count > 1
+                        ? gt`${plural({ count }, { one: part`Download ${{ count }} file`, other: part`Download ${{ count }} files` })}`
+                        : gt({ context: "verb, saves a file" })`Download`,
+                  },
+                ]
               : []),
             ...(copyFile && item.kind !== "directory"
               ? [{ id: "copy-file", label: gt`Copy file` }]
@@ -316,7 +326,7 @@ export default function FileBrowserPanel({
         }
         // SCIENT-FORK:END
         if (clicked === "download") {
-          downloadFile?.(cwd, projectPanelPath(relativePath));
+          downloadFile?.(cwd, downloadPaths.map(panelPath));
           return;
         }
         if (clicked === "copy-file") {
@@ -367,9 +377,7 @@ export default function FileBrowserPanel({
   // SCIENT-FORK:START — folders linked to Overleaf, read by the row marks
   const overleafFoldersRef = useRef<ReadonlySet<string>>(new Set());
   // SCIENT-FORK:END
-  const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: hostEntryPath } : {},
-  );
+  const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -392,6 +400,8 @@ export default function FileBrowserPanel({
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
       dragMention.handleSelectionChange(selectedPaths);
+      selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
+      onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
       if (syncingSelectionRef.current) return;
       if (dragMention.isDragInProgress()) {
         return;
@@ -440,6 +450,8 @@ export default function FileBrowserPanel({
     onFoldersChanged: redrawRowMarks,
   });
   // SCIENT-FORK:END
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the selection lives in the Pierre tree model, which is gone once this panel unmounts
+  useEffect(() => () => onSelectedFilesChange?.([]), [onSelectedFilesChange]);
   const treeSearch = useFileTreeSearch(model);
   const allLoadedDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
     areAllDirectoriesExpanded(currentModel, loadedDirectoryPaths),
@@ -448,7 +460,7 @@ export default function FileBrowserPanel({
     setAllDirectoriesExpanded(model, loadedDirectoryPaths, !allLoadedDirectoriesExpanded);
   };
   // SCIENT-FORK:START — load the tree lazily and prime it for search results
-  const { isSearchPending } = useScientLazyWorkspaceTreeLoading({
+  const { isSearchPending, openSearchDirectory } = useScientLazyWorkspaceTreeLoading({
     model,
     environmentId,
     cwd,
@@ -771,17 +783,22 @@ export default function FileBrowserPanel({
             ) {
               return;
             }
+            const row = event.nativeEvent
+              .composedPath()
+              .find((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"));
+            const path = row instanceof HTMLElement ? row.getAttribute("data-item-path") : null;
+            if (!path) return;
+            if (path.endsWith("/")) {
+              const item = model.getItem(path);
+              if (model.isSearchOpen() && item && "isExpanded" in item && !item.isExpanded()) {
+                void openSearchDirectory(path.slice(0, -1), hostFolder);
+              }
+              return;
+            }
             // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
             const selected = model.getSelectedPaths();
-            const path = selected.length === 1 ? selected[0] : undefined;
-            if (!path || entryKindsRef.current.get(path) !== "file") return;
-            const clickedSelectedRow = event.nativeEvent
-              .composedPath()
-              .some(
-                (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
-              );
-            if (!clickedSelectedRow) return;
+            if (selected.length !== 1 || selected[0] !== path) return;
+            if (entryKindsRef.current.get(path) !== "file") return;
             treeSelectionPathRef.current = path;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}

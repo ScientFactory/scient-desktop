@@ -69,6 +69,7 @@ import {
 import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import {
   SCHEDULED_TASK_TEMPLATES,
+  scheduledTaskGateScriptExample,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -152,6 +153,7 @@ import {
   scheduleFromDraft,
   scheduleLabel,
   weekdayShortLabel,
+  rebaseTaskDraft,
   taskToDraft,
   unbindDraftFromThread,
   type DraftState,
@@ -161,10 +163,11 @@ import {
 // SCIENT-FORK:START — an edit of a task changed elsewhere is reviewed, not saved over it.
 import {
   isScheduledTaskChangedElsewhere,
-  rebaseScheduledTaskEdit,
   scheduledTaskChangedSince,
   scheduledTaskEditRevision,
-} from "~/scient/settings/scheduledTaskEdits";
+} from "@t3tools/client-runtime/scient-scheduled-task-edits";
+import { accountsState } from "~/scient/accounts/accountsState";
+import { TaskAccountField, useTaskAccount } from "~/scient/accounts/TaskAccountField";
 // SCIENT-FORK:END
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
@@ -251,7 +254,6 @@ const EMPTY_DRAFT: DraftState = {
   weekdays: new Set([1, 2, 3, 4, 5]),
   projectId: "",
   threadId: "",
-  savedThreadId: "",
   threadMode: "new_thread",
   sendMode: "queue",
   workspaceMode: "worktree",
@@ -1746,23 +1748,17 @@ function ScheduledTaskEditorForm({
   });
   const managedPolicy = useManagedPolicy(environmentId);
   const webhookDenial = managedCapabilityDenial(managedPolicy, "webhookTasks", messages);
-  const [draft, setDraft] = useState<DraftState>(() =>
-    task
+  const [session, setSession] = useState(() => {
+    const opened: DraftState = task
       ? taskToDraft(task)
       : {
           ...EMPTY_DRAFT,
           ...template,
           projectId: defaultScheduledTaskProjectId(scopedProjects, scope),
-        },
-  );
-  // SCIENT-FORK:START — the task this edit started from. Changed elsewhere since, the form
-  // shows it as it is now with the user's changes kept, and the user saves again.
-  const [opened, setOpened] = useState(() => (task ? { task, draft } : null));
-  const reviewChangedTask = (latest: ScheduledTask) => {
-    if (opened === null) return;
-    const rebased = rebaseScheduledTaskEdit(opened, draft, latest);
-    setOpened(rebased.opened);
-    setDraft(rebased.draft);
+        };
+    return { task, reviewedTask: task, base: opened, draft: opened };
+  });
+  const noteChangedElsewhere = () => {
     toastManager.add(
       stackedThreadToast({
         type: "warning",
@@ -1771,16 +1767,35 @@ function ScheduledTaskEditorForm({
       }),
     );
   };
-  // SCIENT-FORK:END
+  const { base, draft } = session;
+  const setDraft = (update: (current: DraftState) => DraftState) =>
+    setSession((current) => ({ ...current, draft: update(current.draft) }));
+  // Only a loaded list counts: while disconnected `liveTask` is the task as it was when opened.
+  const updatedTask = tasksQuery.data?.tasks.find((entry) => entry.id === draft.editingId);
+  if (updatedTask && updatedTask !== session.task) {
+    setSession({
+      ...rebaseTaskDraft(session, updatedTask),
+      task: updatedTask,
+      reviewedTask: session.reviewedTask,
+    });
+  }
   // Pinned first. The chosen project stays listed after it is archived.
   const projects = scopedProjects
     .filter(
       (project) =>
         project.archivedAt == null ||
         project.id === draft.projectId ||
-        project.id === task?.projectId,
+        project.id === session.task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  // SCIENT-FORK:START — the account the task runs as, which Accounts keeps.
+  const taskAccount = useTaskAccount(
+    environmentId,
+    draft.editingId,
+    draft.scheduleMode === "webhook",
+  );
+  const saveTaskAs = useAtomCommand(accountsState.saveTask, { label: "scheduled task save" });
+  // SCIENT-FORK:END
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1837,6 +1852,7 @@ function ScheduledTaskEditorForm({
     providers,
     shownInstanceId,
     shownModel,
+    { keepHiddenSelection: true },
   );
 
   const reportFailure = (title: string, error: unknown) => {
@@ -1864,9 +1880,18 @@ function ScheduledTaskEditorForm({
     )
       return;
     // SCIENT-FORK:START — a task changed since the form opened is reviewed before it saves.
-    const changedTask = scheduledTaskChangedSince(opened?.task ?? null, liveTask);
+    const changedTask = scheduledTaskChangedSince(session.reviewedTask ?? null, liveTask);
     if (changedTask !== null) {
-      reviewChangedTask(changedTask);
+      setSession({
+        ...rebaseTaskDraft(session, changedTask),
+        task: changedTask,
+        reviewedTask: changedTask,
+      });
+      noteChangedElsewhere();
+      return;
+    }
+    if (!taskAccount.reviewed()) {
+      noteChangedElsewhere();
       return;
     }
     // SCIENT-FORK:END
@@ -1881,7 +1906,7 @@ function ScheduledTaskEditorForm({
       return;
     }
     const sendWebhookSettings = cannotInheritWebhookSettings(
-      task?.schedule.type,
+      base.scheduleMode === "webhook" ? "webhook" : undefined,
       liveTask?.schedule.type,
     );
     if (
@@ -1943,7 +1968,7 @@ function ScheduledTaskEditorForm({
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
       // SCIENT-FORK:START — the server refuses the save if the task changed after this read.
-      ...scheduledTaskEditRevision(opened?.task ?? null),
+      ...scheduledTaskEditRevision(session.task ?? null),
       // SCIENT-FORK:END
       title: draft.title.trim(),
       prompt: draft.prompt.trim(),
@@ -1951,12 +1976,11 @@ function ScheduledTaskEditorForm({
       schedule,
       projectId: selectedProjectId as ProjectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
-      ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
+      // A thread bound elsewhere during the edit is not the user's to drop.
+      ...(draft.threadId === "" && base.threadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (opened?.task.sendMode ?? "queue")
-        ? {}
-        : { sendMode: draft.sendMode }),
+      ...(draft.sendMode === (liveTask?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -1967,10 +1991,23 @@ function ScheduledTaskEditorForm({
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
     };
+    // SCIENT-FORK:START — its account, when that changes, is saved with it or not at all.
+    const account = taskAccount.toSave(
+      session.task != null && session.task.projectId !== input.projectId,
+    );
+    if (account === "gone") {
+      reportFailure(gt`Could not save scheduled task`, gt`Sign-in unavailable`);
+      return;
+    }
+    // SCIENT-FORK:END
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
-    const result = await upsertTask({ environmentId, input });
+    // SCIENT-FORK:START
+    const result = account
+      ? await saveTaskAs({ environmentId, input: { task: input, ...account } })
+      : await upsertTask({ environmentId, input });
+    // SCIENT-FORK:END
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
@@ -2160,7 +2197,7 @@ function ScheduledTaskEditorForm({
               <Select
                 value={selectedProjectId}
                 onValueChange={(projectId) =>
-                  setDraft((current) => changeDraftProject(current, projectId ?? "", task))
+                  setDraft((current) => changeDraftProject(current, projectId ?? "", session.task))
                 }
               >
                 <SelectTrigger size="sm" id="scheduled-task-project">
@@ -2284,6 +2321,7 @@ function ScheduledTaskEditorForm({
                 modelOptionsByInstance={modelOptionsByInstance}
                 isComposerOwned={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                settingLabel={gt`Model`}
                 onInstanceModelChange={(instanceId, model) => {
                   if (instanceId === activeSelection?.instanceId && model === activeSelection.model)
                     return;
@@ -2318,8 +2356,8 @@ function ScheduledTaskEditorForm({
           </Field>
 
           <div className="space-y-3">
-            {task?.schedule.type === "interval" &&
-            task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
+            {session.task?.schedule.type === "interval" &&
+            session.task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
               <p className="text-sm text-muted-foreground" role="status">
                 <T>
                   This task uses a legacy interval below one minute. Saving updates it to at least
@@ -2669,14 +2707,19 @@ function ScheduledTaskEditorForm({
             )}
           </div>
 
+          {/* SCIENT-FORK:START — the account the task runs as. */}
+          <TaskAccountField {...taskAccount} />
+          {/* SCIENT-FORK:END */}
+
           {offersGateScripts && draft.scheduleMode !== "webhook" ? (
             <div className="space-y-2">
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
                 <Input
                   dir="ltr"
                   id="scheduled-task-gate"
-                  // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
-                  placeholder='test -n "$(git status --porcelain)"'
+                  placeholder={scheduledTaskGateScriptExample(
+                    environment.serverConfig.environment.platform.os,
+                  )}
                   value={draft.gateScript}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, gateScript: event.target.value }))

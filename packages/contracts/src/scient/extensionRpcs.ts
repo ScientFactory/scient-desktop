@@ -25,9 +25,11 @@ import {
   ConnectorTestResult,
   ConnectorUndoInput,
   ConnectorUpdateInput,
+  ConnectorUpdateResult,
   LocalBundleInspectInput,
   LocalImportablesResult,
   LocalInspection,
+  SettingsServerMoveInput,
   DiscoverCatalog,
   DiscoverCatalogInput,
   DiscoverEntry,
@@ -72,6 +74,7 @@ export const SCIENT_EXTENSION_WS_METHODS = {
   extensionsConnectorImportable: "extensions.connectors.importable",
   extensionsConnectorUndo: "extensions.connectors.undo",
   extensionsConnectorExport: "extensions.connectors.export",
+  extensionsSettingsServerMove: "extensions.settingsServers.move",
   extensionsDiscoverSearch: "extensions.discover.search",
   extensionsDiscoverCatalog: "extensions.discover.catalog",
   extensionsDiscoverEntry: "extensions.discover.entry",
@@ -126,7 +129,7 @@ export const WsExtensionsConnectorStartSignInRpc = Rpc.make(
 
 export const WsExtensionsConnectorUpdateRpc = Rpc.make(
   SCIENT_EXTENSION_WS_METHODS.extensionsConnectorUpdate,
-  { payload: ConnectorUpdateInput, success: ExtensionsInventory, error: ExtensionsRpcError },
+  { payload: ConnectorUpdateInput, success: ConnectorUpdateResult, error: ExtensionsRpcError },
 );
 
 export const WsExtensionsConnectorRemoveRpc = Rpc.make(
@@ -152,6 +155,11 @@ export const WsExtensionsConnectorImportableRpc = Rpc.make(
 export const WsExtensionsConnectorUndoRpc = Rpc.make(
   SCIENT_EXTENSION_WS_METHODS.extensionsConnectorUndo,
   { payload: ConnectorUndoInput, success: ExtensionsInventory, error: ExtensionsRpcError },
+);
+
+export const WsExtensionsSettingsServerMoveRpc = Rpc.make(
+  SCIENT_EXTENSION_WS_METHODS.extensionsSettingsServerMove,
+  { payload: SettingsServerMoveInput, success: ConnectorAddResult, error: ExtensionsRpcError },
 );
 
 export const WsExtensionsConnectorExportRpc = Rpc.make(

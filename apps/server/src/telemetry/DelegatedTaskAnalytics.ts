@@ -13,6 +13,8 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
+// SCIENT-FORK: reference only app-created tasks and their parent runs.
+import { analyticsRunRef, analyticsTaskRef } from "./AnalyticsRunRef.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { crossProvider, providerDimensions } from "./ProviderDimensions.ts";
 // SCIENT-FORK:START — why a failed task failed, from its child run.
@@ -69,6 +71,10 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:END
       yield* analytics.record("mcp.delegated_task.finished", {
         status: task.status,
+        // SCIENT-FORK:START — duplicate-report coverage across observer restarts.
+        taskRef: analyticsTaskRef(task.id),
+        ...(task.runId ? { parentRef: analyticsRunRef(task.runId) } : {}),
+        // SCIENT-FORK:END
         callerProvider: parentDimensions.provider,
         ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
         // Raw model names are Full only: `eventProjection.ts` drops them at Minimal.

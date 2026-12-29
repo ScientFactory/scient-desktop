@@ -92,6 +92,8 @@ const WINDOWS_SCRIPT_PREFIXES = [
 
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
+  // Read by the license list generator, which the builder imports.
+  "apps/server/src/device/deviceToolVersions.json",
   "packages/shared/src/HostProcess.ts",
   "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
@@ -106,6 +108,39 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/shell.ts",
 ]);
 
+// Source that reaches the installer only inside the bundles, which the shorter proof builds,
+// installs and launches until the workspace is usable. A word such as "install", "update",
+// "permission" or "native" in its names is about plugins, documents, agent approvals or
+// provider sessions.
+const BUNDLED_ONLY_SOURCE =
+  /^(?:apps\/web|packages\/(?:contracts|client-runtime)|apps\/server\/src\/(?:orchestration-v2|scient\/extensions))\//;
+
+/**
+ * Whether a shared package's manifest only gained `exports` entries. The desktop builder resolves
+ * its own imports through that map, so every existing entry must stay as it was, and a pattern
+ * entry, which a new one could take a path from, counts as a change. So does an added or removed
+ * manifest, or one that cannot be read.
+ */
+function onlyAddsExports(path, context) {
+  if (!/^packages\/[^/]+\/package\.json$/.test(path)) return false;
+  try {
+    const [base, head] = [context.base, context.head].map((rev) => {
+      const { exports, ...rest } = JSON.parse(readGitBlob(rev, path, context.cwd));
+      return { exports: Object.entries(exports), rest: JSON.stringify(rest) };
+    });
+    const after = new Map(head.exports);
+    return (
+      base.rest === head.rest &&
+      base.exports.every(
+        ([name, target]) =>
+          !name.includes("*") && JSON.stringify(target) === JSON.stringify(after.get(name)),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Only ordinary packaged source qualifies for the shorter proof, which still builds, verifies,
 // installs and launches the app. Build inputs, copied trees and unfamiliar paths keep the full
 // installer fixtures when they accompany a runtime edit. A path that needs no Windows packaging
@@ -115,9 +150,12 @@ export function windowsPackagingTier(paths, context = null) {
     if (WINDOWS_BUILDER_INPUTS.has(path)) return "full";
     if (!needsWindowsPackaging([path], context)) continue;
     if (path.startsWith(".github/")) return "full";
+    // The shorter proof packages the app and checks its license list.
+    if (path.startsWith("third-party-licenses")) continue;
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
+    if (onlyAddsExports(path, context)) continue;
     if (
       // JSON and Markdown here are bundled data: translations, manifests, snapshots, skills.
       !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css|json|md)$/.test(
@@ -125,11 +163,12 @@ export function windowsPackagingTier(paths, context = null) {
       ) ||
       // Source that the installer fixtures exercise. The desktop builder's own imports are
       // WINDOWS_BUILDER_INPUTS, so names such as LatexBuildService or releaseNotes are not.
-      /(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
-        path,
-      ) ||
-      // Whole words only: "acl" is also inside "wacli".
-      /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path) ||
+      (!BUNDLED_ONLY_SOURCE.test(path) &&
+        (/(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
+          path,
+        ) ||
+          // Whole words only: "acl" is also inside "wacli".
+          /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path))) ||
       /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
     )
       return "full";
@@ -158,6 +197,8 @@ export function needsWindowsPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    // Packaging fails when a staged package has no notice.
+    "third-party-licenses.config.json",
     "infra/task-cache/src/remoteCache.ts",
   ]);
   const prefixes = [
@@ -168,6 +209,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "packages/",
     "native/",
     "patches/",
+    "third-party-licenses/",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;
@@ -378,6 +420,8 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/scripts/lockfile-impact.mjs",
     "apps/server/src/config.ts",
     "apps/server/src/overleaf-packaging-probe.ts",
+    // Read by the license list generator, which the desktop builder imports.
+    "apps/server/src/device/deviceToolVersions.json",
     "pnpm-workspace.yaml",
     ".npmrc",
     ".pnpmfile.cjs",

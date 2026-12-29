@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/desktop",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "type": "module",
   "main": "dist-electron/boot.cjs",
@@ -15,6 +15,7 @@
     "test:google-sign-in": "node scripts/google-sign-in-smoke.mjs",
     "test:hidden-preview": "node scripts/hidden-preview-smoke.mjs",
     "test:password-reveal": "node scripts/password-reveal-smoke.mjs",
+    "test:browser-download": "node scripts/browser-download-smoke.mjs",
     "i18n:generate": "gt generate"
   },
   "dependencies": {

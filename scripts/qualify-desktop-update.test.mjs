@@ -6,22 +6,99 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   browserProcessId,
   createQualificationFeedHandler,
   devToolsActivePort,
   devToolsEndpoint,
+  insertUnsavedEdit,
   launchInstalled,
   linuxMainCandidates,
+  observeMacRecovery,
+  matchesWindowsProductVersion,
   payload,
   prepareMacUpdateCache,
   qualifyTiming,
   requireGracefulQuit,
+  requireMacDeferral,
+  requireWindowsShutdown,
   timingEvents,
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
+
+test("Windows window close needs a completed shutdown from that same Quit", () => {
+  const quit = JSON.stringify({
+    name: "desktop.lifecycle.beforeQuit",
+    spanId: "quit",
+    exit: { _tag: "Success" },
+    events: [{ name: "before-quit received" }],
+  });
+  const shutdown = (parentSpanId, result) =>
+    JSON.stringify({
+      name: "desktop.lifecycle.requestShutdownAndWait",
+      parentSpanId,
+      exit: { _tag: result },
+    });
+  const complete = `${shutdown("quit", "Success")}\n${quit}\n`;
+  requireWindowsShutdown(complete);
+  NodeAssert.throws(() => requireWindowsShutdown(quit), /backend shutdown/);
+  NodeAssert.throws(() => requireWindowsShutdown(shutdown("quit", "Success")), /before-quit/);
+  for (const other of [shutdown("old", "Success"), shutdown("quit", "Failure")]) {
+    NodeAssert.throws(() => requireWindowsShutdown(`${other}\n${quit}`), /backend shutdown/);
+  }
+  NodeAssert.throws(() =>
+    requireWindowsShutdown(
+      `${complete}{"name":"desktop main process exiting before shutdown completed"}`,
+    ),
+  );
+});
+
+test("recognizes the Windows revision suffix without accepting an old or different build", () => {
+  for (const installed of ["0.0.215", "0.0.215.0", "0.0.215.0+build"]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), true);
+  }
+  for (const installed of ["0.0.214.0", "0.0.215.1", "0.0.215.0.0", "0.0.215-beta", ""]) {
+    NodeAssert.equal(matchesWindowsProductVersion(installed, "0.0.215"), false);
+  }
+});
+
+test("holds a late journal autosave until the unsaved edit is checked, then restores timers", async () => {
+  const scheduled = [];
+  const schedule = (callback, delay, ...args) => scheduled.push({ callback, delay, args });
+  const save = () => {};
+  const render = () => {};
+  const page = {
+    evaluate: async (fn) => fn(),
+    keyboard: { insertText: async () => window.setTimeout(save, 500) },
+  };
+  vi.stubGlobal("window", { setTimeout: schedule });
+  try {
+    await insertUnsavedEdit(page, "first", async () => {
+      // restoreJournal finishes with pending changes after keyboard.insertText has resolved.
+      window.setTimeout(save, 500);
+      window.setTimeout(render, 16, "frame");
+    });
+    NodeAssert.deepEqual(scheduled, [{ callback: render, delay: 16, args: ["frame"] }]);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await insertUnsavedEdit(page, "during preparation");
+    NodeAssert.equal(scheduled.length, 1);
+    NodeAssert.equal(window.setTimeout, schedule);
+    await NodeAssert.rejects(
+      insertUnsavedEdit(page, "failed", async () => {
+        throw new Error("editor disappeared");
+      }),
+      /editor disappeared/,
+    );
+    NodeAssert.equal(window.setTimeout, schedule);
+    page.keyboard.insertText = async () => window.setTimeout(save, 600);
+    await NodeAssert.rejects(insertUnsavedEdit(page, "changed debounce"), /did not arm/);
+    NodeAssert.equal(window.setTimeout, schedule);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("only seeds a fresh updater cache named by the signed app", () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-update-cache-"));
@@ -207,6 +284,68 @@ function receipts() {
 }
 const qualify = (events) => qualifyTiming(events, "0.0.1", "0.0.2");
 const named = (events, name) => events.find((event) => event.event === name);
+
+test("only an unconfirmed native Quit with its matching unspent download can try launch recovery", () => {
+  const consent = { ...identity, event: "confirmed" };
+  const deferred = { ...identity, event: "abandoned", reason: "native-unconfirmed" };
+  const ready = { version: identity.targetVersion };
+  const check = (events, record = ready) =>
+    requireMacDeferral(events, record, identity.fromVersion, identity.targetVersion);
+  NodeAssert.equal(check([consent, deferred]), identity.attemptId);
+  for (const events of [
+    [],
+    [deferred],
+    [consent, { ...deferred, reason: "install-failed" }],
+    [consent, { ...deferred, reason: "install-cancelled" }],
+    [consent, { ...deferred, targetVersion: "0.0.3" }],
+    [consent, { ...deferred, attemptId: "another" }],
+    [consent, deferred, { ...identity, event: "native-handoff" }],
+  ])
+    NodeAssert.throws(() => check(events));
+  NodeAssert.throws(() => check([consent, deferred], { version: "0.0.3" }));
+  NodeAssert.throws(() => check([consent, deferred], { ...ready, launchAttempted: true }));
+});
+
+test("Mac recovery tracks the native PID before validating readiness and reports incomplete restarts", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mac-recovery-"));
+  const trace = NodePath.join(root, "desktop.trace.ndjson");
+  const pids = [];
+  const observe = (rows) => {
+    const quit = { ...identity, attemptId: "quit", event: "abandoned" };
+    const events = [quit, ...rows].map((row) => ({
+      name: "restart timing",
+      attributes: { component: "desktop-restart", ...row },
+    }));
+    NodeFS.writeFileSync(trace, JSON.stringify({ events }));
+    return observeMacRecovery(
+      trace,
+      {
+        quitId: "quit",
+        from: identity.fromVersion,
+        to: identity.targetVersion,
+        onLaunch: (pid) => pids.push(pid),
+        signal: new AbortController().signal,
+      },
+      10,
+    );
+  };
+  try {
+    await NodeAssert.rejects(
+      observe([receipts()[0], { ...identity, event: "abandoned" }]),
+      /Restart attempt was abandoned/,
+    );
+    NodeAssert.deepEqual(pids, []);
+    await NodeAssert.rejects(observe(receipts().slice(0, -1)), /workspace-settled/);
+    NodeAssert.deepEqual(pids, [launch.processId]);
+    const unusable = receipts();
+    named(unusable, "workspace-ready").composerUsable = false;
+    await NodeAssert.rejects(observe(unusable), /composerUsable/);
+    NodeAssert.deepEqual(pids, [launch.processId, launch.processId]);
+    NodeAssert.deepEqual(await observe(receipts()), qualify(receipts()));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("reports preparation, shutdown and genuinely usable workspace separately", () => {
   NodeAssert.deepEqual(qualify(receipts()), {

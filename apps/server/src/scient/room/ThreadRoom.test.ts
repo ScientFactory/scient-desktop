@@ -637,3 +637,30 @@ it.effect("leaves a room message with its own thread when a fork that shows it a
     assert.isUndefined(kept.deliveries);
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("lists each live invite and keeps the other guest when one link is removed", () =>
+  Effect.gen(function* () {
+    const room = yield* setup;
+    yield* room.invite("dana", "discuss");
+    yield* room.invite("alex", "discuss");
+    yield* room.join("alex", "Alex");
+    const shares = yield* room.orchestrator.listGuestShares();
+    assert.sameDeepMembers(
+      shares.map(({ shareId, guestName }) => [shareId, guestName]),
+      [
+        ["room:dana", null],
+        ["room:alex", "Alex"],
+      ],
+    );
+    yield* room.orchestrator.dispatch({
+      type: "thread.room",
+      commandId: nextCommandId("remove"),
+      threadId,
+      action: { type: "remove", participantId: RoomParticipantId.make("dana") },
+    });
+    assert.deepEqual(
+      (yield* room.orchestrator.listGuestShares()).map((row) => row.guestName),
+      ["Alex"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

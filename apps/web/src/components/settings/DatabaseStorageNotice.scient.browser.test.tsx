@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   command: vi.fn(async () => ({ _tag: "Success" })),
   activity: "working",
   mode: "auto",
+  incremental: false,
+  reclaimable: true,
 }));
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -18,7 +20,9 @@ vi.mock(import("../../state/server"), async (original) => {
   const status = {
     databaseBytes: 10 * 1024 ** 3,
     reclaimableBytes: 2 * 1024 ** 3,
-    incrementalVacuumEnabled: false,
+    get incrementalVacuumEnabled() {
+      return state.incremental;
+    },
     canReclaim: true,
     compactCommand: "scient doctor",
     history: {
@@ -44,7 +48,9 @@ vi.mock(import("../../state/server"), async (original) => {
     },
   };
   const result = Atom.make({ _tag: "Success", value: status, waiting: false });
-  const recommendations = Atom.make([{ environmentId: "host", status }]);
+  const recommendations = Atom.make(() => [
+    { environmentId: "host", status, reclaimable: state.reclaimable },
+  ]);
   return {
     ...actual,
     serverEnvironment: {
@@ -144,6 +150,38 @@ it.each([
     } finally {
       state.activity = "working";
       state.mode = "auto";
+    }
+  },
+);
+
+it.each([
+  // regression: an older server refuses this, but the button was offered because canReclaim is set.
+  { incremental: true, reclaimable: false, shown: "scient doctor", button: "Copy command" },
+  {
+    incremental: true,
+    reclaimable: true,
+    shown: "Shrinks on its own over time.",
+    button: "Reclaim",
+  },
+  { incremental: false, reclaimable: true, shown: "Restarts Scient there.", button: "Reclaim" },
+])(
+  "offers $button when incremental=$incremental and reclaimable=$reclaimable",
+  async ({ incremental, reclaimable, shown, button }) => {
+    Object.assign(state, { incremental, reclaimable });
+    try {
+      await using screen = await render(
+        <RegistryProvider>
+          <DatabaseStorageNotice
+            environments={[{ environmentId: EnvironmentId.make("host"), label: "This Mac" }]}
+          />
+        </RegistryProvider>,
+      );
+      await expect.element(screen.getByText(shown, { exact: false })).toBeVisible();
+      await expect.element(screen.getByRole("button", { name: button, exact: true })).toBeVisible();
+      if (!reclaimable)
+        expect(screen.container.textContent).not.toContain("Shrinks on its own over time.");
+    } finally {
+      Object.assign(state, { incremental: false, reclaimable: true });
     }
   },
 );

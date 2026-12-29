@@ -181,6 +181,7 @@ export function BrowserHistoryDialog({
                     <DiscoveryList>
                       {day.pages.map((page) => (
                         <PreviewRecentUrlCard
+                          disabled={false}
                           key={page.url}
                           threadRef={threadRef}
                           entry={{

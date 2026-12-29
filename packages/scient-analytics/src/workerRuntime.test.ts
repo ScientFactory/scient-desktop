@@ -20,6 +20,7 @@ type FetchStep = (init: RequestInit) => Promise<Response>;
 const EPOCH = "2026-11-15T00:00:00.000Z";
 const fixtures: string[] = [];
 const ports: NodeWorkerThreads.MessagePort[] = [];
+const closeWorkers: Array<() => Promise<number>> = [];
 
 const accepted = (init: RequestInit) =>
   new Response(
@@ -56,9 +57,14 @@ function draft(name = "project.opened"): AnalyticsEventDraft {
   };
 }
 
-async function startWorker(steps: ReadonlyArray<FetchStep>, fallback: FetchStep = ok) {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-analytics-worker-"));
-  fixtures.push(root);
+async function startWorker(
+  steps: ReadonlyArray<FetchStep>,
+  fallback: FetchStep = ok,
+  reuse?: string,
+) {
+  const root =
+    reuse ?? NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-analytics-worker-"));
+  if (!reuse) fixtures.push(root);
   const bodies: AnalyticsBatch[] = [];
   const fetchMock = vi.fn((_url: URL | string, init: RequestInit) => {
     bodies.push(JSON.parse(String(init.body)) as AnalyticsBatch);
@@ -115,9 +121,12 @@ async function startWorker(steps: ReadonlyArray<FetchStep>, fallback: FetchStep 
   };
   const flush = () => command((requestId) => ({ type: "flush", requestId }));
   const pendingCount = () => command((requestId) => ({ type: "pending-count", requestId }));
+  let closing: Promise<number> | undefined;
+  const close = () => (closing ??= command((requestId) => ({ type: "close", requestId })));
 
   await waitFor((response): response is { type: "ready" } => response.type === "ready");
-  return { fetchMock, bodies, enqueue, flush, pendingCount, command, send };
+  closeWorkers.push(close);
+  return { root, fetchMock, bodies, enqueue, flush, pendingCount, close };
 }
 
 beforeEach(() => {
@@ -127,7 +136,9 @@ beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0.5);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // The worker releases SQLite on close. Windows cannot delete the outbox while it is open.
+  await Promise.all(closeWorkers.splice(0).map((close) => close()));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -136,6 +147,40 @@ afterEach(() => {
 });
 
 describe("analytics worker delivery", () => {
+  it("scopes both ends of a fork to one installation before persisting and uploading", async () => {
+    const a = "a".repeat(32);
+    const b = "b".repeat(32);
+    const send = async (reuse?: string) => {
+      const worker = await startWorker([], ok, reuse);
+      const admission = draft("provider.turn.sent");
+      const fork = draft("thread.fork.completed");
+      await worker.enqueue([
+        { ...admission, properties: { ...admission.properties, conversationRef: a } },
+        {
+          ...fork,
+          properties: { ...fork.properties, conversationRef: b, parentConversationRef: a },
+        },
+      ]);
+      await worker.flush();
+      await worker.close();
+      const events = worker.bodies.flatMap((body) => body.events);
+      const parent = events.find((event) => event.name === admission.name)?.properties
+        .conversationRef;
+      const child = events.find((event) => event.name === fork.name)?.properties;
+      expect(parent).toMatch(/^[a-f0-9]{32}$/u);
+      expect(child?.parentConversationRef).toEqual(parent);
+      expect(child?.conversationRef).not.toEqual(parent);
+      expect(JSON.stringify(events)).not.toContain(a);
+      expect(JSON.stringify(events)).not.toContain(b);
+      return { root: worker.root, parent, child: child?.conversationRef };
+    };
+    const first = await send();
+    expect(await send(first.root)).toEqual(first);
+    const other = await send();
+    expect(other.parent).not.toEqual(first.parent);
+    expect(other.child).not.toEqual(first.child);
+  });
+
   it("keeps an unexpired event through 25 transport failures and delivers it", async () => {
     const steps = Array.from({ length: 25 }, (_, index) =>
       index % 2 === 0 ? untilAborted : networkError,
@@ -181,7 +226,7 @@ describe("analytics worker delivery", () => {
     await interrupted.enqueue(Array.from({ length: 150 }, () => draft()));
     const flushed = interrupted.flush();
     await secondSend.promise;
-    await interrupted.command((requestId) => ({ type: "close", requestId }));
+    await interrupted.close();
     expect(await flushed).toBe(50);
     expect(interrupted.fetchMock).toHaveBeenCalledTimes(2);
   });

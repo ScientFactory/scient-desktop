@@ -35,7 +35,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
-import { agentScope, ownedSession, toolError, type AgentScope } from "./agentComputeScope.ts";
+import {
+  agentScope,
+  computeFailed,
+  toolError,
+  useOwnedSession,
+  type AgentScope,
+  type OwnedSession,
+} from "./agentComputeScope.ts";
 import {
   agentOutputText,
   isJsonMediaType,
@@ -64,9 +71,6 @@ const parseOutput = (json: string): unknown => {
     return null;
   }
 };
-const notebookFailed = (error: { readonly message: string }) =>
-  toolError("compute-failed", error.message);
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string =>
@@ -333,7 +337,7 @@ const loadOutputs = Effect.fn("ScientComputeToolkit.loadNotebookOutputs")(functi
     left -= output.bytes;
     const read = yield* scope.gateway
       .readNotebookOutput({ cwd: scope.cwd, path, cellId, index, token: output.token })
-      .pipe(Effect.mapError(notebookFailed));
+      .pipe(Effect.mapError(computeFailed));
     if (read.stale) loaded.set(key, "stale");
     else if (read.json !== null) loaded.set(key, read.json);
   });
@@ -367,7 +371,7 @@ const requireNotebook = Effect.fn("ScientComputeToolkit.requireNotebook")(functi
 ) {
   const view = yield* scope.gateway
     .readNotebook({ cwd: scope.cwd, path })
-    .pipe(Effect.mapError(notebookFailed));
+    .pipe(Effect.mapError(computeFailed));
   if (view === null) return yield* toolError("compute-failed", "This notebook could not be read.");
   return view;
 });
@@ -395,7 +399,7 @@ const recordRun = Effect.fn("ScientComputeToolkit.recordNotebookRun")(function* 
       },
       scope.gateway.notebookOutputs,
     )
-    .pipe(Effect.mapError(notebookFailed));
+    .pipe(Effect.mapError(computeFailed));
 });
 
 /** Attaches the cells' loaded figures, up to the limit, numbered in attachment order. */
@@ -437,7 +441,7 @@ export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")
         scriptPath: input.path,
         ...(input.freshRunId === undefined ? {} : { runId: input.freshRunId }),
       })
-      .pipe(Effect.mapError(notebookFailed));
+      .pipe(Effect.mapError(computeFailed));
     return { ...describeNotebook(yield* requireNotebook(scope, input.path)), freshRun };
   }
   if (input.includeAlternatives || input.savedRevision !== undefined) {
@@ -445,7 +449,7 @@ export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")
     const sourceSha256 = notebookSourceDigest(notebook);
     const alternatives = yield* scope.gateway
       .notebookAlternatives({ cwd: scope.cwd, path: input.path }, sourceSha256)
-      .pipe(Effect.mapError(notebookFailed));
+      .pipe(Effect.mapError(computeFailed));
     const selected = alternatives.runs.find((entry) => entry.revision === input.savedRevision);
     if (input.savedRevision !== undefined && selected === undefined) {
       return yield* toolError("compute-failed", "That saved notebook revision is unavailable.");
@@ -580,7 +584,7 @@ export const editScientNotebook = Effect.fn("ScientComputeToolkit.notebookEdit")
   const edits = input.edits.map(notebookEdit);
   const { refused, saveProblem } = yield* scope.gateway
     .editNotebook({ cwd: scope.cwd, path: input.path, edits, durable: true })
-    .pipe(Effect.mapError(notebookFailed));
+    .pipe(Effect.mapError(computeFailed));
   return {
     ...describeNotebook(
       yield* requireNotebook(scope, input.path),
@@ -620,7 +624,7 @@ export const stopScientNotebook = Effect.fn("ScientComputeToolkit.notebookStop")
   const scope = yield* agentScope();
   const job = yield* scope.gateway
     .stopNotebookFresh({ cwd: scope.cwd, scriptPath: input.path, runId: input.runId })
-    .pipe(Effect.mapError(notebookFailed));
+    .pipe(Effect.mapError(computeFailed));
   if (job === null) return yield* toolError("compute-failed", "That notebook run is unavailable.");
   const stopped = job.progress?.phase === "stopping" && job.outcome !== undefined;
   return {
@@ -713,7 +717,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
             }),
         ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       })
-      .pipe(Effect.mapError(notebookFailed));
+      .pipe(Effect.mapError(computeFailed));
     const outcome =
       freshRun.outcome ??
       Option.getOrUndefined(
@@ -721,7 +725,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
           .waitNotebookFresh({ cwd: scope.cwd, scriptPath: input.path, runId: freshRun.runId })
           .pipe(
             Effect.timeoutOption(Duration.seconds(input.waitSeconds ?? DEFAULT_WAIT_SECONDS)),
-            Effect.mapError(notebookFailed),
+            Effect.mapError(computeFailed),
           ),
       );
     const current = yield* scope.gateway
@@ -730,7 +734,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
         scriptPath: input.path,
         runId: freshRun.runId,
       })
-      .pipe(Effect.mapError(notebookFailed));
+      .pipe(Effect.mapError(computeFailed));
     return {
       ...describeNotebook(yield* requireNotebook(scope, input.path)),
       freshRun: current ?? { ...freshRun, ...(outcome === undefined ? {} : { outcome }) },
@@ -750,10 +754,6 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
   if (targets.length === 0) {
     return yield* toolError("compute-failed", "None of these cells has code to run.");
   }
-  const session = yield* ownedSession(scope, view.language, {
-    _tag: "file",
-    path: input.path,
-  }).pipe(Effect.mapError(notebookFailed));
   const runs = targets.map((cell) => ({
     cellId: cell.id,
     executionId: ComputeExecutionId.make(NodeCrypto.randomUUID()),
@@ -768,54 +768,58 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
         (execution.result === null ||
           !TERMINAL_COMPUTE_EXECUTION_STATUSES.has(execution.result.status)),
     );
-  const history = scope.gateway
-    .listExecutions({ cwd: scope.cwd, sessionId: session.sessionId, limit: RUN_HISTORY_LIMIT })
-    .pipe(Effect.mapError(notebookFailed));
-  const executions = yield* Effect.scoped(
-    Effect.gen(function* () {
-      // Subscribe before submitting so a fast run cannot finish unobserved.
-      const finished = yield* watchRunsFinished(scope, session.sessionId, [...cellByRun.keys()]);
-      yield* scope.gateway
-        .submitCells({
-          cwd: scope.cwd,
-          sessionId: session.sessionId,
-          expectedGeneration: session.generation,
-          path: input.path,
-          ...(requested === null ? { runAll: true } : {}),
-          actor: { _tag: "agent", threadId: scope.threadId },
-          cells: runs,
-        })
-        .pipe(Effect.mapError(notebookFailed));
-      yield* scope.gateway
-        .editNotebook({
-          cwd: scope.cwd,
-          path: input.path,
-          edits: runs.map((run) => ({
-            _tag: "expect-run" as const,
-            cellId: run.cellId,
-            execution: run.executionId,
-          })),
-        })
-        .pipe(Effect.mapError(notebookFailed));
+  const runCells = Effect.fn("ScientComputeToolkit.runNotebookCells")(function* ({
+    session,
+  }: OwnedSession) {
+    const history = scope.gateway
+      .listExecutions({ cwd: scope.cwd, sessionId: session.sessionId, limit: RUN_HISTORY_LIMIT })
+      .pipe(Effect.mapError(computeFailed));
+    // Subscribe before submitting so a fast run cannot finish unobserved.
+    const finished = yield* watchRunsFinished(scope, session.sessionId, [...cellByRun.keys()]);
+    yield* scope.gateway.submitCells({
+      cwd: scope.cwd,
+      sessionId: session.sessionId,
+      expectedGeneration: session.generation,
+      path: input.path,
+      ...(requested === null ? { runAll: true } : {}),
+      actor: { _tag: "agent", threadId: scope.threadId },
+      cells: runs,
+    });
+    yield* scope.gateway
+      .editNotebook({
+        cwd: scope.cwd,
+        path: input.path,
+        edits: runs.map((run) => ({
+          _tag: "expect-run" as const,
+          cellId: run.cellId,
+          execution: run.executionId,
+        })),
+      })
+      .pipe(Effect.mapError(computeFailed));
 
-      // Each history read loads the session's whole run log, so wait on run events and
-      // re-read on a slow timer; once events are done or unavailable, poll as before.
-      let current = yield* history;
-      let waited = 0;
-      while (waited < waitMillis && unsettled(current)) {
-        const started = yield* Clock.currentTimeMillis;
-        if (finished === null || (yield* Deferred.isDone(finished))) {
-          yield* Effect.sleep(POLL_INTERVAL);
-        } else {
-          yield* Deferred.await(finished).pipe(
-            Effect.timeoutOption(Duration.millis(Math.min(RECHECK_MILLIS, waitMillis - waited))),
-          );
-        }
-        waited += (yield* Clock.currentTimeMillis) - started;
-        current = yield* history;
+    // Each history read loads the session's whole run log, so wait on run events and
+    // re-read on a slow timer; once events are done or unavailable, poll as before.
+    let current = yield* history;
+    let waited = 0;
+    while (waited < waitMillis && unsettled(current)) {
+      const started = yield* Clock.currentTimeMillis;
+      if (finished === null || (yield* Deferred.isDone(finished))) {
+        yield* Effect.sleep(POLL_INTERVAL);
+      } else {
+        yield* Deferred.await(finished).pipe(
+          Effect.timeoutOption(Duration.millis(Math.min(RECHECK_MILLIS, waitMillis - waited))),
+        );
       }
-      return current;
-    }),
+      waited += (yield* Clock.currentTimeMillis) - started;
+      current = yield* history;
+    }
+    return current;
+  }, Effect.scoped);
+  const executions = yield* useOwnedSession(
+    scope,
+    view.language,
+    { _tag: "file", path: input.path },
+    runCells,
   );
   const settled = executions
     .filter((execution) => cellByRun.has(execution.request.executionId))
@@ -828,7 +832,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
   for (const execution of settled) yield* recordRun(scope, input.path, cellByRun, execution);
   yield* scope.gateway
     .flushNotebook({ cwd: scope.cwd, path: input.path })
-    .pipe(Effect.mapError(notebookFailed));
+    .pipe(Effect.mapError(computeFailed));
 
   const after = yield* requireNotebook(scope, input.path);
   const ran = new Set(runs.map((run) => run.cellId));

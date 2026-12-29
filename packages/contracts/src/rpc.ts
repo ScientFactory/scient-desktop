@@ -282,6 +282,7 @@ import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
+  GuestShareListResult,
 } from "./guestShare.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
@@ -506,6 +507,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -634,6 +636,7 @@ import {
   WsExtensionsConnectorImportableRpc,
   WsExtensionsConnectorUndoRpc,
   WsExtensionsConnectorExportRpc,
+  WsExtensionsSettingsServerMoveRpc,
   WsExtensionsConnectorUpdateRpc,
   WsExtensionsDeliveryReceiptRpc,
   WsExtensionsDiscoverCatalogRpc,
@@ -671,6 +674,7 @@ import {
   WsAccountsHandoffUseSavedRpc,
   WsAccountsFillValuesRpc,
   WsAccountsRememberHujiIdRpc,
+  WsAccountsDetailsRpc,
   WsAccountsRevealRpc,
   WsAccountsUsePasswordRpc,
   WsAccountsRemovePasswordVersionRpc,
@@ -720,6 +724,9 @@ import {
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
+  WsAccountsSortRpc,
+  WsAccountsPinTaskRpc,
+  WsAccountsSaveTaskRpc,
   WsAccountsExternalIdentitiesRpc,
   WsAccountsSnapshotRpc,
   WsAccountsSubscribeChangesRpc,
@@ -1108,6 +1115,7 @@ export const WS_METHODS = {
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetWrappedHistory: "server.getWrappedHistory",
 
   // Scient-owned optional voice transcript correction.
   voiceManageWords: "voice.manageWords",
@@ -1138,6 +1146,7 @@ export const WS_METHODS = {
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
   guestShareCreate: "guestShare.create",
+  guestShareList: "guestShare.list",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
@@ -1822,6 +1831,12 @@ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates
   payload: Schema.Struct({}),
   success: UsagePricing,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetWrappedHistoryRpc = Rpc.make(WS_METHODS.serverGetWrappedHistory, {
+  payload: Schema.Struct({}),
+  success: WrappedHistory,
+  error: Schema.Union([EnvironmentAuthorizationError, WrappedReadError]),
 });
 
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
@@ -3292,6 +3307,12 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsGuestShareListRpc = Rpc.make(WS_METHODS.guestShareList, {
+  payload: Schema.Struct({}),
+  success: GuestShareListResult,
+  error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -3396,6 +3417,7 @@ export const WsConversationRpcGroup = RpcGroup.make(
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
   WsGuestShareCreateRpc,
+  WsGuestShareListRpc,
   WsSecretsAnswerRequestRpc,
   WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,
@@ -3524,6 +3546,7 @@ export const WsServerManagementRpcGroup = RpcGroup.make(
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
+  WsServerGetWrappedHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerSignalProcessRpc,
   WsServerReportClientActivityRpc,
@@ -3787,6 +3810,7 @@ export const WsExtensionsRpcGroup = RpcGroup.make(
   WsExtensionsConnectorImportableRpc,
   WsExtensionsConnectorUndoRpc,
   WsExtensionsConnectorExportRpc,
+  WsExtensionsSettingsServerMoveRpc,
   WsExtensionsDiscoverSearchRpc,
   WsExtensionsBrandIconRpc,
   WsExtensionsProviderStoreSearchRpc,
@@ -3821,6 +3845,7 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsHandoffUseSavedRpc,
   WsAccountsFillValuesRpc,
   WsAccountsRememberHujiIdRpc,
+  WsAccountsDetailsRpc,
   WsAccountsRevealRpc,
   WsAccountsUsePasswordRpc,
   WsAccountsRemovePasswordVersionRpc,
@@ -3870,6 +3895,9 @@ export const WsAccountsRpcGroup = RpcGroup.make(
   WsAccountsSetAgentAccessRpc,
   WsAccountsSetControlsRpc,
   WsAccountsSetRenewAutomaticallyRpc,
+  WsAccountsSortRpc,
+  WsAccountsPinTaskRpc,
+  WsAccountsSaveTaskRpc,
   WsAccountsExternalIdentitiesRpc,
   WsAccountsSnapshotRpc,
   WsAccountsSubscribeChangesRpc,

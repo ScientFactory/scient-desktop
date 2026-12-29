@@ -184,7 +184,11 @@ function runnerCount(needs: Record<string, JobResult>, eventName: string) {
       Object.values(called.jobs).reduce((count, child) => {
         const run =
           !child.if ||
-          NodeVM.runInNewContext(child.if.slice(3, -2), { inputs, cancelled: () => false });
+          NodeVM.runInNewContext(child.if.slice(3, -2), {
+            inputs,
+            github: { event_name: eventName },
+            cancelled: () => false,
+          });
         return count + (run ? matrixSize(child, inputs) : 0);
       }, 0)
     );
@@ -565,19 +569,19 @@ describe("CI workflow decisions", () => {
 
   it.each([
     ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 25],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 29],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 28],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 31],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 30],
     ["docs PR", "docs/operations/00_development.md", "pull_request", false, 25],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 38],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 38],
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 40],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 40],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      38,
+      40,
     ],
     // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
     [
@@ -585,10 +589,11 @@ describe("CI workflow decisions", () => {
       "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
       "pull_request",
       false,
-      40,
+      42,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 29],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 31],
     ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 25],
+    ["packaging merge group", "apps/server/src/git/GitManager.ts", "merge_group", false, 31],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
     ["main push", "docs/operations/00_development.md", "push", false, 45],

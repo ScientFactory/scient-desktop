@@ -110,16 +110,18 @@ it.effect("queued, waiting and active runs delay provider updates", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const at = "2026-09-01T00:00:00.000Z";
-    const insertRun = (id: string, ordinal: number, status: string) =>
+    const insertRun = (id: string, ordinal: number, status: string, payload = "{}") =>
       sql`
         INSERT INTO orchestration_v2_projection_runs (
           run_id, thread_id, ordinal, provider, status, requested_at, payload_json
         ) VALUES (
-          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, '{}'
+          ${id}, 'thread-1', ${ordinal}, 'codex', ${status}, ${at}, ${payload}
         )
       `;
 
     yield* insertRun("run-completed", 1, "completed");
+    // A held message can sit for days, so it must not hold back provider updates.
+    yield* insertRun("run-held", 100, "queued", '{"queueHeld":true}');
     expect(yield* KeepAwake.hasProviderWork).toBe(false);
     for (const [index, status] of (
       ["queued", "waiting", "preparing", "starting", "running"] as const

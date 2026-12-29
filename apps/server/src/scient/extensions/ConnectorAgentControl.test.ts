@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts/scient/extensions";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -117,6 +118,34 @@ describe("which connector an agent's name picks out", () => {
   });
 });
 
+it.effect("offers an agent what is named for its search before picks for the subject", () => {
+  const entries = (prefix: string) =>
+    Array.from({ length: 10 }, (_, index) => ({
+      name: `${prefix}/${index}`,
+      title: `${prefix} ${index}`,
+      installable: true,
+      remotes: [{ type: "streamable-http", url: `https://${prefix}.example/${index}` }],
+    }));
+  const found = (bySubject: boolean) =>
+    listConnectors({ query: "genomics" }).pipe(
+      Effect.map((listed) => ("found" in listed ? listed.found : []).map((row) => row.title)),
+      Effect.provide(
+        Layer.merge(
+          runtimeWith([]).layer,
+          Layer.mock(ExtensionsDiscover)({
+            search: ({ scope }) => Effect.succeed({ entries: entries(scope), bySubject } as never),
+          }),
+        ),
+      ),
+    );
+  return Effect.gen(function* () {
+    expect((yield* found(false))[0]).toContain("curated");
+    const subject = yield* found(true);
+    expect(subject[0]).toContain("registry 0");
+    expect(subject.filter((title) => title?.includes("curated"))).toHaveLength(5);
+  });
+});
+
 describe("an agent controlling one of several accounts", () => {
   it.effect("changes nothing when the name fits two accounts", () => {
     const runtime = runtimeWith([personal, work]);
@@ -167,6 +196,63 @@ describe("an agent controlling one of several accounts", () => {
 
 describe("an agent adding a connector for this project or another account", () => {
   const location = { providerInstanceId: CLAUDE, projectId: PROJECT, worktreePath: null };
+
+  it.effect("adds a command, leaving the keys it names for setup", () => {
+    const runtime = runtimeWith([]);
+    return Effect.gen(function* () {
+      yield* addConnector({
+        from: "npx",
+        args: ["-y", "tracker-mcp"],
+        values: { REGION: "eu", TRACKER_KEY: null },
+        location,
+      });
+      expect(runtime.adds).toMatchObject([
+        {
+          target: {
+            type: "local-command",
+            command: "npx",
+            args: ["-y", "tracker-mcp"],
+            environment: [
+              { name: "REGION", value: "eu", secret: false },
+              { name: "TRACKER_KEY", value: "", secret: true },
+            ],
+          },
+        },
+      ]);
+    }).pipe(Effect.provide(runtime.layer));
+  });
+
+  it.effect("asks for an address's key privately and sends the other headers as given", () => {
+    const runtime = runtimeWith([]);
+    const asked: unknown[] = [];
+    const asks = {
+      key: (request: unknown) => {
+        asked.push(request);
+        return Effect.succeed({ secretRef: VaultSecretRef.make("account:acc_1:token") });
+      },
+      signInApp: () => Effect.die("unused"),
+    };
+    return Effect.gen(function* () {
+      yield* addConnector({
+        from: GMAIL_URL,
+        values: { "X-Org": "acme", "X-Api-Key": null },
+        location,
+        asks,
+      });
+      expect(asked).toMatchObject([{ site: "https://gmail.example", header: "X-Api-Key" }]);
+      expect(runtime.adds).toMatchObject([
+        {
+          headers: [{ name: "X-Org", value: "acme", secret: false }],
+          credential: { type: "bound", strategy: "header", headerName: "X-Api-Key" },
+        },
+      ]);
+      const two = yield* Effect.flip(
+        addConnector({ from: GMAIL_URL, values: { A: null, B: null }, location, asks }),
+      );
+      expect(two.message).toContain("one key");
+      expect(runtime.adds).toHaveLength(1);
+    }).pipe(Effect.provide(runtime.layer));
+  });
 
   it.effect("adds for every project by default, as before", () => {
     const runtime = runtimeWith([]);

@@ -136,9 +136,11 @@ const make = Effect.gen(function* () {
     "WorkspaceBindingResolver.rootHasConflictingRegistration",
   )(function* (canonicalRoot: string, hostProjectId: WorkspaceBindingRecordV1["hostProjectId"]) {
     const roots = yield* authorityProjection.listRegisteredRoots();
+    const checked = new Set<string>();
     for (const root of roots) {
-      if (root.projectId === hostProjectId) continue;
+      if (root.projectId === hostProjectId || checked.has(root.workspaceRoot)) continue;
       if (yield* registeredRootMatches(root.workspaceRoot, canonicalRoot)) return true;
+      checked.add(root.workspaceRoot);
     }
     return false;
   });
@@ -341,25 +343,23 @@ const make = Effect.gen(function* () {
       const readOnly = options?.readOnly === true;
       const selected = yield* evidence.inspect(workspaceRoot);
       const roots = yield* authorityProjection.listRegisteredRoots();
-      // Match only host-registered roots, including canonical aliases. A cwd
-      // chooses a workspace; it never registers or grants one.
-      const matches = (yield* Effect.forEach(
-        roots,
-        (root) =>
-          Effect.gen(function* () {
-            if (
-              root.workspaceRoot === selected.canonicalRoot ||
-              root.workspaceRoot === workspaceRoot
-            )
-              return root;
-            const matches = yield* registeredRootMatches(
-              root.workspaceRoot,
-              selected.canonicalRoot,
-            ).pipe(Effect.orElseSucceed(() => false));
-            return matches ? root : null;
-          }),
-        { concurrency: 8 },
-      )).filter((root) => root !== null);
+      // Threads often share a worktree. Share only the path lookup within this
+      // resolution: a later check must see retargeted aliases, and all claims
+      // (including different projects at the same path) must survive in order.
+      const paths = new Set(roots.map((root) => root.workspaceRoot));
+      const matchingPaths = new Set(
+        yield* Effect.filter(
+          paths,
+          (registered) =>
+            registered === workspaceRoot || registered === selected.canonicalRoot
+              ? Effect.succeed(true)
+              : registeredRootMatches(registered, selected.canonicalRoot).pipe(
+                  Effect.orElseSucceed(() => false),
+                ),
+          { concurrency: 8 },
+        ),
+      );
+      const matches = roots.filter((root) => matchingPaths.has(root.workspaceRoot));
       if (matches.length === 0) {
         return yield* new WorkspaceBindingResolutionError({
           operation: "resolve-workspace-root",

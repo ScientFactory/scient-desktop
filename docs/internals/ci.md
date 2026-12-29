@@ -142,8 +142,20 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   or desktop source change can skip the remote install jobs. A diff or dependency graph the gate
   cannot read runs qualification. Lockfile changes are checked against each lane's install
   closure, and root manifest changes against the scripts that lane runs.
-  The ordinary PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
+  Windows qualification has two tiers. Both build, verify and install the slim installer, launch
+  the app and require its workspace to become usable.
+  The full tier also upgrades 0.6.21, installs into shared and linked folders and checks the
+  installer's times. Nightly runs, and main pushes that cannot reuse a queue result, always take it.
+  Pull requests and queue runs take it when a changed path can reach the installer, its folder
+  protection or its update (`windowsPackagingTier`). Web, contract, client runtime, orchestration
+  and extension source reaches it only as bundled code and keeps the PR tier, as does a shared
+  manifest that only gains `exports` entries.
+  The PR tier builds its slim Windows NSIS installer with 7-Zip compression level 1.
   Full qualification and Windows release builds use the builder's default compression.
+  On pull requests and in the queue, a Linux job builds the installer's web client, as releases
+  do, and a Windows job checks that it builds there too. Both are required. The installer job
+  takes the Linux copy if it is ready in time and otherwise builds the client itself, as it does
+  on nightly and manual runs and on main pushes that cannot reuse a queue result.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`

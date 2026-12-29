@@ -92,3 +92,46 @@ it("only offers direct replacement for a rejected, unmirrored Scient key on a co
     }),
   ).toBeUndefined();
 });
+
+it("offers only bound paper sign-ins on Home and keeps the original chat and grant scope", () => {
+  const accountId = AccountId.make("acc_fixture1");
+  const requests = [
+    { kind: "sign-in", site: "Library", accountId, count: 1 },
+    { kind: "sign-in", site: "Gone", accountId: AccountId.make("acc_gone0001"), count: 1 },
+    { kind: "access", site: "Library", accountId, count: 1 },
+    { kind: "university", count: 1 },
+    { kind: "terms", site: "publisher.example", count: 1 },
+  ];
+  const data = {
+    ...snapshot,
+    accounts: [{ accountId }],
+    paperQueues: [
+      { root: "a", requests, threadId: chat },
+      { root: "b", requests },
+      { root: "c", requests, threadId: renewal },
+    ],
+  } as unknown as AccountsSnapshot;
+  expect(
+    accountRequestsIn(data, { outside: new Set([chat]) }).papers.map((p) => [
+      p.root,
+      p.request.kind,
+      p.threadId,
+    ]),
+  ).toEqual([
+    ["b", "sign-in", "scient-accounts-phone"],
+    ["c", "sign-in", renewal],
+  ]);
+  expect(
+    accountRequestsIn(data, { threadId: chat }).papers.map((p) => [
+      p.root,
+      p.request.kind,
+      p.threadId,
+    ]),
+  ).toEqual([
+    ["a", "sign-in", chat],
+    ["a", "access", chat],
+  ]);
+  expect(accountRequestsIn({ ...data, paperQueues: [] }, { outside: new Set() }).papers).toEqual(
+    [],
+  );
+});

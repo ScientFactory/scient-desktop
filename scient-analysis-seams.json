@@ -35,7 +35,9 @@
     "apps/server/scripts/qualify-compute-backend.ts",
     "apps/server/src/assets/ScientAssetAccess.ts",
     "apps/server/src/assets/ScientAssetClaims.ts",
+    "apps/server/src/telemetry/ComputeFailures.ts",
     "apps/server/src/telemetry/ComputeOutputAnalytics.ts",
+    "apps/server/src/telemetry/ComputeSessionAnalytics.ts",
     "apps/server/src/telemetry/FailureAttribution.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/005_AnalysisRunIndex.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/006_AnalysisRunProjectionState.ts",
@@ -372,6 +374,11 @@
       "path": "apps/web/src/components/chat/RightPanelSurfaceContent.tsx",
       "anchor": "scientFilePanelProps",
       "purpose": "Pass Scient's file-surface props (citations, presentation, renames, source links) to the file preview panel."
+    },
+    {
+      "path": "apps/web/src/browserHistoryStore.ts",
+      "anchor": "return followPreviewThreads(",
+      "purpose": "Record settled browser titles only while the thread has previews. Share the observer lifetime with the preview service so closing the last tab releases both subscriptions."
     },
     {
       "path": "apps/web/src/components/preview/agentOpenedPreviews.ts",

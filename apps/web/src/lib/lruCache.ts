@@ -23,20 +23,30 @@ export class LRUCache<T> {
   }
 
   set(key: string, value: T, approximateSize: number): void {
+    // SCIENT-FORK:START — a value too large to keep still replaces the old one.
+    this.delete(key);
     if (approximateSize > this.maxMemoryBytes) {
       return;
     }
-
-    const existing = this.cache.get(key);
-    if (existing) {
-      this.totalSize -= existing.approximateSize;
-      this.cache.delete(key);
-    }
+    // SCIENT-FORK:END
 
     this.evictIfNeeded(approximateSize);
     this.cache.set(key, { value, approximateSize });
     this.totalSize += approximateSize;
   }
+
+  // SCIENT-FORK:START — check fade history without promoting during render; forget failed icons.
+  has(key: string): boolean {
+    return this.cache.has(key);
+  }
+
+  delete(key: string): void {
+    const existing = this.cache.get(key);
+    if (!existing) return;
+    this.totalSize -= existing.approximateSize;
+    this.cache.delete(key);
+  }
+  // SCIENT-FORK:END
 
   clear(): void {
     this.cache.clear();
@@ -58,11 +68,7 @@ export class LRUCache<T> {
         break;
       }
 
-      const oldestEntry = this.cache.get(oldestKey);
-      if (oldestEntry) {
-        this.totalSize -= oldestEntry.approximateSize;
-      }
-      this.cache.delete(oldestKey);
+      this.delete(oldestKey);
     }
   }
 }

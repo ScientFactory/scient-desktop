@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as KeepAwake from "../../background/KeepAwake.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
@@ -71,6 +72,7 @@ describe("T3's keep-awake hold with Scient's work", () => {
       );
 
       const work = KeepAwakeService.layer.pipe(
+        Layer.provide(Sqlite.layerMemory),
         Layer.provide(
           Layer.mock(ProjectionStoreV2, {
             listActiveShellIndex: () =>

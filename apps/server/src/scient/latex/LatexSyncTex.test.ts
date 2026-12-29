@@ -85,6 +85,7 @@ const makeHarness = Effect.gen(function* () {
     null,
   );
   const runtimeError = yield* Ref.make<SyncTexRuntime.SyncTexRuntimeError | null>(null);
+  const inversePerResultInput = yield* Ref.make(true);
   const mutationEpoch = yield* Ref.make("compiled-epoch");
   const mutationEpochError =
     yield* Ref.make<WorkspaceFileSystem.WorkspaceFileSystemOperationError | null>(null);
@@ -161,7 +162,13 @@ SyncTeX result end`);
     resolve: Ref.get(runtimeError).pipe(
       Effect.flatMap((error) =>
         error === null
-          ? Effect.succeed({ command: "/bundled/synctex", source: "bundled" } as const)
+          ? Ref.get(inversePerResultInput).pipe(
+              Effect.map((supported) => ({
+                command: "/bundled/synctex",
+                source: "bundled" as const,
+                inversePerResultInput: supported,
+              })),
+            )
           : Effect.fail(error),
       ),
     ),
@@ -272,6 +279,7 @@ SyncTeX result end`);
     invocations,
     navigationOutput,
     runtimeError,
+    inversePerResultInput,
     inverseInputPath,
     mutationEpoch,
     mutationEpochError,
@@ -476,6 +484,88 @@ SyncTeX result end`),
         line: 51,
         column: null,
       });
+    }),
+  );
+
+  it.effect(
+    "refuses an inverse position shared by two compiled source files",
+    navigationTest(function* () {
+      const harness = yield* makeHarness;
+      const service = yield* harness.navigator;
+      yield* Ref.set(
+        harness.navigationOutput,
+        processOutput(`SyncTeX result begin
+Output:main.pdf
+Input:${harness.bodyPath}
+Line:51
+Column:-1
+Output:main.pdf
+Input:${harness.path.join(harness.workspaceRoot, "main.tex")}
+Line:20
+Column:-1
+SyncTeX result end`),
+      );
+      expect(
+        yield* service.inverse({
+          ...harness.identity,
+          page: 1,
+          x: 100,
+          y: 600,
+        }),
+      ).toMatchObject({ _tag: "unavailable", reason: "position-unmapped" });
+    }),
+  );
+
+  it.effect(
+    "keeps single results and refuses multiple results from a legacy helper",
+    navigationTest(function* () {
+      const harness = yield* makeHarness;
+      const service = yield* harness.navigator;
+      yield* Ref.set(harness.inversePerResultInput, false);
+      expect(yield* service.inverse(harness.inverseRequest)).toMatchObject({
+        _tag: "found",
+        relativePath: "chapters/body.tex",
+      });
+      yield* Ref.set(
+        harness.navigationOutput,
+        processOutput(`SyncTeX result begin
+Output:main.pdf
+Input:${harness.bodyPath}
+Line:51
+Column:-1
+Output:main.pdf
+Input:${harness.bodyPath}
+Line:51
+Column:-1
+SyncTeX result end`),
+      );
+      expect(yield* service.inverse(harness.inverseRequest)).toMatchObject({
+        _tag: "unavailable",
+        reason: "position-unmapped",
+      });
+    }),
+  );
+
+  it.effect(
+    "declines workspace-local style file matches without asking for a rebuild",
+    navigationTest(function* () {
+      const harness = yield* makeHarness;
+      const service = yield* harness.navigator;
+      const style = harness.path.join(harness.workspaceRoot, "local.sty");
+      yield* harness.fileSystem.writeFileString(style, "% fixture");
+      for (const candidates of [[harness.bodyPath, style], [style, harness.bodyPath], [style]]) {
+        const records = candidates.map(
+          (path) => `Output:main.pdf\nInput:${path}\nLine:1\nColumn:-1`,
+        );
+        yield* Ref.set(
+          harness.navigationOutput,
+          processOutput(["SyncTeX result begin", ...records, "SyncTeX result end"].join("\n")),
+        );
+        expect(yield* service.inverse(harness.inverseRequest)).toMatchObject({
+          _tag: "unavailable",
+          reason: "position-unmapped",
+        });
+      }
     }),
   );
 

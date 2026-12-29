@@ -39,7 +39,7 @@ export interface MarkdownViewHistoryStep {
   readonly basedOnVersion: number;
 }
 
-/** True once the view shows the target exactly; false when it cannot (yet). */
+/** True once the view shows the accepted document; false when it cannot. */
 export type MarkdownViewPreparation = boolean | Promise<boolean>;
 
 export interface MarkdownViewParticipant {
@@ -51,7 +51,8 @@ export interface MarkdownViewParticipant {
   shownVersion(): number | null;
   /**
    * Brings this view to `target` without giving it input. Synchronous for bounded changes; a
-   * promise for cold or document-wide work, which must stop once `signal` aborts.
+   * promise for cold or document-wide work, which must stop once `signal` aborts, and which
+   * follows the document itself when it changes meanwhile.
    */
   prepare(target: MarkdownViewTarget, signal: AbortSignal): MarkdownViewPreparation;
   captureAnchor(): MarkdownViewAnchor | null;
@@ -108,7 +109,7 @@ export interface MarkdownViewSwitch {
   retry(): MarkdownViewRequestResult;
   /** An input method finished composing; a deferred request runs now. */
   compositionEnded(): void;
-  /** The accepted source changed; a hold may have cleared, a waiting request continues. */
+  /** The accepted source changed; a hold may have cleared. */
   sourceChanged(): void;
   /** Mounts a view ahead of a request, without changing which view is active. */
   prewarm(kind: MarkdownViewKind): void;
@@ -137,25 +138,10 @@ interface Desired {
   readonly id: number;
   readonly target: MarkdownViewKind;
   readonly options: MarkdownViewRequestOptions;
-  /** Preparations that ended on an older version than the accepted one, for this request. */
-  stale: number;
-  /** Quiet waits that still ended behind: past `MAX_QUIET_ROUNDS` the request fails. */
-  quietRounds: number;
 }
 
-/**
- * Preparations of one request that may end behind newer input, one after another. Bounded edits
- * catch up synchronously, so this only limits a writer who keeps outpacing a cold preparation.
- * Past it the request waits until the source has been quiet for `QUIET_MS`, then prepares the
- * version it settled on by itself: no keystroke is needed, and nothing runs in between.
- */
-const MAX_STALE_PREPARATIONS = 4;
-const QUIET_MS = 150;
-/**
- * Quiet waits one request may take. A view whose own preparation keeps moving the text would
- * otherwise prepare forever; past this the request fails, and the writer can retry.
- */
-const MAX_QUIET_ROUNDS = 8;
+/** How often a deferred request looks again whether the composition it waits for has ended. */
+const COMPOSITION_RECHECK_MS = 150;
 /**
  * How long a requested Source view may go without registering (its editor attaching) before
  * the request fails and the next one mounts it anew. Rendered registers only once its text is
@@ -178,7 +164,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
   let nextId = 1;
   let inFlight: {
     readonly request: Desired;
-    readonly version: number;
+    readonly accepted: MarkdownViewTarget;
     readonly controller: AbortController;
   } | null = null;
   let disposed = false;
@@ -225,47 +211,15 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
     inFlight?.controller.abort();
     inFlight = null;
   };
-  let quietTimer: ReturnType<typeof setTimeout> | null = null;
-  const stopWaitingForQuiet = () => {
-    if (quietTimer !== null) clearTimeout(quietTimer);
-    quietTimer = null;
-  };
-  /** Prepares again once the source stops changing; every accepted change restarts the wait. */
-  const waitForQuiet = (request: Desired) => {
-    stopWaitingForQuiet();
-    quietTimer = setTimeout(() => {
-      quietTimer = null;
-      if (!isCurrent(request) || inFlight !== null) return;
-      request.stale = 0;
-      run();
-    }, QUIET_MS);
-  };
   const isCurrent = (request: Desired) => desired === request && !disposed;
   const fail = (request: Desired, error: unknown): MarkdownViewRequestResult => {
     if (!isCurrent(request)) return "preparing";
     desired = null;
-    stopWaitingForQuiet();
     stopWaitingForRegistration();
     abortInFlight();
     setStatus({ kind: "failed", target: request.target, error });
     resumeRecovery();
     return "failed";
-  };
-  /**
-   * The document moved on while the preparation ran: prepare the newest version. Progress, not a
-   * failure; the origin view keeps input meanwhile.
-   */
-  const staleRetry = (request: Desired): MarkdownViewRequestResult => {
-    request.stale += 1;
-    setStatus({ kind: "preparing", target: request.target });
-    if (request.stale > MAX_STALE_PREPARATIONS) {
-      request.quietRounds += 1;
-      if (request.quietRounds > MAX_QUIET_ROUNDS)
-        return fail(request, new Error(`The ${request.target} view kept falling behind the text.`));
-      waitForQuiet(request);
-      return "preparing";
-    }
-    return run();
   };
   let compositionCheck: ReturnType<typeof setTimeout> | null = null;
   const stopCompositionCheck = () => {
@@ -309,20 +263,25 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       compositionCheck = null;
       if (!isCurrent(request) || state.status.kind !== "deferred") return;
       if (participants.get(state.active)?.isComposing())
-        compositionCheck = setTimeout(check, QUIET_MS);
+        compositionCheck = setTimeout(check, COMPOSITION_RECHECK_MS);
       else run();
     };
-    compositionCheck = setTimeout(check, QUIET_MS);
+    compositionCheck = setTimeout(check, COMPOSITION_RECHECK_MS);
     return "deferred";
   };
   const hold = (request: Desired, reason: string): MarkdownViewRequestResult => {
     desired = null;
-    stopWaitingForQuiet();
     stopWaitingForRegistration();
     abortInFlight();
     setStatus({ kind: "held", target: request.target, reason });
     resumeRecovery();
     return "held";
+  };
+
+  /** The document changed since `target` was asked for, and the view does not show it. */
+  const movedPast = (view: MarkdownViewParticipant, target: MarkdownViewTarget) => {
+    const { editVersion } = options.readTarget();
+    return editVersion !== target.editVersion && editVersion !== view.shownVersion();
   };
 
   /** Builds the active view anew from the accepted document; it registers with input. */
@@ -336,11 +295,11 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
   };
   /**
    * The view that failed had input: the other one catches up to the accepted version and takes
-   * input (and focus) there, keeping its blocks, undo and waiting uploads. A cancelled catch-up
-   * is tried again; one that cannot show the text, or keeps being outdated, is built anew from
-   * the document. A view not built yet mounts now, with input, on the accepted version.
+   * input (and focus) there, keeping its blocks, undo and waiting uploads. One that cannot show the
+   * text is built anew from the document. A view not built yet mounts now, with input, on the
+   * accepted version.
    */
-  const recover = (kind: MarkdownViewKind, attempt = 0) => {
+  const recover = (kind: MarkdownViewKind) => {
     recovering?.abort();
     recovering = null;
     const survivor = participants.get(kind);
@@ -352,24 +311,20 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
     if (state.catchingUp !== kind) emit({ catchingUp: kind });
     const accepted = options.readTarget();
     const controller = new AbortController();
-    const finish = (ready: boolean, refused: boolean) => {
+    const finish = (ready: boolean) => {
       if (disposed || controller.signal.aborted) return;
       if (recovering === controller) recovering = null;
       if (state.active !== kind || participants.get(kind) !== survivor) return;
-      if (refused) return rebuild(kind);
-      if (ready && survivor.shownVersion() === options.readTarget().editVersion) {
-        awaitingInput = null;
-        emit({ catchingUp: null });
-        try {
-          survivor.activate(null, {});
-        } catch {
-          // It cannot take input either: built anew from the document, with input.
-          rebuild(kind);
-        }
-        return;
+      if (!ready || survivor.shownVersion() !== options.readTarget().editVersion)
+        return rebuild(kind);
+      awaitingInput = null;
+      emit({ catchingUp: null });
+      try {
+        survivor.activate(null, {});
+      } catch {
+        // It cannot take input either: built anew from the document, with input.
+        rebuild(kind);
       }
-      if (attempt < MAX_STALE_PREPARATIONS) recover(kind, attempt + 1);
-      else rebuild(kind);
     };
     let prepared: MarkdownViewPreparation;
     try {
@@ -378,13 +333,17 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
           ? true
           : survivor.prepare(accepted, controller.signal);
     } catch {
-      return finish(false, true);
+      return finish(false);
     }
-    if (typeof prepared === "boolean") return finish(prepared, false);
+    if (typeof prepared === "boolean") return finish(prepared);
     recovering = controller;
     prepared.then(
-      (ready) => finish(ready, false),
-      () => finish(false, true),
+      (ready) => {
+        // The document moved again just as the view caught up.
+        if (ready && recovering === controller && movedPast(survivor, accepted)) recover(kind);
+        else finish(ready);
+      },
+      () => finish(false),
     );
   };
   /** Goes on catching up the view left input, once no request for the other view is open. */
@@ -425,7 +384,6 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
   };
 
   const run = (): MarkdownViewRequestResult => {
-    stopWaitingForQuiet();
     stopCompositionCheck();
     const request = desired;
     if (disposed || request === null) return "active";
@@ -470,7 +428,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       return fail(request, error);
     }
     if (typeof prepared !== "boolean") {
-      const flight = { request, version: accepted.editVersion, controller };
+      const flight = { request, accepted, controller };
       inFlight = flight;
       setStatus({ kind: "preparing", target: request.target });
       prepared.then(
@@ -479,7 +437,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       );
       return "preparing";
     }
-    return commit(request, target, accepted.editVersion, prepared, null);
+    return commit(request, target, prepared, null);
   };
 
   const settle = (
@@ -496,25 +454,23 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
     if (request !== flight.request) return run();
     const target = participants.get(request.target);
     if (target === undefined) return run();
-    return commit(request, target, flight.version, ready, error);
+    // The document moved again just as the view caught up; the origin view keeps input meanwhile.
+    if (error === null && movedPast(target, flight.accepted)) return run();
+    return commit(request, target, ready, error);
   };
 
   /** Hands input over if, right now, everything still holds. */
   const commit = (
     request: Desired,
     target: MarkdownViewParticipant,
-    preparedVersion: number,
     ready: boolean,
     error: unknown,
   ): MarkdownViewRequestResult => {
     if (!isCurrent(request)) return "preparing";
-    const current = options.readTarget();
-    // Only a document that moved on makes a preparation stale; the newest version is next.
-    if (current.editVersion !== preparedVersion) return staleRetry(request);
-    // At the same version a refusal, or a view that still does not show it, is a failure the
-    // writer can retry; it is never retried on its own.
+    // A refusal, or a view that still does not show the document, is a failure the writer can
+    // retry; it is never retried on its own.
     if (!ready) return fail(request, error);
-    if (target.shownVersion() !== current.editVersion)
+    if (target.shownVersion() !== options.readTarget().editVersion)
       return fail(request, new Error(`The ${request.target} view did not show the current text.`));
     const origin = participants.get(state.active);
     if (origin?.isComposing()) return defer(request);
@@ -551,13 +507,12 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       // Asked for again (the text may have changed): it is built anew.
       failedMounts.delete(target);
       if (target !== state.active) pauseRecovery();
-      desired = { id: nextId++, target, options: requestOptions, stale: 0, quietRounds: 0 };
+      desired = { id: nextId++, target, options: requestOptions };
       lastRequest = desired;
       return run();
     },
     cancel: () => {
       desired = null;
-      stopWaitingForQuiet();
       stopWaitingForRegistration();
       stopCompositionCheck();
       abortInFlight();
@@ -573,7 +528,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       const { historyStep: _dropped, ...retried } = asked;
       failedMounts.delete(status.target);
       if (status.target !== state.active) pauseRecovery();
-      desired = { id: nextId++, target: status.target, options: retried, stale: 0, quietRounds: 0 };
+      desired = { id: nextId++, target: status.target, options: retried };
       lastRequest = desired;
       return run();
     },
@@ -588,10 +543,7 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
           setStatus({ kind: "idle" });
           resumeRecovery();
         } else setStatus({ ...state.status, reason });
-        return;
       }
-      // A request waiting for the writer to pause waits a little longer.
-      if (quietTimer !== null && desired !== null) waitForQuiet(desired);
     },
     prewarm: (kind) => {
       if (disposed || state.mounted.has(kind) || failedMounts.has(kind)) return;
@@ -627,7 +579,6 @@ export function createMarkdownViewSwitch(options: MarkdownViewSwitchOptions): Ma
       disposed = true;
       stopRecovering();
       desired = null;
-      stopWaitingForQuiet();
       stopCompositionCheck();
       stopWaitingForRegistration();
       abortInFlight();

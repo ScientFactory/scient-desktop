@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   AccountId,
   AccountsError,
@@ -12,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
+import { ScientServerSettings } from "../../scientServerSettings.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { readZoteroApiKey, zoteroAccountFor } from "./ZoteroAccountKey.ts";
 
@@ -109,13 +111,14 @@ describe("Zotero key from Accounts", () => {
       const chosen = AccountId.make("acc_chosen00");
       const keys = yield* Effect.gen(function* () {
         const settings = yield* ServerSettingsService;
-        const before = yield* settings.getSettings;
+        const scient = yield* ScientServerSettings;
+        const before = yield* scient.readLibraryKeys;
         // The choice lands after the lookup read the settings, before it stores its pick.
         yield* settings.updateSettings({ scientSources: { keys: { zotero: chosen } } });
         yield* zoteroAccountFor(snapshot([work]), { actor: "user" }).pipe(
-          Effect.provideService(ServerSettingsService, {
-            ...settings,
-            getSettings: Effect.succeed(before),
+          Effect.provideService(ScientServerSettings, {
+            ...scient,
+            readLibraryKeys: Effect.succeed(before),
           }),
         );
         return (yield* settings.getSettings).scientSources.keys;
@@ -137,6 +140,24 @@ describe("Zotero key from Accounts", () => {
         yield* zoteroAccountFor(snapshot([work]), { actor: "user" }).pipe(Effect.provide(settings)),
       ).toBeUndefined();
     }),
+  );
+
+  it.effect("sends no key, and keeps no pick, while the choice can't be read", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const unreadable = {
+        ...(yield* ScientServerSettings),
+        readLibraryKeys: Effect.fail(
+          new ServerSettingsError({ settingsPath: "settings.json", operation: "read-file" }),
+        ),
+      };
+      expect(
+        yield* zoteroAccountFor(snapshot([apiKeyAccount("work")]), { actor: "user" }).pipe(
+          Effect.provideService(ScientServerSettings, unreadable),
+        ),
+      ).toBeUndefined();
+      expect((yield* settings.getSettings).scientSources.keys).toEqual({});
+    }).pipe(Effect.provide(ServerSettingsService.layerTest())),
   );
 
   it.effect("gives a project's agent the newest key it may use the first time", () =>

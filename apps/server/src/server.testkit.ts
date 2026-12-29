@@ -209,6 +209,7 @@ import * as DesktopTelemetryReceiver from "./resourceTelemetry/DesktopTelemetryR
 import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClient.ts";
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
@@ -504,6 +505,7 @@ export const buildAppUnderTest = (options?: {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        markCheckpointScope: () => Effect.void,
         copyCheckpointRefIfUnchanged: () =>
           Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -890,6 +892,7 @@ export const buildAppUnderTest = (options?: {
             Layer.provide(Layer.mergeAll(ProviderSessionRuntime.layer, ProjectStoreV2.layer)),
           ),
         ),
+        Layer.provide(WrappedService.layer),
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ModelManifest.ModelManifest)({
@@ -1100,6 +1103,8 @@ export const buildAppUnderTest = (options?: {
               close: () => Effect.void,
               registerBeforeClose: () => Effect.void,
               list: () => Effect.succeed({ sessions: [], serverEpoch: "test-server", revision: 0 }),
+              // SCIENT-FORK: the server saves its tabs as it stops.
+              sessions: Effect.succeed([]),
               events: Stream.empty,
               subscribeEvents: Effect.flatMap(PubSub.unbounded<PreviewEvent>(), (pubsub) =>
                 PubSub.subscribe(pubsub),

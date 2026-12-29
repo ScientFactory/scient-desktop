@@ -6,8 +6,10 @@ import {
   getAddProjectInitialQuery,
   getCloneDestinationPath,
   getCloneDirectoryPath,
+  projectPathWhitespaceMessage,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
+import { hasUnrepresentableProjectPathWhitespace } from "@t3tools/client-runtime/state/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
@@ -44,6 +46,7 @@ import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/proj
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -267,6 +270,15 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       setError(gt`Choose a folder on the other machine.`);
       return;
     }
+    if (
+      hasUnrepresentableProjectPathWhitespace(
+        destinationPath.trim(),
+        getEnvironmentBrowsePlatform(targetEnvironment?.serverConfig?.environment.platform.os),
+      )
+    ) {
+      setError(m(projectPathWhitespaceMessage));
+      return;
+    }
     setSubmitting(true);
     setError(null);
     const requestedId = newProjectId();
@@ -323,6 +335,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           remoteUrl,
           destinationPath: destinationPath.trim(),
           files: [...selectedFiles.keys()],
+          base64:
+            capabilities?.base64FileTransfer === true &&
+            targetEnvironment?.serverConfig?.environment.capabilities.base64FileTransfer === true,
         },
         request.onReady ? { waitUntilReady: true } : undefined,
       );
@@ -563,7 +578,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   />
                 ) : null}
                 {ignoredFiles.error ? (
-                  <p className="text-destructive-foreground text-xs">{ignoredFiles.error}</p>
+                  <p
+                    key="ignored-files-error"
+                    role="alert"
+                    className="text-destructive-foreground text-xs"
+                  >
+                    {ignoredFiles.error}
+                  </p>
                 ) : files.length === 0 ? (
                   <p className="text-muted-foreground text-xs">
                     {!ignoredFiles.isSuccess

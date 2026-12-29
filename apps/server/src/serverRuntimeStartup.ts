@@ -10,6 +10,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
+import { replaceHiddenModel } from "@t3tools/shared/listedModels";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -45,7 +46,9 @@ import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeReco
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
@@ -227,6 +230,20 @@ export const recordStartupHeartbeat = Effect.gen(function* () {
     ),
   );
 
+  // SCIENT-FORK:START — database preparation only, with the same Scient availability fence.
+  if (
+    (yield* ScientAnalyticsAvailability).available &&
+    SqlitePersistence.lastSetup.durationMs !== undefined
+  ) {
+    yield* analytics
+      .record("work.observed", {
+        signal: "machine",
+        step: "startup",
+        databaseMs: SqlitePersistence.lastSetup.durationMs,
+      })
+      .pipe(Effect.ignoreCause);
+  }
+  // SCIENT-FORK:END
   yield* analytics.record("server.boot.heartbeat", {
     threadCount,
     projectCount,
@@ -431,7 +448,12 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
         commandId: threadCommandId,
         projectId: project.id,
         title: "New thread",
-        modelSelection: resolved.defaultModelSelection ?? getAutoBootstrapThreadModelSelection(),
+        modelSelection:
+          replaceHiddenModel(
+            { settings, providers: yield* (yield* ProviderRegistry.ProviderRegistry).getProviders },
+            project.id,
+            resolved.defaultModelSelection,
+          ) ?? getAutoBootstrapThreadModelSelection(),
         interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
         runtimeMode: resolved.defaultRuntimeMode,
         workspaceStrategy: { type: "root" },
@@ -594,6 +616,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const legacyV1ThreadImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const devices = yield* DeviceService.DeviceService;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
@@ -720,13 +743,21 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         "orchestration-v2.delegated-tasks.recover",
         orchestrator.recoverDelegatedTasks,
       ),
+      // Recovery can rebind a thread to the folder it was launched with, and the worker starts turns.
       startEffectWorker: runStartupPhase(
-        "orchestration-v2.effect-worker.start",
-        startEffectWorkerWithRelay({
-          runWorker: EffectWorker.runDaemon,
-          startRelay: agentAwarenessRelay.start(),
-          workerFiberRef: effectWorkerFiber,
-        }),
+        "projects.relocate-scratch",
+        managedFolders.relocateScratchProject,
+      ).pipe(
+        Effect.andThen(
+          runStartupPhase(
+            "orchestration-v2.effect-worker.start",
+            startEffectWorkerWithRelay({
+              runWorker: EffectWorker.runDaemon,
+              startRelay: agentAwarenessRelay.start(),
+              workerFiberRef: effectWorkerFiber,
+            }),
+          ),
+        ),
       ),
       autoBootstrap: completeAutoBootstrapWelcome(
         serverConfig.autoBootstrapProjectFromCwd

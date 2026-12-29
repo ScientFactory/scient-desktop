@@ -5,6 +5,7 @@ import {
   captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
+  mapFieldSelection,
   mathFieldSpan,
   sourceOffsetForFieldOffset,
   withLineEndsOf,
@@ -179,4 +180,37 @@ describe("field text and line ends", () => {
     expect(withLineEndsOf("a\nb\nc", "a\r\nb\nc")).toBe("a\nb\nc");
     expect(withLineEndsOf("ab", "a")).toBe("ab");
   });
+});
+
+// regression: a selection grew over text put in from outside, and typing deleted that text.
+it.each([
+  ["x+|y|+z", "a+b+z", "a+bQ+z"],
+  ["./|updated|.md", "./up/updated.md", "./up/Q.md"],
+  ["|bcde| f", "bcXYde f", "QXYde f"],
+  // Two texts do not tell which equal line is the selected one, however sure a line diff looks.
+  ["a\r\nb |cd|\r\ne", "aa\r\nb cd\r\nee", "aQa\r\nb cd\r\nee"],
+  [
+    "Alice:\n|Draft|\nBob:\nPending",
+    "Alice:\nApproved\nBob:\nDraft",
+    "Alice:\nQApproved\nBob:\nDraft",
+  ],
+  ["total = left.cost + right.|cost|", "total = left.cost", "total = left.costQ"],
+  ["a+y+b+|y|", "a+y", "a+yQ"],
+])("replaces only selected text when typing in %j after it became %j", (marked, after, typed) => {
+  const [left, selected, right] = marked.split("|") as [string, string, string];
+  const [low, high] = [left.length, left.length + selected.length];
+  const before = left + selected + right;
+  const forward = mapFieldSelection(before, after, { anchor: low, head: high });
+  expect(after.slice(0, forward.anchor) + "Q" + after.slice(forward.head)).toBe(typed);
+  expect(mapFieldSelection(before, after, { anchor: high, head: low })).toEqual({
+    anchor: forward.head,
+    head: forward.anchor,
+  });
+});
+
+it("keeps a caret in its line between two changes", () => {
+  const caret = "a\r\nb c".length;
+  expect(
+    mapFieldSelection("a\r\nb cd\r\ne", "aa\r\nb cd\r\nee", { anchor: caret, head: caret }),
+  ).toEqual({ anchor: caret + 1, head: caret + 1 });
 });

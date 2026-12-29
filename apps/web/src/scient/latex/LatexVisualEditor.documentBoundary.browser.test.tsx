@@ -79,8 +79,6 @@ function shortenScrollRangeAtKey(editor: Editor) {
     const bottom = (end.top + end.bottom) / 2;
     frame.style.maxHeight = `${bottom - frame.getBoundingClientRect().top}px`;
     frame.style.overflowY = "clip";
-    // The frame's clip margin would add its own 20px to the range.
-    frame.style.overflowClipMargin = "0px";
     scroll.style.paddingBottom = "0";
   };
   scroll.addEventListener("keydown", shorten, { capture: true, once: true });
@@ -88,7 +86,6 @@ function shortenScrollRangeAtKey(editor: Editor) {
     scroll.removeEventListener("keydown", shorten, { capture: true });
     frame.style.maxHeight = "";
     frame.style.overflowY = "";
-    frame.style.overflowClipMargin = "";
     scroll.style.paddingBottom = "";
   };
   return { release, [Symbol.dispose]: release };

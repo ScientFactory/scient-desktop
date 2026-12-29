@@ -89,14 +89,38 @@ export function matchesTestPath(file: string, filters: Array<string>) {
 const rootConfigTestPackages = new Set([
   "evals",
   "infra/relay",
+  "infra/task-cache",
   "oxlint-plugin-t3code",
   "packages/contracts",
+  "packages/effect-acp",
+  "packages/effect-codex-app-server",
+  "packages/issue-tracker-jira",
+  "packages/issue-tracker-linear",
+  "packages/provider-acp",
+  "packages/provider-acp-registry",
   "packages/provider-core",
   "packages/provider-cursor",
+  "packages/provider-fx",
+  "packages/provider-kiro",
+  "packages/provider-muse",
   "packages/provider-opencode",
+  "packages/provider-pi",
+  "packages/provider-testing",
+  "packages/secret-provider-core",
+  "packages/secret-provider-onepassword",
   "packages/shared",
+  "packages/source-control-azure-devops",
+  "packages/source-control-bitbucket",
+  "packages/source-control-bitbucket-data-center",
+  "packages/source-control-core",
+  "packages/source-control-cursor-origin",
+  "packages/source-control-forgejo",
+  "packages/source-control-gitcafe",
   "packages/source-control-github",
   "packages/source-control-gitlab",
+  "packages/source-control-tanstack-source",
+  "packages/ssh",
+  "packages/tailscale",
 ]);
 
 // The request arrives as a file because Linux caps one environment string at 128 KiB, which the
@@ -126,7 +150,10 @@ export function cachedTestTasks(
   if (!Array.isArray(uncached) || !uncached.every((file) => typeof file === "string")) {
     throw new Error("Invalid uncached test files");
   }
-  const files: Array<string> = [];
+  // Vite+ takes ready tasks in descending name order. Rank before grouping so
+  // the server sequencer's longest files keep priority throughout the shard.
+  const ranks = new Map<string, number>();
+  const rankWidth = String(request.files.length).length;
   for (const file of request.files) {
     if (
       typeof file !== "string" ||
@@ -136,10 +163,10 @@ export function cachedTestTasks(
     ) {
       throw new Error("Cached tests must be test files inside the checkout");
     }
-    files.push(file);
+    if (!ranks.has(file)) ranks.set(file, request.files.length - ranks.size);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...ranks.keys()].sort();
   // SCIENT-FORK:START — a package's configured suite can include files outside its directory.
   const packageDir = "packageDir" in request ? request.packageDir : undefined;
   if (
@@ -209,7 +236,8 @@ export function cachedTestTasks(
       const workerOptions = group.length > 1 ? " --isolate --maxWorkers=1" : "";
       const paths = group.map((file) => quoteRelativePath(NodePath.join(root, file))).join(" ");
       const cached = !uncached.includes(group[0]!);
-      tasks[`test-cache:${key}`] = {
+      const rank = group.reduce((best, file) => Math.max(best, ranks.get(file)!), 0);
+      tasks[`test-cache:${String(rank).padStart(rankWidth, "0")}-${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}node ${runner} ${command.slice("vp ".length)}${workerOptions} -- ${paths}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),

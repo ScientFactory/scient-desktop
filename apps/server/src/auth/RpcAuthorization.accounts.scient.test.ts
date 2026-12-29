@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AccountId } from "@t3tools/contracts/scient/accounts";
 import { PreviewTabId } from "@t3tools/contracts/preview";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -44,6 +45,8 @@ it.effect(
           universities: () => Effect.die("not reached"),
         },
         plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
+        pinTask: () => Effect.succeed({}),
+        saveTask: () => Effect.die("not reached"),
         restoreKeptKeys: () => Effect.void,
       });
       const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -64,6 +67,7 @@ it.effect(
       const writes = [
         reader[WS_METHODS.accountsMoveVaultToKeychain]({}),
         reader[WS_METHODS.accountsKeychainCandidates]({}),
+        reader[WS_METHODS.accountsDetails]({ action: "list" }),
         reader[WS_METHODS.accountsSave](website()),
         reader[WS_METHODS.accountsRemove]({ accountId }),
         reader[WS_METHODS.accountsRestore]({ accountId, removalId: "synthetic-removal" }),
@@ -115,11 +119,33 @@ it.effect(
       expect(
         yield* writer[WS_METHODS.accountsMoveVaultToKeychain]({}).pipe(Effect.flip),
       ).toMatchObject({ reason: "denied" });
+      expect(
+        yield* writer[WS_METHODS.accountsDetails]({ action: "list" }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "denied" });
       const saved = yield* writer[WS_METHODS.accountsSave](website());
       expect((yield* service.snapshot).accounts[0]?.accountId).toBe(saved.accountId);
       expect(yield* writer[WS_METHODS.accountsSnapshot]({}).pipe(Effect.flip)).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
         requiredPermission: AuthOrchestrationReadScope,
+      });
+      // Saving a task with its account is saving a task, so it takes what that takes too.
+      const task = {
+        title: "Hours",
+        prompt: "Read the hours",
+        enabled: true,
+        schedule: { type: "interval" as const, everyMs: 3_600_000 },
+        projectId: ProjectId.make("project"),
+        threadId: null,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "synthetic" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        creationSource: "web" as const,
+      };
+      const saveTask = writer[WS_METHODS.accountsSaveTask]({ task, accountId, was: null });
+      expect(yield* saveTask.pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
       });
     }).pipe(Effect.scoped),
 );
@@ -154,6 +180,8 @@ const paperClient = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
         universities: () => Effect.die("not reached"),
       },
       plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
+      pinTask: () => Effect.succeed({}),
+      saveTask: () => Effect.die("not reached"),
       restoreKeptKeys: () => Effect.void,
     });
     const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -237,6 +265,8 @@ it.effect("fills as before, recording each fill for a client other than this des
             universitySignOut: () => Effect.die("not reached"),
           },
           plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
+          pinTask: () => Effect.succeed({}),
+          saveTask: () => Effect.die("not reached"),
           restoreKeptKeys: () => Effect.void,
         });
         const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -311,6 +341,8 @@ it.effect(
           universitySignOut: () => Effect.die("not reached"),
         },
         plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
+        pinTask: () => Effect.succeed({}),
+        saveTask: () => Effect.die("not reached"),
         restoreKeptKeys: () => Effect.void,
       });
       const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);

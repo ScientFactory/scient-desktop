@@ -57,6 +57,13 @@ export function commandFailureMove(result: AtomCommandResult<unknown, unknown>):
   return isExtensionsError(error) ? (error.movedTo ?? null) : null;
 }
 
+/** The installed plugin and the revision to return if the person agrees to replace it. */
+export function commandFailureSameName(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return isExtensionsError(error) ? (error.sameNamePlugin ?? null) : null;
+}
+
 export function ActionError({ message }: { readonly message: string | null }) {
   if (message === null) return null;
   return (

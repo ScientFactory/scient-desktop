@@ -1,10 +1,10 @@
 import { matchesExtensionAddressTemplate } from "@t3tools/contracts/scient/extensions";
+import { providerAvailable } from "@t3tools/client-runtime/scient-extensions";
 import {
+  CONNECTOR_HEADER_NAME,
   type ConnectorAddInput,
   type ConnectorProviderSupport,
-  type ConnectorStatus,
   type ConnectorSummary,
-  type ConnectorTestResult,
   type DiscoverCatalog,
   type DiscoverEntry,
   ExtensionCategory,
@@ -14,7 +14,11 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderStoreEntry,
 } from "@t3tools/contracts/scient/extensions";
-import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
+import type {
+  AgentMcpServer,
+  McpServerConfig,
+  McpServerTransport,
+} from "@t3tools/contracts/agentTools";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -27,15 +31,18 @@ import { msg, type Msg } from "gt-react";
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
 import type { MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
-/** Shown after a row's name; healthy entries show nothing. `msg()` strings. */
-const CONNECTOR_STATUS_TEXT: Readonly<Record<ConnectorStatus, string | null>> = {
-  connected: null,
-  "needs-auth": msg("Needs sign-in"),
-  "needs-credential": msg("Needs credential"),
-};
+export {
+  type ConnectorActions,
+  connectorActions,
+  connectorStatusText,
+  connectorsReach,
+  providerAvailable,
+  TEST_OUTCOME_LABELS,
+} from "@t3tools/client-runtime/scient-extensions";
 
 /** `msg()` strings: resolve them where they are shown. */
 export const MCP_SERVER_STATUS_TEXT: Readonly<
@@ -61,51 +68,8 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
   "same-service": msg("Same service already provided by another server"),
   "native-servers-unknown": msg("Agent's own servers couldn't be checked"),
   "registration-failed": msg("The agent couldn't connect it"),
+  "plugin-in-agent": msg("The agent already has this plugin server"),
 };
-
-/** `msg()` strings: resolve them where they are shown. */
-export const TEST_OUTCOME_LABELS: Readonly<Record<ConnectorTestResult["outcome"], string | Msg>> = {
-  ok: msg("Reachable"),
-  "needs-auth": msg("Needs sign-in"),
-  "needs-setup": msg("Needs setup"),
-  unreachable: msg("Unreachable"),
-  error: msg({ context: "connector test outcome" })`Error`,
-};
-
-/** A turned-off connector says so first; otherwise its health. */
-export function connectorStatusText(
-  connector: Pick<ConnectorSummary, "status" | "enabled" | "lastError" | "local">,
-  resolve: MessageResolver,
-) {
-  if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
-  if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
-  if (connector.local?.signIn?.state === "needs-user") return resolve(msg("Needs sign-in"));
-  if (connector.local !== undefined && connector.local.missing.length > 0)
-    return resolve(msg("Needs setup"));
-  if (connector.local !== undefined && connector.lastError !== undefined)
-    return resolve(msg("Stopped with an error"));
-  const text = CONNECTOR_STATUS_TEXT[connector.status];
-  return text === null ? null : resolve(text);
-}
-
-export interface ConnectorActions {
-  /** The primary action appears only when a grant is needed. */
-  readonly signIn: "sign-in" | null;
-  readonly canTest: boolean;
-}
-
-/**
- * A missing credential cannot be repaired by sign-in: the entered key is gone
- * and the connector must be added again.
- */
-export function connectorActions(connector: Pick<ConnectorSummary, "status">) {
-  const actions: Readonly<Record<ConnectorStatus, ConnectorActions>> = {
-    connected: { signIn: null, canTest: true },
-    "needs-auth": { signIn: "sign-in", canTest: false },
-    "needs-credential": { signIn: null, canTest: false },
-  };
-  return actions[connector.status];
-}
 
 export function connectorAuthLabel(
   auth: ConnectorSummary["auth"],
@@ -173,6 +137,13 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver)
     : // oxlint-disable-next-line t3code/no-untranslated-copy -- MCP Registry is the registry's name
       "MCP Registry";
 }
+
+/** Whether a package's version is newer than the installed one; only versions that compare count. */
+export const isNewerPackageVersion = (offered: string | undefined, installed: string): boolean =>
+  offered !== undefined &&
+  parseSemver(offered) !== null &&
+  parseSemver(installed) !== null &&
+  compareSemverVersions(offered, installed) > 0;
 
 /** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 export function urlHost(url: string): string | null {
@@ -273,16 +244,6 @@ export function worksWithOptions(
   return options;
 }
 
-/** An agent the person has and can use now: installed, turned on and ready. */
-export function providerAvailable(provider: ServerProvider): boolean {
-  return (
-    provider.enabled &&
-    provider.installed &&
-    (provider.status === "ready" || provider.status === "warning") &&
-    provider.availability !== "unavailable"
-  );
-}
-
 /** Local inventory remains readable even when the store account is signed out. */
 export function installedStorePlugin(provider: ServerProvider, id: string) {
   return provider.plugins?.find((plugin) => plugin.id === id || plugin.name === id);
@@ -312,12 +273,6 @@ export function connectorAudience(connector: Pick<ConnectorSummary, "agents">): 
   return connector.agents === undefined
     ? { layer: "scient" }
     : { layer: "scient", agents: connector.agents };
-}
-
-/** Connectors reach an agent only when its instance reports remote MCP support. */
-export function connectorsReach(option: WorksWithOption | null): boolean {
-  if (option === null) return true;
-  return option.support?.status === "supported" || option.support?.status === "conditional";
 }
 
 export interface ProviderPluginEntry {
@@ -404,12 +359,10 @@ export function validateConnectorUrl(raw: string, resolve: MessageResolver): str
   return resolve(msg("Use an https:// URL, or http:// for a server on this computer or network."));
 }
 
-const HTTP_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-
 export function validateHeaderName(raw: string, resolve: MessageResolver): string | null {
   const value = raw.trim();
   if (value.length === 0) return resolve(msg("Enter the header name."));
-  if (!HTTP_HEADER_NAME.test(value))
+  if (!CONNECTOR_HEADER_NAME.test(value))
     return resolve(msg("Header names use letters, digits and dashes."));
   return null;
 }
@@ -791,6 +744,11 @@ export function extensionKindSearch(raw: Record<string, unknown>): { kind?: "ski
   return raw.kind === "skills" ? { kind: "skills" } : {};
 }
 
+/** `?q=papers` opens a store or the registry already searched. */
+export function extensionQuerySearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === "string" && raw.q !== "" ? { q: raw.q } : {};
+}
+
 /** Whether a section of `kind` shows on the list `selected` names. */
 export function showsKind(selected: ExtensionKind | undefined, kind: ExtensionKind): boolean {
   return (selected ?? "plugins") === kind;
@@ -956,6 +914,22 @@ export function serverTransportText(transport: McpServerTransport): string {
     .join(" ");
 }
 
+/** Whether a connector already reaches the same address or runs the same command. */
+export function isAgentServerConnector(
+  { transport }: Pick<AgentMcpServer, "transport">,
+  connectors: ReadonlyArray<ConnectorSummary>,
+): boolean {
+  if (transport === undefined) return false;
+  if (transport.type === "http") {
+    if (!URL.canParse(transport.url)) return false;
+    const { href } = new URL(transport.url);
+    return connectors.some((connector) => connector.url === href);
+  }
+  const plain = (commandLine: string) => commandLine.replaceAll(/["']/gu, "");
+  const command = plain([transport.command, ...transport.args].join(" "));
+  return connectors.some(({ local }) => plain(local?.commandLine ?? "") === command);
+}
+
 /** `transport` with its URL or command replaced by what was typed, or why it can't be. */
 export function editedServerTransport(
   transport: McpServerTransport,
@@ -986,6 +960,9 @@ function canonicalUrl(value: string): string {
   }
 }
 
+/** GhostPaw and the Claude channel plugin share a name only. */
+export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+
 /** Whether an agent-store entry is the same service as one of Scient's curated connectors. */
 export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) {
   return (
@@ -994,7 +971,8 @@ export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) 
     curated.agentStores?.antigravity === entry.id ||
     curated.name === entry.id ||
     curated.name === entry.name ||
-    curated.title?.toLowerCase() === entry.displayName.toLowerCase() ||
+    (curated.name !== TELEGRAM_BOT_SERVER &&
+      curated.title?.toLowerCase() === entry.displayName.toLowerCase()) ||
     (entry.website !== undefined &&
       [curated.websiteUrl, ...curated.remotes.map((remote) => remote.url)].some(
         (url) => url !== undefined && canonicalUrl(url) === canonicalUrl(entry.website!),

@@ -47,7 +47,32 @@ const OMP_QUALIFIED_COMMANDS = [
   // These start the local dashboard and report its address.
   "stats",
   "trace",
+  // Whether tool calls a model writes as text run, saved per model (Oh My Pi 19.8.14). The
+  // agent asks once per session; this command is the only way to change the answer later.
+  "text-tools",
+  // Loop mode, which `OmpLoop.ts` follows: Stop ends a loop, and a loop needs its prompt.
+  "loop",
 ] as const;
+
+/**
+ * Builtins the agent offers a host that Scient does not run yet: a guided goal starts goal mode
+ * from a chat, and doses steer a model's neurons. They answer as unavailable, since neither is a
+ * provider setting.
+ */
+const OMP_UNSUPPORTED_COMMANDS = ["guided-goal", "dose"] as const;
+
+/**
+ * Commands Scient describes in its own words, because the agent's text speaks of its terminal.
+ * Loop mode (Oh My Pi 19.8.14) re-sends a prompt after each reply; see `OmpLoop.ts`.
+ */
+const SCIENT_COMMAND_TEXT: Readonly<
+  Record<string, { readonly description: string; readonly hint: string }>
+> = {
+  loop: {
+    description: "Repeat a prompt until a count, a time limit or a command stops it",
+    hint: "[count or time] [--until 'command'] prompt",
+  },
+};
 
 /**
  * Commands of Scient's own extensions: a status report and an idempotent model reload. The
@@ -58,6 +83,7 @@ const SCIENT_EXTENSION_COMMANDS = new Set(["scient-status", "scient-models-refre
 
 const mutators = new Set<string>(OMP_SESSION_MUTATOR_COMMANDS);
 const qualified = new Set<string>(OMP_QUALIFIED_COMMANDS);
+const unsupported = new Set<string>(OMP_UNSUPPORTED_COMMANDS);
 
 export interface OmpCatalogCommand {
   readonly name: string;
@@ -67,7 +93,11 @@ export interface OmpCatalogCommand {
 }
 
 export interface OmpCommandCatalog {
-  readonly advertised: ReadonlyArray<{ readonly name: string; readonly description?: string }>;
+  readonly advertised: ReadonlyArray<{
+    readonly name: string;
+    readonly description?: string;
+    readonly input?: { readonly hint: string };
+  }>;
   readonly allowed: ReadonlySet<string>;
   readonly known: ReadonlySet<string>;
 }
@@ -93,7 +123,7 @@ export const compileOmpCommandCatalog = (
 ): OmpCommandCatalog => {
   const allowed = new Set<string>();
   const known = new Set<string>();
-  const advertised: Array<{ name: string; description?: string }> = [];
+  const advertised: Array<{ name: string; description?: string; input?: { hint: string } }> = [];
   for (const command of commands) {
     const name = clean(command.name);
     if (!name) continue;
@@ -121,8 +151,13 @@ export const compileOmpCommandCatalog = (
         allowed.add(trimmed);
       }
     }
-    const description = clean(command.description);
-    advertised.push(description ? { name, description } : { name });
+    const own = SCIENT_COMMAND_TEXT[name];
+    const description = own?.description ?? clean(command.description);
+    advertised.push({
+      name,
+      ...(description ? { description } : {}),
+      ...(own ? { input: { hint: own.hint } } : {}),
+    });
   }
   return { advertised, allowed, known };
 };
@@ -168,6 +203,8 @@ export const ompCommandDecision = (
     if (!catalog.known.has("session")) return "unavailable";
     return args === "info" || /^info\s/u.test(args) ? "allowed" : "mutator";
   }
+  // An agent that does not offer one of these treats the text as a message, as before.
+  if (unsupported.has(builtin) && catalog.known.has(builtin)) return "unavailable";
   for (const name of [builtin, extension]) {
     if (catalog.known.has(name) && !catalog.allowed.has(name)) return "mutator";
   }

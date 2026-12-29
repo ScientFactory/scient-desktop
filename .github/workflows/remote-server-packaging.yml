@@ -20,9 +20,11 @@ jobs:
           save-pnpm-store: "false"
           install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
       - name: Expose pinned pnpm
+        shell: bash
         run: |
-          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
-          echo "$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin" >> "$GITHUB_PATH"
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
       - name: Build and pack the real server
         run: |
           vp run --filter t3 build

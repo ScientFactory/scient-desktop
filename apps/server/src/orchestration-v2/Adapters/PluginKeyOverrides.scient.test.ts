@@ -50,6 +50,7 @@ it("keeps Codex's original server key while disabling its native plugin transpor
   const result = codexThreadRuntimeParams({
     backgroundCompaction: false,
     lateBackgroundCompaction: false,
+    mcpToolRefresh: false,
     threadId: null,
     mcpSession: { ...session, pluginKeyServerNames: { [alias]: "api.v1" } },
   });
@@ -79,6 +80,7 @@ it("delivers only launcher paths for Claude and Codex stdio replacements", () =>
   const codex = codexThreadRuntimeParams({
     backgroundCompaction: false,
     lateBackgroundCompaction: false,
+    mcpToolRefresh: false,
     threadId: null,
     mcpSession: { ...mcpSession, pluginKeyStdioServers: [{ ...launcher, serverName: "api.v1" }] },
   });
@@ -97,6 +99,7 @@ it("has Codex list a connector's tools again when told they changed", () => {
     codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: session,
     }).config[feature],
@@ -106,6 +109,7 @@ it("has Codex list a connector's tools again when told they changed", () => {
     codexThreadRuntimeParams({
       backgroundCompaction: false,
       lateBackgroundCompaction: false,
+      mcpToolRefresh: false,
       threadId: null,
       mcpSession: withoutConnectors,
     }).config[feature],

@@ -39,8 +39,10 @@ new window, and Scient after a restart, starts with the filter you chose last.
 
 - **Threads and conversations.** A message sent in one window appears in every
   window that shows that thread.
-- **Drafts.** A draft you type in one window is saved for the others. If you
-  edit the same draft in two windows at once, the one you typed in last wins.
+- **Drafts.** Windows share drafts. Edits to different parts of a message combine.
+  If two edits overlap or add text at the same spot, check both versions in
+  the composer before sending. If you add or replace an attachment while another window
+  sends the message, the attachment stays in a new draft with your new text.
 - **Files and tabs.** Windows share saved files. Each window keeps its own
   tabs, tab order, active view and panel size. You can read a PDF in one
   window and edit Markdown in the other. Showing the file list or resizing it
@@ -57,6 +59,11 @@ new window, and Scient after a restart, starts with the filter you chose last.
 Moving a browser tab keeps its live page, including form input and navigation
 history. The page can reflow when the new window has a different width. If a
 page is already in another window, **Show here** brings it to this one.
+
+Browser tabs stay open when Scient restarts or updates. A page loads again when
+you show its tab or an agent uses it, so text you had typed there but not sent
+is lost. Incognito tabs, empty tabs, tabs an agent keeps hidden, files opened
+from your computer and pop-up windows don't come back.
 
 ## Reopen a closed tab
 

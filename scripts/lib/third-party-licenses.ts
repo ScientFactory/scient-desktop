@@ -7,7 +7,8 @@ import * as NodeModule from "node:module";
 
 import type { Plugin } from "vite-plus";
 
-const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
+// SCIENT-FORK: Windows packaging completes and checks this file.
+export const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
 const SPDX_LICENSE_LIST_VERSION = "v3.28.0";
 const SPDX_LICENSE_LIST_REVISION = "c4a7237ec8f4654e867546f9f409749300f1bf4c";
 const SPDX_TEMPLATE_DIRECTORY = "third-party-licenses/spdx";
@@ -133,7 +134,7 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
 // SCIENT-FORK:START - both workspace namespaces belong to the product.
 const FIRST_PARTY_PACKAGE_PREFIXES = ["@t3tools/", "@scientfactory/"] as const;
 
-function isFirstPartyPackage(name: string): boolean {
+export function isFirstPartyPackage(name: string): boolean {
   return FIRST_PARTY_PACKAGE_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 // SCIENT-FORK:END
@@ -1053,6 +1054,41 @@ export async function generateThirdPartyLicenseManifest(input: {
     entries,
   };
 }
+
+// SCIENT-FORK:START - packaging adds what it stages for a platform the web build did not run on.
+export async function addThirdPartyLicensePackages(
+  manifest: ThirdPartyLicenseManifest,
+  input: {
+    readonly configFile: string | URL;
+    readonly packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>;
+    readonly exclude: (name: string) => boolean;
+  },
+): Promise<{
+  readonly manifest: ThirdPartyLicenseManifest;
+  readonly added: ReadonlyArray<string>;
+}> {
+  const [{ config, directory }, collection] = await Promise.all([
+    readConfig(input.configFile),
+    collectProductionDependencyPackages(input.packageManifests),
+  ]);
+  const packageNotices = new Map<string, Promise<string | null>>();
+  const repositoryNotices = await collectRepositoryNotices(collection, packageNotices);
+  const listed = new Set(manifest.entries.map((entry) => `${entry.name}@${entry.version}`));
+  const missing = [...collection.byIdentity].filter(
+    ([identity, { packageJson }]) =>
+      !listed.has(identity) && !input.exclude(String(packageJson.name)),
+  );
+  const entries = await Promise.all(
+    missing.map(([, collected]) =>
+      packageEntry(collected, config, directory, packageNotices, repositoryNotices),
+    ),
+  );
+  return {
+    manifest: { schemaVersion: 1, entries: [...manifest.entries, ...entries].sort(entrySort) },
+    added: missing.map(([identity]) => identity).sort(),
+  };
+}
+// SCIENT-FORK:END
 
 function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {
   const ids = new Set<string>();

@@ -36,6 +36,7 @@ import {
 } from "~/scient/fileSurfaces/scientDocumentSession";
 import {
   isScientNotebookFile,
+  isScientWordFile,
   ScientComputeFileSurface,
   ScientDataFileTable,
   ScientLatexSurface,
@@ -43,6 +44,7 @@ import {
   ScientPdfReader,
   ScientSheetSurface,
   ScientSurfaceSuspense,
+  ScientWordSurface,
 } from "~/scient/fileSurfaces/scientLazyFileSurfaces";
 import { useScientFileReadRecovery } from "~/scient/fileSurfaces/scientFileReadRecovery";
 import { isScientDataFile } from "~/scient/dataTable/dataFiles";
@@ -142,6 +144,7 @@ import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitati
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
@@ -158,6 +161,9 @@ import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 // SCIENT-FORK:END
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "~/lib/previewFocus";
+import { useFileDownload } from "./useFileDownload";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -177,9 +183,14 @@ import { isHostPath } from "@t3tools/shared/path";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
-import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  buildFileReviewComment,
+  fileLineRange,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { useServerConfigs } from "~/state/entities"; // SCIENT-FORK
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
@@ -233,6 +244,8 @@ import {
 } from "~/scient/markdownEditor/host/sourceViewParticipant";
 import {
   pierreForm,
+  pierreLineEnding,
+  pierreText,
   sourcePatchesForPierreChanges,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 import {
@@ -282,15 +295,13 @@ import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-// SCIENT-FORK:START — a file with footnotes renders whole so they resolve
-import { splitScientFileMarkdown } from "~/scient/markdown/scientMarkdownPieces";
-// SCIENT-FORK:END
+import { markdownPieces } from "./markdownPieces";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import {
   type FileCommentAnnotationEntry,
@@ -346,8 +357,12 @@ import {
   templateEdits,
 } from "~/scient/documents/newDocuments";
 import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
-import { fileReviewCommentMatches } from "~/reviewCommentContext";
 import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
+import {
+  noteChangedFileComments,
+  noteOpenedFileComments,
+  withoutDroppedFileComments,
+} from "../../scient/fileSurfaces/dropChangedFileComments";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -384,6 +399,7 @@ interface FilePreviewPanelProps {
   latexPresentationRequest: LatexFilePresentationRequest | null;
   latexRootRelativePath: string | null;
   latexSourceReveal?: { readonly id: number; readonly revision: string } | undefined;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   /** The open file was renamed: its tab follows it to the new path, keeping its state. */
   onFileMoved: (fromPath: string, toPath: string) => void;
@@ -863,7 +879,10 @@ interface FileRevealState {
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+const codeScrollPositions = createPositionMemory<{
+  scrollTop: number;
+  handledRequestId: number | null;
+}>();
 
 export function useFileLineReveal(
   relativePath: string | null,
@@ -898,12 +917,13 @@ export function useFileLineReveal(
       const positionKey = positionKeyFor?.(relativePath) ?? null;
       const stateKey = positionKey ?? relativePath;
       const existingState = revealStatesByPath.get(stateKey);
+      const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
       const state: FileRevealState = existingState ?? {
         frameId: null,
         cancelGuard: null,
-        handledRequestId: null,
-        latestRequestId: null,
-        scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+        handledRequestId: saved?.handledRequestId ?? null,
+        latestRequestId: saved?.handledRequestId ?? null,
+        scrollTop: saved?.scrollTop ?? 0,
         scrollContainer: null,
         restoreFrameId: null,
         revealedScrollTop: null,
@@ -929,12 +949,15 @@ export function useFileLineReveal(
         const restorePending = state.restoreFrameId !== null;
         cancelPendingReveal();
         if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-        codeScrollPositions.set(positionKey, state.scrollTop);
-        // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+        // A rebuilt view estimates its line heights again, so a saved offset no longer points at
         // the line. Starting the worker pool rebuilds the viewer right after its first render.
         if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
           state.handledRequestId = null;
         }
+        codeScrollPositions.set(positionKey, {
+          scrollTop: state.scrollTop,
+          handledRequestId: state.handledRequestId,
+        });
         state.revealedScrollTop = null;
         state.scrollContainer = null;
         return;
@@ -1080,7 +1103,7 @@ export function useFileLineReveal(
           ) {
             scrollContainer.scrollTop = targetTop;
           }
-          if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+          state.revealedScrollTop = scrollContainer.scrollTop;
           guardFrameId = requestAnimationFrame(holdTarget);
         };
         guardFrameId = requestAnimationFrame(holdTarget);
@@ -1121,6 +1144,7 @@ export function useFileLineReveal(
             return;
           }
           scrollContainer.scrollTop = targetTop;
+          state.revealedScrollTop = scrollContainer.scrollTop;
           guardScrollTarget(line);
         });
       };
@@ -1297,6 +1321,7 @@ export function EditableFileEditor({
   editingBlocked?: boolean;
 }) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const view = useOwnerWindow();
   const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -1395,25 +1420,89 @@ export function EditableFileEditor({
   const viewActive = useMarkdownViewActive(viewBinding);
   // SCIENT-FORK:END
   // SCIENT-FORK:START — an open editor takes a new version as an edit, which keeps your place.
+  // It holds the file from its creation, a frame before `onAttach`; replacing the file under it
+  // in that frame would add the new version to your undo history.
+  const [createdEditor, setCreatedEditor] = useState<FileEditor | null>(null);
+  const createEditor: typeof createFileEditor = (editorType, options, stateKey) => {
+    const created = createFileEditor(editorType, options, stateKey);
+    if (created.type === "file") setCreatedEditor(created as FileEditor);
+    return created;
+  };
   const outsideChange = viewActive && contents !== (editedContents ?? externalFile.contents);
-  const updatesInPlace = editor !== null && externalPersistence === undefined;
+  const updatesInPlace = createdEditor !== null && externalPersistence === undefined;
+  // `onAttach` belongs to the render that created the editor, which a newer version can follow.
+  const moveToLatestSource = useStableCallback(
+    (attachedEditor: FileEditor, source: string = contents) => {
+      moveEditorToSource(attachedEditor, source, applyingExternal);
+      // A retained editor can already show a version that came while it attached, and reports nothing.
+      if (source !== externalFile.contents) {
+        lastEditorSource.current = { file: externalFile, contents: source };
+        setEditedContents(source);
+      }
+    },
+  );
+  const noteLatestComments = useStableCallback((attachedEditor: FileEditor) =>
+    noteOpenedFileComments(attachedEditor, reviewComments, lineAnnotations),
+  );
+  // Until onAttach, wait for actual input before moving a retained file. An
+  // intermediate read may be replaced by its saved text in the same frame,
+  // and applying both versions would unnecessarily discard the writer's undo.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- guard the first editable frame before Pierre attaches
+  useLayoutEffect(() => {
+    if (!updatesInPlace || !viewActive || editor !== null || !surface) return;
+    const controller = new AbortController();
+    const beforeInput = () => {
+      if (!createdEditor.getFile()) return;
+      controller.abort();
+      noteLatestComments(createdEditor);
+      moveToLatestSource(createdEditor, contents);
+    };
+    for (const event of ["keydown", "beforeinput", "compositionstart", "cut", "paste", "drop"]) {
+      surface.addEventListener(event, beforeInput, { capture: true, signal: controller.signal });
+    }
+    return () => controller.abort();
+  }, [
+    contents,
+    createdEditor,
+    editor,
+    moveToLatestSource,
+    noteLatestComments,
+    surface,
+    updatesInPlace,
+    viewActive,
+  ]);
   // The version last taken from outside, in place or not; undoing back to it restores its line
   // endings.
   const [loadedSource, setLoadedSource] = useState(externalFile.contents);
   if (outsideChange && loadedSource !== contents) setLoadedSource(contents);
+  // The editor keeps its own line endings, so a change of those alone leaves it and its undo as is.
+  if (
+    outsideChange &&
+    updatesInPlace &&
+    normalizeLineBreaks(contents) === normalizeLineBreaks(editedContents ?? externalFile.contents)
+  ) {
+    setEditedContents(contents);
+  }
   if (outsideChange && !updatesInPlace) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
+  }
+  // Until the editor reports itself attached, this check stands in for the in-place one.
+  if (outsideChange && !(updatesInPlace && editor !== null)) {
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
-    // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
-    const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    // The view can open on cached contents, so restored comments are checked again here.
+    const lastLine = Math.max(0, ...lineAnnotations.map((annotation) => annotation.lineNumber));
+    const linesBefore = fileLineRange(editedContents ?? externalFile.contents, 1, lastLine);
+    const linesAfter = fileLineRange(contents, 1, lastLine);
+    // The next edit requotes a comment from its lines, so one whose lines the reload changed is
+    // dropped. The composer is no guide here: it lacks the comment while a send is in flight.
     const isStale = (entry: FileCommentAnnotationEntry) => {
-      if (entry.kind === "draft") return entry.endLine > lineCount;
-      if (!entry.restored) return false;
-      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
-      return !comment || !fileReviewCommentMatches(comment, contents);
+      if (entry.endLine > linesAfter.length) return true;
+      if (entry.kind === "draft") return false;
+      const start = entry.startLine - 1;
+      return linesBefore
+        .slice(start, entry.endLine)
+        .some((line, index) => line !== linesAfter[start + index]);
     };
     if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
@@ -1470,6 +1559,7 @@ export function EditableFileEditor({
       editorRef.current = attachedEditor;
       setEditor(attachedEditor);
       onEditorChange?.(attachedEditor);
+      noteLatestComments(attachedEditor);
       const persistence = externalBindings.current.externalPersistence;
       projectionReady.current = persistence === undefined;
       const snapshot = persistence?.getSnapshot();
@@ -1504,7 +1594,7 @@ export function EditableFileEditor({
         }
       }
       // Without a document session the latest text, or your unsaved draft, wins over a retained copy.
-      if (!persistence) moveEditorToSource(attachedEditor, contents, applyingExternal);
+      if (!persistence) moveToLatestSource(attachedEditor);
       const projected = attachedEditor.getFile();
       if (persistence) {
         const current = persistence.getSnapshot();
@@ -1544,6 +1634,7 @@ export function EditableFileEditor({
       editorRef.current = null;
       // SCIENT-FORK:START — a detached editor takes no in-place update.
       setEditor(null);
+      setCreatedEditor(null);
       // SCIENT-FORK:END
       onEditorChange?.(null);
     },
@@ -1553,9 +1644,12 @@ export function EditableFileEditor({
   // SCIENT-FORK: an open editor keeps the line ending it opened with when it takes a reload in
   // place, so the loaded text is compared without its line endings.
   const editorBaseline = normalizeLineBreaks(loadedSource);
+  // A file whose endings an outside version converted is saved with its new ones.
+  const loadedEnding =
+    pierreForm(loadedSource) === loadedSource ? pierreLineEnding(loadedSource) : null;
   const handleEditChange = ({
-    file,
     changes,
+    file,
     editor: changedEditor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
@@ -1597,8 +1691,10 @@ export function EditableFileEditor({
     } else {
       // The editor uses one line ending throughout. Undoing back to the loaded text must
       // restore the original line endings, including mixed ones.
-      nextContents =
-        normalizeLineBreaks(file.contents) === editorBaseline ? loadedSource : file.contents;
+      if (normalizeLineBreaks(file.contents) === editorBaseline) nextContents = loadedSource;
+      else if (loadedEnding === null || pierreLineEnding(file.contents) === loadedEnding)
+        nextContents = file.contents;
+      else nextContents = pierreText(file.contents, loadedEnding);
     }
     // SCIENT-FORK:END
     setEditedContents(nextContents);
@@ -1608,8 +1704,28 @@ export function EditableFileEditor({
       onContentsChange?.(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
-      const remapped = remapFileCommentAnnotations(nextLineAnnotations);
-      setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+      const editedText = changedEditor.getEditState()?.document;
+      if (!editedText) return;
+      const moved =
+        nextLineAnnotations === lineAnnotations
+          ? lineAnnotations
+          : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
+      // SCIENT-FORK:START — an outside version taken in place drops the comments whose code it
+      // changed, as the reload above does. Undo would bring them back with their old lines.
+      if (applyingExternal.current) {
+        noteChangedFileComments(
+          changedEditor,
+          moved,
+          lineAnnotations,
+          previousSource,
+          nextContents,
+        );
+      }
+      const remapped = withoutDroppedFileComments(changedEditor, moved);
+      setLineAnnotations((current) =>
+        current === nextLineAnnotations && remapped === moved ? current : remapped,
+      );
+      // SCIENT-FORK:END
       for (const annotation of remapped) {
         for (const entry of annotation.metadata.entries) {
           if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
@@ -1743,6 +1859,12 @@ export function EditableFileEditor({
       submitAnnotationEntry(entryId, text);
       return;
     }
+    // Base UI pulls focus back into a dialog whose focused element is removed, after the message
+    // box took it. Blur before the first state update, which queues the removal.
+    const focused = view.document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest(`#${FILE_PREVIEW_DIALOG_ID}`)) {
+      focused.blur();
+    }
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
@@ -1768,6 +1890,9 @@ export function EditableFileEditor({
         return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
       }),
     );
+    if (entry) {
+      dismissChatOverlaysIn(view);
+    }
   };
 
   const beginComment = (range: SelectedLineRange) => {
@@ -1925,7 +2050,7 @@ export function EditableFileEditor({
   };
 
   return (
-    <EditProvider createEditor={createFileEditor}>
+    <EditProvider createEditor={createEditor}>
       <div
         ref={attachSurface}
         className="relative flex min-h-0 flex-1"
@@ -2129,7 +2254,6 @@ function RenderedMarkdownSurface({
   workspaceMutationId: string | null;
   initialSource: string;
 }) {
-  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const saveCoordinator = useFileSaveCoordinator({
     enabled: !readOnly && !truncated,
     environmentId,
@@ -2167,9 +2291,9 @@ function RenderedMarkdownSurface({
 
   return (
     <ChunkedMarkdown
-      // SCIENT-FORK:START
-      {...splitScientFileMarkdown(contents, { math, mathHtmlBlocks: true })}
-      // SCIENT-FORK:END
+      text={contents}
+      // SCIENT-FORK: Scient always renders formulas, as in ChatMarkdown.
+      pieces={markdownPieces(contents, true)}
       cwd={cwd}
       relativePath={relativePath}
       threadRef={threadRef}
@@ -2242,6 +2366,7 @@ function FilePreviewPanelContent({
   latexPresentationRequest,
   latexRootRelativePath,
   latexSourceReveal,
+  onSettleReveal,
   onOpenFile,
   onFileMoved,
   onFileRenamed,
@@ -2335,6 +2460,10 @@ function FilePreviewPanelContent({
   const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
   // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
+  const supportsWord =
+    useServerConfigs().get(environmentId)?.environment.capabilities.wordEditor === true;
+  const canEditWord = canWriteFiles && supportsWord;
+  const isProjectWord = canEditWord && !isHostFile && isScientWordFile(relativePath);
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
@@ -2418,6 +2547,16 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
+  const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
+  const downloadFile = useFileDownload(environmentId);
+  const count = selectedFiles.length;
+  // SCIENT-FORK:START — single files still save through their document or source editor.
+  const saveSelection =
+    downloadFile && count > (previewPath === null ? 0 : 1)
+      ? () => downloadFile(hostFolderPath ?? cwd, selectedFiles)
+      : null;
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — a workspace file's crumbs are Scient's picker; see the subheader
   const scientCrumbPath =
     !isHostFile && folderTrail === undefined && breadcrumbPath ? breadcrumbPath : null;
@@ -2803,8 +2942,12 @@ function FilePreviewPanelContent({
   };
   const handleRenderedChange = (pressed: boolean) => {
     // The local flag resets on remount; settle the stored reveal so the choice sticks.
-    if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
-      useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+    if (pressed && requestedPath !== null && attachment === undefined) {
+      if (onSettleReveal) {
+        onSettleReveal(requestedPath, revealRequestId);
+      } else if (!dialog) {
+        useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
+      }
     }
     if (isMermaid) {
       const apply = () => {
@@ -3512,7 +3655,21 @@ function FilePreviewPanelContent({
               }
             />
           ) : null}
-          {canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
+          {saveSelection ? (
+            <FileSurfaceAction
+              label={gt`${plural({ count }, { one: part`Save ${{ count }} file`, other: part`Save ${{ count }} files` })}`}
+              disabled={savingFiles === selectedFiles}
+              focusableWhenDisabled
+              onPress={() => {
+                setSavingFiles(selectedFiles);
+                void saveSelection().finally(() =>
+                  setSavingFiles((files) => (files === selectedFiles ? null : files)),
+                );
+              }}
+            >
+              <Download className="size-3.5" />
+            </FileSurfaceAction>
+          ) : canSaveCopy && !isHostFile && isRichMarkdown && markdownLease && relativePath ? (
             // A Markdown file downloads as itself, or as a PDF or Word document.
             <MarkdownDownloadMenu
               environmentId={environmentId}
@@ -3609,7 +3766,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
-          scope={threadRef.threadId} // SCIENT-FORK
+          scope={JSON.stringify([threadRef.threadId, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -3767,6 +3924,22 @@ function FilePreviewPanelContent({
               />
             </ScientSurfaceSuspense>
           ) : // SCIENT-FORK:END
+          // SCIENT-FORK:START — an open Word file lives on the server, shared by people and agents
+          isProjectWord ? (
+            <ShelfItem shelfKey={`word:${documentShelfKey}`}>
+              <ScientSurfaceSuspense>
+                <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath! }}>
+                  <ScientWordSurface
+                    key={`${environmentId}:${threadRef.threadId}:${cwd}:${relativePath}`}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath!}
+                    onPendingChange={handlePendingChange}
+                  />
+                </OfficeFileContext>
+              </ScientSurfaceSuspense>
+            </ShelfItem>
+          ) : // SCIENT-FORK:END
           // SCIENT-FORK:START — notebooks live on the server, cell by cell, and never load as text
           isProjectNotebook ? (
             <ScientSurfaceSuspense>
@@ -3859,7 +4032,7 @@ function FilePreviewPanelContent({
               </Suspense>
             ) : file.data.readOnly || !canWriteFiles || (isHostFile && !externalEditor) ? (
               tableDelimiter && renderTable ? (
-                <DelimitedTablePreview
+                <LargeTextPreview
                   key={relativePath}
                   name={relativePath}
                   text={file.data.contents}
@@ -4095,7 +4268,7 @@ function FilePreviewPanelContent({
                 saveResolution={saveResolution}
               />
             ) : tableDelimiter && renderTable ? (
-              <DelimitedTablePreview
+              <LargeTextPreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
@@ -4203,6 +4376,7 @@ function FilePreviewPanelContent({
                   else runAfterPendingSave([relativePath], open);
                   // SCIENT-FORK:END
                 }}
+                onSelectedFilesChange={setSelectedFiles}
                 answersPanelFind={!previewPath}
                 workspaceMutationId={workspaceMutationId}
                 // SCIENT-FORK:START — the Files tab's Back and Forward sit in its toolbar

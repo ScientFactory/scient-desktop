@@ -1,3 +1,5 @@
+// SCIENT-FORK: coarse local dictation execution measurements.
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Recognize Windows catalog paths on any host.
 import * as NodePath from "node:path";
 import { WindowPriority } from "./WindowPriority.ts";
@@ -253,6 +255,8 @@ const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, nu
 };
 
 const make = Effect.gen(function* () {
+  // SCIENT-FORK: sampled only for explicit local dictation jobs.
+  const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -798,11 +802,23 @@ const make = Effect.gen(function* () {
     return yield* acquireSilenceModel("recording");
   });
 
+  // SCIENT-FORK:START — aggregate stages only. Never persist a model identifier.
+  type Stages = {
+    queueMs?: number;
+    loadMs?: number;
+    inferenceMs?: number;
+    backend?: string;
+    modelSize?: string;
+    fallback?: boolean;
+    cold?: boolean;
+  };
+  // SCIENT-FORK:END
   const transcribeHeld = Effect.fn("SpeechService.transcribeHeld")(function* (
     audioBytes: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
     encoding: SpeechAudioEncoding | "m4a" = "float32",
+    stages?: Stages,
   ) {
     const settings = yield* readSettings("transcription");
     return yield* Effect.gen(function* () {
@@ -832,6 +848,19 @@ const make = Effect.gen(function* () {
         const translateToEnglish =
           options.speechTranslateToEnglish && definition.supportsTranslation && language !== "en";
         const modelPath = yield* installedModelPath(definition);
+        // SCIENT-FORK:START
+        const priorModel = model;
+        const loadStart = now();
+        if (stages) {
+          stages.cold = loadedModelId !== definition.id || !model;
+          stages.modelSize =
+            definition.size < 256 * 1024 * 1024
+              ? "small"
+              : definition.size < 1024 ** 3
+                ? "medium"
+                : "large";
+        }
+        // SCIENT-FORK:END
         const loaded = yield* Effect.tryPromise({
           try: (signal) =>
             loadModel(
@@ -842,6 +871,12 @@ const make = Effect.gen(function* () {
             ),
           catch: (cause) => speechError("model preparation", cause),
         });
+        if (stages) {
+          stages.loadMs = Math.max(0, now() - loadStart);
+          stages.cold = loaded !== priorModel;
+          stages.fallback =
+            stages.cold && "loadedAfterCpuRetry" in loaded && loaded.loadedAfterCpuRetry === true;
+        }
         const vadPath = yield* silenceModelPath(loaded, options, false);
         const { hints: recognitionWords, spell } = modelId
           ? legacyDictationVocabulary(options)
@@ -852,6 +887,13 @@ const make = Effect.gen(function* () {
         const transcribeWith = (inference: LoadedModel) =>
           Effect.tryPromise({
             try: (signal) => {
+              if (stages)
+                stages.backend =
+                  !inference.backend || inference.backend === "unknown"
+                    ? "unknown"
+                    : inference.backend.toLowerCase() === "cpu"
+                      ? "cpu"
+                      : "accelerated";
               // Interruption kills the isolated process; the next request reloads the model.
               signal.addEventListener("abort", () => dropModel(inference), { once: true });
               const hint = nativeSpeechLanguage(inference.languages, language);
@@ -874,6 +916,7 @@ const make = Effect.gen(function* () {
               return speechError("inference", cause);
             },
           });
+        const inferenceStart = now();
         const result = yield* transcribeWith(loaded).pipe(
           Effect.catch((error) => {
             if (!canRetryOnCpu(settings.speechAcceleration, loaded)) return Effect.fail(error);
@@ -884,11 +927,13 @@ const make = Effect.gen(function* () {
             }).pipe(
               Effect.flatMap((cpu) => {
                 autoCpuModels.add(definition.id);
+                if (stages) stages.fallback = true;
                 return transcribeWith(cpu);
               }),
             );
           }),
         );
+        if (stages) stages.inferenceMs = Math.max(0, now() - inferenceStart);
         return yield* finalizeTranscript(
           spell(result.text),
           options,
@@ -925,6 +970,8 @@ const make = Effect.gen(function* () {
     modelId?: string,
     encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
+    const started = now();
+    const stages: Stages | undefined = modelId ? { fallback: false } : undefined;
     const usedModelId = modelId ?? selectedModel(yield* readSettings("transcription")).id;
     const outcome = yield* Effect.tryPromise({
       try: (signal) => {
@@ -938,9 +985,13 @@ const make = Effect.gen(function* () {
           activeOperation = gate.promise;
           admitted();
           try {
-            return await run(transcribeHeld(pcm, options, modelId, encoding).pipe(Effect.result), {
-              signal: request,
-            });
+            if (stages) stages.queueMs = Math.max(0, now() - started);
+            return await run(
+              transcribeHeld(pcm, options, modelId, encoding, stages).pipe(Effect.result),
+              {
+                signal: request,
+              },
+            );
           } finally {
             await retiring;
             if (activeOperation === gate.promise) activeOperation = undefined;
@@ -951,6 +1002,18 @@ const make = Effect.gen(function* () {
       },
       catch: (cause) => speechError("local dictation", cause),
     });
+    // SCIENT-FORK:START — actual backend, including automatic CPU recovery.
+    if (stages && Option.isSome(analytics)) {
+      yield* analytics.value
+        .record("work.observed", {
+          signal: "speech",
+          step: outcome._tag === "Failure" ? "failed" : "inference",
+          ...stages,
+          elapsedMs: Math.max(0, now() - started),
+        })
+        .pipe(Effect.ignoreCause);
+    }
+    // SCIENT-FORK:END
     if (outcome._tag === "Failure") return yield* outcome.failure;
     return outcome.success;
   });

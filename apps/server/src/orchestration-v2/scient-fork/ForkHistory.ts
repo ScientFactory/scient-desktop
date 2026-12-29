@@ -693,16 +693,6 @@ export const readLiveToolPageReferences = (sql: SqlClient.SqlClient, ids: Readon
               unhex(json_extract(frozen.item_json, '$.scientSummaryBody')))), wanted.id) > 0)
       `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.id))));
 
-/** Files attached to the thread's own submitted question answers. */
-export const readQuestionAnswerFileIds = (sql: SqlClient.SqlClient, threadId: ThreadId) =>
-  sql<{ readonly id: string | null }>`
-    SELECT DISTINCT json_extract(file.value, '$.id') AS id
-    FROM orchestration_v2_projection_turn_items AS item,
-      json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS answer,
-      json_each(answer.value) AS file
-    WHERE item.thread_id = ${threadId} AND item.type = 'user_input_request'
-  `.pipe(Effect.map((rows) => rows.flatMap((row) => (row.id === null ? [] : [row.id]))));
-
 /** Shown tool items that may name a stored page or app document. */
 export const readForkShownToolPayloads = (
   sql: SqlClient.SqlClient,

@@ -46,6 +46,7 @@ import {
   RELATED_EXTENSION_LINK_CLASS,
   RelatedExtension,
 } from "./ExtensionDetailPages";
+import { ConnectOnPage } from "./ConnectService";
 import { ActionError } from "./ExtensionsFeedback";
 import { ExtensionRow } from "./ExtensionRow";
 import { MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
@@ -437,7 +438,7 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   );
 }
 
-/** WhatsApp's row in Discover and Installed: its link state, or a + that opens its page. */
+/** WhatsApp's row in Discover and Installed: its link state, or a Connect that opens its page. */
 export function WhatsAppServiceItem({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const messages = useMessages();
@@ -459,23 +460,7 @@ export function WhatsAppServiceItem({ service }: { readonly service: AccountServ
       {...(state?._tag === "Linked" ? { audience: { layer: "scient" } as const } : {})}
       status={status}
       tagline={accountServiceTagline(service, messages) || undefined}
-      trailing={
-        status === null ? (
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt`Connect ${{ name: service.name }}`}
-            render={
-              <Link
-                to="/settings/extensions/item/account/$serviceId"
-                params={{ serviceId: service.id }}
-              />
-            }
-          >
-            <PlusIcon aria-hidden />
-          </Button>
-        ) : null
-      }
+      trailing={canWrite && status === null ? <ConnectOnPage service={service} /> : null}
     />
   );
 }

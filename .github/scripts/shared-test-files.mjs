@@ -34,7 +34,12 @@ export const NEEDS_OWN_PROCESS = new Map([
     "apps/server/src/workflows/WorkflowRuntime.scient.test.ts",
     "the workflow runtime puts its API on the global object",
   ],
+  ["apps/web/src/desktopFrontend.test.ts", "Vite's createServer installs a global config scope"],
   ["apps/web/src/scient/annotations/pdfRegionGeometry.test.ts", LOADS_PDFJS],
+  [
+    "apps/web/src/scient/pdf/pdfAssetDelivery.scient.test.ts",
+    "Vite's createServer installs a global config scope",
+  ],
   ["apps/web/src/scient/pdf/pdfEditor.test.ts", LOADS_PDFJS],
   ["apps/web/src/scient/sources/sourceTextReveal.test.ts", LOADS_PDFJS],
 ]);

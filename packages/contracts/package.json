@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "private": true,
   "files": [
     "dist"
@@ -88,6 +88,7 @@
     "./scient-managed-tunnel-cap": "./src/scient/managedTunnelCap.ts",
     "./scient/accountRpcs": "./src/scient/accountRpcs.ts",
     "./scient/accounts": "./src/scient/accounts.ts",
+    "./scient/browserDownloads": "./src/scient/browserDownloads.ts",
     "./scient/browserHistoryRpcs": "./src/scient/browserHistoryRpcs.ts",
     "./scient/chatGptDictation": "./src/scient/chatGptDictation.ts",
     "./scient/chunkedAttachmentUpload": "./src/scient/chunkedAttachmentUpload.ts",
@@ -101,7 +102,6 @@
     "./scient/feedback": "./src/scient/feedback.ts",
     "./scient/idleCompaction": "./src/scient/idleCompaction.ts",
     "./scient/liveVoice": "./src/scient/liveVoice.ts",
-    "./scient/nativeSubagentControl": "./src/scient/nativeSubagentControl.ts",
     "./scient/phononVoiceCatalogue": "./src/scient/phononVoiceCatalogue.ts",
     "./scient/pluginSignIn": "./src/scient/pluginSignIn.ts",
     "./scient/scheduledTaskRevision": "./src/scient/scheduledTaskRevision.ts",
@@ -132,6 +132,7 @@
     "./scientLatex": "./src/scientLatex.ts",
     "./scientMarkdown": "./src/scientMarkdown.ts",
     "./scientNotebook": "./src/scientNotebook.ts",
+    "./scientOffice": "./src/scientOffice.ts",
     "./scientOrchestrationRpcMethods": "./src/scientOrchestrationRpcMethods.ts",
     "./scientOrchestrationSnapshot": "./src/scientOrchestrationSnapshot.ts",
     "./scientOverleaf": "./src/scientOverleaf.ts",
@@ -170,7 +171,8 @@
     "./workflow": "./src/workflow.ts",
     "./workspaceFolders": "./src/workspaceFolders.ts",
     "./worktreeMcp": "./src/worktreeMcp.ts",
-    "./worktreeSetup": "./src/worktreeSetup.ts"
+    "./worktreeSetup": "./src/worktreeSetup.ts",
+    "./wrapped": "./src/wrapped.ts"
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit"

@@ -169,6 +169,7 @@ describe("Scient DesktopLifecycle background running", () => {
     keepRunningInBackground: boolean | null,
     expectQuit: boolean,
     linuxTrayHost = false,
+    trayReady = true,
   ) {
     const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
     const quitRequested = yield* Deferred.make<void>();
@@ -203,6 +204,7 @@ describe("Scient DesktopLifecycle background running", () => {
       Effect.gen(function* () {
         yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
         const state = yield* DesktopState.DesktopState;
+        yield* Ref.set(state.closeToTray, trayReady);
         appListeners.get("window-all-closed")?.();
         if (expectQuit) yield* Deferred.await(quitRequested);
         else yield* Effect.yieldNow;
@@ -461,7 +463,10 @@ describe("Scient DesktopLifecycle background running", () => {
           Effect.gen(function* () {
             yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
             // The backend launch reads it first; its keychain deferral is fixed from then on.
-            yield* backgroundRunningInEffect;
+            yield* Ref.set(
+              (yield* DesktopState.DesktopState).closeToTray,
+              yield* backgroundRunningInEffect,
+            );
             yield* (yield* DesktopAppSettings.DesktopAppSettings).setKeepRunningInBackground(
               changedTo,
             );
@@ -475,6 +480,20 @@ describe("Scient DesktopLifecycle background running", () => {
           }),
         ).pipe(Effect.provide(layer));
         assert.deepEqual(result, { background: windowless, quit: !windowless });
+      }),
+  );
+
+  it.effect(
+    "quits on the last close when the requested tray is unavailable, except with the Dock",
+    () =>
+      Effect.gen(function* () {
+        for (const platform of ["linux", "win32", "darwin"] as const) {
+          const dock = platform === "darwin";
+          assert.deepEqual(yield* closeLastWindow(platform, true, !dock, false, false), {
+            background: dock,
+            quit: !dock,
+          });
+        }
       }),
   );
 

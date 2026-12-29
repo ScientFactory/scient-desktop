@@ -6,13 +6,13 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { getProviderUpdateRunToastView } from "@t3tools/client-runtime/provider-update-all";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import * as Equal from "effect/Equal";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
 import { useEffect } from "react";
 
-import { getProviderUpdateRunToastView } from "~/components/ProviderUpdateLaunchNotification.logic";
 import { type ServerUpdateTarget, useServerUpdate } from "~/components/ServerUpdateAction";
 import type { UpdateEverythingMachine } from "~/components/sidebar/updateEverything.logic";
 import {

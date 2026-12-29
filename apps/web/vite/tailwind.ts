@@ -1,5 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 
+import { cheapHasSelectorsPlugin } from "./hasSelectors";
+
 export function tailwindPlugins(bundledDev: boolean) {
   const plugins = tailwindcss();
   if (bundledDev) {
@@ -8,5 +10,6 @@ export function tailwindPlugins(bundledDev: boolean) {
       delete plugin.hotUpdate;
     }
   }
-  return plugins;
+  // SCIENT-FORK: see hasSelectors.ts.
+  return [...plugins, cheapHasSelectorsPlugin()];
 }

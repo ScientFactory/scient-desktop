@@ -46,7 +46,6 @@ interface ProviderSettingsLifecycleActionProps {
   readonly provider: ServerProvider;
   readonly displayName: string;
   readonly onManage: (runtimeAction?: ProviderManagedRuntimeAction) => void;
-  readonly onRunExternalUpdate?: (() => void) | undefined;
   readonly externalUpdateRunning?: boolean | undefined;
 }
 

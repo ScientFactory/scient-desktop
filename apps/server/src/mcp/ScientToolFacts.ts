@@ -248,6 +248,7 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
     openWorld: true,
     destructive: false,
   },
+  scient_personal_details: { effect: "read", openWorld: false },
   scient_accounts_list: { effect: "read", openWorld: false },
   // Reads that keep Scient's own bookkeeping (reviewed 2026-12-05; see ToolEffect "read").
   // Resumes papers already queued when a restart interrupted the queue, so publishers are reached.
