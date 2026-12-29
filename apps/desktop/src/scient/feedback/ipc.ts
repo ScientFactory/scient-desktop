@@ -23,6 +23,7 @@ const SubmitRequest = Schema.Struct({
   contactEmail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(FEEDBACK_EMAIL_MAX_LENGTH))),
   details: FeedbackAppDetails,
   error: Schema.NullOr(FeedbackErrorContext),
+  failedRunId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
   screenshot: Schema.NullOr(Schema.Uint8Array),
   // Characters bound the IPC payload; the service checks the encoded byte limits.
   logs: Schema.NullOr(Schema.String.check(Schema.isMaxLength(FEEDBACK_LOGS_MAX_BYTES))),

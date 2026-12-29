@@ -823,6 +823,20 @@ const PROJECT_FAILURE_CLASSES = new Set([
   "unavailable",
   "unknown",
 ]);
+export const ANALYTICS_EFFORTS: readonly string[] = [
+  "off",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultrathink",
+  "ultracode",
+  "brutal",
+];
+
 const THREAD_CREATION_SOURCES = new Set(["new", "fork", "import", "unknown"]);
 const FORK_WORKSPACE_MODES = new Set(["local", "new-worktree"]);
 const FORK_BOUNDARY_CLASSES = new Set(["conversation", "checkpoint"]);
@@ -1295,14 +1309,76 @@ function optionalProperties(
   return properties;
 }
 
+/** Local conversation digests are keyed by the worker before storage or upload. */
+function conversationProperties(input: Readonly<Record<string, unknown>>) {
+  const child = property(input, "conversationRef");
+  const parent = property(input, "parentConversationRef");
+  if (typeof child !== "string" || !/^[0-9a-f]{32}$/u.test(child)) return {};
+  return {
+    conversationRef: child,
+    ...(typeof parent === "string" && /^[0-9a-f]{32}$/u.test(parent) && parent !== child
+      ? { parentConversationRef: parent }
+      : {}),
+  };
+}
+
+function conversationOutcome(input: Readonly<Record<string, unknown>>) {
+  const levels = ["under-half", "50-79", "80-89", "90-99", "full"];
+  const source = property(input, "sourceProvider");
+  return {
+    ...optionalClosed(input, "initiator", ["user", "automated"]),
+    ...optionalClosed(input, "selectedEffort", ANALYTICS_EFFORTS),
+    ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent", "multiple"]),
+    ...optionalClosed(input, "compactMode", ["manual", "idle", "automated", "provider", "unknown"]),
+    ...optionalClosed(input, "compactStatus", [
+      "pending",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+      "multiple",
+      "unobserved",
+    ]),
+    ...optionalProperties(input, { compactItems: "count" }),
+    ...optionalClosed(input, "handoffStrategy", [
+      "native_fork",
+      "delta_since_target_last_seen",
+      "fork_delta_summary",
+      "full_thread_summary",
+      "checkpoint_summary",
+      "manual_context",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "handoffDelivery", [
+      "native",
+      "planned",
+      "ready",
+      "pending",
+      "injected",
+      "inline",
+      "failed",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "contextBefore", levels),
+    ...optionalClosed(input, "contextLast", levels),
+    ...optionalClosed(input, "contextLimitSignal", ["code", "message"]),
+    ...optionalBucket(input, "forkAt", "forkAtBucket", countBucket),
+    ...(source === undefined ? {} : { sourceProvider: normalizedProvider(source) }),
+  };
+}
+
 /** Which run a turn outcome belongs to (a one-way hash), and the agent build that ran it. */
 function turnRunProperties(input: Readonly<Record<string, unknown>>): {
   runRef?: string;
+  conversationRef?: string;
+  parentConversationRef?: string;
   providerVersion?: string;
 } {
   const runRef = property(input, "runRef");
   const version = property(input, "providerVersion");
   return {
+    ...conversationProperties(input),
     ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
     ...(typeof version === "string" && analyticsAppVersion(version) !== "unknown"
       ? { providerVersion: version }
@@ -3387,6 +3463,8 @@ function normalizeEvent(
       });
     case "provider.turn.sent":
       return event(name, "product", "core", {
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "submissionKind", ["initial", "steer"]),
         provider,
         modelFamily: modelFamily(provider, property(input, "model")),
         modelKey: modelKey(property(input, "model")),
@@ -3469,6 +3547,8 @@ function normalizeEvent(
           : input.observedModel;
       const properties: Record<string, string | boolean | number> = {
         provider,
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent"]),
         modelKey: modelKey(property(input, "mainModel") ?? observed ?? property(input, "model")),
         terminalStatus: turnTerminalStatus(property(input, "terminalStatus")),
         usageStatus: normalizedEnum(
@@ -3539,6 +3619,7 @@ function normalizeEvent(
           retryAttempts: "count",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
       });
     case "provider.turn.failed":
       return event(name, "essential", "critical", {
@@ -3556,6 +3637,7 @@ function normalizeEvent(
           customEndpoint: "boolean",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         ...failureCodeProperty(provider, input),
         ...httpStatusProperty(input),
         ...authFailureProperty(provider, input),
@@ -3568,6 +3650,7 @@ function normalizeEvent(
         modelKey: modelKey(property(input, "model")),
         ...optionalProperties(input, { browserToolCalls: "count", browserToolFailures: "count" }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         durationBucket: durationBucket(property(input, "durationMs")),
         stopClass: normalizedEnum(property(input, "stopClass"), TURN_STOP_CLASSES),
       });
@@ -3611,16 +3694,20 @@ function normalizeEvent(
       });
     case "thread.created":
       return event(name, "product", "core", {
+        ...conversationProperties(input),
+        ...optionalClosed(input, "initiator", ["user", "automated"]),
         creationSource: normalizedEnum(property(input, "creationSource"), THREAD_CREATION_SOURCES),
       });
     case "thread.fork.completed":
       return event(name, "product", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         boundaryClass: normalizedEnum(property(input, "boundaryClass"), FORK_BOUNDARY_CLASSES),
         refork: normalizedBoolean(property(input, "refork")),
       });
     case "thread.fork.failed":
       return event(name, "essential", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         failureClass: normalizedEnum(property(input, "failureClass"), FORK_FAILURE_CLASSES),
       });
@@ -3783,6 +3870,8 @@ function analyticsAppVersion(value: string): string {
 
 // The gateway sets these on every event; an event's own copy would be confusing.
 const RESERVED_KEYS = new Set([
+  "conversationRef",
+  "parentConversationRef",
   "source",
   "event_id",
   "distinct_id",

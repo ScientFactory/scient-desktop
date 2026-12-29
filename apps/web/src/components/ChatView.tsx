@@ -5410,6 +5410,13 @@ function ChatViewContent(props: ChatViewProps) {
               threadErrorCode={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
+              // SCIENT-FORK: feedback uses this desktop's analytics installation only.
+              failedRunId={
+                threadErrorIsServerRuntimeError &&
+                activeThread.environmentId === primaryEnvironment?.environmentId
+                  ? (serverRuntime?.lastErrorRunId ?? null)
+                  : null
+              }
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
