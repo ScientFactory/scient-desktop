@@ -181,14 +181,18 @@ it.each([
       ...box,
       lines: box.lines.map((l) => ({
         ...l,
-        runs: l.runs.map((r) =>
-          /\p{Script=Hebrew}/u.test(r.text) ? { ...r, fontFamily: "fallback" } : r,
-        ),
+        runs: l.runs.map((r) => ({
+          ...r,
+          fontFamily: /\p{Script=Hebrew}/u.test(r.text) ? "slide-1" : "slide-0",
+        })),
       })),
     };
     const paint = paintHebrewLine(withFallback);
     expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.text).toBe(
       isolate + text + "\u2069",
+    );
+    expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.fontFamily).toBe(
+      rtl ? "slide-1,slide-0" : "slide-0,slide-1",
     );
     expect(box.lines[0]?.runs.length).toBeGreaterThan(1);
     expect(box.lines[0]?.runs.map((r) => r.text).join("")).toBe(text);

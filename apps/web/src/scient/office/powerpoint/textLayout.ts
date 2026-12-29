@@ -95,6 +95,8 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
     )
   )
     return primitive;
+  const families = [...new Set(line.runs.map((r) => r.fontFamily))];
+  if (families.length > 1 && !families.every((f) => /^slide-\d+$/.test(f ?? ""))) return primitive;
   const text = line.runs.map((r) => r.text).join("");
   return {
     ...primitive,
@@ -104,6 +106,8 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
         runs: [
           {
             ...first,
+            // Retain the worker's bundled faces for both scripts.
+            fontFamily: families.length > 1 ? families.join(",") : first.fontFamily,
             x: line.x,
             width: line.width,
             end: last.end,

@@ -19,7 +19,13 @@ export async function claimOfficeSave(stateDir: string, mutationId: string) {
     throw cause;
   });
   if (!file) return undefined;
-  await file.sync().finally(() => file.close());
-  await syncDirectory(folder);
-  return () => NodeFSP.rm(path, { force: true });
+  const release = () => NodeFSP.rm(path, { force: true });
+  try {
+    await file.sync().finally(() => file.close());
+    await syncDirectory(folder);
+    return release;
+  } catch (cause) {
+    await release();
+    throw cause;
+  }
 }

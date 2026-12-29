@@ -226,7 +226,7 @@ export function addObject(parts: Parts, part: string, rect: Rect, picture?: Pict
     next.set(name, picture.bytes);
     xml = `<p:pic ${ns}><p:nvPicPr><p:cNvPr id="${id}" name="Picture ${id}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${link}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${geometry}</p:spPr></p:pic>`;
   } else {
-    xml = `<p:sp ${ns}><p:nvSpPr><p:cNvPr id="${id}" name="Text box ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${geometry}<a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:r><a:rPr sz="2400"/><a:t></a:t></a:r></a:p></p:txBody></p:sp>`;
+    xml = `<p:sp ${ns}><p:nvSpPr><p:cNvPr id="${id}" name="Text box ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${geometry}<a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square"/><a:lstStyle/><a:p><a:pPr algn="l"/><a:r><a:rPr sz="2400"/><a:t></a:t></a:r></a:p></p:txBody></p:sp>`;
   }
   const container = tree(doc);
   container.insertBefore(parse(xml).documentElement, child(container, P, "extLst") ?? null);
