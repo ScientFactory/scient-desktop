@@ -20,13 +20,19 @@ it.each([
   const doc = { activeElement: composer };
   let focus = outcome === "already-focused" ? "guest" : "app";
   let foreground = !["background", "inactive", "already-focused"].includes(outcome);
+  const context = NodeVM.createContext({
+    document: doc,
+    window: new EventTarget(),
+    setTimeout,
+    clearTimeout,
+  });
   const host = {
     focus: vi.fn(() => {
       focus = "app";
     }),
     isFocused: () => focus === "app",
     isDestroyed: () => false,
-    executeJavaScript: async (script: string) => NodeVM.runInNewContext(script, { document: doc }),
+    executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
   };
   const container = { isFocused: () => false, isDestroyed: () => false } as Electron.WebContents;
   previewOwners.set(container, {

@@ -230,6 +230,9 @@ function layerProjectionStore(
       isNodeStored: () => Effect.die("not used"),
       canStartQueuedRun: () => Effect.die("not used"),
       getHeldQueuedRuns: () => Effect.die("not used"),
+      // SCIENT-FORK:START — provider maintenance is outside turn control.
+      getProviderActivityCandidates: () => Effect.die("unused getProviderActivityCandidates"),
+      // SCIENT-FORK:END
       getRecoveryThreadIds: () => Effect.die("unused getRecoveryThreadIds"),
       getUnreadableThreadIds: () => Effect.die("unused getUnreadableThreadIds"),
       getThreadSnapshot: () => Effect.die("unused getThreadSnapshot"),

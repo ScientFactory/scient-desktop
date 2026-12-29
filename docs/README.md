@@ -73,6 +73,7 @@ require a cosmetic folder migration.
 - [Import browser sessions](./user/browser-import.md)
 - [Default browser](./user/default-browser.md)
 - [New browser tab](./user/browser-new-tab.md)
+- [Browser downloads](./user/browser-downloads.md)
 - [Devices](./user/devices.md)
 - [Mobile notifications](./user/mobile-notifications.md)
 - [Usage and limits](./user/usage.md)

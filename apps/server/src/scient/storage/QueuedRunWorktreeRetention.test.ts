@@ -199,6 +199,11 @@ describe("storage cleanup keeps worktrees of threads with queued runs", () => {
                   aheadOfDefaultCount: 0,
                 }),
               resolveCommit: () => Effect.succeed({ commitSha: "a".repeat(40) }),
+              // The fixture stays on the thread branch, so Git has no alternate HEAD to save.
+              removeKeepingHead: ({ path }, removal) => {
+                assert.equal(path, worktreePath);
+                return removal;
+              },
               execute: executeWorktreeGit,
             }),
           ),

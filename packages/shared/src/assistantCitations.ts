@@ -169,7 +169,8 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
 }
 
 // Expansion escapes "<" inside the block, so a match never scans past the next tag.
-const EXPANDED_CITATIONS = /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assistant_citations>/g;
+// SCIENT-FORK: mixed composer quotes carry the same citation.comment envelope.
+const EXPANDED_CITATIONS = /\n\n<(assistant|composer)_citations>\n[^<[]*(\[[^<]*)<\/\1_citations>/g;
 const decodeCitationComments = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Array(
@@ -180,7 +181,7 @@ const decodeCitationComments = Schema.decodeUnknownOption(
 
 /** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
 export function userTextOfExpandedCitations(prompt: string): string {
-  return prompt.replace(EXPANDED_CITATIONS, (source: string, data: string) =>
+  return prompt.replace(EXPANDED_CITATIONS, (source: string, _kind: string, data: string) =>
     Option.match(decodeCitationComments(data), {
       onNone: () => source,
       onSome: (citations) =>

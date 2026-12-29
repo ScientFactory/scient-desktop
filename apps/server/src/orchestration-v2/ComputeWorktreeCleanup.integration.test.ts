@@ -317,6 +317,11 @@ describe("V2 Compute worktree cleanup lifecycle", () => {
                 Effect.sync(() => ({
                   commitSha: "a".repeat(40),
                 })),
+              // The fixture stays on the thread branch, so Git has no alternate HEAD to save.
+              removeKeepingHead: ({ path }, removal) => {
+                assert.equal(path, worktreePath);
+                return removal;
+              },
               execute: executeWorktreeGit,
             }),
           ),

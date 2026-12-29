@@ -37,8 +37,12 @@ export function noteChangedFileComments(
   const code = (contents: string, { startLine, endLine }: { startLine: number; endLine: number }) =>
     fileLineRange(contents, startLine, endLine).join("\n");
   for (const entry of entriesOf(previous)) {
+    if (entry.kind === "draft") {
+      if (fileLineRange(after, 1, entry.endLine).length < entry.endLine) dropped.add(entry.id);
+      continue;
+    }
     const now = movedEntries.get(entry.id);
-    if (entry.kind !== "draft" && !(now && code(before, entry) === code(after, now))) {
+    if (!(now && code(before, entry) === code(after, now))) {
       dropped.add(entry.id);
     }
   }

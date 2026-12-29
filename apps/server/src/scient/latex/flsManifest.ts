@@ -11,28 +11,34 @@ export interface LatexRecorderManifest {
   /** Workspace-relative, forward-slash, deduplicated, sorted. */
   readonly dependencies: ReadonlyArray<string>;
   /**
-   * The run named more workspace inputs than the cap allows, so `dependencies`
-   * is empty and the caller must fall back to evidence it can stand behind
-   * rather than to a truncated list that would claim more than it checks.
+   * The record was incomplete or exceeded the workspace input cap. In either
+   * case `dependencies` is empty. Only a complete record can supply `inputs`.
    */
   readonly truncated: boolean;
+  /**
+   * Every file the run read, in the workspace or not, as an absolute path. `..` is kept as the
+   * engine wrote it, since only the disk knows where it leads after a linked folder. `null` when
+   * the recorder is incomplete.
+   */
+  readonly inputs: ReadonlyArray<string> | null;
 }
 
 function boundedManifest(
   dependencies: ReadonlySet<string>,
+  read: ReadonlySet<string>,
+  rootRelativePath: string,
   structurallyComplete: boolean,
 ): LatexRecorderManifest {
-  // A successful compile necessarily reads at least its root source. An empty
-  // set therefore means the recorder is absent, malformed, or only partly
-  // written. Keep that distinct from a genuinely complete single-file build:
-  // the latter contains the root and is validated by the caller.
-  if (!structurallyComplete || dependencies.size === 0) {
-    return { dependencies: [], truncated: true };
+  // Check before dropping a long dependency list. A recorder that never
+  // names the compiled root cannot establish which outside files were read.
+  if (!structurallyComplete || !dependencies.has(rootRelativePath)) {
+    return { dependencies: [], truncated: true, inputs: null };
   }
+  const inputs = [...read];
   if (dependencies.size > MAX_RECORDER_DEPENDENCIES) {
-    return { dependencies: [], truncated: true };
+    return { dependencies: [], truncated: true, inputs };
   }
-  return { dependencies: [...dependencies].sort(), truncated: false };
+  return { dependencies: [...dependencies].sort(), truncated: false, inputs };
 }
 
 const INPUT_LINE_PATTERN = /^INPUT\s+(.+?)\s*$/u;
@@ -80,12 +86,10 @@ function normalizePosixPath(pathText: string): string {
   return root + segments.join("/");
 }
 
-/** Absolute paths stand; everything else is read against the run's own cwd. */
-function resolveAgainst(base: string, target: string): string {
+/** Absolute paths stand; everything else is read against the run's own cwd. Keeps `..`. */
+function absoluteFrom(base: string, target: string): string {
   const posix = target.replaceAll("\\", "/");
-  return isAbsolutePosixPath(posix)
-    ? normalizePosixPath(posix)
-    : normalizePosixPath(`${base}/${posix}`);
+  return isAbsolutePosixPath(posix) ? posix : `${base.replaceAll("\\", "/")}/${posix}`;
 }
 
 /**
@@ -105,6 +109,7 @@ export function parseLatexRecorderManifest(input: {
   readonly contents: string;
   /** Absolute workspace root; only files under it are the user's own inputs. */
   readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
   /** Where the engine ran, used for the relative paths a recorder may print. */
   readonly compileDirectory: string;
   /** The Scient-owned aux directory, whose contents are this run's outputs. */
@@ -112,8 +117,9 @@ export function parseLatexRecorderManifest(input: {
 }): LatexRecorderManifest {
   const workspaceRoot = normalizePosixPath(input.workspaceRoot);
   const workDirectory = normalizePosixPath(input.workDirectory);
-  let pwd = normalizePosixPath(input.compileDirectory);
+  let pwd = input.compileDirectory;
   const dependencies = new Set<string>();
+  const inputs = new Set<string>();
   let sawInputRecord = false;
   let sawOutputRecord = false;
 
@@ -121,7 +127,7 @@ export function parseLatexRecorderManifest(input: {
     const line = rawLine.trim();
     const pwdLine = PWD_LINE_PATTERN.exec(line);
     if (pwdLine?.[1] !== undefined) {
-      pwd = normalizePosixPath(pwdLine[1]);
+      pwd = pwdLine[1];
       continue;
     }
     if (OUTPUT_LINE_PATTERN.test(line)) {
@@ -131,15 +137,22 @@ export function parseLatexRecorderManifest(input: {
     const inputLine = INPUT_LINE_PATTERN.exec(line);
     if (inputLine?.[1] === undefined) continue;
     sawInputRecord = true;
-    const absolutePath = resolveAgainst(pwd, inputLine[1]);
+    const written = absoluteFrom(pwd, inputLine[1]);
+    const absolutePath = normalizePosixPath(written);
     // Outputs this run read back are not inputs, whatever the label says.
     if (relativeInside(workDirectory, absolutePath) !== null) continue;
+    inputs.add(written);
     const relativePath = relativeInside(workspaceRoot, absolutePath);
     if (relativePath === null || relativePath.length === 0) continue;
     dependencies.add(relativePath);
   }
 
-  return boundedManifest(dependencies, sawInputRecord && sawOutputRecord);
+  return boundedManifest(
+    dependencies,
+    inputs,
+    input.rootRelativePath,
+    sawInputRecord && sawOutputRecord,
+  );
 }
 
 /** Split the dependency side of one make rule without losing escaped spaces or Windows slashes. */
@@ -184,12 +197,14 @@ function makefileWords(source: string): ReadonlyArray<string> {
 export function parseTectonicMakefileRules(input: {
   readonly contents: string;
   readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
   readonly compileDirectory: string;
   readonly workDirectory: string;
 }): LatexRecorderManifest {
   const workspaceRoot = normalizePosixPath(input.workspaceRoot);
   const workDirectory = normalizePosixPath(input.workDirectory);
   const dependencies = new Set<string>();
+  const inputs = new Set<string>();
   let sawRule = false;
   const logicalLines = input.contents.replace(/\\\r?\n[ \t]*/gu, " ").split(/\r?\n/u);
   for (const line of logicalLines) {
@@ -201,18 +216,65 @@ export function parseTectonicMakefileRules(input: {
     if (targets.length === 0 || dependencyWords.length === 0) continue;
     sawRule = true;
     for (const dependency of dependencyWords) {
-      let absolutePath = resolveAgainst(input.compileDirectory, dependency);
-      const workRelative = relativeInside(workDirectory, absolutePath);
+      let written = absoluteFrom(input.compileDirectory, dependency);
+      // Before `..` is collapsed: a source above cwd is reported as `<outdir>/../shared.tex`.
+      const workRelative = relativeInside(workDirectory, written);
       if (workRelative !== null) {
         // Tectonic reports sources under outdir despite reading compile cwd. Rebase all
         // dependencies: keep-intermediates separates outputs as Make targets, and extension
         // blacklists would drop legitimate aux/out source files.
-        absolutePath = resolveAgainst(input.compileDirectory, workRelative);
+        written = absoluteFrom(input.compileDirectory, workRelative);
       }
+      inputs.add(written);
+      const absolutePath = normalizePosixPath(written);
       const relativePath = relativeInside(workspaceRoot, absolutePath);
       if (relativePath === null || relativePath.length === 0) continue;
       dependencies.add(relativePath);
     }
   }
-  return boundedManifest(dependencies, sawRule);
+  return boundedManifest(dependencies, inputs, input.rootRelativePath, sawRule);
+}
+
+/**
+ * latexmk's own database (`.fdb_latexmk`) of what each step read. The recorder covers the engine
+ * alone, so only this names the bibliographies and styles BibTeX or Biber read. Source lines are
+ * indented, quoted and followed by a time; the files a step made have no time. What this run
+ * wrote and read back is left out, as above.
+ */
+export function parseLatexmkSources(input: {
+  readonly workspaceRoot: string;
+  readonly rootRelativePath: string;
+  readonly contents: string;
+  readonly compileDirectory: string;
+  readonly workDirectory: string;
+}): ReadonlyArray<string> | null {
+  const workDirectory = normalizePosixPath(input.workDirectory);
+  const workspace = normalizePosixPath(input.workspaceRoot);
+  const lines = input.contents.split(/\r?\n/u);
+  if (lines.shift() !== "# Fdb version 4") return null;
+  // latexmk's rdb_write ends every rule with both output sections, even
+  // when empty. Never treat a partial record as proof of no outside reads.
+  let section: "start" | "sources" | "generated" | "rewritten" = "start";
+  const files: string[] = [];
+  let sawRoot = false;
+  for (const line of lines) {
+    if (!line) continue;
+    if (/^\["[^"]+"\] \S+ "[^"]*" "[^"]*" "[^"]*" \S+ \S+$/u.test(line)) {
+      if (section !== "start" && section !== "rewritten") return null;
+      section = "sources";
+    } else if (section === "sources" && line.trim() === "(generated)") {
+      section = "generated";
+    } else if (section === "generated" && line.trim() === "(rewritten before read)") {
+      section = "rewritten";
+    } else if (section === "sources") {
+      const source = /^\s+"([^"]+)"\s+\S+\s+\S+\s+\S+\s+"[^"]*"\s*$/u.exec(line);
+      if (!source) return null;
+      const file = absoluteFrom(input.compileDirectory, source[1]!);
+      const normalized = normalizePosixPath(file);
+      if (relativeInside(workspace, normalized) === input.rootRelativePath) sawRoot = true;
+      if (relativeInside(workDirectory, normalized) === null) files.push(file);
+    } else if (section === "start" || !/^\s+"[^"]+"\s*$/u.test(line)) return null;
+  }
+  // A database cut off after BibTeX can end at a valid rule boundary.
+  return section === "rewritten" && sawRoot ? files : null;
 }

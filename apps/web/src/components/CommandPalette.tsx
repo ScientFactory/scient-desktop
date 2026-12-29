@@ -46,6 +46,7 @@ import {
   getAddProjectInitialQuery,
   githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
+  projectPathWhitespaceMessage,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
   addProjectRemoteSourceProvider,
@@ -214,7 +215,7 @@ import {
   isExplicitRelativeProjectPath,
   isFilesystemBrowseQuery,
   isScratchProject,
-  isUnrepresentablePickedProjectPath,
+  hasUnrepresentableProjectPathWhitespace,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "@t3tools/client-runtime/state/projects";
@@ -540,7 +541,8 @@ function OpenCommandPaletteDialog(props: {
     dispatchSearch({ type: "query", query });
   // SCIENT-FORK:END
   const lazyQuery = useDeferredValue(query);
-  // Enter applies the typed text at once, so it never runs a row that older text left on screen.
+  // Enter and numbered shortcuts apply the typed text at once, so they never run a row that older
+  // text left on screen.
   const [enteredSearch, setEnteredSearch] = useState<typeof searchState | null>(null);
   const deferredQuery = enteredSearch === searchState ? query : lazyQuery;
   const isActionsOnly = deferredQuery.startsWith(">");
@@ -2527,8 +2529,6 @@ function OpenCommandPaletteDialog(props: {
       readonly currentProjectCwd: string | null;
       readonly prepared: PreparedConnection | null;
       readonly analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown";
-      /** A native or WSL picker returned this physical folder instead of typed text. */
-      readonly pathSource?: "typed" | "picked";
     },
     navigationIntent: NewThreadNavigationIntent,
     handoff: () => void,
@@ -2776,8 +2776,7 @@ function OpenCommandPaletteDialog(props: {
   ) => {
     // The trimmed path would name the folder's sibling and open or create the wrong project.
     if (
-      input.pathSource === "picked" &&
-      isUnrepresentablePickedProjectPath(input.rawCwd, input.platform)
+      hasUnrepresentableProjectPathWhitespace(input.rawCwd, input.platform, input.currentProjectCwd)
     ) {
       // SCIENT-FORK:START
       recordScientProjectAddFailed(input.environmentId, "validation");
@@ -2786,7 +2785,7 @@ function OpenCommandPaletteDialog(props: {
         stackedThreadToast({
           type: "error",
           title: gt`Failed to add project`,
-          description: gt`This folder's name ends in whitespace, which project paths cannot keep. Rename the folder, then choose it again.`,
+          description: messages(projectPathWhitespaceMessage),
         }),
       );
       return;
@@ -2831,17 +2830,14 @@ function OpenCommandPaletteDialog(props: {
     rawCwd: string,
     analyticsMethod: "picker" | "drag-drop" | "recent" | "unknown" = "picker",
     closeProjectView?: () => void,
-    pathSource: "typed" | "picked" = "typed",
   ) => {
     if (!browseEnvironmentId) return;
     if (workspaceFolder !== null) {
       if (workspaceFolderSubmitting.current || !rawCwd.trim()) return;
       // SCIENT-FORK:START — a thread's folder keeps its exact name: an absolute `/srv/demo ` is
-      // that folder, not its sibling `/srv/demo`. Project paths still trim (T3 refuses those).
+      // that folder, not its sibling `/srv/demo`. Project paths cannot keep that space.
       const literalFolder =
-        workspaceFolder.mode === "directory" &&
-        /^(?:\/|~\/)/.test(rawCwd) &&
-        isUnrepresentablePickedProjectPath(rawCwd, browseEnvironmentPlatform)
+        workspaceFolder.mode === "directory" && /^(?:\/|~\/)/.test(rawCwd) && /\s\/*$/.test(rawCwd)
           ? rawCwd.replace(/(.)\/+$/, "$1")
           : null;
       const path =
@@ -2853,6 +2849,17 @@ function OpenCommandPaletteDialog(props: {
         );
       // SCIENT-FORK:END
       if (path.length === 0) return;
+      if (
+        literalFolder === null &&
+        hasUnrepresentableProjectPathWhitespace(
+          rawCwd,
+          browseEnvironmentPlatform,
+          currentProjectCwdForBrowse,
+        )
+      ) {
+        setWorkspaceFolderError(messages(projectPathWhitespaceMessage));
+        return;
+      }
       const close = closeProjectView ?? captureProjectViewClose();
       const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
@@ -2902,7 +2909,6 @@ function OpenCommandPaletteDialog(props: {
         currentProjectCwd: currentProjectCwdForBrowse,
         prepared: Option.getOrNull(browsePreparedConnection),
         analyticsMethod,
-        pathSource,
       },
       closeProjectView,
     );
@@ -3126,7 +3132,8 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
 
-      const rawDestination = (destinationPathInput ?? query).trim();
+      const destinationInput = destinationPathInput ?? query;
+      const rawDestination = destinationInput.trim();
       if (
         !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthSourceControlWriteScope) ||
         !readEnvironmentScope(addProjectCloneFlow.environmentId, AuthOrchestrationOperateScope)
@@ -3159,6 +3166,23 @@ function OpenCommandPaletteDialog(props: {
             type: "error",
             title: gt`Clone failed`,
             description: gt`Relative paths require an active project.`,
+          }),
+        );
+        return;
+      }
+
+      if (
+        hasUnrepresentableProjectPathWhitespace(
+          destinationInput,
+          browseEnvironmentPlatform,
+          currentProjectCwdForBrowse,
+        )
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Clone failed`,
+            description: messages(projectPathWhitespaceMessage),
           }),
         );
         return;
@@ -3294,16 +3318,16 @@ function OpenCommandPaletteDialog(props: {
     );
   };
 
-  // SCIENT-FORK:START — moving a thread keeps a typed folder's trailing whitespace; the move
-  // resolves the exact folder or reports that it does not exist.
-  const typedBrowsePath =
-    workspaceFolder?.mode === "directory"
-      ? browsePath.resolvedQuery.trimStart()
-      : browsePath.resolvedQuery.trim();
-  const resolvedAddProjectPath = hasTrailingPathSeparator(browsePath.resolvedQuery)
-    ? (browseResult?.parentPath ?? typedBrowsePath)
-    : (exactBrowseEntry?.fullPath ?? typedBrowsePath);
-  // SCIENT-FORK:END
+  const typedBrowsePath = browsePath.resolvedQuery.trimStart();
+  const resolvedAddProjectPath = hasUnrepresentableProjectPathWhitespace(
+    typedBrowsePath,
+    browseEnvironmentPlatform,
+    currentProjectCwdForBrowse,
+  )
+    ? typedBrowsePath
+    : hasTrailingPathSeparator(browsePath.resolvedQuery)
+      ? (browseResult?.parentPath ?? typedBrowsePath)
+      : (exactBrowseEntry?.fullPath ?? typedBrowsePath);
 
   const canBrowseUp = !relativePathNeedsActiveProject && browsePath.canBrowseUp;
 
@@ -3480,12 +3504,19 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
-  // Stable, so Enter reads the new rows after its flushSync.
+  // Stable, so Enter and numbered shortcuts read the new rows after their flushSync.
   const findActiveItem = useStableCallback((highlightedItemValue: string | null) =>
     findHighlightedCommandPaletteItem(
       displayedGroups,
       highlightedItemValue ?? (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
     ),
+  );
+
+  const findShortcutItem = useStableCallback((command: string | null | undefined) =>
+    displayedGroups
+      // A setting row only shows its keybinding; pressing those keys never opens the setting.
+      .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
+      .find((item) => item.shortcutCommand === command),
   );
 
   const inputPlaceholder =
@@ -3687,13 +3718,8 @@ function OpenCommandPaletteDialog(props: {
       (command === "chat.new" ||
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
-    const matchingItem =
-      isJump || isNewThread
-        ? displayedGroups
-            // A setting row only shows its keybinding; pressing those keys never opens the setting.
-            .flatMap((group) => (group.value === "settings-search" ? [] : group.items))
-            .find((item) => item.shortcutCommand === command)
-        : undefined;
+    if (isJump && deferredQuery !== query) flushSync(() => setEnteredSearch(searchState));
+    const matchingItem = isJump || isNewThread ? findShortcutItem(command) : undefined;
     if (isJump || matchingItem) {
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
       event.preventDefault();
@@ -3981,7 +4007,6 @@ function OpenCommandPaletteDialog(props: {
               ? Option.getOrNull(browsePreparedConnection)
               : null,
           analyticsMethod: "picker",
-          pathSource: "picked",
         },
         closeProjectView,
       );
@@ -3997,7 +4022,7 @@ function OpenCommandPaletteDialog(props: {
       );
       return;
     }
-    await handleAddProject(pickedPath, "picker", closeProjectView, "picked");
+    await handleAddProject(pickedPath, "picker", closeProjectView);
   };
 
   // SCIENT-FORK:START — wait for the requested machine's browse view before opening its picker.

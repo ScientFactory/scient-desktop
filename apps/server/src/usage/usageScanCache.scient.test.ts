@@ -209,7 +209,15 @@ describe("scan cache round trip (Scient)", () => {
         ]),
       );
       const restored = decodeScanCache(
-        JSON.parse(JSON.stringify({ ...encoded, version, files })),
+        // Older writers did not mark repeated Codex snapshots as safe to resume.
+        JSON.parse(
+          JSON.stringify({
+            ...encoded,
+            version,
+            files,
+            ...(version < encoded.version ? { codexRepeatedSnapshot: undefined } : {}),
+          }),
+        ),
         TEST_FORMAT_MAP,
       );
 

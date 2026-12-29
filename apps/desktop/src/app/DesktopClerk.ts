@@ -31,6 +31,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopState from "./DesktopState.ts";
 // SCIENT-FORK:START clerk-sign-in-return
 import { clerkSignInReturnPort, createClerkBridgeWithSignInReturn } from "./ClerkSignInReturn.ts";
@@ -142,6 +143,7 @@ export const make = Effect.gen(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const shell = yield* ElectronShell.ElectronShell;
   const path = yield* Path.Path;
+  const preReady = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
 
   // SCIENT-FORK:START - resolve the established profile before acquiring its lock.
   const userDataPath = yield* DesktopAppIdentity.resolveUserDataPath;
@@ -155,6 +157,7 @@ export const make = Effect.gen(function* () {
   const { baseName, stageLabel } = environment.branding;
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
+    yield* preReady.completeForwardedLaunch;
     yield* electronApp.quit;
     return yield* Effect.interrupt;
   }

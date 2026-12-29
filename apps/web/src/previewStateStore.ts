@@ -62,12 +62,64 @@ const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW
   Atom.withLabel("preview:empty-thread"),
 );
 
-export const previewStateAtom = Atom.family((threadKey: string) =>
-  Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
-    Atom.keepAlive,
-    Atom.withLabel(`preview:thread:${threadKey}`),
-  ),
+// SCIENT-FORK:START — preview data outlives its observers, not the thread. Keep one backing
+// store per registry instead of pinning every family node (including threads only read).
+// Even after the last tab closes, the next list needs the epoch, revision and reveal baseline.
+const previewStates = Atom.make(() => new Map<string, ThreadPreviewState>()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("preview:states"),
 );
+
+/** An idle thread keeps only its baseline, sharing the empty containers with every other one. */
+function shareIdleContainers(state: ThreadPreviewState): ThreadPreviewState {
+  const idle =
+    state.snapshot === null &&
+    state.activeTabId === null &&
+    state.desktopOverlay === null &&
+    state.suppressedTabIds.size === 0 &&
+    state.closingTabIds.size === 0 &&
+    Object.keys(state.sessions).length === 0 &&
+    Object.keys(state.desktopByTabId).length === 0;
+  if (!idle || state === EMPTY_THREAD_PREVIEW_STATE) return state;
+  const { serverEpoch, serverRevision, listLoaded, recentlySeenUrls } = state;
+  return {
+    ...EMPTY_THREAD_PREVIEW_STATE,
+    serverEpoch,
+    serverRevision,
+    listLoaded,
+    recentlySeenUrls,
+  };
+}
+
+export const previewStateAtom = Atom.family((threadKey: string) =>
+  Atom.writable(
+    (get): ThreadPreviewState =>
+      get.once(previewStates).get(threadKey) ?? EMPTY_THREAD_PREVIEW_STATE,
+    (ctx, next: ThreadPreviewState) => {
+      const states = ctx.get(previewStates);
+      // Store the object the node publishes, so a collected node is rebuilt with the same value.
+      const state = shareIdleContainers(next);
+      if (state === EMPTY_THREAD_PREVIEW_STATE) states.delete(threadKey);
+      else states.set(threadKey, state);
+      ctx.setSelf(state);
+    },
+  ).pipe(Atom.withLabel(`preview:thread:${threadKey}`)),
+);
+
+/** Runs every step even if one throws, then reports what failed. */
+function runAllSteps(steps: Iterable<() => void>): void {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "Preview state observers failed");
+}
+// SCIENT-FORK:END
 
 // Only Electron needs this cross-thread index; separate it to avoid unrelated preview subscriptions.
 interface ActivePreviewThreadIndex {
@@ -90,7 +142,7 @@ const activePreviewSessionsAtom = Atom.make((get) => {
 }).pipe(Atom.withLabel("preview:active-sessions"));
 
 /**
- * Every thread whose preview state has been written. Panel tabs and the mini
+ * Threads with tabs or a preview change in progress. Panel tabs and the mini
  * player follow those threads' states from a store this one cannot import
  * (rightPanelStore -> closedViewStore -> lib/utils -> composerDraftStore ->
  * previewStateStore is a cycle), so they subscribe through this index.
@@ -99,8 +151,7 @@ export const previewThreadRefsAtom = Atom.make<ReadonlyMap<string, ScopedThreadR
   new Map(),
 ).pipe(Atom.keepAlive, Atom.withLabel("preview:thread-refs"));
 
-function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): void {
-  const active = Object.keys(state.sessions).length > 0;
+function syncActivePreviewThread(threadKey: string, active: boolean): void {
   appAtomRegistry.update(activePreviewThreadKeysAtom, (current) => {
     if (current.keys.has(threadKey) === active) return current;
     const next = new Set(current.keys);
@@ -110,22 +161,44 @@ function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): 
   });
 }
 
+// SCIENT-FORK:START
+function syncPreviewThreadRef(threadKey: string, ref: ScopedThreadRef, active: boolean): void {
+  const refs = appAtomRegistry.get(previewThreadRefsAtom);
+  if (refs.has(threadKey) === active) return;
+  const next = new Map(refs);
+  if (active) next.set(threadKey, ref);
+  else next.delete(threadKey);
+  appAtomRegistry.set(previewThreadRefsAtom, next);
+}
+// SCIENT-FORK:END
+
 function updateThreadPreviewState(
   ref: ScopedThreadRef,
   update: (current: ThreadPreviewState) => ThreadPreviewState,
 ): void {
+  // SCIENT-FORK:START — bracket the write so observers see both the first and last change.
   const threadKey = scopedThreadKey(ref);
-  // Indexed before the write so a new thread's subscribers see this change.
-  appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
-    refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
-  );
   const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
-  const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
-    return [nextState !== current, nextState];
-  });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  const current = appAtomRegistry.get(atom);
+  const next = update(current);
+  if (next === current) return;
+
+  // Observers run inside each write and can throw or change this thread again, so every step
+  // runs, and reads the latest state rather than what an earlier step saw.
+  const isActive = () => Object.keys(appAtomRegistry.get(atom).sessions).length > 0;
+  runAllSteps([
+    () => {
+      // Even an empty first list can reconcile panel tabs restored on reload.
+      if (next !== EMPTY_THREAD_PREVIEW_STATE) syncPreviewThreadRef(threadKey, ref, true);
+    },
+    () => {
+      const latest = appAtomRegistry.get(atom);
+      appAtomRegistry.set(atom, latest === current ? next : update(latest));
+    },
+    () => syncActivePreviewThread(threadKey, isActive()),
+    () => syncPreviewThreadRef(threadKey, ref, isActive()),
+  ]);
+  // SCIENT-FORK:END
 }
 
 const dedupeRecentUrls = (existing: string[], url: string): string[] => {
@@ -588,19 +661,49 @@ export function isPreviewSupportedInRuntime(): boolean {
   return Boolean(window.desktopBridge?.preview);
 }
 
+// SCIENT-FORK:START — work that can still write a thread's state stops when it is deleted.
+// Listeners live only as long as that work, so deleted threads leave nothing behind here.
+const threadClearListeners = new Map<string, Set<() => void>>();
+
+/** Runs `stop` just before the thread's preview state is cleared for good. */
+export function onThreadPreviewCleared(ref: ScopedThreadRef, stop: () => void): () => void {
+  const threadKey = scopedThreadKey(ref);
+  const listeners = threadClearListeners.get(threadKey) ?? new Set();
+  threadClearListeners.set(threadKey, listeners.add(stop));
+  return () => {
+    listeners.delete(stop);
+    if (listeners.size === 0 && threadClearListeners.get(threadKey) === listeners) {
+      threadClearListeners.delete(threadKey);
+    }
+  };
+}
+// SCIENT-FORK:END
+
 /** Releases desktop-host pages as well as local session state. */
 export function clearThreadPreviewState(ref: ScopedThreadRef): void {
-  updateThreadPreviewState(ref, (current) =>
-    Object.keys(current.sessions).length === 0 ? current : EMPTY_THREAD_PREVIEW_STATE,
-  );
+  // SCIENT-FORK:START — deletion also forgets idle baselines, overlays and pending closes.
+  // The array is a snapshot: a stop can remove or add listeners while these run.
+  runAllSteps([
+    ...(threadClearListeners.get(scopedThreadKey(ref)) ?? []),
+    () => updateThreadPreviewState(ref, () => EMPTY_THREAD_PREVIEW_STATE),
+  ]);
+  // SCIENT-FORK:END
 }
 
 export function resetPreviewStateForTests(): void {
-  for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
-    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
-  }
-  appAtomRegistry.set(previewThreadRefsAtom, new Map());
-  appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });
+  // SCIENT-FORK:START — idle threads are not in the observer index. One test's leftover
+  // observer must not leave state or clear listeners behind for the next.
+  threadClearListeners.clear();
+  runAllSteps([
+    ...Array.from(
+      appAtomRegistry.get(previewStates).keys(),
+      (threadKey) => () =>
+        appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE),
+    ),
+    () => appAtomRegistry.set(previewThreadRefsAtom, new Map()),
+    () => appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() }),
+  ]);
+  // SCIENT-FORK:END
 }
 
 export const __testing = {

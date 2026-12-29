@@ -1393,6 +1393,10 @@ one whose end was not reported, and any administrator's feed, where electron-upd
 several ranges at once and report none of them. A failed whole package's size runs to its last
 report. Reports come about once a second, so up to about a second of data can be missing before a
 failure or a fallback. Block maps are not counted.
+`sourceKind` can change within a check: the start names the first provider tried, and the
+result names the final one. A download uses the provider that offered the update, even after
+a failed recheck. Installation uses the source captured at download completion, omitting
+it when no source is known in this process.
 An `apply` outcome omits `sourceKind`: the install record does not retain the previous
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.

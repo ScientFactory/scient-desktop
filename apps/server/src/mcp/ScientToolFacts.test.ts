@@ -8,7 +8,6 @@ import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSe
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 import * as Tool from "effect/ai/Tool";
 
@@ -543,20 +542,20 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
   );
 
   it("rejects undeclared ambiguous wrappers and contradictory tool facts", () => {
-    const unknownTool = Tool.make("synthetic_ambiguous", { parameters: Schema.Struct({}) });
+    const unknownTool = Tool.make("synthetic_ambiguous", { parameters: Tool.EmptyParams });
     expect(() => resolveToolFacts(unknownTool, { accessKind: "ambiguous" })).toThrow(
       /ambiguous access wrapper/u,
     );
 
     const readToolWithWriteWrapper = Tool.make("synthetic_write_read", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     }).annotate(Tool.Readonly, true);
     expect(() => resolveToolFacts(readToolWithWriteWrapper, { accessKind: "write" })).toThrow(
       /write access wrapper/u,
     );
 
     const sourcesWriteMarkedRead = Tool.make("synthetic_sources_write_read", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     })
       .annotate(Tool.Readonly, true)
       .annotate(ScientOperation, {
@@ -567,7 +566,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
     expect(() => resolveToolFacts(sourcesWriteMarkedRead)).toThrow(/sources:write/u);
 
     const sourcesReadMarkedWrite = Tool.make("synthetic_sources_read_write", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     })
       .annotate(Tool.Readonly, false)
       .annotate(ScientOperation, {

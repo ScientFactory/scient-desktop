@@ -1375,7 +1375,9 @@ const make = Effect.gen(function* () {
       owing !== undefined &&
       records.runs.some((later) => later.freshContext === true && later.ordinal > owing.ordinal) &&
       contextBoundaryOrdinal(
-        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"]),
+        yield* orchestrator.getThreadRecords(input.threadId, ["runs", "turnItems"], {
+          turnItemTypes: ["user_message"],
+        }),
       ) > owing.ordinal;
     const owed = forgotten ? undefined : owing;
     const run = active?.outputSchema !== undefined ? active : owed;
@@ -2515,20 +2517,18 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopWorkflow",
   )(
     function* (input) {
-      const records = yield* orchestrator
-        .getThreadRecords(input.threadId, [
-          "subagents",
-          "runs",
-          "attempts",
-          "providerThreads",
-          "providerTurns",
-        ])
-        .pipe(
+      const readUnavailable = <A, E>(effect: Effect.Effect<A, E>) =>
+        effect.pipe(
           Effect.mapError(
             (cause) =>
               new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable", cause }),
           ),
         );
+      const records = yield* readUnavailable(
+        orchestrator.getThreadRecords(input.threadId, ["subagents"], {
+          subagentIds: [input.subagentId],
+        }),
+      );
       if (records.thread.deletedAt !== null) {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
       }
@@ -2559,7 +2559,13 @@ const make = Effect.gen(function* () {
       if (task.origin !== "provider_native" || task.driver !== "claudeAgent") {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unsupported" });
       }
-      const ownerRun = records.runs.find((run) => run.id === task.runId);
+      const runs =
+        task.runId !== null
+          ? (yield* readUnavailable(
+              orchestrator.getThreadRecords(input.threadId, ["runs"], { runIds: [task.runId] }),
+            )).runs
+          : [];
+      const ownerRun = runs.find((run) => run.id === task.runId);
       if (
         task.nativeTaskRef?.driver !== task.driver ||
         task.nativeTaskRef.strength !== "strong" ||
@@ -2572,14 +2578,26 @@ const make = Effect.gen(function* () {
         return yield* new OrchestrationV2StopWorkflowError({ ...input, reason: "unavailable" });
       }
       const providerThreadId = task.providerThreadId ?? ownerRun.providerThreadId;
-      const providerThread = records.providerThreads.find(
+      const attemptIds = ownerRun.activeAttemptId === null ? [] : [ownerRun.activeAttemptId];
+      const { attempts, providerTurns, providerThreads } = yield* readUnavailable(
+        orchestrator.getThreadRecords(
+          input.threadId,
+          ["attempts", "providerTurns", "providerThreads"],
+          {
+            attemptIds,
+            providerTurnAttemptIds: attemptIds,
+            providerThreadIds: providerThreadId == null ? [] : [providerThreadId],
+          },
+        ),
+      );
+      const providerThread = providerThreads.find(
         (candidate) =>
           candidate.id === providerThreadId &&
           candidate.appThreadId === input.threadId &&
           candidate.providerInstanceId === task.providerInstanceId &&
           candidate.driver === task.driver,
       );
-      const ownerAttempt = records.attempts.find(
+      const ownerAttempt = attempts.find(
         (attempt) =>
           attempt.id === ownerRun.activeAttemptId &&
           attempt.runId === ownerRun.id &&
@@ -2589,7 +2607,7 @@ const make = Effect.gen(function* () {
       );
       const acceptedRoot =
         ownerAttempt !== undefined &&
-        records.providerTurns.some(
+        providerTurns.some(
           (turn) =>
             turn.runAttemptId === ownerAttempt.id &&
             turn.nodeId === ownerAttempt.rootNodeId &&

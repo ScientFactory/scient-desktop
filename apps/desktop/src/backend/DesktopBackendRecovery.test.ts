@@ -26,6 +26,9 @@ const childCode = `
     listener.listen(0, "127.0.0.1", () => process.send(listener.address().port));
     setTimeout(() => listener.close(), 30_000).unref();
   });
+  // SCIENT-FORK:START
+  process.send("ready");
+  // SCIENT-FORK:END
 `;
 
 const launcherCode = `
@@ -45,7 +48,10 @@ const launcherCode = `
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     detached: true,
   });
-  await once(backend, "spawn");
+  // SCIENT-FORK:START — On Linux, spawn can fire while fspy is still loading Node.
+  const [ready] = await once(backend, "message");
+  if (ready !== "ready") throw new Error("Unexpected backend fixture message");
+  // SCIENT-FORK:END
   const record = await recovery.track(backend.pid);
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");

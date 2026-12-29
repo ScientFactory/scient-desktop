@@ -14,6 +14,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 // SCIENT-FORK:START — browser presentation shares Scient's hide and departure policies.
 import { applyScientBrowserHideRequests } from "../../scient/previewPresentation/useScientBrowserPresentation";
+import { followPreviewThreads } from "../../scient/previewPresentation/followPreviewThreads";
 import { requestActiveSurfaceDeparture } from "../../scient/fileSurfaces/activeSurfaceDeparture";
 // SCIENT-FORK:END
 
@@ -28,7 +29,6 @@ import {
 import {
   previewNavStatus,
   previewStateAtom,
-  previewThreadRefsAtom,
   setActivePreviewTab,
   type ThreadPreviewState,
 } from "../../previewStateStore";
@@ -623,15 +623,9 @@ export function startEnvironmentDeviceWatches(deps: {
  * in a background thread can open either.
  */
 export function startAgentOpenedPreviews(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (!followed.has(threadKey)) followed.set(threadKey, followThread(threadKey, threadRef));
-    }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
-  });
+  // SCIENT-FORK:START — retiring a thread also invalidates any in-flight reveal election.
+  const stopIndex = followPreviewThreads(followThread);
+  // SCIENT-FORK:END
   const stopDeviceWatches = startEnvironmentDeviceWatches({
     registry: appAtomRegistry,
     connectedEnvironmentIdsAtom: environmentSummaries.connectedEnvironmentIdsAtom,
@@ -641,6 +635,5 @@ export function startAgentOpenedPreviews(): () => void {
   return () => {
     stopIndex();
     stopDeviceWatches();
-    for (const stop of followed.values()) stop();
   };
 }

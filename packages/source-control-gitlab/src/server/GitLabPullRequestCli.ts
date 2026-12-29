@@ -1473,7 +1473,7 @@ export const make = Effect.gen(function* () {
     },
     error: GitLabCli.GitLabCliCommandError,
   ) {
-    // Without an exit, such as after a timeout, GitLab may not have refused anything.
+    // Without an exit, such as when its output could not be read, GitLab may not have refused anything.
     if (!isVcsProcessExitError(error.cause)) return yield* error;
     const blocker = yield* api({
       cwd: input.cwd,
@@ -2349,6 +2349,8 @@ export const make = Effect.gen(function* () {
               detail: CHECK_IS_NOT_A_JOB,
             });
           }
+          const unavailable = (error: { readonly detail: string }) =>
+            Effect.succeed({ name, url, log: null, truncated: false, detail: error.detail });
           return api({
             cwd: input.cwd,
             host: input.host,
@@ -2378,8 +2380,8 @@ export const make = Effect.gen(function* () {
               };
             }),
             Effect.catchTags({
-              GitLabCliCommandError: (error) =>
-                Effect.succeed({ name, url, log: null, truncated: false, detail: error.detail }),
+              GitLabCliCommandError: unavailable,
+              GitLabCliTimeoutError: unavailable,
             }),
           );
         },
@@ -2399,7 +2401,10 @@ export const make = Effect.gen(function* () {
         (path) =>
           api({ cwd: input.cwd, host: input.host, path: `${path}/retry`, method: "POST" }).pipe(
             Effect.as<string | null>(null),
-            Effect.catchTags({ GitLabCliCommandError: (error) => Effect.succeed(error.detail) }),
+            Effect.catchTags({
+              GitLabCliCommandError: (error) => Effect.succeed(error.detail),
+              GitLabCliTimeoutError: (error) => Effect.succeed(error.detail),
+            }),
             Effect.tap((detail) => Effect.sync(() => outcomes.set(path, detail))),
           ),
         { discard: true },

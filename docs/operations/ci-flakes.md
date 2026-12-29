@@ -106,11 +106,13 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   passed checkout, typecheck and build on the same queue commit `9bc346db89` (one occurrence).
   CI owns investigating the checkout stall. The cause is unknown.
 - Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
-  Tests exceed 15 s. Six PR runs since 2026-12-27, four of them on #1676. Two passed on the same commit:
+  Tests exceed 15 s. Seven PR runs since 2026-12-27, four of them on #1676. Three passed on the same commit:
   [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
-  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160987833731)) and
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160987833731)),
   [52147229036](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161249685968)
-  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568)). CI owns finding what is slow.
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568)) and
+  [52299775707](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161744250497)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161750752498)). CI owns finding what is slow.
 - Lint › Test CI selection and workflow coverage.
   The step hung until the 10-minute limit in PR runs
   [51509562246](https://github.com/ScientFactory/scient-desktop/actions/runs/51509562246/job/159187463343) and
@@ -122,11 +124,11 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 - Lint › Check › `vpr check`.
   The [queue job for #1629](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159672437553) hit its 10-minute limit during this step. GitHub retained the timeout annotation but no job log.
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159681000874) passed on the same queue commit (`3f948f5a5a8`). The step took 2 min 46 s and the full job took 6 min 43 s.
-  From 2026-12-23 to 12-27 twelve jobs in eleven runs stopped in this step and lost their runner, two of them in the queue. The latest is
-  [PR run 52082673408](https://github.com/ScientFactory/scient-desktop/actions/runs/52082673408/job/161042886908). On 2026-12-28 the step used
-  13.6 to 14.7 GB of the runner's 16 in [four healthy runs](https://github.com/ScientFactory/scient-desktop/actions/runs/52229990667), and two of them used 1.5 GB of swap or more.
-  Linting `apps/web` and the rest in two passes [peaked at 11.2 to 12.1 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52230747674) without swap.
-  Running out of memory is the likely cause, not yet proven. CI owns the split.
+  From 2026-12-23 to 12-28 thirteen jobs in twelve runs stopped in this step and lost their runner, two of them in the queue. The latest is
+  [PR run 52359127069](https://github.com/ScientFactory/scient-desktop/actions/runs/52359127069/job/161946358864). The step then used
+  [13.6 to 14.7 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52229990667) of the runner's 16. The lint tool update in #1717
+  cut that to [about 7.5 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52454654372) on 2026-12-29. Running out of memory is
+  the likely cause, not proven. CI owns closing this if no run that contains #1717 loses its runner by 2027-01-05.
 
 ### December 18, 2026
 
