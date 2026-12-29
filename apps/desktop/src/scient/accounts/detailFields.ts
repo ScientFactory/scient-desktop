@@ -22,22 +22,13 @@ function visible(box: Box) {
   if (style.visibility !== "visible" || Number(style.opacity) < 0.1) return false;
   return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === box;
 }
-export function detailField(box: Box) {
-  if (
-    !safeOrigin() ||
-    !visible(box) ||
-    box.value ||
-    box.autocomplete.split(/\s+/).includes("username") ||
-    box.matches("#hujicc-tz9,#hujicc-otp-username,#hujicc-sms-email") ||
-    box.form?.querySelector("input[type=password],input[autocomplete=one-time-code]")
-  )
-    return;
+function labelOf(box: Box) {
   const labelled = box
     .getAttribute("aria-labelledby")
     ?.split(/\s+/)
     .map((id) => document.getElementById(id)?.textContent)
     .join(" ");
-  const label = (
+  return (
     box.getAttribute("aria-label") ||
     labelled ||
     box.labels?.[0]?.innerText ||
@@ -48,14 +39,44 @@ export function detailField(box: Box) {
   )
     .trim()
     .slice(0, 240);
-  const type = box.type;
-  const autocomplete = box.autocomplete;
-  const task = (
+}
+function sectionOf(box: Box) {
+  return (
     box.closest("fieldset")?.querySelector("legend")?.innerText ||
     box.form?.getAttribute("aria-label") ||
     document.querySelector("h1")?.innerText ||
     document.title
   ).slice(0, 160);
+}
+function indistinguishable(box: Box, label: string, task: string) {
+  // Never learn a preference by position. A form can reorder repeated people.
+  const fields = document.querySelectorAll("input:not([type=hidden]),textarea");
+  if (fields.length > 200) return true;
+  for (const other of fields) {
+    if (
+      other === box ||
+      !(other instanceof HTMLInputElement || other instanceof HTMLTextAreaElement)
+    )
+      continue;
+    if (labelOf(other).toLowerCase() === label.toLowerCase() && sectionOf(other) === task)
+      return true;
+  }
+  return false;
+}
+export function detailField(box: Box) {
+  if (
+    !safeOrigin() ||
+    !visible(box) ||
+    box.value ||
+    box.autocomplete.split(/\s+/).includes("username") ||
+    box.matches("#hujicc-tz9,#hujicc-otp-username,#hujicc-sms-email") ||
+    box.form?.querySelector("input[type=password],input[autocomplete=one-time-code]")
+  )
+    return;
+  const label = labelOf(box);
+  const type = box.type;
+  const autocomplete = box.autocomplete;
+  const task = sectionOf(box);
   const signInContext = [
     task,
     document.title,
@@ -138,6 +159,7 @@ export function installDetailFields(
     const rect = box.getBoundingClientRect();
     const report: Hint = {
       ...field,
+      ambiguous: indistinguishable(box, field.label, field.task),
       x: rect.left,
       y: rect.top,
       bottom: rect.bottom,

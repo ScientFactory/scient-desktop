@@ -2906,6 +2906,15 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  // Older clients may still emit these events. A successful protected offer alone can
+  // reveal that an owner keeps a sensitive item, even without its label or value.
+  if (
+    name === "feature.used" &&
+    ((feature === "accounts.autofill" && input.kind === "protected") ||
+      (feature === "accounts.detail_lookup" &&
+        (input.result === "manual" || input.basis === "manual")))
+  )
+    return null;
   // Never pass through page text, field labels, detail contents or identifiers.
   if (
     name === "feature.used" &&

@@ -82,3 +82,28 @@ it("never recommends the only profile-linked contact for a different role", () =
     expect(rankDetails([row(label, kind)], { label }, context)[0]?.conflict).toBe(false);
   }
 });
+
+it("keeps generic labels and incompatible or negated hints behind the requested purpose", () => {
+  const wrong = { ...row("Personal"), purpose: "Never use for invoices" };
+  const billing = row("Billing");
+  const academic = row("University");
+  const ranked = rankDetails(
+    [row("Email"), academic, wrong, billing],
+    { label: "Email", task: "Invoice" },
+    { ...context, preferred: academic.id },
+  );
+  expect(ranked[0]?.item).toBe(billing);
+  expect(ranked.find((x) => x.item === wrong)?.conflict).toBe(true);
+  expect(rankDetails([wrong], { label: "Email", task: "Thesis" }, context)[0]?.conflict).toBe(true);
+  expect(
+    rankDetails(
+      [academic],
+      { label: "Supervisor email" },
+      { ...context, preferred: academic.id },
+    )[0]?.conflict,
+  ).toBe(true);
+  expect(
+    rankDetails([academic, billing], { label: "Email", autocomplete: "billing email" }, context)[0]
+      ?.item,
+  ).toBe(billing);
+});

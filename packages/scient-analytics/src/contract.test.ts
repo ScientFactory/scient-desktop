@@ -546,12 +546,19 @@ describe("Scient analytics contract", () => {
   });
 });
 
+it("discards protected field events from older clients", () => {
+  for (const facts of [
+    { feature: "accounts.autofill", kind: "protected", stage: "offered" },
+    { feature: "accounts.detail_lookup", result: "manual", outcome: "ok" },
+  ])
+    expect(normalizeInheritedEvent("feature.used", facts, context)).toBeNull();
+});
 it("keeps only coarse categories for detail operations, lookups and recommendations", () => {
   for (const facts of [
     {
       feature: "accounts.autofill",
       stage: "filled",
-      kind: "protected",
+      kind: "address",
       basis: "ambiguous",
       choices: "many",
       speed: "fast",

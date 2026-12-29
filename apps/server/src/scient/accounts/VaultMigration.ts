@@ -90,7 +90,7 @@ export function recoverMove(dir: string, step: Step = () => {}) {
   clean(dir);
 }
 const protectedName =
-  /^(?:personal-details-v1$|accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
+  /^(?:personal-details-v1$|personal-details-v2-|accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)|connector-[0-9a-f-]{36}$)/u;
 const sealedName = /^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u;
 export const migrateVault = Effect.fn("Accounts.migrateVault")(function* (
   state: string,

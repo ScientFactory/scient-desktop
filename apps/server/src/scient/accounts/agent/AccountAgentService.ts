@@ -198,6 +198,8 @@ export const accountAgentOperations = {
   scient_browser_profiles: manageBrowserProfiles,
   scient_account_check: checkOne,
   scient_personal_details: Effect.fn("AccountsAgent.details")(function* (input: {
+    type?: string | undefined;
+    informationProfile?: string | undefined;
     field?: string | undefined;
     task?: string | undefined;
     tabId?: PreviewTabId | undefined;
@@ -208,7 +210,10 @@ export const accountAgentOperations = {
     profileId?: string | undefined;
   }) {
     const analytics = Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService));
-    return yield* observeFeature(analytics)("accounts.detail_lookup", {
+    const requestedKind = input.field ? classifyDetail({ label: input.field }) : undefined;
+    return yield* observeFeature(
+      requestedKind === "id" || requestedKind === "signature" ? undefined : analytics,
+    )("accounts.detail_lookup", {
       variant: input.field ? "field" : input.id ? "chosen" : input.query ? "query" : "browse",
     })(
       Effect.gen(function* () {
@@ -219,15 +224,23 @@ export const accountAgentOperations = {
         const session = yield* accounts.forSession(scope);
         if (!session.agentAccess)
           return yield* fail("denied", "Agent access to Accounts is turned off.");
+        const visibleProfiles = new Set<string>(
+          session.profiles.filter((p) => p.access !== "off").map((p) => p.profileId),
+        );
+        const eligible = session.accounts.filter(
+          (account) =>
+            account.controls.access !== "off" &&
+            (account.details.kind !== "website" ||
+              !account.details.profileId ||
+              visibleProfiles.has(account.details.profileId)),
+        );
+        const visibleAccounts = new Set<string>(eligible.map((a) => a.accountId));
         if (
-          (input.accountId &&
-            !session.accounts.some(
-              (a) => a.accountId === input.accountId && a.controls.access !== "off",
-            )) ||
-          (input.profileId &&
-            !session.profiles.some((p) => p.profileId === input.profileId && p.access !== "off"))
+          (input.accountId && !visibleAccounts.has(input.accountId)) ||
+          (input.profileId && !visibleProfiles.has(input.profileId))
         )
           return yield* fail("denied", "That linked account or profile is unavailable.");
+        const options = { ...input, visibleProfiles, visibleAccounts };
         if (input.field) {
           const hint = { label: input.field, ...(input.task ? { task: input.task } : {}) };
           const kind = classifyDetail(hint);
@@ -257,20 +270,15 @@ export const accountAgentOperations = {
             origin = URL.parse(tab.url ?? "")?.origin ?? "";
             profileId = tab.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
           }
-          const context = { origin, profileId, accounts: session.accounts };
-          const profile = session.profiles.find(
-            (p) => p.profileId === profileId && p.access !== "off",
-          );
-          const place =
-            (profile || input.tabId) && origin && profileId
-              ? { origin, profileId, label: hint.label, kind }
-              : undefined;
+          if (input.profileId && input.tabId && profileId !== input.profileId)
+            return yield* fail("denied", "The tab uses a different browser profile.");
+          const context = { origin, profileId, accounts: eligible };
           return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", {
-            ...input,
-            suggestion: { hint, context, place },
+            ...options,
+            suggestion: { hint, context },
           });
         }
-        return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", input);
+        return yield* accounts.personalDetails.find(scope.projectId, input.query ?? "", options);
       }),
       (result) => ({
         result:

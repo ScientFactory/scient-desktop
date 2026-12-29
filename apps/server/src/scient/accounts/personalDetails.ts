@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   AccountsError,
-  DetailSummary,
+  type DetailSummary,
   privateDetail,
   type DetailPlace,
   type PersonalDetailsInput,
@@ -10,59 +10,52 @@ import {
 } from "@t3tools/contracts/scient/accounts";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
-import {
-  type AccountPersistence,
-  decodePrivateJson,
-  encodePrivateJson,
-} from "./AccountPersistence.ts";
 
+import * as Redacted from "effect/Redacted";
+
+import * as Semaphore from "effect/Semaphore";
+import type { AccountPersistence } from "./AccountPersistence.ts";
+import {
+  detailStorage,
+  invalidDetail as invalid,
+  validDetail,
+  type DetailIndex as Book,
+  type StoredDetail,
+} from "./detailStorage.ts";
 import { normalize } from "@t3tools/shared/scientDetailField";
 import {
   rankDetails,
   type DetailContext,
   type FieldHint,
 } from "@t3tools/shared/scientDetailSuggestions";
-function placeKey({ origin, profileId, label, kind }: DetailPlace) {
+function placeKey({ origin, profileId, label, kind, task, projectId }: DetailPlace) {
   return NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([origin, profileId, kind, label.trim().toLowerCase()]))
+    .update(
+      JSON.stringify([
+        origin,
+        profileId,
+        kind,
+        label.trim().toLowerCase(),
+        ...(task || projectId ? [task?.trim().toLowerCase() ?? "", projectId ?? ""] : []),
+      ]),
+    )
     .digest("hex");
 }
-const key = "personal-details-v1";
-const Book = Schema.Struct({
-  format: Schema.Literal(1),
-  preferences: Schema.optional(
-    Schema.Array(Schema.Struct({ key: Schema.String, id: Schema.String })),
-  ),
-  revision: Schema.String,
-  items: Schema.Array(Schema.Struct({ ...DetailSummary.fields, value: Schema.String })),
-});
-type Book = typeof Book.Type;
-const invalid = () =>
-  new AccountsError({
-    reason: "invalid-input",
-    message: "Check the detail and its size. Private details cannot be shared with agents.",
-  });
 const conflict = () =>
   new AccountsError({
     reason: "conflict",
     message: "Personal details changed. Reload before making another change.",
   });
-function summary({ value: _, ...fields }: Book["items"][number]) {
+function summary({ ref: _, ...fields }: StoredDetail): DetailSummary {
   return fields;
 }
-function valid(item: Book["items"][number]) {
-  if (privateDetail(item.kind) && item.projects.length) return false;
-  if (item.kind === "signature")
-    return (
-      item.value.length <= 360000 &&
-      /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(item.value)
-    );
-  if (["email", "name", "phone"].includes(item.kind) && /[\r\n]/.test(item.value)) return false;
-  return !!item.value.trim() && item.value.length <= 8000;
+function view(book: Book) {
+  const remembered = [...new Set(book.preferences.map((row) => row.id))];
+  return {
+    revision: book.revision,
+    items: book.items.map(summary),
+    ...(remembered.length ? { remembered } : {}),
+  };
 }
 const words = (s: string) =>
   s
@@ -74,13 +67,7 @@ const words = (s: string) =>
 export function makePersonalDetails(store: AccountPersistence["Service"]) {
   // Share the same serialized read/modify/write across sockets and agent lookups.
   const lock = Semaphore.makeUnsafe(1);
-  const read = Effect.gen(function* () {
-    const sealed = yield* store.read(key);
-    if (Option.isNone(sealed)) return { format: 1, revision: "empty", items: [] } satisfies Book;
-    const book = yield* decodePrivateJson(Book, sealed.value);
-    if (!book.items.every(valid)) return yield* invalid();
-    return book;
-  });
+  const { read, write, loadValue } = detailStorage(store);
   // Never cache values. An edit invalidates this cheap negative filter under the writer lock.
   let customLabels: Set<string> | undefined;
   const run = (input: PersonalDetailsInput): Effect.Effect<PersonalDetailsResult, AccountsError> =>
@@ -113,16 +100,15 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             ...(preferred ? { preferred } : {}),
           };
         }
-        if (input.action === "list")
-          return { revision: book.revision, items: book.items.map(summary) };
+        if (input.action === "list") return view(book);
 
-        const prior = book.items.find((row) => row.id === input.id);
+        const prior = "id" in input ? book.items.find((row) => row.id === input.id) : undefined;
         if (
           book.revision !== input.revision &&
           !(input.action === "save" && prior && prior.version === input.version)
         )
           return yield* conflict();
-        if (input.id !== undefined && !prior) return yield* conflict();
+        if ("id" in input && input.id !== undefined && !prior) return yield* conflict();
         if (
           (input.action === "show" || input.action === "insert") &&
           prior &&
@@ -131,11 +117,12 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
           return {
             revision: book.revision,
             items: book.items.map(summary),
-            value: Redacted.make(prior.value),
+            value: Redacted.make(yield* loadValue(prior)),
           };
         const items = [...book.items];
+        const values = new Map<string, string>();
         let kept =
-          input.action === "remove"
+          input.action === "remove" || input.action === "forget"
             ? preferences.filter((row) => row.id !== input.id)
             : preferences;
         if (
@@ -150,32 +137,57 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             ...preferences.filter((row) => row.key !== fingerprint),
           ].slice(0, 256);
         } else if (input.action === "save") {
-          // Never reclassify an existing private value through metadata edits.
-          const value = input.value ? Redacted.value(input.value) : prior?.value;
+          if (prior && prior.kind !== input.fields.kind) return yield* invalid();
+          if (!prior && !input.value) return yield* invalid();
+          const ref = !prior || input.value ? NodeCrypto.randomUUID() : prior.ref;
           const row = {
             ...input.fields,
+            ref,
             version: NodeCrypto.randomUUID(),
             id: prior?.id ?? NodeCrypto.randomUUID(),
-            value: ["email", "name", "phone"].includes(input.fields.kind)
-              ? (value?.trim() ?? "")
-              : (value ?? ""),
           };
-          if ((prior && prior.kind !== row.kind) || !valid(row)) return yield* invalid();
+          if (privateDetail(row.kind) && row.projects.length) return yield* invalid();
+          if (input.value) {
+            const raw = Redacted.value(input.value);
+            const value = ["email", "name", "phone"].includes(row.kind) ? raw.trim() : raw;
+            if (!validDetail(row, value)) return yield* invalid();
+            values.set(ref, value);
+          }
           if (prior) items[items.indexOf(prior)] = row;
           else items.push(row);
         } else if (input.action === "remove" && prior) items.splice(items.indexOf(prior), 1);
-        else return yield* invalid();
+        else if (input.action === "renameCard") {
+          const to = input.to.trim();
+          if (to === input.from || (!input.from.includes(" / ") && to.includes(" / ")))
+            return yield* invalid();
+          let changed = false;
+          for (const [index, item] of items.entries()) {
+            const matches = (name: string) =>
+              name === input.from ||
+              (!input.from.includes(" / ") && name.startsWith(input.from + " / "));
+            if (!item.cards.some(matches)) continue;
+            const cards = [
+              ...new Set(
+                item.cards.flatMap((name) =>
+                  !matches(name) ? [name] : to ? [to + name.slice(input.from.length)] : [],
+                ),
+              ),
+            ];
+            if (cards.some((name) => name.length > 100)) return yield* invalid();
+            items[index] = { ...item, cards, version: NodeCrypto.randomUUID() };
+            changed = true;
+          }
+          if (!changed) return yield* conflict();
+        } else if (input.action !== "forget" || !prior) return yield* invalid();
         const next: Book = {
-          format: 1,
+          format: 2,
           preferences: kept,
           revision: NodeCrypto.randomUUID(),
           items,
         };
-        const bytes = yield* encodePrivateJson(Book, next);
-        if (Redacted.value(bytes).length > 4000000 || items.length > 1000) return yield* invalid();
         customLabels = undefined;
-        yield* Effect.uninterruptible(store.write(key, bytes));
-        return { revision: next.revision, items: items.map(summary) };
+        yield* write(book, next, values);
+        return view(next);
       }),
     );
   // Only deliberately shared text can cross the agent boundary. No linked account or profile data.
@@ -187,6 +199,10 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
       suggestion?:
         | { hint: FieldHint; context: DetailContext; place?: DetailPlace | undefined }
         | undefined;
+      visibleAccounts?: ReadonlySet<string>;
+      visibleProfiles?: ReadonlySet<string>;
+      informationProfile?: string | undefined;
+      type?: string | undefined;
       offset?: number | undefined;
       accountId?: string | undefined;
       profileId?: string | undefined;
@@ -201,6 +217,15 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
         let best = book.items.filter((row) => {
           if (privateDetail(row.kind) || !row.projects.includes(projectId)) return false;
           if (options.id && row.id !== options.id) return false;
+          if (options.type && row.kind !== options.type) return false;
+          const path = options.informationProfile;
+          if (
+            path !== undefined &&
+            !(path === ""
+              ? !row.cards.length
+              : row.cards.some((name) => name === path || name.startsWith(path + " / ")))
+          )
+            return false;
           if (options.accountId && !row.accounts.some((id) => id === options.accountId))
             return false;
           if (options.profileId && !row.profiles.some((id) => id === options.profileId))
@@ -211,17 +236,23 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
         const suggestion = options.suggestion;
         let reason: string | undefined = best.length ? undefined : "none_shared_here";
         if (suggestion) {
-          const { place, hint, context } = suggestion;
-          const preferred = place
-            ? book.preferences?.find((row) => row.key === placeKey(place))?.id
-            : undefined;
-          const ranked = rankDetails(best, hint, { ...context, preferred }).filter(
+          const { hint, context } = suggestion;
+          // Browser memory is for interactive ordering only. A weak hint cannot break an agent tie.
+          const ranked = rankDetails(best, hint, { ...context, preferred: undefined }).filter(
             (row) => !row.conflict,
           );
           const top = ranked[0];
-          best = ranked.filter((row) => row.score === top?.score).map((row) => row.item);
+          // Account, profile and host signals can order the alternatives but never select the only answer.
+          best = ranked
+            .filter((row) => row.semanticScore === top?.semanticScore)
+            .map((row) => row.item);
           reason = top?.reason ?? reason ?? "purpose_mismatch";
         }
+        const only =
+          best.length === 1 && offset === 0 && (options.id || terms.size || suggestion)
+            ? best[0]
+            : undefined;
+        const value = only ? yield* loadValue(only) : undefined;
         return {
           ...(reason ? { reason } : {}),
           count: best.length,
@@ -231,9 +262,13 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             label: row.label,
             cards: row.cards,
             purpose: row.purpose,
-            ...(best.length === 1 && (options.id || terms.size || suggestion)
-              ? { value: row.value }
+            ...(options.visibleAccounts
+              ? { accountIds: row.accounts.filter((id) => options.visibleAccounts?.has(id)) }
               : {}),
+            ...(options.visibleProfiles
+              ? { browserProfileIds: row.profiles.filter((id) => options.visibleProfiles?.has(id)) }
+              : {}),
+            ...(value !== undefined ? { value } : {}),
           })),
         };
       }),

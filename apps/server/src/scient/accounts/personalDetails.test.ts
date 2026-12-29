@@ -104,19 +104,27 @@ it.effect(
       ).toBe("invalid-input");
     }),
 );
-it.effect("serializes two first writes and never silently replaces a damaged book", () =>
-  Effect.gen(function* () {
-    const { service, blobs } = yield* makeHarness();
-    const book = service.personalDetails!;
-    const results = yield* Effect.all(
-      [Effect.result(book.run(first)), Effect.result(book.run(first))],
-      { concurrency: 2 },
-    );
-    expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
-    blobs.set("personal-details-v1", new Uint8Array(12));
-    yield* Effect.flip(book.run(first));
-    expect(blobs.get("personal-details-v1")).toEqual(new Uint8Array(12));
-  }),
+it.effect(
+  "serializes first writes, repairs a damaged index and preserves unrecoverable records",
+  () =>
+    Effect.gen(function* () {
+      const { service, blobs } = yield* makeHarness();
+      const book = service.personalDetails!;
+      const results = yield* Effect.all(
+        [Effect.result(book.run(first)), Effect.result(book.run(first))],
+        { concurrency: 2 },
+      );
+      expect(results.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+      blobs.set("personal-details-v1", new Uint8Array(12));
+      yield* Effect.flip(book.run(first));
+      const repaired = yield* book.run({ action: "list" });
+      expect(repaired.items[0]?.label).toBe("Campus");
+      expect(blobs.get("personal-details-v1")?.length).toBeGreaterThan(12);
+      blobs.set("personal-details-v1", new Uint8Array(12));
+      blobs.set("personal-details-v2-index", new Uint8Array(12));
+      yield* Effect.flip(book.run(first));
+      expect(blobs.get("personal-details-v1")).toEqual(new Uint8Array(12));
+    }),
 );
 
 it.effect(
@@ -248,3 +256,168 @@ it("holds ordinary viewers back until a proven no-write or close", () => {
   state.releaseDetails("tab");
   expect(state.protected("tab")).toBe(false);
 });
+
+it.effect("repairs one failed value and isolates a lost pair from all other records", () =>
+  Effect.gen(function* () {
+    const { service, blobs } = yield* makeHarness();
+    const book = service.personalDetails!;
+    const saved = yield* book.run(first);
+    const a = [...blobs.keys()].find((name) => name.startsWith("personal-details-v2-a-"))!;
+    expect(a).toBeTruthy();
+    const b = a.replace("-a-", "-b-");
+    const next = yield* book.run({
+      ...first,
+      revision: saved.revision,
+      fields: { ...fields, label: "Elsewhere", cards: [] },
+    });
+    const id = saved.items[0]!.id;
+    const show = { action: "show", id, revision: next.revision } as const;
+    blobs.set(a, new Uint8Array(8));
+    expect(Redacted.value((yield* book.run(show)).value!)).toBe("one@study.example");
+    expect(blobs.get(a)!.length).toBeGreaterThan(8);
+    blobs.set(a, new Uint8Array(8));
+    blobs.set(b, new Uint8Array(8));
+    yield* Effect.flip(book.run(show));
+    expect((yield* book.run({ action: "list" })).items).toHaveLength(2);
+    expect((yield* book.find(project, "elsewhere")).matches[0]?.value).toBe("one@study.example");
+    const gone = yield* book.run({ ...show, action: "remove" });
+    expect(gone.items).toHaveLength(1);
+    expect(blobs.has(a) || blobs.has(b)).toBe(false);
+  }),
+);
+it.effect(
+  "groups by profile and type without copying values or moving grants on rename and unlink",
+  () =>
+    Effect.gen(function* () {
+      const { service, blobs } = yield* makeHarness();
+      const book = service.personalDetails!;
+      const saved = yield* book.run({
+        ...first,
+        fields: { ...fields, cards: ["HUJI / Research", "Work"] },
+      });
+      const id = saved.items[0]!.id;
+      const next = yield* book.run({
+        ...first,
+        revision: saved.revision,
+        fields: { ...fields, cards: [], label: "General" },
+      });
+      const read = (informationProfile: string, type = "email") =>
+        book.find(project, "", { informationProfile, type });
+      expect((yield* read("")).matches.map((x) => x.label)).toEqual(["General"]);
+      for (const path of ["Work", "HUJI", "HUJI / Research"]) {
+        const result = yield* read(path);
+        expect(result.matches[0]).toMatchObject({ id, purpose: "Thesis" });
+        expect(result.matches[0]?.value).toBeUndefined();
+      }
+      expect((yield* read("HUJI", "phone")).count).toBe(0);
+      const names = () => [...blobs.keys()].filter((x) => x.startsWith("personal-details-v2-a-"));
+      const before = names();
+      const rename = {
+        action: "renameCard",
+        from: "HUJI",
+        to: "Campus",
+        revision: next.revision,
+      } as const;
+      const renamed = yield* book.run(rename);
+      expect(renamed.items[0]?.cards).toEqual(["Campus / Research", "Work"]);
+      expect((yield* Effect.flip(book.run(rename))).reason).toBe("conflict");
+      expect((yield* read("HUJI")).count).toBe(0);
+      const unlinked = yield* book.run({
+        ...rename,
+        from: "Campus",
+        to: "",
+        revision: renamed.revision,
+      });
+      expect(unlinked.items[0]).toMatchObject({ id, cards: ["Work"], projects: [project] });
+      expect(names()).toEqual(before);
+      expect((yield* book.find(ProjectId.make("outside"), "campus")).count).toBe(0);
+    }),
+);
+it.effect(
+  "manual field memory stays inside its project and section and never chooses the agent answer",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const book = service.personalDetails!;
+      const saved = yield* book.run(first);
+      const id = saved.items[0]!.id;
+      const next = yield* book.run({
+        ...first,
+        revision: saved.revision,
+        fields: { ...fields, cards: [], purpose: "Invoice", label: "Billing" },
+      });
+      const place = {
+        origin: "https://events.example",
+        kind: "email" as const,
+        label: "Email",
+        profileId: "main",
+        projectId: project,
+        task: "Author",
+      };
+      const remembered = yield* book.run({
+        action: "remember",
+        place,
+        id,
+        revision: next.revision,
+      });
+      expect(remembered.remembered).toEqual([id]);
+      expect((yield* book.run({ action: "suggest", place })).preferred).toBe(id);
+      for (const change of [{ task: "Invoice" }, { projectId: ProjectId.make("other") }]) {
+        expect(
+          (yield* book.run({ action: "suggest", place: { ...place, ...change } })).preferred,
+        ).toBeUndefined();
+      }
+      const lookup = (task: string) =>
+        book.find(project, "", {
+          suggestion: {
+            place,
+            hint: { label: "Email", task },
+            context: { ...place, preferred: id, accounts: [] },
+          },
+        });
+      expect((yield* lookup("Invoice")).matches.map((row) => row.label)).toEqual(["Billing"]);
+      expect((yield* lookup("Co-author")).matches).toEqual([]);
+      expect((yield* lookup("")).count).toBe(2);
+      yield* book.run({ action: "forget", id, revision: remembered.revision });
+      expect((yield* book.run({ action: "suggest", place })).preferred).toBeUndefined();
+    }),
+);
+
+it.effect("reconciles interrupted publication on reopen and cannot resurrect revoked access", () =>
+  Effect.gen(function* () {
+    const storage = memoryStore();
+    const open = () =>
+      makeHarness({ storage }).pipe(Effect.map(({ service }) => service.personalDetails!));
+    const book = yield* open();
+    const saved = yield* book.run(first);
+    const id = saved.items[0]!.id;
+    const edit = {
+      ...first,
+      id,
+      revision: saved.revision,
+      value: Redacted.make("new@example.test"),
+      fields: { ...fields, projects: [] },
+    };
+    storage.failWritesTo("personal-details-v1");
+    yield* Effect.flip(book.run(edit));
+    storage.failWritesTo(undefined);
+    expect(storage.blobs.has("personal-details-v2-pending")).toBe(true);
+    const reopened = yield* open();
+    expect((yield* reopened.find(project, "campus")).matches[0]?.value).toBe("one@study.example");
+    expect(storage.blobs.has("personal-details-v2-pending")).toBe(false);
+    expect(
+      [...storage.blobs.keys()].filter((name) => name.startsWith("personal-details-v2-a-")),
+    ).toHaveLength(1);
+    storage.failWritesTo("personal-details-v2-index");
+    const updated = yield* reopened.run(edit);
+    expect(storage.blobs.has("personal-details-v2-index")).toBe(false);
+    storage.failWritesTo(undefined);
+    const after = yield* open();
+    expect((yield* after.find(project, "campus")).count).toBe(0);
+    storage.blobs.set("personal-details-v1", new Uint8Array(3));
+    expect((yield* after.find(project, "campus")).count).toBe(0);
+    expect(
+      Redacted.value((yield* after.run({ action: "show", id, revision: updated.revision })).value!),
+    ).toBe("new@example.test");
+  }),
+);
