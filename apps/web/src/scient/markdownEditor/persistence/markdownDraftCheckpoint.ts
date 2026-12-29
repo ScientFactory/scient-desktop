@@ -875,6 +875,7 @@ export class MarkdownDraftCheckpointWriter {
       snapshot.authorizedCurrentReview === this.lastAuthorizedCurrentReview
     )
       return;
+    const settled = !keep && (this.lastConflict || this.lastIntent !== null);
     this.lastPublication = snapshot.publicationSource;
     this.lastSource = source;
     this.lastBaseline = snapshot.baselineRevision;
@@ -896,6 +897,14 @@ export class MarkdownDraftCheckpointWriter {
       this.timer = undefined;
       this.latest = undefined;
       this.report(null);
+      return;
+    }
+    // Remove a settled publication or discarded conflict behind any active write.
+    // A fresh renderer can reopen it before the next typing deadline.
+    if (settled && !this.strictReviewWriting) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+      void this.drain();
       return;
     }
     // Leading deadline, not an endlessly postponed debounce during typing.

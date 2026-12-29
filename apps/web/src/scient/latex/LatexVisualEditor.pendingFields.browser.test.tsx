@@ -22,6 +22,11 @@ vi.mock("./LatexMathField", () => ({
   },
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("./visualTyping", async (original) => {
+  const actual = await original<typeof import("./visualTyping")>();
+  return { ...actual, rebindVisualTypingContent: vi.fn(actual.rebindVisualTypingContent) };
+});
+import { indexedDbDocumentInputs } from "../markdownEditor/persistence/documentInputCheckpoint";
 import { LatexVisualEditor, type LatexBackgroundCommit } from "./LatexVisualEditor";
 import {
   createLatexVisualTestOwner,
@@ -30,7 +35,7 @@ import {
   type LatexVisualTestOwner,
 } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
-import { clearTypingDraft, readTypingDraft } from "./visualTyping";
+import { clearTypingDraft, readTypingDraft, rebindVisualTypingContent } from "./visualTyping";
 import { readStoredRecovery } from "./visualRecovery";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -226,6 +231,43 @@ describe("pending fields across outside document changes", () => {
       }
     },
   );
+
+  it("checkpoints superseded prose without rebinding it and publishes the latest text once", async (context) => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const source = "\\documentclass{article}\n\\begin{document}\nBody text.\n\\end{document}";
+    fixture.shown = source;
+    await render(fixture);
+    const current = editor(fixture);
+    await act(() => current.commands.setTextSelection(5));
+    const gate = Promise.withResolvers<boolean>();
+    const checkpoint = vi
+      .spyOn(indexedDbDocumentInputs, "replace")
+      .mockReturnValueOnce(gate.promise);
+    fixture.cleanup.defer(() => {
+      checkpoint.mockRestore();
+      gate.resolve(false);
+    });
+    vi.mocked(rebindVisualTypingContent).mockClear();
+    await act(() => current.commands.insertContent("x"));
+    await advance(500);
+    expect(checkpoint).toHaveBeenCalledTimes(1);
+    expect(rebindVisualTypingContent).not.toHaveBeenCalled();
+    await act(() => current.commands.insertContent("y"));
+    gate.resolve(false);
+    await advance(0);
+    expect(JSON.stringify(readTypingDraft(KEY)?.content)).toContain("Bodyx text.");
+    expect(rebindVisualTypingContent).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    const attempted = nextWriteAttempt(fixture, context);
+    await advance(500);
+    await attempted();
+    expect(rebindVisualTypingContent).toHaveBeenCalledTimes(1);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(fixture.shown).toBe(source.replace("Body", "Bodyxy"));
+    expect(current.state.selection.head).toBe(7);
+  });
 
   it("paints ordinary typing before publication and retains it if publication is refused", async (context) => {
     await using _fixture = _createFixture();

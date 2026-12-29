@@ -18,6 +18,10 @@ import {
   storedPrompts,
   photo,
 } from "../../../test/scientDraftWindows";
+// The tests load these two again in each window. Loading them here first keeps their first load,
+// several hundred files and 13 to 15 s on a busy runner, out of one test's 15 s.
+import "../../components/chat/chatViewSend";
+import "../../components/ChatView.logic";
 import { DraftId } from "../../composerDraftStore";
 
 describe("composer drafts across app windows", () => {

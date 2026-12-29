@@ -3,13 +3,16 @@ import { cn } from "~/lib/utils";
 import {
   Component,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type Ref,
 } from "react";
 
+import { useReviewEditor } from "../../fileSurfaces/useReviewEditor";
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
 import { useFinalUnmount } from "../useFinalUnmount";
 import { MarkdownHiddenUploads, MarkdownViewSwitchNotice } from "./MarkdownViewSwitchNotice";
@@ -133,6 +136,8 @@ interface MarkdownPairedViewsProps {
   readonly onActivated: (kind: MarkdownViewKind) => void;
   /** The panel's handle for its view toggle; null once this document's views unmount. */
   readonly onSwitch: (viewSwitch: MarkdownViewSwitch | null) => void;
+  /** Resume a deliberate Rendered caret when keeping a restored draft. */
+  readonly focusReviewCaret?: Ref<() => boolean>;
   readonly rendered: (binding: MarkdownViewBinding) => ReactNode;
   readonly source: (binding: MarkdownViewBinding) => ReactNode;
 }
@@ -178,6 +183,24 @@ export function MarkdownPairedViews(props: MarkdownPairedViewsProps) {
   });
   const state = useSyncExternalStore(viewSwitch.subscribe, viewSwitch.getState);
   const panes = useRef(new Map<MarkdownViewKind, HTMLDivElement>());
+
+  const root = useRef<HTMLDivElement>(null);
+  const lastEditor = useReviewEditor(root, state.active === "rendered");
+  useImperativeHandle(
+    props.focusReviewCaret,
+    () => () => {
+      const editor = lastEditor.current?.deref();
+      if (
+        !markdownViewIsActive(bindings.rendered) ||
+        !editor?.matches('.ProseMirror[contenteditable="true"]') ||
+        !panes.current.get("rendered")?.contains(editor)
+      )
+        return false;
+      viewSwitch.focusActive();
+      return editor.ownerDocument.activeElement === editor;
+    },
+    [bindings, lastEditor, viewSwitch],
+  );
 
   // Input permission follows the switch in the same turn it changes, before React renders.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the switch's active view onto the pane DOM synchronously
@@ -280,6 +303,7 @@ export function MarkdownPairedViews(props: MarkdownPairedViewsProps) {
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
+      ref={root}
       data-markdown-paired-views=""
       data-active-view={state.active}
     >

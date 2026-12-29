@@ -8,12 +8,40 @@ const unit = (height: number, rest: Partial<PagedUnit> = {}): PagedUnit => ({
   gap: 0,
   ...rest,
 });
-function plan(units: readonly PagedUnit[], previous?: PagedPlan) {
-  const iterator = planPagedFlow(units, dimensions, previous);
+function plan(units: readonly PagedUnit[], previous?: PagedPlan, page = dimensions) {
+  const iterator = planPagedFlow(units, page, previous);
   let result = iterator.next();
   while (!result.done) result = iterator.next();
   return result.value;
 }
+
+it("reuses unchanged lines and replans equal-sized replacements", () => {
+  const lines = Array.from({ length: 180 }, (_, i) =>
+    unit(10 + (i % 3), { gap: 4, gapShrink: i % 3, noteHeight: i % 7 }),
+  );
+  const first = plan(lines);
+  expect(plan([...lines], first)).toBe(first);
+  const fresh = lines.map((line) => ({ ...line, key: {} }));
+  const second = plan(fresh, first);
+  expect(second).not.toBe(first);
+  expect(second.placements).toEqual(first.placements);
+  expect(second.units).toBe(fresh);
+  for (const change of [
+    { depth: 1 },
+    { breakBefore: true },
+    { gapShrink: 9 },
+    { columns: 2 as const },
+  ]) {
+    const changed = fresh.with(89, { ...fresh[89]!, ...change });
+    expect(plan(changed, second)).toEqual(plan(changed));
+  }
+  const split = fresh.toSpliced(89, 1, unit(5), unit(5));
+  expect(plan(split, second)).toEqual(plan(split));
+  expect(plan(fresh, plan(split))).toEqual(plan(fresh));
+  expect(plan(fresh, second, { ...dimensions, gap: 21 })).toEqual(
+    plan(fresh, undefined, { ...dimensions, gap: 21 }),
+  );
+});
 
 describe("page and column flow", () => {
   it("shrinks elastic display skips before adding a page and replans the same result after an edit", () => {

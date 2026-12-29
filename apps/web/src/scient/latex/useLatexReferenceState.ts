@@ -13,31 +13,40 @@ function referenceStore(editor: Editor): ReferenceStore {
   const existing = stores.get(editor);
   if (existing) return existing;
   const listeners = new Set<() => void>();
-  let counted = latexReferenceRevision(editor.state);
-  const store: ReferenceStore = {
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  let counted: ReturnType<typeof latexReferenceRevision>;
   const changed = () => {
     const next = latexReferenceRevision(editor.state);
     if (next === counted) return;
     counted = next;
     for (const listener of listeners) listener();
   };
-  editor.on("transaction", changed);
-  editor.on("destroy", () => {
+  const stop = () => {
     editor.off("transaction", changed);
+    editor.off("destroy", stop);
     listeners.clear();
-  });
+    counted = undefined;
+  };
+  const store: ReferenceStore = {
+    subscribe(listener) {
+      // Rendering a node view need not commit it. Observe only while a
+      // mounted reader needs updates and start each interval at its revision.
+      if (!listeners.size) {
+        counted = latexReferenceRevision(editor.state);
+        editor.on("transaction", changed);
+        editor.on("destroy", stop);
+      }
+      listeners.add(listener);
+      return () => {
+        if (listeners.delete(listener) && !listeners.size) stop();
+      };
+    },
+  };
   stores.set(editor, store);
   return store;
 }
 
 const unsubscribed = () => () => {};
+const inactive = () => null;
 
 /**
  * Typing/loading moves positions without changing reference counts. Avoid recomputing numbering on
@@ -50,8 +59,9 @@ export function useLatexReferenceState<T>(
   const store = editor ? referenceStore(editor) : null;
   // The snapshot is the value as JSON, so a recount re-renders only the views
   // whose value changed, and an equal value keeps its identity.
-  const json = useSyncExternalStore(store?.subscribe ?? unsubscribed, () =>
-    JSON.stringify(editor && !editor.isDestroyed ? (select(editor) ?? null) : null),
+  const json = useSyncExternalStore(
+    store?.subscribe ?? unsubscribed,
+    editor ? () => (editor.isDestroyed ? null : JSON.stringify(select(editor) ?? null)) : inactive,
   );
-  return JSON.parse(json) as T | null;
+  return json === null ? null : (JSON.parse(json) as T | null);
 }

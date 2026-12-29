@@ -1,3 +1,4 @@
+import { shortcutLetter } from "../keyboard/keys";
 import { fieldNavigation } from "./latexFieldNavigation";
 import {
   activateLatexContext,
@@ -212,7 +213,7 @@ export function LatexTitleView({
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (!(event.target instanceof HTMLTextAreaElement) || event.nativeEvent.isComposing) return;
         const navigation = fieldNavigation("title", event);
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        if ((event.ctrlKey || event.metaKey) && shortcutLetter(event) === "z") {
           event.preventDefault();
           event.stopPropagation();
           if (event.shiftKey) editor.commands.redo();

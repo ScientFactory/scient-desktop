@@ -933,7 +933,10 @@ describe("writing editor source transactions", () => {
     await mount(_fixture, "Alpha.");
     const undo = () =>
       _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+    const redo = () =>
+      _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
     expect(undo().disabled).toBe(true);
+    expect(redo().disabled).toBe(true);
     const published = nextWriteReceipt(_fixture, (source) => source === tex("New Alpha."));
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
     await typeAtCaret(_fixture, "New ");
@@ -946,6 +949,12 @@ describe("writing editor source transactions", () => {
     await advance();
     expect(current).toBe(tex("Alpha."));
     expect(undo().disabled).toBe(true);
+    expect(redo().disabled).toBe(false);
+    await act(() => redo().click());
+    await advance();
+    expect(current).toBe(tex("New Alpha."));
+    expect(undo().disabled).toBe(false);
+    expect(redo().disabled).toBe(true);
   });
 
   it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
@@ -1222,6 +1231,33 @@ describe("writing editor source transactions", () => {
     }
   });
 
+  it("replaces the highlighted overlap without consuming the end of the preceding replacement", async (testContext) => {
+    await using fixture = await setup(testContext);
+    const headerSlot = document.createElement("div");
+    document.body.append(headerSlot);
+    try {
+      await mount(fixture, "aaaa.", "", headerSlot);
+      await openFindAndReplace(fixture, headerSlot);
+      const bar = fixture.container.querySelector(".scient-markdown-find-bar")!;
+      await setField(bar.querySelector<HTMLInputElement>("input[aria-label='Find text']")!, "aa");
+      await act(() => bar.querySelector<HTMLButtonElement>("[aria-label='Show replace']")!.click());
+      await setField(
+        bar.querySelector<HTMLInputElement>("input[aria-label='Replacement text']")!,
+        "aaba",
+      );
+      const replace = () =>
+        act(() =>
+          bar.querySelector<HTMLButtonElement>("[aria-label='Replace current match']")!.click(),
+        );
+      await replace();
+      expect(current).toContain("aabaaa.");
+      await replace();
+      expect(current).toContain("aabaaaba.");
+    } finally {
+      headerSlot.remove();
+    }
+  });
+
   // regression: Find counted a match across a LaTeX piece that Replace then skipped.
   it("never finds a match across a locked piece", async (testContext) => {
     await using _fixture = await setup(testContext);
@@ -1229,7 +1265,12 @@ describe("writing editor source transactions", () => {
     const headerSlot = document.createElement("div");
     document.body.append(headerSlot);
     try {
-      await mount(_fixture, "Alpha \\mbox{check} beta.\n\nAlso a b.", "", headerSlot);
+      await mount(
+        _fixture,
+        "Alpha \\mbox{check} beta.\n\nAlso a b and \\textbf{bold} word.",
+        "",
+        headerSlot,
+      );
       await openFindAndReplace(_fixture, headerSlot);
       const bar = _fixture.container.querySelector(".scient-markdown-find-bar")!;
       const find = bar.querySelector<HTMLInputElement>("input[aria-label='Find text']")!;
@@ -1237,6 +1278,9 @@ describe("writing editor source transactions", () => {
       expect(bar.textContent).toContain("No results");
       expect(_fixture.container.querySelector("[data-scient-markdown-search-match]")).toBeNull();
       await setField(find, "a b");
+      expect(bar.textContent).toContain("1 of 1");
+      // Formatting is no boundary for Find.
+      await setField(find, "bold word");
       expect(bar.textContent).toContain("1 of 1");
     } finally {
       headerSlot.remove();
@@ -2008,9 +2052,13 @@ describe("writing editor source transactions", () => {
     await act(() =>
       _fixture.container.querySelector<HTMLElement>(".scient-latex-visual-raw pre")!.click(),
     );
+    expect(_fixture.container.querySelector(".scient-local-panel")).toBeNull();
+    await act(() =>
+      _fixture.container.querySelector<HTMLButtonElement>(".scient-local-action")!.click(),
+    );
     const field = () =>
       _fixture.container.querySelector<HTMLTextAreaElement>(
-        "textarea[aria-label='Block LaTeX source']",
+        "textarea[aria-label='Selection LaTeX']",
       );
     await setField(field()!, draft);
     expect(readStoredRecovery("synthetic-editor-test")?.text).toContain(draft);
@@ -2021,7 +2069,7 @@ describe("writing editor source transactions", () => {
       [..._fixture.container.querySelectorAll<HTMLButtonElement>("button")].find(
         (item) => item.textContent === name,
       )!;
-    await act(() => button("Apply LaTeX").click());
+    await act(() => button("Apply").click());
     await advance();
     expect(current).toBe(tex(draft));
     expect(writes).toHaveBeenCalledOnce();

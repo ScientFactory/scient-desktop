@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { latexDocumentColors } from "./latexColorBoxes";
-import { projectLatexVisualDocument } from "./latexVisualDocument";
+import { projectLatexVisualDocument, projectLatexSourceEdit } from "./latexVisualDocument";
 
 const preamble = String.raw`\documentclass{article}
 \usepackage{amsmath,xcolor,amsthm}
@@ -20,7 +20,17 @@ describe("Visual declaration setup", () => {
       .replace("{Lemma}", "{Claim}")
       .replace("amsmath,xcolor,amsthm", "xcolor,amsthm");
     const next = projectLatexVisualDocument(document("Paragraph.", changed));
-    expect(next.setup).not.toBe(first.setup);
+    const edited = projectLatexSourceEdit(
+      {
+        source: first.source,
+        patches: [{ start: 0, end: preamble.length, expected: preamble, replacement: changed }],
+      },
+      first.content,
+      first.source,
+      first,
+    )!.projection;
+    expect(edited.setup).toEqual(next.setup);
+    expect(edited.setup).not.toBe(first.setup);
     expect(next.setup?.math.macros.localSetupMacro?.def).toBe("y");
     expect(next.setup?.colors.setupAccent).toBe("#B85B16");
     expect(next.setup?.declarations.environments.get("setupLemma")?.title).toBe("Claim");

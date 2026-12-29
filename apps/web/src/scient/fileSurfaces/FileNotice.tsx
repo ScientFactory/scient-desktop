@@ -1,6 +1,6 @@
 import { AlertTriangle, Info, X } from "lucide-react";
 import { useGT } from "gt-react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Button } from "~/components/ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { diffLines } from "diff";
@@ -8,12 +8,14 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 /** The action keeps its width. The full explanation stays available by focus or hover. */
 export function FileNotice({
+  ref,
   label,
   detail,
   children,
   info = false,
   id,
 }: {
+  ref?: Ref<HTMLDivElement>;
   label: string;
   detail?: string | undefined;
   children?: ReactNode;
@@ -27,6 +29,7 @@ export function FileNotice({
   );
   return (
     <div
+      ref={ref}
       role={info ? "status" : "alert"}
       className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-1.5 scient-reading-micro text-foreground"
     >
@@ -114,6 +117,8 @@ export function FileVersionReview({
   draft,
   other,
   otherLabel,
+  reviewDocumentId,
+  finalFocus,
   children,
 }: {
   open: boolean;
@@ -121,17 +126,27 @@ export function FileVersionReview({
   draft: string;
   other: string | null;
   otherLabel: string;
+  reviewDocumentId?: string | undefined;
+  finalFocus?: (() => boolean) | undefined;
   children: ReactNode;
 }) {
   const gt = useGT();
   return (
     <Popover modal={false} open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger
+        data-version-review={reviewDocumentId}
         disabled={other === null}
         render={<Button size="xs" variant="outline" />}
       >{gt`Review changes`}</PopoverTrigger>
       {open && other !== null ? (
-        <PopoverPopup align="end" width="sm" padding="comfortable" aria-label={gt`Review changes`}>
+        <PopoverPopup
+          finalFocus={finalFocus}
+          data-version-review={reviewDocumentId}
+          align="end"
+          width="sm"
+          padding="comfortable"
+          aria-label={gt`Review changes`}
+        >
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
               <span>

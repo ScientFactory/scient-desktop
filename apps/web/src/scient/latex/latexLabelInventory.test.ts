@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { latexRepeatedLabels, latexRepeatsLabel } from "./latexLabelAuthoring";
+import { latexLabelInventory, latexRepeatedLabels, latexRepeatsLabel } from "./latexLabelAuthoring";
 
 const document = (body: string) =>
   `\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n${body}\n\\end{document}\n`;
@@ -19,10 +19,13 @@ describe("the label inventory", () => {
     expect(latexRepeatsLabel(document(String.raw`\section{A}\label{s}`), source)).toBe(true);
   });
 
-  it("sees a new key as no repeat", () => {
+  it("sees a new key as no repeat and lists a reference whose label is missing", () => {
     const before = document(String.raw`\input{chapters/missing}\section{A}\label{s}`);
     expect(
       latexRepeatsLabel(before, before.replace("\\end{document}", "\\label{t}\n\\end{document}")),
     ).toBe(false);
+    const cited = before.replace("\\end{document}", "\\ref{s}\\ref{missing}\n\\end{document}");
+    expect(latexLabelInventory(cited).unresolved).toContain("missing");
+    expect(latexLabelInventory(cited).unresolved).not.toContain("s");
   });
 });
