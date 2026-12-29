@@ -488,6 +488,8 @@ export const AccountSignIn = Schema.Struct({
    * which says nothing about the sign-in. Older builds show it as a check that couldn't tell.
    */
   unreachable: Schema.optional(Schema.Literal(true)),
+  /** A first negative Google answer. Its timestamp survives a server restart. */
+  googlePending: Schema.optional(Schema.Literal(true)),
 });
 export type AccountSignIn = typeof AccountSignIn.Type;
 
@@ -2053,8 +2055,11 @@ export const GOOGLE_SITE = "google.com";
 /** The Google accounts a browser profile holds, as Google reports them. */
 export const AccountGoogleSessions = Schema.Struct({
   profileId: BrowserProfileId,
-  sessions: Schema.Array(
-    Schema.Struct({ email: Schema.String.check(Schema.isMaxLength(256)), valid: Schema.Boolean }),
+  // null is an inconclusive check. An empty array is a definite answer with no addresses.
+  sessions: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({ email: Schema.String.check(Schema.isMaxLength(256)), valid: Schema.Boolean }),
+    ),
   ),
 });
 export type AccountGoogleSessions = typeof AccountGoogleSessions.Type;

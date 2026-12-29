@@ -319,7 +319,11 @@ export const WsAccountsSignInSeenRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accoun
 
 export const WsAccountsGoogleSessionsSeenRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsGoogleSessionsSeen,
-  { payload: AccountGoogleSessions, success: Empty, error: AccountsRpcError },
+  {
+    payload: AccountGoogleSessions,
+    success: Schema.Struct({ recheckAfterMs: Schema.optional(Schema.Int) }),
+    error: AccountsRpcError,
+  },
 );
 
 export const WsAccountsSessionEndedRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSessionEnded, {

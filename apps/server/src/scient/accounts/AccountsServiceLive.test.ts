@@ -193,13 +193,15 @@ describe("AccountsService persistence", () => {
       ).toEqual([
         ["a@example.com", "browser-session", "signed-in"],
         // regression: a first not-valid answer wrote a row with no state yet signed out.
-        ["b@example.com", "browser-session", undefined],
+        ["b@example.com", "browser-session", "unknown"],
       ]);
       // Seen again, with the first signed out and the second gone from Google's list.
       const out = { profileId, sessions: [{ email: "a@example.com", valid: false }] };
-      yield* service.googleSessionsSeen(out);
-      // regression: one bad answer wrote a working Google sign-in signed out.
-      expect((yield* rows).map(({ signIn }) => signIn?.state)).toEqual(["signed-in", undefined]);
+      expect(yield* service.googleSessionsSeen(out)).toEqual({ recheckAfterMs: 60_000 });
+      // One negative is inconclusive, and repeating it early cannot extend the deadline.
+      expect((yield* rows).map(({ signIn }) => signIn?.state)).toEqual(["unknown", "unknown"]);
+      yield* TestClock.adjust("10 seconds");
+      expect(yield* service.googleSessionsSeen(out)).toEqual({ recheckAfterMs: 50_000 });
       yield* TestClock.adjust("61 seconds");
       yield* service.googleSessionsSeen(out);
       const after = yield* rows;
@@ -208,6 +210,12 @@ describe("AccountsService persistence", () => {
       // A look at Google's pages from elsewhere never writes its rows: Google's answer does.
       yield* service.recordCheck(after[0]!.accountId, { state: "signed-in" });
       expect((yield* rows)[0]?.signIn?.state).toBe("signed-out");
+      // The same address can come back with different capitalization.
+      yield* service.googleSessionsSeen({
+        profileId,
+        sessions: [{ email: "A@example.com", valid: true }],
+      });
+      expect((yield* rows).map(({ signIn }) => signIn?.state)).toEqual(["signed-in", "signed-out"]);
       // Another profile keeps its own row; the saved password is never touched.
       yield* service.googleSessionsSeen({
         profileId: BrowserProfileId.make("profile-home"),
@@ -219,6 +227,33 @@ describe("AccountsService persistence", () => {
           ?.signIn,
       ).toBeUndefined();
     }),
+  );
+
+  it.effect(
+    "distinguishes a failed Google check from two definite negatives across a restart",
+    () =>
+      Effect.gen(function* () {
+        const storage = memoryStore();
+        const { service } = yield* makeHarness({ storage });
+        const profileId = BrowserProfileId.make("profile-work");
+        const out = { profileId, sessions: [] };
+        yield* service.googleSessionsSeen({
+          profileId,
+          sessions: [{ email: "case@example.org", valid: true }],
+        });
+        yield* service.googleSessionsSeen(out);
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* service.googleSessionsSeen({ profileId, sessions: null })).toEqual({});
+        expect((yield* service.snapshot).accounts[0]?.signIn).toMatchObject({
+          state: "unknown",
+          unreachable: true,
+        });
+        expect(yield* service.googleSessionsSeen(out)).toEqual({ recheckAfterMs: 60_000 });
+        const next = (yield* makeHarness({ storage })).service;
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* next.googleSessionsSeen(out)).toEqual({});
+        expect((yield* next.snapshot).accounts[0]?.signIn?.state).toBe("signed-out");
+      }),
   );
 
   it.effect("keeps a Google username saved by hand unmarked across a restart", () =>
