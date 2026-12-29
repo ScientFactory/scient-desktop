@@ -27,27 +27,41 @@ export const cursorFixtureContents = (file: string) => {
   return name === undefined ? "component fixture" : JSON.stringify({ name, version: "1.0.0" });
 };
 
-/** The client's license list, naming every Cursor package among `files`. */
-export const licenseListFixture = (files: ReadonlyArray<string>) =>
-  JSON.stringify({
-    schemaVersion: 1,
-    entries: files.flatMap((file) => {
-      const name = cursorPackageName(file);
-      return name === undefined
-        ? []
-        : [
-            {
-              bundles: ["server"],
-              kind: "package",
-              license: "MIT",
-              name,
-              noticeText: "Notice",
-              sourceUrl: null,
-              version: "1.0.0",
-            },
-          ];
-    }),
-  });
+/** Stages the fixture's native package and a client license list, optionally leaving names out. */
+export const writeLicensedPackages = Effect.fn("test.writeLicensedPackages")(function* (input: {
+  readonly sourceDir: string;
+  readonly cursorFiles: ReadonlyArray<string>;
+  readonly omit?: string | undefined;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.writeFileString(
+    path.join(input.sourceDir, "node_modules/native/package.json"),
+    JSON.stringify({ name: "native", version: "1.0.0" }),
+  );
+  const names = [
+    "native",
+    "node-pty",
+    ...input.cursorFiles.flatMap((file) => cursorPackageName(file) ?? []),
+  ];
+  const entries = names
+    .filter((name) => name !== input.omit)
+    .map((name) => ({
+      bundles: ["server"],
+      kind: "package",
+      license: "MIT",
+      name,
+      noticeText: "Notice",
+      sourceUrl: null,
+      version: "1.0.0",
+    }));
+  const licenseList = path.join(
+    input.sourceDir,
+    "apps/server/dist/client/third-party-licenses.json",
+  );
+  yield* fs.makeDirectory(path.dirname(licenseList), { recursive: true });
+  yield* fs.writeFileString(licenseList, JSON.stringify({ schemaVersion: 1, entries }));
+});
 
 // Scient's Windows payload: its own sidecar resources and a WSL archive packed from the staged tree.
 export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(
@@ -57,6 +71,7 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     readonly wslRuntime?: "valid" | "forbidden" | "source-map" | "bad-digest" | "missing-pty";
     readonly targetArch?: "x64" | "arm64";
     readonly ptyPrebuildArch?: "x64" | "arm64";
+    readonly unlistedPackage?: string;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -81,9 +96,7 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     const cursorFiles = windowsCursorFiles(input.targetArch ?? "x64").map(
       (name) => `node_modules/@cursor/${name}`,
     );
-    const licenseList = path.join(sourceDir, "apps/server/dist/client/third-party-licenses.json");
-    yield* fs.makeDirectory(path.dirname(licenseList), { recursive: true });
-    yield* fs.writeFileString(licenseList, licenseListFixture(cursorFiles));
+    yield* writeLicensedPackages({ sourceDir, cursorFiles, omit: input.unlistedPackage });
 
     const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
     yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });

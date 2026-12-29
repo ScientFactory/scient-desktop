@@ -66,8 +66,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   cursorFixtureContents,
-  licenseListFixture,
   makeWindowsPayloadFixture,
+  writeLicensedPackages,
 } from "./build-desktop-artifact.scient.testkit.ts";
 
 const stagePackageExtensions = {
@@ -122,7 +122,7 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   readonly injectWslArchive?: boolean;
   readonly omitResourceMonitor?: boolean;
   readonly omitSlimWslMarker?: boolean;
-  readonly omitLicenseEntries?: boolean;
+  readonly unlistedPackage?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -137,12 +137,7 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   const cursorFiles = windowsCursorFiles("x64", false).map(
     (name) => `node_modules/@cursor/${name}`,
   );
-  const licenseList = path.join(sourceDir, "apps/server/dist/client/third-party-licenses.json");
-  yield* fs.makeDirectory(path.dirname(licenseList), { recursive: true });
-  yield* fs.writeFileString(
-    licenseList,
-    licenseListFixture(options?.omitLicenseEntries ? [] : cursorFiles),
-  );
+  yield* writeLicensedPackages({ sourceDir, cursorFiles, omit: options?.unlistedPackage });
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   if (options?.injectLinuxAsarEntry) {
@@ -322,7 +317,9 @@ describe("Scient WSL runtime archive", () => {
             assert.strictEqual(markerFailure.reason, "sidecar-invalid");
           }
 
-          const unlisted = yield* makeSlimWindowsFixture({ omitLicenseEntries: true });
+          const unlisted = yield* makeSlimWindowsFixture({
+            unlistedPackage: "@cursor/sdk-win32-x64",
+          });
           const licenseFailure = yield* validateWindowsPackagedPayload({
             stageDistDir: unlisted.stageDistDir,
             appExecutableName: unlisted.appExecutableName,
@@ -1262,6 +1259,27 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
           assert.include(error.message, "core=91");
         }),
       ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("rejects a WSL runtime package that the license list omits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          wslRuntime: "valid",
+          unlistedPackage: "node-pty",
+        });
+        const error = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          expectWslRuntime: true,
+        }).pipe(Effect.flip);
+        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+        assert.equal(error.reason, "license-notices-missing");
+        assert.deepStrictEqual(error.missingFiles, ["node-pty"]);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect.each([

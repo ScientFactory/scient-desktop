@@ -150,6 +150,8 @@ export function windowsPackagingTier(paths, context = null) {
     if (WINDOWS_BUILDER_INPUTS.has(path)) return "full";
     if (!needsWindowsPackaging([path], context)) continue;
     if (path.startsWith(".github/")) return "full";
+    // The shorter proof packages the app and checks its license list.
+    if (path.startsWith("third-party-licenses")) continue;
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
@@ -195,6 +197,8 @@ export function needsWindowsPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    // Packaging fails when a staged package has no notice.
+    "third-party-licenses.config.json",
     "infra/task-cache/src/remoteCache.ts",
   ]);
   const prefixes = [
@@ -205,6 +209,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "packages/",
     "native/",
     "patches/",
+    "third-party-licenses/",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;

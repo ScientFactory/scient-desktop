@@ -129,15 +129,25 @@ it("reports packaged code that the license list omits, wherever it ships", async
   });
   await write("server/node_modules/only-types/index.d.ts", "");
   await write("server/node_modules/only-types/license", "");
+  await write("server/node_modules/only-types/tsconfig.json", "{}");
+  await write("server/node_modules/.pnpm/lock.yaml", "");
+  await installPackage("server/node_modules/only-types/node_modules", "listed", {});
   await installPackage("app/node_modules", "keys-win32-x64", {});
   await installPackage("resources/node_modules", "@cursor/sdk-win32-x64", {});
   const resources = NodePath.join(root, "resources");
   await createPackage(NodePath.join(root, "server"), NodePath.join(resources, "server.asar"));
   await createPackage(NodePath.join(root, "app"), NodePath.join(resources, "app.asar"));
 
-  expect(await findUnlistedShippedPackages(resources)).toEqual([
-    "@cursor/sdk-win32-x64@1.0.0",
-    "@scope/nested@1.0.0",
-    "keys-win32-x64@1.0.0",
-  ]);
+  const wslRuntimeMembers = [
+    "node_modules/listed/index.js",
+    "node_modules/@speech/linux-x64/engine.so",
+  ];
+  expect(await findUnlistedShippedPackages({ resourcesDir: resources, wslRuntimeMembers })).toEqual(
+    [
+      "@cursor/sdk-win32-x64@1.0.0",
+      "@scope/nested@1.0.0",
+      "@speech/linux-x64",
+      "keys-win32-x64@1.0.0",
+    ],
+  );
 });

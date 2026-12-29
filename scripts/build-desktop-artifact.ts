@@ -4773,6 +4773,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles: [hasWslArchive ? WSL_RUNTIME_ARCHIVE_HASH_NAME : WSL_RUNTIME_ARCHIVE_NAME],
     });
   }
+  // SCIENT-FORK
+  let wslRuntimeMembers: ReadonlyArray<string> = [];
   if (hasWslArchive && hasWslArchiveHash) {
     const invalidWslRuntime = (cause: unknown) =>
       new WindowsPackagedPayloadValidationError({
@@ -4818,6 +4820,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
       );
     }
     const members = parseWslRuntimeArchiveMembers(listing.stdout);
+    // SCIENT-FORK
+    wslRuntimeMembers = members;
     const forbiddenMember = findForbiddenWslRuntimeArchiveMember(members);
     if (forbiddenMember !== undefined) {
       return yield* invalidWslRuntime(
@@ -4885,7 +4889,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
       ...extra,
     });
   const unlisted = yield* Effect.tryPromise({
-    try: () => findUnlistedShippedPackages(resourcesDir),
+    try: () => findUnlistedShippedPackages({ resourcesDir, wslRuntimeMembers }),
     catch: (cause) => licenseFailure({ cause }),
   });
   if (unlisted.length > 0) return yield* licenseFailure({ missingFiles: unlisted });
