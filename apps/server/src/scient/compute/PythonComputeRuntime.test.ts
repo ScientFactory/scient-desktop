@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { computeRuntimeProblem } from "../../telemetry/ComputeFailures.ts";
 import {
   BRIDGE_SCRIPT_NAME,
   MAXIMUM_PROBE_STDOUT_BYTES,
@@ -254,6 +255,7 @@ describe("python interpreter probe", () => {
       const failure = yield* Effect.flip(Fiber.join(running));
 
       expect(failure.message).toContain("did not answer");
+      expect(computeRuntimeProblem(failure)).toBe("probe-timeout");
       // Killed as a tree: an interpreter with nothing to say may still have
       // started something that does.
       expect(yield* cancelled).toBe(1);

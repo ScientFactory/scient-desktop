@@ -1353,6 +1353,37 @@ describe("compute session analytics", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect(
+    "says which runtime a check refused and how it was chosen, or that none was found",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const refused = yield* harness({
+          analytics: f.service,
+          adapter: { verify: adapterFor("missing-requirement").verify },
+        });
+        yield* refused.use(Effect.flip(start));
+        expect(named(f.events, "compute-session").at(-1)?.properties).toMatchObject({
+          failureStep: "verification",
+          failureCategory: "runtime-unusable",
+          runtimeProblem: "missing-requirement",
+          runtimeChoice: "automatic",
+          runtimesFound: 1,
+          runtimeSource: "path",
+          runtimeVersion: "3.12.0",
+        });
+        const none = yield* harness({ analytics: f.service, runtimeProfiles: [] });
+        yield* none.use(Effect.flip(start));
+        expect(named(f.events, "compute-session").at(-1)?.properties).toMatchObject({
+          failureStep: "discovery",
+          failureCategory: "runtime-missing",
+          runtimeProblem: "none-found",
+          runtimesFound: 0,
+          runtimeSource: "unresolved",
+        });
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   // The real store may wait before retrying a locked file on Windows.
   it.live(
     "reports an agent's notebook session as the agent's, and a finished run as completed",

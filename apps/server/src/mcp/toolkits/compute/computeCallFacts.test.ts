@@ -1,0 +1,297 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a real project folder for the workspace receipt.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+import { initializeScientProject } from "@scientfactory/project-init";
+import { describe, expect, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ComputeExecutionRecord,
+  ComputeSessionRecord,
+} from "@t3tools/contracts/scient-compute";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+
+import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
+import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
+import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
+import { markComputeFailure, rememberFailedStart } from "../../../telemetry/ComputeFailures.ts";
+import {
+  noteToolFailure,
+  scientToolOutcome,
+  ToolFailureNote,
+  type ToolFailureFacts,
+} from "../../../telemetry/ScientMcpAnalytics.ts";
+import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
+import { runScientCompute, runScientComputeFile } from "./handlers.ts";
+
+const THREAD = "thread-call-facts";
+const PRIVATE = "C:\\Users\\private\\patients.csv";
+
+const runtime = {
+  executable: `${PRIVATE}\\python.exe`,
+  source: "path",
+  languageVersion: "3.12.4",
+  origin: "Homebrew",
+};
+const session = (extra: Record<string, unknown> = {}) =>
+  ({
+    sessionId: "session",
+    languageId: "python",
+    label: "Python",
+    status: "ready",
+    generation: 1,
+    lostReason: null,
+    createdAt: "2026-12-18T10:00:00.000Z",
+    owner: { _tag: "agent", threadId: THREAD },
+    ...extra,
+  }) as unknown as ComputeSessionRecord;
+
+const execution = (executionId: string, result: Record<string, unknown> | null) =>
+  ({
+    request: {
+      executionId,
+      sessionId: "session",
+      code: "1/0",
+      source: { _tag: "console" },
+      actor: { _tag: "agent", threadId: THREAD },
+      submittedAt: "2026-12-18T10:00:01.000Z",
+    },
+    result,
+  }) as unknown as ComputeExecutionRecord;
+
+const failure = (reason: string, cause?: unknown) => ({
+  _tag: "ComputeGatewayError",
+  message: `private ${PRIVATE}`,
+  reason,
+  ...(cause === undefined ? {} : { cause }),
+});
+
+const gateway = (overrides: Record<string, unknown> = {}) => ({
+  readFile: () => Effect.succeed({ relativePath: "missing.py", contents: "", exists: false }),
+  searchEntries: () => Effect.succeed({ entries: [], truncated: false }),
+  listSessions: () => Effect.succeed([]),
+  listExecutions: () => Effect.succeed([]),
+  ownedSessions: () => Effect.succeed([session()]),
+  subscribeSessions: () => Effect.succeed(Stream.empty),
+  getSession: () => Effect.succeed(session()),
+  listOutputs: () => Effect.succeed({ outputs: [], corruptLineCount: 0 }),
+  submitExecution: ({ executionId }: { readonly executionId: string }) =>
+    Effect.succeed(
+      execution(executionId, {
+        status: "failed",
+        startedAt: "2026-12-18T10:00:01.000Z",
+        finishedAt: "2026-12-18T10:00:02.000Z",
+        writtenFiles: [],
+      }),
+    ),
+  ...overrides,
+});
+
+/** What one call reports: the tool's outcome, as the contract lets it leave the computer. */
+const reported = <A, E>(
+  call: Effect.Effect<A, E, ComputeMcpGateway | AgentInvocationContext | WorkspaceBindingResolver>,
+  fake: object,
+) =>
+  Effect.gen(function* () {
+    const root = NodeFS.realpathSync(
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "compute-call-facts-")),
+    );
+    yield* Effect.promise(() => initializeScientProject({ root }));
+    const workspace = yield* computeWorkspaceResolverForTest.resolveWorkspaceRoot(root);
+    const facts: ToolFailureFacts = {};
+    const result = yield* call.pipe(
+      Effect.tapError(noteToolFailure),
+      Effect.provideService(ToolFailureNote, facts),
+      Effect.provideService(ComputeMcpGateway, fake as never),
+      Effect.provideService(WorkspaceBindingResolver, computeWorkspaceResolverForTest),
+      Effect.provideService(AgentInvocationContext, {
+        environmentId: workspace.binding.environmentId,
+        threadId: ThreadId.make(THREAD),
+        providerSessionId: "provider-session",
+        providerInstanceId: ProviderInstanceId.make("antigravity"),
+        capabilities: new Set(["compute"] as const),
+        issuedAt: 1,
+        workspace,
+      }),
+      Effect.result,
+    );
+    const outcome = scientToolOutcome(
+      result._tag === "Success" ? { isError: false, content: [] } : { isError: true, content: [] },
+      facts,
+    );
+    const sent = normalizeInheritedEvent(
+      "mcp.tool.invoked",
+      { tool: "scient_compute_run", ...outcome },
+      { appVersion: "0.6.46", buildChannel: "stable" },
+    )?.properties;
+    expect(JSON.stringify(sent)).not.toMatch(/private|patients|thread-call|python\.exe/iu);
+    return sent;
+  });
+
+describe("what an agent's Compute call reports", () => {
+  it.effect("tells code that failed apart from a tool that failed", () =>
+    Effect.gen(function* () {
+      const code = yield* reported(runScientCompute({ code: "1/0" }), gateway());
+      expect(code).toMatchObject({
+        outcome: "ok",
+        runStatus: "failed",
+        language: "python",
+        entry: "console",
+        sessionKind: "agent",
+        sessionUse: "reused",
+      });
+      expect(code).not.toHaveProperty("failureClass");
+      expect(code).not.toHaveProperty("failureStep");
+
+      const tool = yield* reported(
+        runScientCompute({ code: "1/0" }),
+        gateway({ submitExecution: () => Effect.fail(failure("queue-full")) }),
+      );
+      expect(tool).toMatchObject({
+        outcome: "error",
+        failureStep: "submit",
+        failureClass: "compute_queue_full",
+      });
+      expect(tool).not.toHaveProperty("runStatus");
+    }),
+  );
+
+  it.effect("says why no runtime could start, and which step refused it", () =>
+    Effect.gen(function* () {
+      const missing = yield* reported(
+        runScientCompute({ code: "1" }),
+        gateway({
+          ownedSessions: () => Effect.succeed([]),
+          startSession: () =>
+            Effect.fail(
+              failure(
+                "runtime-missing",
+                markComputeFailure(failure("runtime-missing"), {
+                  step: "discovery",
+                  problem: "store-alias",
+                  runtimeChoice: "automatic",
+                  runtimesFound: 0,
+                }),
+              ),
+            ),
+        }),
+      );
+      expect(missing).toMatchObject({
+        outcome: "error",
+        failureClass: "compute_runtime_missing",
+        failureOwner: "environment",
+        failureCategory: "runtime-missing",
+        failureStep: "discovery",
+        runtimeProblem: "store-alias",
+        runtimeChoice: "automatic",
+        runtimesFound: 0,
+        language: "python",
+        sessionUse: "started",
+      });
+      const refused = yield* reported(
+        runScientCompute({ code: "1" }),
+        gateway({
+          ownedSessions: () => Effect.succeed([]),
+          startSession: () =>
+            Effect.fail(
+              markComputeFailure(failure("runtime-unusable"), {
+                step: "verification",
+                problem: "probe-exit",
+                runtimeChoice: "explicit",
+                runtimesFound: 1,
+                runtime,
+              }),
+            ),
+        }),
+      );
+      expect(refused).toMatchObject({
+        failureStep: "verification",
+        runtimeProblem: "probe-exit",
+        runtimeChoice: "explicit",
+        runtimeSource: "path",
+        runtimeOrigin: "homebrew",
+        runtimeVersion: "3.12",
+      });
+    }),
+  );
+
+  it.effect("carries a failed start's reason on the run it cancelled", () =>
+    Effect.gen(function* () {
+      const id = "session-that-never-started";
+      rememberFailedStart(
+        id,
+        markComputeFailure(failure("transport-failed"), {
+          step: "launch",
+          problem: "start-timeout",
+        }),
+      );
+      const ended = session({ sessionId: id, status: "failed" });
+      const sent = yield* reported(
+        runScientCompute({ code: "1" }),
+        gateway({
+          ownedSessions: () => Effect.succeed([{ ...ended, status: "starting" }]),
+          getSession: () => Effect.succeed(ended),
+          submitExecution: ({ executionId }: { readonly executionId: string }) =>
+            Effect.succeed(
+              execution(executionId, {
+                status: "cancelled",
+                startedAt: null,
+                finishedAt: "2026-12-18T10:00:02.000Z",
+                writtenFiles: [],
+              }),
+            ),
+        }),
+      );
+      expect(sent).toMatchObject({
+        outcome: "ok",
+        runStatus: "cancelled",
+        failureClass: "compute_transport_failed",
+        failureStep: "launch",
+        runtimeProblem: "start-timeout",
+      });
+    }),
+  );
+
+  it.effect("says when Scient asked again because the session closed under the call", () =>
+    Effect.gen(function* () {
+      let submits = 0;
+      const base = gateway();
+      const sent = yield* reported(
+        runScientCompute({ code: "1" }),
+        gateway({
+          submitExecution: (input: { readonly executionId: string }) => {
+            submits += 1;
+            return submits === 1
+              ? Effect.fail(failure("session-not-running"))
+              : base.submitExecution(input);
+          },
+        }),
+      );
+      expect(submits).toBe(2);
+      expect(sent).toMatchObject({ outcome: "ok", sessionRetried: true });
+    }),
+  );
+
+  it.effect("classes a refusal of its own as the caller's to correct, before any runtime", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* reported(runScientComputeFile({ path: "missing.py" }), gateway()),
+      ).toMatchObject({
+        outcome: "error",
+        failureClass: "compute_file_missing",
+        failureOwner: "input",
+        failureStep: "request",
+      });
+      expect(
+        yield* reported(
+          runScientCompute({ code: "1" }),
+          gateway({ submitExecution: () => Effect.fail({ message: `private ${PRIVATE}` }) }),
+        ),
+      ).toMatchObject({ failureClass: "compute_unclassified", failureStep: "submit" });
+    }),
+  );
+});

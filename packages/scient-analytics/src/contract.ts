@@ -364,6 +364,46 @@ const SESSION_START_STEPS = [
   "connection",
   "handshake",
 ];
+/** Where an agent's Compute call failed when no session start step says it more exactly. */
+const COMPUTE_CALL_STEPS = [
+  "workspace",
+  "request",
+  "session",
+  "start",
+  "submit",
+  "execution",
+  "output",
+  "operation",
+];
+/** Why a session got no runtime, or the one it chose did not start; never the runtime's path. */
+const COMPUTE_RUNTIME_PROBLEMS = [
+  "none-found",
+  "store-alias",
+  "selected-missing",
+  "environment-broken",
+  "managed-unavailable",
+  "unsupported-version",
+  "missing-requirement",
+  "unusable",
+  "spawn-missing",
+  "spawn-denied",
+  "spawn-failed",
+  "probe-timeout",
+  "probe-exit",
+  "probe-output",
+  "kernel-install",
+  "host-install",
+  "start-timeout",
+  "start-exited",
+  "kernel-failed",
+  "ports-taken",
+  "bridge-mismatch",
+];
+const COMPUTE_RUNTIME_CHOICES = ["automatic", "explicit", "project"];
+const COMPUTE_SESSION_USES = ["reused", "started", "named", "fresh"];
+const COMPUTE_CALL_ENTRIES = ["console", "file", "cell", "run-file"];
+/** A run's own state, apart from whether the tool that ran it worked. */
+const COMPUTE_RUN_STATUSES = ["succeeded", "failed", "cancelled", "lost", "queued", "running"];
 /** The step of a thread's workspace preparation that failed (ThreadLaunchError operations). */
 const WORKSPACE_PREPARATION_STEPS = [
   "resolve-project",
@@ -466,8 +506,40 @@ function computeOperationProperties(input: Readonly<Record<string, unknown>>) {
       const version = analyticsRuntimeVersion(value);
       return version === undefined ? {} : { runtimeVersion: version };
     }),
+    ...computeStartProperties(input),
     ...listedPackage("packageName", "packageListed", analyticsRequirementName),
     ...listedPackage("missingPackage", "missingPackageListed", analyticsPackageName),
+  };
+}
+
+/** Why a runtime could not be used, how it was chosen and how many there were to choose from. */
+function computeStartProperties(input: Readonly<Record<string, unknown>>) {
+  return {
+    ...optionalClosed(input, "runtimeProblem", COMPUTE_RUNTIME_PROBLEMS),
+    ...optionalClosed(input, "runtimeChoice", COMPUTE_RUNTIME_CHOICES),
+    ...optionalProperties(input, { runtimesFound: "count" }),
+  };
+}
+
+/** An agent's Compute call: how far it got, the session and runtime it used, and its run. */
+function computeCallProperties(input: Readonly<Record<string, unknown>>) {
+  return {
+    ...computeStartProperties(input),
+    ...whenPresent(input, "language", (value) => ({
+      language: COMPUTE_LANGUAGES.has(value) ? (value as string) : "other",
+    })),
+    ...optionalClosed(input, "failureStep", [...SESSION_START_STEPS, ...COMPUTE_CALL_STEPS]),
+    ...optionalClosed(input, "sessionKind", COMPUTE_SESSION_KINDS),
+    ...optionalClosed(input, "sessionUse", COMPUTE_SESSION_USES),
+    ...optionalClosed(input, "entry", COMPUTE_CALL_ENTRIES),
+    ...optionalClosed(input, "runStatus", COMPUTE_RUN_STATUSES),
+    ...optionalClosed(input, "runtimeSource", [...COMPUTE_RUNTIME_SOURCES]),
+    ...optionalClosed(input, "runtimeOrigin", COMPUTE_RUNTIME_ORIGINS),
+    ...whenPresent(input, "runtimeVersion", (value) => {
+      const version = analyticsRuntimeVersion(value);
+      return version === undefined ? {} : { runtimeVersion: version };
+    }),
+    ...optionalProperties(input, { sessionRetried: "boolean", priorFailures: "count" }),
   };
 }
 
@@ -3334,6 +3406,7 @@ function normalizeEvent(
         }),
         ...optionalClosed(input, "answer", TOOL_ANSWERS),
         ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
+        ...computeCallProperties(input),
         // The skill a skill tool loaded or saved, and a saved skill's description, guarded.
         ...guardedNames(input, ["skillName"]),
         ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),

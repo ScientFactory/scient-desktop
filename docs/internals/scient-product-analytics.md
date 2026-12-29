@@ -1166,7 +1166,8 @@ Each comes from the service that owns the outcome, at a seam other changes shoul
   such as `conda`, `venv`, `pyenv`, `homebrew`, `jupyter-kernel`; never an environment's name),
   `runtimeArchitecture` and `privateKernel` (Python launched with Scient's own ipykernel). A
   failed start adds `failureStep`: `admission`, `project`, `discovery`, `verification`, `setup`,
-  `launch`, `connection` or `handshake`. A start refused before any session existed is reported
+  `launch`, `connection` or `handshake`, and the runtime facts listed under
+  [An agent's Compute call](#an-agents-compute-call). A start refused before any session existed is reported
   once from `startSession`. A clean run that waits for room reports one start, with
   `waitedForRoom: true`; its earlier refusals are not failures. A start stopped before it was ready
   is `cancelled`. One a server crash interrupted is `failed` (`app-restart`) when the next server
@@ -1231,9 +1232,49 @@ Once it passed, a failure to launch, connect or become ready may be either's fau
 `unknown`. Adding Scient's private kernel is `scient` (or `external` when the index is unreachable),
 and a full host is `scient`/`capacity-reached`. Prefer `unknown` to a guess when adding a step.
 
-Agents' compute tool failures keep the typed Compute reason as `failureClass`
-(`compute_capacity_reached`, `compute_runtime_missing`, `compute_session_not_running`, ...) with the
-owner from the same rule; the error code stays `compute_failed` so older reports still group.
+### An agent's Compute call
+
+`mcp.tool.invoked` says by itself why a Compute, notebook, results or data tool failed and at what
+step, since no identifier joins it to the session's own events. Handlers note what they learn in
+[`ComputeCallFacts.ts`](../../apps/server/src/telemetry/ComputeCallFacts.ts); every field is
+optional, and a field that is not known is left out rather than guessed.
+
+- **Whether the tool or the code failed:** `outcome: error` is the tool failing. `outcome: ok` with
+  `runStatus: failed` is code that ran and failed. `runStatus` is `succeeded`, `failed`,
+  `cancelled`, `lost`, `queued` or `running` (still going when the wait ended); a notebook run
+  reports its worst cell. A run whose session never started is `ok` with `cancelled` or `lost` and
+  carries the start's `failureStep`, `failureClass` and owner.
+- **Why:** the typed reason is `failureClass` (`compute_capacity_reached`, `compute_runtime_missing`,
+  `compute_session_not_running`, ...), with the owner and `failureCategory` from the rule above. A
+  call Scient's tools refuse themselves has a class from `ComputeRefusal`
+  (`compute_file_missing`, `compute_options_conflict`, ...) and is `input`. `compute_unclassified` is
+  a failure of no known kind: give its error a typed reason. The error code stays `compute_failed`
+  so older reports still group.
+- **Where:** `failureStep` is a session start's own step when it was one, else how far the call had
+  got: `workspace`, `request` (arguments and the file they name), `session` (finding the one named),
+  `start` (a start whose step is not known), `submit`, `execution`, `output`, or `operation` for a
+  tool's work that runs no code. A new tool step calls `atComputeStep`.
+- **Which runtime:** `runtimeProblem` says why none could be used or the chosen one did not start:
+  `none-found`, `store-alias` (only the Microsoft Store shortcuts), `selected-missing`,
+  `environment-broken`, `managed-unavailable`, `unsupported-version`, `missing-requirement`,
+  `unusable`; `spawn-missing`, `spawn-denied`, `spawn-failed`; `probe-timeout`, `probe-exit`,
+  `probe-output`; `kernel-install`, `host-install`; `start-timeout`, `start-exited`,
+  `kernel-failed`, `ports-taken`, `bridge-mismatch`. Code that fails marks its error with
+  `markComputeFailure`. `runtimeChoice` is how the runtime was decided (`automatic`, `explicit` or
+  `project`) and `runtimesFound` how many there were. When a check refused the runtime that should
+  have run, `runtimeSource`, `runtimeOrigin` and `runtimeVersion` describe that one, on the failed
+  `compute-session` too, which up to 0.6.45 said `unresolved`.
+- **What it asked for:** `language`, `entry` (`console`, `file`, `cell`, `run-file`), `sessionKind`
+  and `sessionUse` (`reused`, `started`, `named` by the agent, or `fresh`).
+- **Retry and recovery:** `priorFailures` is how many calls of the same tool failed in this turn
+  since it last answered, counted when the call starts, so `ok` with `priorFailures` is a recovery. An
+  answer resets it even when `runStatus` is `failed`, because the tool worked. Another tool's
+  failures, a new turn and calls from outside clients are not counted. `sessionRetried` is Scient
+  itself asking again because the session closed under the call.
+
+These facts were added after 0.6.45. An older version lacks them, and 0.6.44 and earlier also lack
+`failureClass` and `compute-session`, so a missing field there says nothing about the cause.
+
 Successful `scient_compute_run_file` and `scient_compute_save` calls are counted like
 `scient_compute_run`. A Run File whose program
 failed before its figures could be collected reports that capture failure with the program's own
@@ -1243,8 +1284,8 @@ owner and category instead of Scient's `artifact-collection-failed`.
 
 Never sent: code, cell sources, outputs, error messages or names of exceptions, interpreter and
 environment paths or names, notebook and file names, package names outside the public list, and
-git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin` and
-`runtimeVersion` are closed by the contract itself, so a caller cannot widen them.
+git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin`,
+`runtimeVersion` and an agent call's facts are closed by the contract itself, so a caller cannot widen them.
 
 ## Why a turn or delegated task failed
 

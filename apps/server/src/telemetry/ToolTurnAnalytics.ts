@@ -127,6 +127,14 @@ export class ToolCallLedger {
     return this.stamp(threadId) === stamp;
   }
 
+  /** This tool's failures in the thread's current run since it last answered. */
+  failuresSinceAnswer(threadId: string, tool: string): number {
+    const turn = this.turns.get(threadId);
+    return turn === undefined || turn.runId !== this.working.get(threadId)
+      ? 0
+      : (turn.calls.tallies.get(tool)?.unrecovered ?? 0);
+  }
+
   /**
    * Counts a call for the run that was working when it started (`stamp`, from `stamp`). A call
    * whose run has since ended or been replaced counts in no run.

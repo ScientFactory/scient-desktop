@@ -82,6 +82,26 @@ describe("ToolCallLedger", () => {
     });
   });
 
+  it("counts a tool's failures since it last answered, in the run working now", () => {
+    const ledger = new ToolCallLedger();
+    const tool = "scient_compute_run";
+    const record = (outcome: "ok" | "error", name = tool) =>
+      ledger.record("thread", call(name, outcome), ledger.stamp("thread"));
+    ledger.begin("thread", "run-1");
+    record("error");
+    record("error");
+    record("ok", "scient_compute_sessions");
+    expect(ledger.failuresSinceAnswer("thread", tool)).toBe(2);
+    expect(ledger.failuresSinceAnswer("thread", "scient_compute_sessions")).toBe(0);
+    expect(ledger.failuresSinceAnswer("other-thread", tool)).toBe(0);
+    record("ok");
+    expect(ledger.failuresSinceAnswer("thread", tool)).toBe(0);
+    record("error");
+    ledger.take("thread", "run-1");
+    ledger.begin("thread", "run-2");
+    expect(ledger.failuresSinceAnswer("thread", tool)).toBe(0);
+  });
+
   it("counts every call of a long turn without keeping the calls", () => {
     const ledger = new ToolCallLedger();
     // One failure before ten thousand successes of another tool is still one failure.

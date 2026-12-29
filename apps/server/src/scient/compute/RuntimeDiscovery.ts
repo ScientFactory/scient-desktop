@@ -487,7 +487,7 @@ function projectPythons(context: DiscoveryContext, projectRoot: string) {
   ];
 }
 
-const WINDOWS_STORE_ALIAS =
+export const WINDOWS_STORE_ALIAS =
   "This is the Microsoft Store shortcut, not an installed Python. Install Python or choose another.";
 
 /**

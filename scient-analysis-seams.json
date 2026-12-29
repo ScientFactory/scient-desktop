@@ -35,6 +35,7 @@
     "apps/server/scripts/qualify-compute-backend.ts",
     "apps/server/src/assets/ScientAssetAccess.ts",
     "apps/server/src/assets/ScientAssetClaims.ts",
+    "apps/server/src/telemetry/ComputeCallFacts.ts",
     "apps/server/src/telemetry/ComputeFailures.ts",
     "apps/server/src/telemetry/ComputeOutputAnalytics.ts",
     "apps/server/src/telemetry/ComputeSessionAnalytics.ts",
@@ -426,6 +427,11 @@
       "path": "apps/server/src/telemetry/OperationAnalytics.ts",
       "anchor": "readonly capture?: ComputeCaptureSummary",
       "purpose": "Carry bounded Run File capture receipts through the shared Scient operation observer while preserving its consent fence and terminal deduplication."
+    },
+    {
+      "path": "packages/scient-analytics/src/contract.ts",
+      "anchor": "function computeCallProperties",
+      "purpose": "Reduce an agent's Compute call to closed steps, runtime problems and run states in the shared analytics contract."
     },
     {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",

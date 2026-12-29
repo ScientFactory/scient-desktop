@@ -34,11 +34,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import {
+  atComputeStep,
+  computeRunStatus,
+  noteComputeCall,
+  worstRunStatus,
+} from "../../../telemetry/ComputeCallFacts.ts";
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
 import {
   agentScope,
   computeFailed,
-  toolError,
+  refused,
   useOwnedSession,
   type AgentScope,
   type OwnedSession,
@@ -372,7 +378,8 @@ const requireNotebook = Effect.fn("ScientComputeToolkit.requireNotebook")(functi
   const view = yield* scope.gateway
     .readNotebook({ cwd: scope.cwd, path })
     .pipe(Effect.mapError(computeFailed));
-  if (view === null) return yield* toolError("compute-failed", "This notebook could not be read.");
+  if (view === null)
+    return yield* refused("compute_notebook_unreadable", "This notebook could not be read.");
   return view;
 });
 
@@ -452,7 +459,10 @@ export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")
       .pipe(Effect.mapError(computeFailed));
     const selected = alternatives.runs.find((entry) => entry.revision === input.savedRevision);
     if (input.savedRevision !== undefined && selected === undefined) {
-      return yield* toolError("compute-failed", "That saved notebook revision is unavailable.");
+      return yield* refused(
+        "compute_saved_run_missing",
+        "That saved notebook revision is unavailable.",
+      );
     }
     const images = (selected?.outputs ?? [])
       .flatMap(({ preview }) =>
@@ -625,7 +635,8 @@ export const stopScientNotebook = Effect.fn("ScientComputeToolkit.notebookStop")
   const job = yield* scope.gateway
     .stopNotebookFresh({ cwd: scope.cwd, scriptPath: input.path, runId: input.runId })
     .pipe(Effect.mapError(computeFailed));
-  if (job === null) return yield* toolError("compute-failed", "That notebook run is unavailable.");
+  if (job === null)
+    return yield* refused("compute_saved_run_missing", "That notebook run is unavailable.");
   const stopped = job.progress?.phase === "stopping" && job.outcome !== undefined;
   return {
     status: stopped
@@ -683,6 +694,8 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
   readonly inputs?: ComputeResultsRerunInput["inputs"] | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
+  yield* noteComputeCall({ entry: "cell" });
   if (
     input.fresh ||
     input.sweep !== undefined ||
@@ -690,8 +703,8 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
     input.inputs !== undefined
   ) {
     if (input.cells !== undefined) {
-      return yield* toolError(
-        "compute-failed",
+      return yield* refused(
+        "compute_options_conflict",
         "A fresh notebook run runs every code cell. Omit cells.",
       );
     }
@@ -700,6 +713,12 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       view.cells.find((cell) => cell.parameterCell),
       view.language,
     );
+    yield* atComputeStep("start");
+    yield* noteComputeCall({
+      language: view.language,
+      sessionKind: "notebook-run",
+      sessionUse: "fresh",
+    });
     const freshRun = yield* scope.gateway
       .runNotebookFresh({
         cwd: scope.cwd,
@@ -718,6 +737,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
         ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       })
       .pipe(Effect.mapError(computeFailed));
+    yield* atComputeStep("execution");
     const outcome =
       freshRun.outcome ??
       Option.getOrUndefined(
@@ -735,6 +755,11 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
         runId: freshRun.runId,
       })
       .pipe(Effect.mapError(computeFailed));
+    yield* atComputeStep("output");
+    yield* noteComputeCall({
+      runStatus:
+        outcome === undefined ? "running" : outcome._tag === "failed" ? "failed" : "succeeded",
+    });
     return {
       ...describeNotebook(yield* requireNotebook(scope, input.path)),
       freshRun: current ?? { ...freshRun, ...(outcome === undefined ? {} : { outcome }) },
@@ -752,7 +777,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       (requested === null || requested.has(cell.id)),
   );
   if (targets.length === 0) {
-    return yield* toolError("compute-failed", "None of these cells has code to run.");
+    return yield* refused("compute_notebook_empty", "None of these cells has code to run.");
   }
   const runs = targets.map((cell) => ({
     cellId: cell.id,
@@ -776,6 +801,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       .pipe(Effect.mapError(computeFailed));
     // Subscribe before submitting so a fast run cannot finish unobserved.
     const finished = yield* watchRunsFinished(scope, session.sessionId, [...cellByRun.keys()]);
+    yield* atComputeStep("submit");
     yield* scope.gateway.submitCells({
       cwd: scope.cwd,
       sessionId: session.sessionId,
@@ -797,6 +823,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       })
       .pipe(Effect.mapError(computeFailed));
 
+    yield* atComputeStep("execution");
     // Each history read loads the session's whole run log, so wait on run events and
     // re-read on a slow timer; once events are done or unavailable, poll as before.
     let current = yield* history;
@@ -821,6 +848,17 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
     { _tag: "file", path: input.path },
     runCells,
   );
+  yield* atComputeStep("output");
+  yield* noteComputeCall({
+    runStatus: worstRunStatus(
+      runs.map((run) =>
+        computeRunStatus(
+          executions.find((execution) => execution.request.executionId === run.executionId)?.result
+            ?.status,
+        ),
+      ),
+    ),
+  });
   const settled = executions
     .filter((execution) => cellByRun.has(execution.request.executionId))
     .filter(

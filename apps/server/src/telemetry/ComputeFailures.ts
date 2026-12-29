@@ -1,5 +1,6 @@
-import type { FailureOwner } from "@scientfactory/analytics";
+import { analyticsRuntimeOrigin, type FailureOwner } from "@scientfactory/analytics";
 
+import { rememberBounded } from "./BoundedMap.ts";
 import { packageInstallAttribution, type FailureAttribution } from "./FailureAttribution.ts";
 import { packageInstallFacts } from "./PackageInstallAnalytics.ts";
 
@@ -17,11 +18,56 @@ export type ComputeStartStep =
   /** The runtime opened but ended, or could not do what a session needs, before it was ready. */
   | "handshake";
 
+/** Why a session could not get a runtime, or the one it chose did not start. */
+export type ComputeRuntimeProblem =
+  /** Nothing for the language was found on this computer. */
+  | "none-found"
+  /** Only the Microsoft Store shortcuts were found, which are not an installed Python. */
+  | "store-alias"
+  /** The runtime a person or the project chose is no longer there. */
+  | "selected-missing"
+  | "environment-broken"
+  | "managed-unavailable"
+  | "unsupported-version"
+  | "missing-requirement"
+  /** The check refused it for a reason of the language's own. */
+  | "unusable"
+  /** The program could not be started: absent, not allowed, or another reason. */
+  | "spawn-missing"
+  | "spawn-denied"
+  | "spawn-failed"
+  /** The check started the program, which was silent, ended with an error or answered nonsense. */
+  | "probe-timeout"
+  | "probe-exit"
+  | "probe-output"
+  /** Scient could not add its own kernel, or the private Python that hosts it. */
+  | "kernel-install"
+  | "host-install"
+  /** The runtime was started and never became ready. */
+  | "start-timeout"
+  | "start-exited"
+  | "kernel-failed"
+  | "ports-taken"
+  | "bridge-mismatch";
+
+/** A runtime as discovery describes it; only closed categories of it leave this module. */
+interface FailedRuntime {
+  readonly source: string;
+  readonly languageVersion: string;
+  readonly origin?: string | undefined;
+}
+
 /** What the code that failed knew: the step, whose runtime it was, and the owner if certain. */
 export interface ComputeFailureMark {
   readonly step?: ComputeStartStep;
   readonly managed?: boolean;
   readonly attribution?: FailureAttribution;
+  readonly problem?: ComputeRuntimeProblem;
+  /** How the runtime was decided, and how many were found to decide from. */
+  readonly runtimeChoice?: "automatic" | "explicit" | "project";
+  readonly runtimesFound?: number;
+  /** The runtime that should have run. */
+  readonly runtime?: FailedRuntime;
 }
 
 const marked = new WeakMap<object, ComputeFailureMark>();
@@ -30,6 +76,30 @@ const marked = new WeakMap<object, ComputeFailureMark>();
 export function markComputeFailure<E extends object>(error: E, mark: ComputeFailureMark): E {
   marked.set(error, { ...marked.get(error), ...mark });
   return error;
+}
+
+/** Names the step of an error that has none yet, so a more exact mark is kept. */
+export function markComputeStep<E extends object>(error: E, step: ComputeStartStep): E {
+  return computeFailureMark(error)?.step === undefined
+    ? markComputeFailure(error, { step })
+    : error;
+}
+
+/** The runtime problem already marked on an error, its causes, or a runtime's check. */
+export function computeRuntimeProblem(value: unknown): ComputeRuntimeProblem | undefined {
+  return computeFailureMark(value)?.problem;
+}
+
+/** Why a program did not start, from the platform's own closed reason. */
+export function spawnProblem(cause: unknown): ComputeRuntimeProblem {
+  for (const error of causes(cause)) {
+    const code = fieldOf(error, "code");
+    const reason = fieldOf(error, "reason");
+    const tag = typeof reason === "object" && reason !== null ? fieldOf(reason, "_tag") : reason;
+    if (code === "ENOENT" || tag === "NotFound") return "spawn-missing";
+    if (code === "EACCES" || code === "EPERM" || tag === "PermissionDenied") return "spawn-denied";
+  }
+  return "spawn-failed";
 }
 
 const fieldOf = (value: object, key: string): unknown => (value as Record<string, unknown>)[key];
@@ -55,12 +125,16 @@ const COMPUTE_ERROR_TAGS: ReadonlySet<unknown> = new Set([
   "ComputeGatewayError",
 ]);
 
+/** The outermost typed reason, except that a general one gives way to what it wraps. */
 function computeReason(error: unknown): string | undefined {
+  let general: string | undefined;
   for (const cause of causes(error)) {
     const reason = fieldOf(cause, "reason");
-    if (COMPUTE_ERROR_TAGS.has(fieldOf(cause, "_tag")) && typeof reason === "string") return reason;
+    if (!COMPUTE_ERROR_TAGS.has(fieldOf(cause, "_tag")) || typeof reason !== "string") continue;
+    if (reason !== "operation-failed") return reason;
+    general = reason;
   }
-  return undefined;
+  return general;
 }
 
 /**
@@ -99,17 +173,42 @@ function computeStartAttribution(
   }
 }
 
-/** A start's failure as telemetry sends it: its owner, category and step. */
-export interface ComputeStartFailure extends FailureAttribution {
+/** What a failed start says about its runtime, as telemetry sends it. */
+export interface ComputeStartFacts {
   readonly failureStep?: ComputeStartStep;
+  readonly runtimeProblem?: ComputeRuntimeProblem;
+  readonly runtimeChoice?: "automatic" | "explicit" | "project";
+  readonly runtimesFound?: number;
+  readonly runtimeSource?: string;
+  readonly runtimeOrigin?: string;
+  readonly runtimeVersion?: string;
+}
+
+/** A start's failure as telemetry sends it: its owner, category, step and runtime. */
+export interface ComputeStartFailure extends FailureAttribution, ComputeStartFacts {}
+
+function startFacts(mark: ComputeFailureMark | undefined): ComputeStartFacts {
+  // Without a step this is no start: a runtime that ended later was not refused.
+  if (mark?.step === undefined) return {};
+  const { step, problem, runtimeChoice, runtimesFound, runtime } = mark;
+  return {
+    failureStep: step,
+    ...(problem === undefined ? {} : { runtimeProblem: problem }),
+    ...(runtimeChoice === undefined ? {} : { runtimeChoice }),
+    ...(runtimesFound === undefined ? {} : { runtimesFound }),
+    ...(runtime === undefined
+      ? {}
+      : {
+          runtimeSource: runtime.source,
+          runtimeOrigin: analyticsRuntimeOrigin(runtime.origin),
+          runtimeVersion: runtime.languageVersion,
+        }),
+  };
 }
 
 export function computeStartFailure(error: unknown): ComputeStartFailure {
   const mark = computeFailureMark(error);
-  return {
-    ...computeStartAttribution(computeReason(error), mark),
-    ...(mark?.step === undefined ? {} : { failureStep: mark.step }),
-  };
+  return { ...computeStartAttribution(computeReason(error), mark), ...startFacts(mark) };
 }
 
 /** The attribution of an error that is a failed session start, or undefined for any other. */
@@ -118,8 +217,9 @@ export function failedComputeStart(error: unknown): FailureAttribution | undefin
     (cause) =>
       COMPUTE_ERROR_TAGS.has(fieldOf(cause, "_tag")) && fieldOf(cause, "operation") === "start",
   );
-  return started || computeFailureMark(error) !== undefined
-    ? computeStartAttribution(computeReason(error), computeFailureMark(error))
+  const mark = computeFailureMark(error);
+  return started || mark?.step !== undefined || mark?.attribution !== undefined
+    ? computeStartAttribution(computeReason(error), mark)
     : undefined;
 }
 
@@ -154,19 +254,94 @@ const COMPUTE_TOOL_CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
   compute_operation_failed: "unknown",
 };
 
+/** The same for a program run (Run, for languages without a session). */
+const PROGRAM_CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
+  compute_project_not_initialized: "input",
+  compute_invalid_source: "input",
+  compute_source_changed: "input",
+  compute_runtime_missing: "environment",
+  compute_runtime_invalid: "environment",
+  compute_run_not_found: "input",
+  compute_run_already_finished: "input",
+  compute_run_already_active: "input",
+  compute_runtime_queue_full: "scient",
+  compute_invalid_cursor: "input",
+  compute_run_data_unavailable: "scient",
+  compute_destination_exists: "input",
+  compute_persistence_failed: "scient",
+  compute_process_failed: "unknown",
+  compute_operation_failed: "unknown",
+};
+
+/** The same for a table a data tool reads or saves. */
+const DATA_CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
+  compute_data_workspace_unavailable: "input",
+  compute_data_source_unavailable: "input",
+  compute_data_source_missing: "input",
+  compute_data_source_untraced: "input",
+  compute_data_view_changed: "input",
+  compute_data_destination_exists: "input",
+  compute_data_invalid_path: "input",
+  compute_data_invalid_columns: "input",
+  compute_data_search_not_saved: "input",
+  compute_data_query_required: "input",
+  compute_data_query_failed: "unknown",
+  compute_data_query_timeout: "unknown",
+  compute_data_runner_failed: "unknown",
+  compute_data_runtime_unavailable: "environment",
+  compute_data_write_failed: "unknown",
+};
+
+/** Typed errors of these tools' other services: their classes, or one class when they say no more. */
+const OTHER_ERRORS: Readonly<
+  Record<
+    string,
+    { readonly prefix: string; readonly owners: Readonly<Record<string, FailureOwner>> } | string
+  >
+> = {
+  AnalysisOperationError: { prefix: "compute_", owners: PROGRAM_CLASS_OWNERS },
+  DataViewError: { prefix: "compute_data_", owners: DATA_CLASS_OWNERS },
+  NotebookError: "compute_notebook_failed",
+  ComputeResultsError: "compute_results_failed",
+};
+
+function otherToolFailure(error: unknown): ComputeToolFailure | undefined {
+  let general: ComputeToolFailure | undefined;
+  for (const cause of causes(error)) {
+    const tag = fieldOf(cause, "_tag");
+    if (typeof tag !== "string" || !Object.hasOwn(OTHER_ERRORS, tag)) continue;
+    const known = OTHER_ERRORS[tag]!;
+    if (typeof known === "string") {
+      general ??= { failureClass: known, failureOwner: "unknown" };
+      continue;
+    }
+    const reason = fieldOf(cause, "reason");
+    if (typeof reason !== "string") continue;
+    const failureClass = `${known.prefix}${reason.replaceAll("-", "_")}`;
+    if (Object.hasOwn(known.owners, failureClass))
+      return { failureClass, failureOwner: known.owners[failureClass]! };
+  }
+  return general;
+}
+
+/** The class of a Compute tool failure that says nothing Scient recognizes. */
+export const UNCLASSIFIED_COMPUTE_FAILURE = "compute_unclassified";
+
 export interface ComputeToolFailure {
   readonly failureClass: string;
   readonly failureOwner: FailureOwner;
+  /** What the failure says beyond its class, when it was a session's start or a package's. */
+  readonly facts?: ComputeStartFacts & Partial<Pick<FailureAttribution, "failureCategory">>;
 }
 
 /**
- * The closed class and owner of a Compute error an agent's tool call failed with, from its typed
- * `reason` and marks; undefined for any other error. A failed start or package add has the same
+ * The closed class and owner of an error an agent's Compute tool call failed with, from its typed
+ * `reason` and marks; undefined for an error of no known kind. A failed start or package add has the same
  * owner here as in its own event.
  */
 export function computeToolFailure(error: unknown): ComputeToolFailure | undefined {
   const reason = computeReason(error);
-  if (reason === undefined) return undefined;
+  if (reason === undefined) return otherToolFailure(error);
   const failureClass = `compute_${reason.replaceAll("-", "_")}`;
   if (!Object.hasOwn(COMPUTE_TOOL_CLASS_OWNERS, failureClass)) return undefined;
   const install = packageInstallFacts(error);
@@ -177,5 +352,29 @@ export function computeToolFailure(error: unknown): ComputeToolFailure | undefin
   return {
     failureClass,
     failureOwner: known?.failureOwner ?? COMPUTE_TOOL_CLASS_OWNERS[failureClass]!,
+    ...(known === undefined
+      ? {}
+      : {
+          facts: {
+            ...startFacts(computeFailureMark(error)),
+            failureCategory: known.failureCategory,
+          },
+        }),
   };
 }
+
+const MAX_REMEMBERED_STARTS = 256;
+/**
+ * Why recent sessions never became ready, by session id, in local memory only. A run that starts
+ * its own session is answered before that session starts, so its caller asks here afterwards.
+ */
+const failedStarts = new Map<string, ComputeToolFailure>();
+
+export function rememberFailedStart(sessionId: string, error: unknown): void {
+  const failure = computeToolFailure(error);
+  if (failure !== undefined)
+    rememberBounded(failedStarts, sessionId, failure, MAX_REMEMBERED_STARTS);
+}
+
+export const failedStartOf = (sessionId: string): ComputeToolFailure | undefined =>
+  failedStarts.get(sessionId);

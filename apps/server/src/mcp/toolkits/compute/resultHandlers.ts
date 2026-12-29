@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
-import { agentScope, computeFailed } from "./agentComputeScope.ts";
+import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
 import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
@@ -167,7 +167,10 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
   const scope = yield* agentScope();
   if (input.revision !== undefined || input.output !== undefined) {
     if (input.revision === undefined || input.output === undefined)
-      return yield* computeFailed({ message: "Provide both a revision and its output name." });
+      return yield* refused(
+        "compute_options_conflict",
+        "Provide both a revision and its output name.",
+      );
     return {
       scripts: [],
       outputContent: yield* scope.gateway
@@ -255,9 +258,10 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
     const resolution = resolutions[0];
     const rows = resolution?._tag === "resolved" ? resolution.table : null;
     if (rows == null || rows.length === 0)
-      return yield* computeFailed({
-        message: `Revision ${input.revision} has no table ${input.output} Scient can show.`,
-      });
+      return yield* refused(
+        "compute_result_missing",
+        `Revision ${input.revision} has no table ${input.output} Scient can show.`,
+      );
     const cell = (text: string) => text.replaceAll("|", "\\|").replaceAll("\n", " ");
     const line = (row: ReadonlyArray<string>) => `| ${row.map(cell).join(" | ")} |`;
     const caption = input.alt ?? input.output.replace(/^.*\//u, "").replace(/\.[^.]+$/u, "");
@@ -277,9 +281,10 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
       .pipe(Effect.mapError(computeFailed));
     const resolution = resolutions[0];
     if (resolution?._tag !== "resolved" || resolution.value === null)
-      return yield* computeFailed({
-        message: `Revision ${input.revision} has no value ${input.pointer} in ${input.output}.`,
-      });
+      return yield* refused(
+        "compute_result_missing",
+        `Revision ${input.revision} has no value ${input.pointer} in ${input.output}.`,
+      );
     return { markdown: formatResultValueMarkdown(resolution.value, target) };
   }
   const { src } = yield* scope.gateway

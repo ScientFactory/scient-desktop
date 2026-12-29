@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { fromGitBashDrive } from "../../../workspace/hostDrivePath.ts";
-import { toolError, type AgentScope } from "./agentComputeScope.ts";
+import { refused, type AgentScope } from "./agentComputeScope.ts";
 
 /**
  * Relative paths start at the chat's workspace root (project folder or the chat's worktree),
@@ -89,7 +89,9 @@ export const projectFilePath = (scope: AgentScope, path: string, what = "") =>
     Effect.flatMap((located) =>
       located._tag === "inside"
         ? Effect.succeed(located.relativePath)
-        : Effect.fail(toolError("compute-failed", outsideWorkspaceMessage(scope, path, what))),
+        : Effect.fail(
+            refused("compute_path_outside_workspace", outsideWorkspaceMessage(scope, path, what)),
+          ),
     ),
   );
 
