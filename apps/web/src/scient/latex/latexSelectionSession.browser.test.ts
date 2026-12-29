@@ -226,6 +226,21 @@ describe("LaTeX document object selection", () => {
     pointer(window, "pointerup", view.dom.firstElementChild!);
     expect(view.state.selection.head).toBeLessThan(position);
     expect(view.state.selection.anchor).toBeGreaterThan(position);
+
+    // Focus restoration can reset the native caret before the first move.
+    const start = view.coordsAtPos(2);
+    view.dom.firstElementChild!.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        ...press,
+        clientX: start.left + 1,
+        clientY: (start.top + start.bottom) / 2,
+      }),
+    );
+    native.collapse(view.dom.firstElementChild!.firstChild!, 0);
+    pointer(window, "pointermove", element);
+    pointer(window, "pointerup", element);
+    expect(view.state.selection.anchor).toBe(2);
+    expect(view.state.selection.head).toBe(position + 1);
   });
 
   it.each(["latexRichPreview"])(

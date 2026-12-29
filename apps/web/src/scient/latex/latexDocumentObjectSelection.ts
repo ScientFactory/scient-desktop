@@ -96,7 +96,9 @@ export function latexDocumentObjectSelection() {
         }
         if (!drag.locked) {
           const native = view.dom.ownerDocument.getSelection();
-          if (native?.anchorNode && view.dom.contains(native.anchorNode)) {
+          // Focus can restore the old caret before the first move. Only an
+          // extended native selection can supersede the press position.
+          if (native?.anchorNode && !native.isCollapsed && view.dom.contains(native.anchorNode)) {
             const owner =
               native.anchorNode.nodeType === 1
                 ? (native.anchorNode as Element)
