@@ -1009,9 +1009,11 @@ function SpreadsheetGrid(props: {
         copy();
         return;
       }
+      // SCIENT-FORK: While editing, single steps and pages go on past the filled cells.
+      const on = editing && !command && /^(?:Arrow|Page)/.test(event.key);
       const limits = {
-        rows: Math.max((used?.bottom ?? 0) + 1, selection.focus.row + 1),
-        cols: Math.max((used?.right ?? 0) + 1, selection.focus.col + 1),
+        rows: on ? lastCell.row + 1 : Math.max((used?.bottom ?? 0) + 1, selection.focus.row + 1),
+        cols: on ? lastCell.col + 1 : Math.max((used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       };
       const { merges, hidden } = layout;

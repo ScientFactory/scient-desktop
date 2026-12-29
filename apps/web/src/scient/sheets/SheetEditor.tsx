@@ -111,6 +111,14 @@ function CellEditor(props: {
     // It keeps the focus while its cell is out of sight, so it is only made invisible.
     field.style.opacity = typing && cell ? "1" : "0";
     field.style.pointerEvents = typing && cell ? "auto" : "none";
+    // A long text is wider than its cell.
+    const typed = typing &&
+      cell && {
+        left: cell.left,
+        top: cell.top,
+        width: Math.max(cell.width, field.offsetWidth),
+        height: Math.max(cell.height, field.offsetHeight),
+      };
 
     const range = grid.range();
     const chosen = typing ? undefined : rect(range);
@@ -137,10 +145,14 @@ function CellEditor(props: {
       : noted && touching(noted, range)
         ? around(noted, range)
         : noted;
-    const spot = about && rect(about);
+    const spot =
+      about &&
+      (refused && typing && boxName(boxOf(refused.at)) === boxName(boxOf(typing.at))
+        ? typed
+        : rect(about));
     const { offsetWidth: width = 0, offsetHeight: height = 0 } = beside.current ?? {};
-    // Beside the cells it is about, and never over the selected ones.
-    const next = rect(range);
+    // Beside the cells it is about, and never over the selected ones or what is being typed.
+    const next = typed ?? rect(range);
     const places = spot
       ? [
           { left: spot.left + spot.width + (items.length > 0 && !typing ? 28 : 6), top: spot.top },
@@ -485,6 +497,7 @@ function CellEditor(props: {
             if (!typing) begin({ at, how: "over", was: "" });
             editing.typed({ kind: "enter", sheet, at, text: event.currentTarget.value });
             if (refused) setRefused(undefined);
+            place();
           }}
           onPaste={(event) => {
             if (typing) return;
