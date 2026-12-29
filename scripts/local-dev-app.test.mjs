@@ -512,27 +512,34 @@ describe("local dev app identity", () => {
   });
 
   it("shows on screen what needs the owner, once per change", async () => {
+    const { paths } = fixture();
+    NodeFS.mkdirSync(paths.stateRoot, { recursive: true });
     const shown = [];
     const start = (result, problem) =>
-      shareDevelopmentIdentity(
-        { stateRoot: "/repo/.scient-next" },
-        {
-          loadIdentity: async () => ({
-            importDevIdentity: async () => ({ refreshNotice: "2 new connectors", ...result }),
-            describeImport: () => undefined,
-            sharedSignInProblem: async () => problem,
-          }),
-          writeLine: () => {},
-          notify: (message) => shown.push(message),
-        },
-      );
+      shareDevelopmentIdentity(paths, {
+        loadIdentity: async () => ({
+          importDevIdentity: async () => ({ refreshNotice: "2 new connectors", ...result }),
+          describeImport: () => undefined,
+          sharedSignInProblem: async () => {
+            if (problem instanceof Error) throw problem;
+            return problem;
+          },
+        }),
+        writeLine: () => {},
+        notify: (message) => shown.push(message),
+      });
     await start({ status: "imported", newNotice: true });
     await start({ status: "imported", newNotice: false });
+    await start({ status: "imported", newNotice: false }, "Not running");
     await start({ status: "imported", newNotice: false }, "Not running");
     await start({ status: "disabled" }, "Not running");
     assert.equal(shown.length, 2);
     assert.match(shown[0], /2 new connectors.*refresh --apply/u);
     assert.equal(shown[1], "Not running");
+    await start({ status: "imported" });
+    await start({ status: "imported" }, "Not running");
+    assert.deepEqual(shown.slice(2), ["Not running"]);
+    await start({ status: "imported" }, new Error("Could not check"));
   });
 
   it("does not start the identity home while a seed fills it", async () => {

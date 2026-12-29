@@ -292,20 +292,22 @@ after changing either one.
 Each developer can share one local identity across trusted worktrees. It has two
 sources, and nothing a candidate changes goes back to either:
 
-- **The installed app**, for everything that needs no password: models, favorites,
-  providers, preferences, browser profile names, keybindings, themes and personal
-  skills. Every candidate start reads them, so there is nothing to refresh.
-- **The identity home**, for what does: Accounts & secrets, keys, connectors, the
+- **The installed app** supplies models, favorites, providers, preferences,
+  browser profiles, keybindings, themes and personal skills.
+- **The identity home** supplies Accounts & secrets, keys, connectors, the
   Overleaf token and website sign-ins. It is one dev app with its data in
-  `~/.scient-next/dev-identity`. The original file-based setup copies from it when
-  a candidate starts. Protected copies use explicit sync and reuse their own local
-  state at launch.
+  `~/.scient-next/dev-identity`.
 
-Model and provider settings always match the installed app after a restart. Any
-other preference, theme or skill you change in a candidate stays as you left it,
-and what you delete in the installed app goes from the candidate too unless you
-changed it there. A home that was never seeded from the installed app supplies its
-own settings instead.
+File-based candidates read both sources at startup. Protected candidates read
+them only on explicit sync and reuse their local state at launch. A home that
+was never seeded from this installation supplies its own settings instead.
+
+Each import replaces model and provider settings. Make lasting changes to
+those settings in the installed app. Other preferences, profiles and personal
+files follow the installed app until you edit or delete them in a candidate.
+When you delete one in the installed app, the next import removes its unchanged
+copy. On the first upgrade, an older candidate follows changes to personal
+files that still match the identity home. It keeps files that differ.
 
 Set it up once, from an up-to-date checkout:
 
@@ -339,10 +341,12 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   The command skips website sessions that would require a Safe Storage
   prompt. Sign in again inside the app for any missing sessions.
 - Refresh the home when a password, key or connector changed in the installed app.
-  A candidate start notices this from file names and dates, never by opening a
-  record, and says so once in a macOS notification and in `pnpm dev:app:logs`. A
-  new model or provider whose key the home lacks waits for the refresh instead of
-  appearing broken. `pnpm dev:identity refresh` shows the last import date and
+  At startup a file-based candidate compares record names, dates and connector
+  settings without opening installed secrets. It logs changes in
+  `pnpm dev:app:logs` and sends one macOS notification per change per candidate.
+  Removal notices for connectors start after a seed or refresh with this version.
+  A new model or provider whose key is missing waits for the refresh.
+  `pnpm dev:identity refresh` shows the last import date and
   installed provider and profile counts without opening Keychain.
   Stop the identity app in its registered checkout, run
   `pnpm dev:identity refresh --apply`, then restart the home and candidates.
@@ -354,7 +358,7 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   To take the installed values even for edited settings, add
   `--replace-preferences` to the home refresh. To do the same in a candidate,
   use `SCIENT_DEV_IDENTITY=replace-preferences pnpm dev:app:start` for one
-  launch. Both options overwrite matching local preferences; in a candidate that
+  launch. Both options overwrite matching local preferences. In a candidate that
   includes keybindings, themes and personal skills.
 - For protected sync on macOS, update both checkouts to protocol 4. In a
   fresh candidate run `SCIENT_DEV_IDENTITY=off pnpm dev:app:start`. Open
@@ -384,16 +388,17 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
   Scient-managed Codex sign-in (it refreshes in place; Cursor's fixed key is
   copied), signing keys, cloud links, databases, threads, projects and the
   environment id. An MCP server, device host, cloud voice or usage-limit entry
-  that needs a saved token stays out of candidates too, since its token does. A dev app keeps its own accounts key, saved secret-request
+  that needs a saved token stays out of candidates too, since its token does.
+  A dev app keeps its own accounts key, saved secret-request
   answers, Accounts senders, per-thread profile choices, profile sharing and the
   browser profiles only it has. An account whose changed password still waits
   to be copied to a password store stays the dev app's, password included,
   until that copy is written. The home's records are re-encrypted under the dev
   app's key. If a key is missing, keep the original
   data intact and recover access before syncing. Connector folders
-  inside the home are copied with the connector, again only when one changed on
-  either side; a folder elsewhere is used in
-  place and never deleted by a dev app.
+  inside the home are copied with the connector. Repeat starts compare file
+  metadata and package listings to skip unchanged folders. A folder elsewhere
+  is used in place and never deleted by a dev app.
 - Website sign-ins are read and decrypted only in a private
   `dev-identity-staging` folder inside the receiving app's own data, removed
   when the copy ends and on the next start if a copy stopped.
@@ -507,8 +512,9 @@ discovery. For a clean sign-in test, use fresh app state and
 `SCIENT_DEV_IDENTITY=off`; disabling discovery does not clear a profile or
 remove a broker the profile was explicitly configured to use.
 
-If sharing is on but nothing answers at the socket, a candidate start says so in a
-macOS notification and in `pnpm dev:app:logs`.
+If sharing is on but nothing answers at the socket, each candidate sends a
+macOS notification once per outage and logs the problem at each start in
+`pnpm dev:app:logs`.
 
 ## State And Project Safety
 
@@ -519,17 +525,17 @@ macOS notification and in `pnpm dev:app:logs`.
   ([state profiles](./dev-app-review.md#state-profiles)). Candidate worktrees
   always use their own isolated state roots.
 - Do not copy data into a stable profile by hand.
-- Never seed the dev app from live T3 or current-Scient data. Use synthetic or
-  deliberately created candidate state. The one exception is the owner's own
-  `pnpm dev:identity seed`, which reads the installed app and writes only the
-  identity home.
+- Use synthetic or deliberately created candidate state for tests. The owner's
+  identity workflow above is the only exception for installed Scient data.
+  Never copy live app state by hand or use live T3 data.
 - A project folder may be opened by the dev app, but app sessions, settings,
   browser partitions, credentials, and databases remain in the owning dev
-  state root, except for the identity a candidate copies from the identity home.
+  state root. The identity workflow reads the installed preferences and the
+  identity home without writing back to either during candidate startup.
 - Provider CLI authentication remains external-provider state. Do not copy
   production credentials into the repository or dev state; the identity home's
-  `seed` is the only path that brings the owner's installed-app accounts into dev
-  state, and only on the owner's request.
+  `seed` and `refresh` commands import the owner's installed-app accounts only
+  on the owner's request.
 
 ## Status, Recovery, And Removal
 

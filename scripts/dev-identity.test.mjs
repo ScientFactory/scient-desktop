@@ -406,6 +406,11 @@ describe("importDevIdentity", () => {
     await start();
     assert.deepEqual(NodeFS.readdirSync(to()), ["big"]);
     assert.equal(NodeFS.readFileSync(to("big", "server.py"), "utf8"), "1");
+
+    // On a case-insensitive volume the old spelling must not remove the new copy.
+    NodeFS.renameSync(from("big"), from("Big"));
+    await start();
+    assert.equal(NodeFS.readFileSync(to("Big", "server.py"), "utf8"), "1");
   });
 
   it("places website sign-ins in the profiles a new dev app will open, once", async () => {
@@ -1065,6 +1070,11 @@ describe("seedDevIdentityHome", () => {
     assert.equal((await start()).refreshNotice, undefined);
     save(file, { ...local(file("connectors", "one")), url: "https://two.example/mcp" });
     assert.match((await start()).refreshNotice, /1 connector added or changed/u);
+    save(file, { ...local(file("connectors", "one")), enabled: false });
+    assert.match((await start()).refreshNotice, /1 connector added or changed/u);
+    write(file("scient-extensions.json"), JSON.stringify({ formatVersion: 3, connectors: [] }));
+    assert.match((await start()).refreshNotice, /1 connector removed/u);
+    assert.equal((await start()).newNotice, false);
   });
 
   it("leaves out entries whose stored token never travels, and an unusable fallback", async () => {
@@ -1103,6 +1113,93 @@ describe("seedDevIdentityHome", () => {
     write(file("client-settings.json"), JSON.stringify({ language: "fr" }));
     await start();
     assert.equal(readJson(client).language, "fr");
+  });
+
+  it("merges profiles by id even when one app uses a wrapped client settings document", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) =>
+      write(
+        file("client-settings.json"),
+        JSON.stringify({
+          settings: { language: "en", browserProfiles: [{ id: "old" }] },
+        }),
+      ),
+    );
+    await start();
+    const client = NodePath.join(target, "client-settings.json");
+    write(
+      client,
+      JSON.stringify({ language: "he", browserProfiles: [{ id: "old" }, { id: "mine" }] }),
+    );
+    write(
+      file("client-settings.json"),
+      JSON.stringify({
+        settings: { language: "fr", browserProfiles: [{ id: "new" }] },
+      }),
+    );
+    await start();
+    const doc = readJson(client);
+    assert.deepEqual(doc.settings ?? doc, {
+      language: "he",
+      browserProfiles: [{ id: "mine" }, { id: "new" }],
+    });
+
+    // A pre-upgrade import had just one fingerprint for the entire wrapped document.
+    const settings = { language: "en", browserProfiles: [{ id: "old" }] };
+    const digest = NodeCrypto.createHash("sha256").update(JSON.stringify(settings)).digest("hex");
+    write(client, JSON.stringify({ settings }));
+    write(
+      NodePath.join(target, DEV_IDENTITY_MARKER),
+      JSON.stringify({
+        status: "imported",
+        preferences: { "client:settings": digest },
+      }),
+    );
+    await start();
+    assert.deepEqual(readJson(client), { language: "fr", browserProfiles: [{ id: "new" }] });
+  });
+
+  it("updates an old candidate's unchanged files without replacing local edits", async () => {
+    const { file, home, target, start } = await seededCandidate(({ file }) => {
+      write(file("themes", "sun.json"), "old");
+      write(file("themes", "moon.json"), "old");
+      write(file("keybindings.json"), "[]");
+    });
+    // Previous launchers copied these from the home once and kept no file fingerprints.
+    write(
+      NodePath.join(target, DEV_IDENTITY_MARKER),
+      JSON.stringify({
+        status: "imported",
+        home: home.root,
+        preferences: {},
+      }),
+    );
+    write(NodePath.join(target, "settings.json"), "{}");
+    write(NodePath.join(target, "themes", "sun.json"), "old");
+    write(NodePath.join(target, "themes", "moon.json"), "local");
+    write(NodePath.join(target, "keybindings.json"), "[]");
+    write(file("themes", "sun.json"), "new");
+    write(file("themes", "moon.json"), "new");
+    NodeFS.rmSync(file("keybindings.json"));
+    await start();
+    const theme = (name) => NodeFS.readFileSync(NodePath.join(target, "themes", name), "utf8");
+    assert.equal(theme("sun.json"), "new");
+    assert.equal(theme("moon.json"), "local");
+    assert.equal(NodeFS.existsSync(NodePath.join(target, "keybindings.json")), false);
+  });
+
+  it("keeps personal files while the installed app's folder is unavailable", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) =>
+      write(file("keybindings.json"), "[]"),
+    );
+    await start();
+    const keys = NodePath.join(target, "keybindings.json");
+    NodeFS.renameSync(file(), file() + "-away");
+    assert.equal((await start()).status, "copy-failed");
+    assert.equal(NodeFS.readFileSync(keys, "utf8"), "[]");
+    NodeFS.renameSync(file() + "-away", file());
+    write(file("keybindings.json"), "[{}]");
+    await start();
+    assert.equal(NodeFS.readFileSync(keys, "utf8"), "[{}]");
   });
 
   it("follows themes and skills, keeping the ones changed here", async () => {
@@ -1170,13 +1267,14 @@ describe("seedDevIdentityHome", () => {
     write(NodePath.join(target, "themes", "Sky.json"), "mine");
     NodeFS.renameSync(file("themes", "Sky.json"), file("themes", "sky.json"));
     NodeFS.renameSync(file("themes", "Sea.json"), file("themes", "sea.json"));
+    write(file("themes", "sea.json"), "new");
     await start();
     const contents = NodeFS.readdirSync(NodePath.join(target, "themes")).map((name) => [
       name.toLowerCase(),
       NodeFS.readFileSync(NodePath.join(target, "themes", name), "utf8"),
     ]);
     assert.ok(contents.some(([name, text]) => name === "sky.json" && text === "mine"));
-    assert.ok(contents.some(([name]) => name === "sea.json"));
+    assert.ok(contents.some(([name, text]) => name === "sea.json" && text === "new"));
   });
 
   it("refuses while the home app runs, and a second seed without --force", async () => {

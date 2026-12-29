@@ -857,12 +857,21 @@ export async function shareDevelopmentIdentity(
   // The launch log is rarely read, so what needs the owner also shows on screen, once per change.
   if (result.newNotice)
     notify(`In the installed app: ${result.refreshNotice}. Run pnpm dev:identity refresh --apply.`);
-  if (result.status !== "disabled") {
-    const problem = await identity.sharedSignInProblem?.();
-    if (problem) {
-      writeLine(problem);
-      notify(problem);
+  if (result.status === "disabled" || !identity.sharedSignInProblem) return;
+  // Remember the outage across launcher processes, including apps using protected sync.
+  const warned = NodePath.join(paths.stateRoot, ".dev-chatgpt-unavailable");
+  try {
+    const problem = await identity.sharedSignInProblem();
+    if (!problem) {
+      NodeFS.rmSync(warned, { force: true });
+      return;
     }
+    writeLine(problem);
+    if (pathExists(warned)) return;
+    notify(problem);
+    NodeFS.writeFileSync(warned, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    writeLine(`Could not check or report the shared ChatGPT sign-in (${String(error)}).`);
   }
 }
 
