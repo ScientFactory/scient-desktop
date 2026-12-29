@@ -21,6 +21,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn, isMacPlatform } from "~/lib/utils";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 
 import { copiedMark } from "./sheetClipboard";
 import type { SheetDocument, SheetState } from "./sheetDocument";
@@ -339,14 +340,7 @@ function CellEditor(props: {
       }
       return;
     }
-    if (event.key === "F6") {
-      const near = beside.current?.querySelector("button");
-      const next =
-        near ?? root.closest("[data-office-editor]")?.querySelector("[data-sheet-toolbar] button");
-      if (!(next instanceof HTMLElement)) return;
-      done();
-      next.focus();
-    } else if (event.key === "Enter" || event.key === "Tab") {
+    if (event.key === "Enter" || event.key === "Tab") {
       if (command || event.altKey) return;
       done();
       const by = event.shiftKey ? -1 : 1;
@@ -528,10 +522,13 @@ function CellEditor(props: {
         ) : null}
         {refused || notes ? (
           <div
+            {...(!refused && notes?.some(({ others }) => others.length > 0)
+              ? workspaceAreaProps("sheet-notes", 5)
+              : undefined)}
             ref={beside}
             role="status"
             onKeyDown={(event) => {
-              if (event.key !== "Escape" && event.key !== "F6") return;
+              if (event.key !== "Escape") return;
               event.preventDefault();
               event.stopPropagation();
               input.current?.focus({ preventScroll: true });

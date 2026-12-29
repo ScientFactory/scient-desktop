@@ -4,6 +4,7 @@ import { use, useSyncExternalStore } from "react";
 import { FileSurfaceAction } from "~/components/files/fileSurfaceChrome";
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
 
 import { FileNotice } from "../fileSurfaces/FileNotice";
 import { sheetMessage } from "./sheetMessages";
@@ -54,10 +55,10 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
     <>
       <div
         data-sheet-toolbar=""
-        aria-keyshortcuts="F6"
+        {...workspaceAreaProps("sheet-tools", 6)}
         // Before the tooltip of the button takes the key for itself.
         onKeyDownCapture={(event) => {
-          if (event.key !== "Escape" && event.key !== "F6") return;
+          if (event.key !== "Escape") return;
           event.preventDefault();
           grid?.root.focus({ preventScroll: true });
         }}

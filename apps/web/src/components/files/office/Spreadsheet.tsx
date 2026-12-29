@@ -40,6 +40,7 @@ import {
 } from "./sheet-paint";
 import { externalUrl } from "./links";
 // SCIENT-FORK:START
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { readingArrowKey } from "~/scient/bidi/readingArrowKey";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -979,6 +980,8 @@ function SpreadsheetGrid(props: {
     };
     // SCIENT-FORK:END
     const key = (event: KeyboardEvent) => {
+      // SCIENT-FORK: The editor's own buttons lie over the cells.
+      if (isElementOfAnyWindow(event.target) && event.target.closest("button")) return;
       if (event.key === "Escape") quote.current?.(null); // SCIENT-FORK
       if (event.key === "Escape" && (resizing || event.repeat)) {
         event.preventDefault();

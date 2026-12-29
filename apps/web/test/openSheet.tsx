@@ -4,6 +4,7 @@ import { expect, vi } from "vite-plus/test";
 
 import Spreadsheet from "~/components/files/office/Spreadsheet";
 import { randomUUID } from "~/lib/utils";
+import { startWorkspaceFocusIn } from "~/lib/workspaceFocus";
 import type { SheetDocument } from "~/scient/sheets/sheetDocument";
 import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 import { render } from "./render";
@@ -23,9 +24,12 @@ export async function openSheet() {
   const panel = document.createElement("div");
   panel.style.cssText = "display:flex;width:720px;height:440px";
   panel.className = "bg-background text-foreground";
+  panel.dataset.workspaceArea = "panel";
+  panel.dataset.workspaceOrder = "4";
   document.body.append(panel);
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(() => panel.remove());
+  cleanup.defer(startWorkspaceFocusIn(document));
   let sheet: SheetDocument | null = null;
   cleanup.use(
     await render(

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import { moveWorkspaceFocus } from "~/lib/workspaceFocus";
 import { openSheet } from "../../../test/openSheet";
 
 const typing = () =>
@@ -13,7 +14,7 @@ it("can be left and used with the keyboard alone", async () => {
   expect(root.getAttribute("aria-readonly")).toBe("false");
   root.focus();
   await vi.waitFor(() => expect(document.activeElement).toBe(field));
-  await userEvent.keyboard("{F6}");
+  moveWorkspaceFocus(1);
   const toolbar = panel.querySelector("[data-sheet-toolbar]")!;
   expect(toolbar.contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{Escape}");
@@ -35,7 +36,7 @@ it("offers the other readings of every column that was pasted, also to the keybo
     return status;
   });
   expect(notes.scrollHeight).toBeGreaterThan(notes.clientHeight);
-  await userEvent.keyboard("{F6}");
+  moveWorkspaceFocus(1);
   const buttons = [...notes.querySelectorAll("button")];
   expect(document.activeElement).toBe(buttons[0]);
   buttons.at(-1)!.focus();
@@ -43,6 +44,11 @@ it("offers the other readings of every column that was pasted, also to the keybo
     notes.getBoundingClientRect().bottom + 1,
   );
   await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(field);
+  moveWorkspaceFocus(1);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(notes.querySelectorAll("button")[0]!.textContent).toBe("Text"));
+  expect(grid.active()).toEqual({ row: 2, col: 1 });
   expect(document.activeElement).toBe(field);
 });
 
