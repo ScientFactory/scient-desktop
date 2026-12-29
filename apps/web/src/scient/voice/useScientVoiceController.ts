@@ -32,6 +32,9 @@ import type { VoiceWavClip } from "./voiceWavEncoder.ts";
 import { useBeginVoiceAnalytics, useRecordScientAnalytics } from "../analytics/client.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
 
+import { observation, elapsed, type Observe } from "../analytics/experience";
+import { languageGroup, type Dictation } from "./dictationMeasure";
+
 export type VoicePhase =
   | "idle"
   | "setup-prompt"
@@ -206,6 +209,25 @@ export function useScientVoiceController({
   const recordingTranscriberRef = useRef<VoiceJobTranscriber | null>(null);
   const recordingEngineRef = useRef<RecordingEngine>("local");
   const [chatGptOfferedState, setChatGptOffered] = useState(false);
+  const attempt = useRef<Dictation | undefined>(undefined);
+  const previous = useRef<{
+    context: string | undefined;
+    engine: string;
+    at: number;
+    failed: boolean;
+  } | null>(null);
+  const setup = useRef<Observe | undefined>(undefined);
+  const dimensions = {
+    destination: draftOrigin ? "composer" : "field",
+    languageGroup: languageGroup(languagePreference),
+  };
+  const failedRecording = useStableCallback((reason: string) => {
+    const active = attempt.current;
+    if (!active) return;
+    active.observe("mic_failed", { ...active.fields, reason, elapsedMs: elapsed(active.start) });
+    attempt.current = undefined;
+    if (previous.current) previous.current.failed = true;
+  });
   const beginVoiceAnalytics = useBeginVoiceAnalytics(environmentId);
   const [{ localPhase, errorMessage, microphonePermissionDenied }, dispatchController] = useReducer(
     (
@@ -293,6 +315,7 @@ export function useScientVoiceController({
   const phase: VoicePhase = localPhase !== "idle" ? localPhase : (job?.phase ?? "idle");
 
   const setPhase = useStableCallback((next: VoicePhase) => {
+    if (next === "setup-prompt") setup.current?.("setup");
     phaseRef.current = next;
     setPhaseState(next);
   });
@@ -305,6 +328,10 @@ export function useScientVoiceController({
   });
 
   const recorder = useVoiceRecorder({
+    onTrackEnded: () => {
+      const active = attempt.current;
+      active?.observe("interrupted", { ...active.fields, reason: "track-ended" });
+    },
     onAutoStop: (clip) => autoStopRef.current(clip),
   });
   const {
@@ -331,7 +358,23 @@ export function useScientVoiceController({
     const correctionRequested =
       correctionEnabled && correctionClient !== null && environmentId !== undefined;
     const recordingEngine = recordingEngineRef.current;
+    const measure = attempt.current;
+    attempt.current = undefined;
+    if (measure) {
+      measure.start = performance.now();
+      measure.fields.autoSend = send;
+      measure.fields.correction = correctionRequested
+        ? "unknown"
+        : correctionEnabled
+          ? "unavailable"
+          : "disabled";
+      measure.observe("committed", {
+        ...measure.fields,
+        elapsedMs: elapsed(recordingStartedAtRef.current),
+      });
+    }
     const { done } = startVoiceJob({
+      measure,
       ownerKey,
       clip,
       send,
@@ -343,7 +386,7 @@ export function useScientVoiceController({
       recordAnalytics: beginVoiceAnalytics(),
       messages: m,
       deliver: origin
-        ? captureVoiceDraftDelivery(origin)
+        ? captureVoiceDraftDelivery(origin, measure)
         : (text, sendText) => {
             if (localFieldKeyRef.current !== fieldKey) return;
             routeCompletedVoiceTranscription(completionCallbacksRef, text, sendText);
@@ -363,8 +406,32 @@ export function useScientVoiceController({
   const beginRecording = async (
     recordingEngine: RecordingEngine,
     modelId?: string,
+    modelBytes?: number,
   ): Promise<void> => {
     const operation = (operationRef.current += 1);
+    const notify = observation(environmentId, "dictation", dimensions);
+    const engineClass = engineClassOf(recordingEngine);
+    const prev = notify && previous.current?.context === notify.context ? previous.current : null;
+    const fields = {
+      ...dimensions,
+      ...(modelBytes && modelBytes > 0
+        ? {
+            modelSize:
+              modelBytes < 256 * 1024 ** 2 ? "small" : modelBytes < 1024 ** 3 ? "medium" : "large",
+          }
+        : {}),
+      engineClass,
+      switched: !!prev && prev.engine !== engineClass,
+      recovered: !!prev?.failed && elapsed(prev.at) < 60_000,
+    };
+    if (phaseRef.current === "setup-prompt" || phaseRef.current === "downloading")
+      setup.current?.("setup_ready", { engineClass });
+    attempt.current = notify ? { observe: notify, fields, start: performance.now() } : undefined;
+    if (prev && elapsed(prev.at) < 60_000) notify?.("retry", fields);
+    previous.current = notify
+      ? { context: notify.context, engine: engineClass, at: performance.now(), failed: false }
+      : null;
+    notify?.("requested", fields);
     recordingDestinationRef.current = destinationKeyRef.current;
     recordingEngineRef.current = recordingEngine;
     recordingTranscriberRef.current =
@@ -383,6 +450,7 @@ export function useScientVoiceController({
       if (operation !== operationRef.current) return;
       if (access === "denied" || access === "restricted") {
         setPhase("idle");
+        failedRecording("permission-denied");
         setMicrophonePermissionDenied(access === "denied");
         setErrorMessage(
           describeMicrophoneAccessRefusal(access, window.desktopBridge?.getClientPlatform?.(), m),
@@ -405,26 +473,39 @@ export function useScientVoiceController({
       return;
     }
     if (!started) return;
+    const active = attempt.current;
+    active?.observe("recording", { ...active.fields, elapsedMs: elapsed(active.start) });
     recordingStartedAtRef.current = performance.now();
     setPhase("recording");
   };
 
   const activate = async (): Promise<void> => {
     if (engine === "off") return;
+    setup.current = observation(environmentId, "dictation", dimensions);
+    setup.current?.("activated", {
+      engineClass: engine === "auto" ? "auto" : engineClassOf(engine),
+    });
     if (engine === "cloud") {
       clearErrors();
       if (cloud) await beginRecording("cloud");
-      else setErrorMessage(m(msg("The selected cloud speech engine is unavailable.")));
+      else {
+        setup.current?.("unavailable");
+        setErrorMessage(m(msg("The selected cloud speech engine is unavailable.")));
+      }
       return;
     }
     // ChatGPT needs no model on this computer, only a provider's ChatGPT sign-in.
     if (engine === "chatgpt") {
       clearErrors();
       if (chatGpt) await beginRecording("chatgpt");
-      else setErrorMessage(chatGptUnavailableMessage);
+      else {
+        setup.current?.("unavailable");
+        setErrorMessage(chatGptUnavailableMessage);
+      }
       return;
     }
     if (!client) {
+      setup.current?.("unavailable");
       setErrorMessage(m(msg("The local speech engine is unavailable on this computer.")));
       return;
     }
@@ -443,6 +524,7 @@ export function useScientVoiceController({
     } catch (error) {
       if (operation !== operationRef.current) return;
       if (!offerChatGpt) {
+        setup.current?.("setup_failed");
         setErrorMessage(describeVoiceError(error, m));
         return;
       }
@@ -453,8 +535,9 @@ export function useScientVoiceController({
     const selectedModel = state?.models.find((model) => model.id === selectedModelId);
     if (offerChatGpt) setPhase("setup-prompt");
     else if (selectedModel?.state.state === "ready")
-      await beginRecording("local", selectedModel.id);
+      await beginRecording("local", selectedModel.id, selectedModel.byteSize);
     else if (state && !state.runtimeAvailable) {
+      setup.current?.("unavailable");
       setErrorMessage(state.runtimeMessage ?? m(msg("Offline voice is unavailable.")));
     } else {
       setPhase("setup-prompt");
@@ -471,6 +554,7 @@ export function useScientVoiceController({
     // The sign-in ended while the prompt was open; the choice stands and asks for it again.
     operationRef.current += 1;
     setPhase("idle");
+    setup.current?.("setup_failed");
     setErrorMessage(chatGptUnavailableMessage);
   };
 
@@ -491,12 +575,17 @@ export function useScientVoiceController({
       } catch (error) {
         if (operation !== operationRef.current) return;
         setPhase("idle");
+        setup.current?.("setup_failed");
         setErrorMessage(describeVoiceError(error, m));
         return;
       }
       if (operation !== operationRef.current) return;
       if (choosesLocal) onEngineChosen?.("local");
-      await beginRecording("local", requestedModelId);
+      await beginRecording(
+        "local",
+        requestedModelId,
+        modelSnapshot.models.find((model) => model.id === requestedModelId)?.byteSize,
+      );
       return;
     }
     const operation = (operationRef.current += 1);
@@ -515,6 +604,7 @@ export function useScientVoiceController({
           modelId =
             requestedModelId ?? snapshot.recommendation?.modelId ?? snapshot.models[0]?.id ?? null;
           if (!modelId) {
+            setup.current?.("setup_failed");
             setPhase("idle");
             setErrorMessage(modelSetupFailedMessage(m));
             break completeOperation;
@@ -527,9 +617,14 @@ export function useScientVoiceController({
           const state = nextSnapshot.models.find((model) => model.id === modelId)?.state;
           if (state?.state === "ready") {
             if (choosesLocal) onEngineChosen?.("local");
-            await beginRecording("local", modelId);
+            await beginRecording(
+              "local",
+              modelId,
+              nextSnapshot.models.find((model) => model.id === modelId)?.byteSize,
+            );
           } else {
             setPhase("idle");
+            setup.current?.("setup_failed");
             setErrorMessage(
               state?.state === "error" || state?.state === "unavailable"
                 ? state.message
@@ -539,6 +634,7 @@ export function useScientVoiceController({
         } catch (error) {
           if (operation !== operationRef.current) break completeOperation;
           setPhase("idle");
+          setup.current?.("setup_failed");
           setErrorMessage(describeVoiceError(error, m));
         }
       }
@@ -570,6 +666,15 @@ export function useScientVoiceController({
 
   const cancel = async (): Promise<void> => {
     const cancelledPhase = phaseRef.current;
+    if (cancelledPhase === "downloading" || cancelledPhase === "setup-prompt")
+      setup.current?.("dismissed");
+    const active = attempt.current;
+    attempt.current = undefined;
+    active?.observe("cancelled", {
+      ...active.fields,
+      reason: "recording",
+      elapsedMs: elapsed(active.start),
+    });
     const operation = (operationRef.current += 1);
     const downloadingModelId = downloadModelIdRef.current;
     const cancelDownload =
@@ -596,6 +701,7 @@ export function useScientVoiceController({
   };
 
   const dismissSetup = () => {
+    setup.current?.("dismissed");
     operationRef.current += 1;
     clearErrors();
     setPhase("idle");
@@ -615,6 +721,7 @@ export function useScientVoiceController({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches recorder errors into the controller and records analytics
   useEffect(() => {
     if (recorderStatus !== "error" || !recorderErrorKind) return;
+    failedRecording(recorderErrorKind);
     phaseRef.current = "idle";
     dispatchController({
       type: "recorder-error",
@@ -630,7 +737,7 @@ export function useScientVoiceController({
         failureClass: recorderErrorKind === "permission-denied" ? "permission" : "audio",
       },
     });
-  }, [m, recordAnalytics, recorderErrorKind, recorderStatus]);
+  }, [failedRecording, m, recordAnalytics, recorderErrorKind, recorderStatus]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the elapsed-time display on an interval while recording
   useEffect(() => {
@@ -684,6 +791,9 @@ export function useScientVoiceController({
   useEffect(
     () => () => {
       operationRef.current += 1;
+      const active = attempt.current;
+      active?.observe("interrupted", { ...active.fields, reason: "unmounted" });
+      attempt.current = undefined;
       phaseRef.current = "idle";
       void cancelRecording();
       cancelVoiceJobsForOwner(localOwnerKey);

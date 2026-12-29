@@ -66,6 +66,7 @@ import { GeneratedDocumentStore } from "../scient/documentArtifacts/GeneratedDoc
 import { DocumentHostBroker } from "../scient/documents/DocumentHostBroker.ts";
 import { LatexBuildService } from "../scient/latex/LatexBuildService.ts";
 import { OverleafSync } from "../scient/overleaf/OverleafSync.ts";
+import { OfficeStore } from "../scient/office/OfficeStore.ts";
 import { WorkspaceBindingResolver } from "../scient/projectScope/WorkspaceBindingResolver.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
@@ -169,6 +170,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(McpSignIn)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
+  Layer.mock(OfficeStore)({}),
   Layer.mock(WhatsAppService)({}),
   Layer.mock(ScientServerSettings)({
     committedCustomModels: () => ({ revision: 0, connections: [] }),
@@ -341,6 +343,28 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
 };
 
 it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
+  it.effect("finds the file panel tool in the registered deferred and proxy catalogs", () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const exposure = McpToolExposure.make(
+        () =>
+          server.tools.map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+          })),
+        () => Effect.void,
+      );
+      const name = "scient_file_open";
+      expect(exposure.isListed("session", name)).toBe(false);
+      const direct = yield* exposure.search("session", "open file");
+      expect(direct.tools[0]?.name).toBe(name);
+      expect(exposure.isListed("session", name)).toBe(true);
+      const proxy = yield* exposure.search("proxy", name, { mode: "deferred-proxy" });
+      expect(proxy.tools[0]).toMatchObject({ name, inputSchema: { required: ["path"] } });
+    }),
+  );
+
   it.effect("pins the Codex Auto approval prompt set against unreviewed changes", () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;

@@ -17,6 +17,7 @@ type Phase =
 /** Local launch milestones, separate from the coarse, opt-in update facts journal. */
 export const WindowsStartup = Context.Reference<{
   readonly mark: (phase: Phase, elapsedMs?: number) => Effect.Effect<void>;
+  readonly backendRequestedMs?: () => number | undefined;
   readonly awaitWarmup: Effect.Effect<void>;
 }>("@t3tools/desktop/scient/startupTiming/WindowsStartup", {
   defaultValue: () => ({ mark: () => Effect.void, awaitWarmup: Effect.void }),
@@ -30,10 +31,12 @@ export function layer(localTracer: Tracer.Tracer, currentRunId: Effect.Effect<st
       const launchId = yield* Effect.cached(currentRunId);
       const shown = yield* Deferred.make<void>();
       const workspace = yield* Deferred.make<void>();
+      let requestedMs: number | undefined;
       const reached = new Set<Phase>();
       return {
         // A disconnected workspace may never hydrate. Never start that grace period during a
         // slow backend launch or in a background process with no window.
+        backendRequestedMs: () => requestedMs,
         awaitWarmup: Deferred.await(shown).pipe(
           Effect.andThen(Deferred.await(workspace).pipe(Effect.timeoutOption("15 seconds"))),
           Effect.asVoid,
@@ -43,6 +46,7 @@ export function layer(localTracer: Tracer.Tracer, currentRunId: Effect.Effect<st
           if (reached.has(phase)) return;
           reached.add(phase);
           const sinceProcessStartMs = Math.round(elapsedMs ?? performance.now());
+          if (phase === "backend-requested") requestedMs = sinceProcessStartMs;
           if (phase === "window-shown") yield* Deferred.succeed(shown, undefined);
           if (phase === "workspace-ready") yield* Deferred.succeed(workspace, undefined);
           // Isolate the marker, not the work it measures, from configured OTLP exporters.

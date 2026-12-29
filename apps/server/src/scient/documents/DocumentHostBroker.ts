@@ -15,11 +15,16 @@ import * as PreviewBroker from "../../mcp/PreviewAutomationBroker.ts";
 
 const decodeDocumentHostRequest = Schema.decodeUnknownEffect(ScientDocumentHostRequest);
 
-const documentHostOperations = [
+const legacyDocumentHostOperations = [
   "documentPdfRender",
   "documentPagePdfRender",
   "documentPdfPresent",
   "documentLatexPresent",
+] as const;
+const documentHostOperations = [
+  ...legacyDocumentHostOperations,
+  "documentFilePresent",
+  "documentWordView",
 ] as const;
 type DocumentOperation = (typeof documentHostOperations)[number];
 export type DocumentHostInvokeInput = Omit<
@@ -56,7 +61,7 @@ export const layer = Layer.effect(
           .connect({
             ...host,
             clientId: clientKey(host.clientId),
-            supportedOperations: (host.supportedOperations ?? documentHostOperations).filter(
+            supportedOperations: (host.supportedOperations ?? legacyDocumentHostOperations).filter(
               (operation) => documentHostOperations.includes(operation),
             ),
           })

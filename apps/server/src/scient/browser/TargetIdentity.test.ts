@@ -542,7 +542,7 @@ describe("a click whose target changes while it waits", () => {
       });
       await placed;
       await page.evaluate(`mark().textContent = "Save B"`);
-      return place.apply(this, args);
+      return place.bind(this)(...args);
     } as typeof place);
     expect(await refusal(ServerBrowserPage.click(page, { locator: "#mark" }))).toMatch(
       /now reads "Save B", so the click was /,

@@ -310,6 +310,7 @@ export const fail = (reason: AccountsError["reason"], message: string) =>
   new AccountsError({ reason, message });
 
 export interface AccountsServiceShape {
+  readonly personalDetails?: import("./personalDetails.ts").PersonalDetailsStore;
   readonly setHandoff: (
     handoff: AccountHandoff,
     reveal?: Effect.Effect<void, AccountsError>,
@@ -832,7 +833,9 @@ export interface AccountsServiceShape {
     input: AccountPendingInput,
   ) => Effect.Effect<AccountPendingResult, AccountsError>;
   /** Keeps one row per Google address in a profile, with the state Google reports. */
-  readonly googleSessionsSeen: (input: AccountGoogleSessions) => Effect.Effect<void, AccountsError>;
+  readonly googleSessionsSeen: (
+    input: AccountGoogleSessions,
+  ) => Effect.Effect<{ readonly recheckAfterMs?: number }, AccountsError>;
   /**
    * Registers what takes followed keys back out of provider variables; Off, Remove and turning
    * agent access off run it for the links they reach, before they are committed.

@@ -29,6 +29,12 @@ export const ScientDataFileTable = lazy(() =>
 
 export const ScientNotebookSurface = lazy(() => import("~/scient/notebook/ScientNotebookSurface"));
 
+export const ScientWordSurface = lazy(() => import("~/scient/officeEditor/ScientWordSurface"));
+
+/** `.docx` files open in the Word editor. */
+export const isScientWordFile = (path: string | null): boolean =>
+  path !== null && /\.docx$/i.test(path);
+
 /** `.ipynb` files open as runnable notebooks. */
 export const isScientNotebookFile = (path: string | null): boolean =>
   path !== null && /\.ipynb$/i.test(path);

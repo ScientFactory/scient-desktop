@@ -210,6 +210,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsImportPasswords]: AuthSettingsWriteScope,
   [WS_METHODS.accountsFillValues]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRememberHujiId]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsDetails]: AuthSettingsWriteScope,
   [WS_METHODS.accountsReveal]: AuthSettingsWriteScope,
   [WS_METHODS.accountsUsePassword]: AuthSettingsWriteScope,
   [WS_METHODS.accountsRemovePasswordVersion]: AuthSettingsWriteScope,
@@ -459,6 +460,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.notebookReadOutput]: AuthFilesystemReadScope,
   [WS_METHODS.notebookEdit]: AuthFilesystemWriteScope,
   [WS_METHODS.notebookRecordRun]: AuthFilesystemWriteScope,
+  [WS_METHODS.officeSend]: AuthFilesystemWriteScope,
+  [WS_METHODS.subscribeOfficeDocument]: AuthFilesystemReadScope,
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookFreshStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.notebookFreshStatus]: AuthFilesystemReadScope,

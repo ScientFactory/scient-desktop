@@ -1,3 +1,9 @@
+// SCIENT-FORK: measure actual visible assistant rows and connection availability.
+import {
+  leaveThread,
+  observeResponse,
+  useConnectionTiming,
+} from "../scient/analytics/responsiveness";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -834,6 +840,7 @@ function ChatViewContent(props: ChatViewProps) {
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
     return () => {
+      leaveThread(routeThreadKey);
       currentRouteThreadKeyRef.current = null;
     };
   }, [routeThreadKey]);
@@ -1962,9 +1969,16 @@ function ChatViewContent(props: ChatViewProps) {
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsQuestionAttachments = attachmentEnvironmentConfig !== null;
   const supportsAttachmentUploads = attachmentEnvironmentConfig !== null;
+  // SCIENT-FORK: reuse the existing prepared connection observation.
+  const activeConnection = Option.getOrNull(usePreparedConnection(environmentId));
+  useConnectionTiming(
+    environmentId,
+    activeConnection !== null &&
+      environmentById.get(environmentId)?.connection.phase === "connected",
+  );
   const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     attachmentEnvironmentConfig,
-    Option.getOrNull(usePreparedConnection(environmentId)),
+    activeConnection,
   );
   const hasSecuredKeys = useComposerDraftStore(
     (store) =>
@@ -2402,6 +2416,12 @@ function ChatViewContent(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  // SCIENT-FORK:START — correlate locally using message and run identities, never wire them.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach a viewport observer to the first assistant row after the server commits the turn
+  useEffect(() => {
+    if (serverProjection) observeResponse(environmentId, serverProjection.runs, timelineMessages);
+  }, [environmentId, serverProjection, timelineMessages]);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — a fork opened from the fork dialog shows once, in place.
   const forkLanding = useForkLanding(routeThreadKey);
   // SCIENT-FORK:END

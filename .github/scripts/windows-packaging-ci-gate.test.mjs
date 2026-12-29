@@ -41,6 +41,14 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
     "apps/server/src/scient/extensions/ClaudeInstalledPlugins.ts",
   ])
     NodeAssert.equal(windowsPackagingTier([...ordinary, input]), "pr", input);
+  // A staged package without a notice fails packaging, so these inputs need a Windows build.
+  for (const input of [
+    "third-party-licenses.config.json",
+    "third-party-licenses/spdx/v3.28.0/MIT.json",
+  ]) {
+    NodeAssert.equal(needsWindowsPackaging([input]), true, input);
+    NodeAssert.equal(windowsPackagingTier([input]), "pr", input);
+  }
   for (const input of [
     "apps/desktop/resources/installer.nsh",
     "apps/desktop/src/electron/ElectronUpdater.ts",

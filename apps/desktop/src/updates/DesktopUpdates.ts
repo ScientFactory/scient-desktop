@@ -113,11 +113,13 @@ function autoDownloadRetryDelay(failures: number): Duration.Duration {
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 // SCIENT-FORK:START — Quit must not hold the app open while native preparation stalls.
 const QUIT_PREPARE_TIMEOUT = "5 seconds";
-// A launch install holds the start of the app, so each wait is short; past one, the app starts
-// as usual and the update keeps waiting for Quit, inactivity or a click.
+// Keep feed and transfer deadlines separate from local work. On Intel even a cache hit
+// can take over 15 seconds: electron-updater hashes the ZIP and copies it for the next diff.
 const LAUNCH_CHECK_TIMEOUT = Duration.seconds(10);
 const LAUNCH_READY_TIMEOUT = Duration.seconds(15);
+const MAC_CACHED_READY_TIMEOUT = Duration.seconds(45);
 const LAUNCH_PREPARE_TIMEOUT = "45 seconds";
+const MAC_LAUNCH_PREPARE_TIMEOUT = "2 minutes";
 const LAUNCH_RECORD_TIMEOUT = Duration.seconds(5);
 const READY_RENAME_RETRY = Duration.millis(100);
 const LAUNCH_READY_POLL = Duration.millis(250);
@@ -1975,15 +1977,26 @@ export const make = Effect.gen(function* () {
                 ),
               );
             } else {
-              // SCIENT-FORK: a launch install holds the app's start; it keeps a short wait.
-              const wait = prepare.pipe(
-                Effect.timeoutOption(
-                  automatic?.reason === "launch" ? LAUNCH_PREPARE_TIMEOUT : "5 minutes",
-                ),
-              );
+              // The ready record survives an unconfirmed Quit. Give its one launch attempt
+              // time to finish, but let a file or link open without waiting for Squirrel.
+              const atLaunch = automatic?.reason === "launch";
+              const macLaunch = atLaunch && environment.platform === "darwin";
+              const launchTimeout = macLaunch ? MAC_LAUNCH_PREPARE_TIMEOUT : LAUNCH_PREPARE_TIMEOUT;
+              const stop = Deferred.await(attempt.stop);
+              const stopWaiting = macLaunch
+                ? Effect.raceFirst(
+                    stop,
+                    automatic.safe.pipe(
+                      Effect.repeat({
+                        while: (safe) => safe,
+                        schedule: Schedule.spaced(LAUNCH_READY_POLL),
+                      }),
+                    ),
+                  )
+                : stop;
               const result = yield* Effect.raceFirst(
-                wait,
-                Deferred.await(attempt.stop).pipe(Effect.as(Option.none())),
+                prepare.pipe(Effect.timeoutOption(atLaunch ? launchTimeout : "5 minutes")),
+                stopWaiting.pipe(Effect.as(Option.none())),
               );
               if (Option.isNone(result)) {
                 if (yield* Deferred.isDone(attempt.stop)) {
@@ -2653,7 +2666,7 @@ export const make = Effect.gen(function* () {
   });
 
   // SCIENT-FORK:START — an update an earlier run downloaded installs at the next launch, before
-  // the backend starts: nothing runs then and no window holds work. Each wait is short, and any
+  // the backend starts: nothing runs then and no window holds work. Each wait is bounded, and any
   // doubt leaves the update to Quit, inactivity or a click, as before.
   const installReadyUpdateAtLaunch = Effect.fn("desktop.updates.installReadyUpdateAtLaunch")(
     function* (launch: LaunchInstallInputs) {
@@ -2728,8 +2741,10 @@ export const make = Effect.gen(function* () {
       if (!exit.value) return yield* skip("update-busy");
       // The background download takes the offer; a cached archive is only verified again.
       const awaitReady = Effect.gen(function* () {
-        const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LAUNCH_READY_TIMEOUT);
+        const startedAt = yield* Clock.currentTimeMillis;
+        const macCache = environment.platform === "darwin" && archive !== undefined;
         while (true) {
+          if (yield* launch.activationPending) return Option.some(opened);
           const state = yield* Ref.get(updateStateRef);
           const downloaded = state.status === "downloaded" && state.downloadedVersion === version;
           // The download's reservation ends just after its archive is announced.
@@ -2740,11 +2755,15 @@ export const make = Effect.gen(function* () {
           if (offered !== null && compareSemverVersions(offered, version) > 0) {
             return Option.some("newer-offer" as const);
           }
+          const timeout =
+            macCache && (downloaded || (state.downloadPercent ?? 0) === 0)
+              ? MAC_CACHED_READY_TIMEOUT
+              : LAUNCH_READY_TIMEOUT;
           if (
             (!downloaded &&
               (offered !== version ||
                 (state.status !== "available" && state.status !== "downloading"))) ||
-            (yield* Clock.currentTimeMillis) >= deadline
+            (yield* Clock.currentTimeMillis) - startedAt >= Duration.toMillis(timeout)
           ) {
             return Option.some("not-ready" as const);
           }

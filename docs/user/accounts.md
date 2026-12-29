@@ -9,6 +9,39 @@ a key. Search also finds apps and connected GitHub accounts. Browser profiles ar
 separately. Search stays on this device and skips secret values and notes. Open **Saved passwords**
 or **API keys** to see the matches. Clearing the search in either list shows all its entries.
 
+## Personal details
+
+On desktop, open **Settings → Accounts & secrets → Personal details**. Select **Add detail** and choose a type. Save an email, phone number, address or any other detail once. Give it a short label and an optional note describing when to use it.
+
+- Choose **By type** to see all your emails, phone numbers or IDs together, including those without a profile.
+- Choose **By profile** to see what belongs together. A phone number can belong to Personal and University. Inside University you can give one email the role Research and another Teaching. Choose **Unassigned** for details that stand alone.
+- Select a profile and choose **Add detail** to link an existing item or save a new one. To start a profile, add or edit a detail and choose **Add to profile**. You can also link a browser profile separately to help with website suggestions.
+- Editing a value updates every profile that uses it. Removing a role keeps the detail under the parent profile. Removing a profile leaves the original detail and its access settings intact. Deleting a detail removes it from all profiles.
+
+Choose **Custom text** for a sign-off or reference. Use **Private note**, **ID number** or **Signature image** for items that agents cannot look up. Scient stores a resized PNG for a signature. Choose **Show** to see it or save a copy. Keep passwords in Accounts and link the sign-in to the detail if useful.
+
+Details start private on this computer. Under **Agent access**, choose the projects whose agents can read an ordinary detail. They can read the value, label, profile names, roles, use note and links available to them. This includes scheduled tasks and subagents in those projects. Editing a shared note or adding a profile changes what these agents can see. A note helps an agent choose. Use access settings to enforce a restriction. Removing access stops future lookups. It cannot recall earlier answers or chat history.
+
+### Check connections and outstanding requests
+
+Open **Used by** in Accounts to see known connections on this computer. Search for a project or account to find linked details, task sign-ins, keys and browser preferences. Open the relevant item to make a change. A running program may need restarting. A file or another device may retain a copy.
+
+**Needs you** brings together pending requests, including Library sign-in. Where available, open a waiting task from the request. **Connections to review** lists repairs separately. A Google check applies to the addresses in that browser profile. A failed check cannot tell you whether the account is signed out.
+
+### Fill a form in the Scient browser
+
+1. In a regular profile on this computer, click an empty field on an HTTPS page or use Tab to reach it. The list opens near the field. Type normally or press Escape to dismiss it.
+2. Check the site and the reason beside the suggestion. For instance, a field labelled “Invoice email” can bring a detail marked “Billing” to the top. A generic email field may use the form heading, your linked sign-in or browser profile instead. If several choices fit, pick the one you want.
+3. Select a detail to fill this field. The site can read the answer immediately. Check the form before submitting it yourself.
+
+Select **Remember for this field and profile** to remember a manual choice for the site, browser profile, project, field and form section. It still takes a click. The option is hidden for indistinguishable repeated fields. It does not choose an agent's answer. If an older choice no longer matches, choose it again. You can clear a detail's choices with **Forget remembered fields**.
+
+For **ID number** or **Signature image**, review the destination, field and masked ID or marked thumbnail, then choose **Fill once** or **Attach once**. Cancel leaves the field alone. Each use needs approval. Tab to a visible signature upload that accepts PNG to avoid opening the system file chooser. This attaches an image. It cannot draw on a canvas or sign a PDF. Complete the form yourself after filling a detail that isn't shared with this project. Agent access to the tab stops until you close it.
+
+Use **Custom text** with the exact field label for a city, first name, postal code or another separate component. Scient won't guess how to split a full name or address. Suggestions are limited to supported fields in the main page. Incognito, recorded tabs, embedded frames, sign-in forms and fields with existing values may have no suggestions. If the page changes or rejects the value, check the field before trying again.
+
+You can ask an agent to use your shared details for a form and leave it open for review. The agent can suggest only details shared with this project. It should ask you when several fit. If you need an ID or a signature, select the field in the browser yourself to approve it.
+
 ## Keys and passwords
 
 For a value you need in a script, choose **+ → Add an account… → Secret**. Give it a name and enter
@@ -210,8 +243,10 @@ the profile for new tabs. The profile menu says why. If an agent reaches a
 sign-in page, Scient can use a matching saved login. On a new Scient tab
 without a chosen account or profile, it can also try up to eight other
 Allowed profiles. When you choose a profile, the agent stays there.
-On Google pages it tries each profile's Google accounts by address, not by
-account number, and tells the agent which account opened the page. If only you
+For supported Google pages, a link can specify the exact address to use.
+On a new tab with no profile selected, Scient can look for that address in
+other allowed Scient profiles. It checks which account the page shows again
+when it opens. A successful retry leaves your default profile alone. If only you
 can get past a sign-in or "Verify it's you", Scient shows the tab in the browser
 panel and the agent waits for you to finish there.
 
@@ -575,16 +610,23 @@ passkey, a phone or a security key), cancel it and choose **Try another way** on
 Google then offers your password or another way it knows, such as a phone prompt. You don't need
 an authenticator app for this.
 
-A Google sign-in copied into Scient, from the window or from a browser import, is a copy: Google
-may stop accepting it, sooner where Google ties sign-ins to the browser that made them, which
-Chrome does on Windows. After the window copies a Google sign-in, Scient asks Google right away
-and says whether Google accepted it; after a browser import, the profile's row shows it at the
-next check. When it stops working, the profile's row says so and offers **Refresh from Chrome**
-or the window again. For Google you use all day, your own browser is the reliable place.
+A Google sign-in copied into Scient can stop working while Chrome is still signed in.
+Scient checks with Google at startup, when you return to the app, after a sign-in and
+when you check your accounts. If Google does not answer, Scient marks the check as inconclusive.
+When an address first appears to be signed out, Scient checks that profile again
+after a minute before reporting the sign-out. While it checks, you can still recover
+other addresses already confirmed as signed out.
 
-Scient asks Google itself whether each profile's Google sign-in still works: at startup, when you
-come back to the app, when you check, and soon after a Google page you use shows you signed in.
-An answer it couldn't get, or one that contradicts the profile, changes nothing.
+If an address stops working, go to **Settings → Accounts & secrets → Browser profiles**
+and choose **Check Google sign-in**. Scient shows which addresses still work in that profile.
+If Google doesn’t answer, choose **Check again**. If another Google account is still active,
+choose **New profile** if available to keep that account signed in.
+
+- To use the original Chrome session, choose **Connect Chrome** if available. Share the profile
+  you want and ask your agent to use that profile. You can also use a profile you already shared.
+- To restore a copy in Scient, choose **New Google sign-in** or refresh from the source browser
+  when offered. Refresh from this dialog includes the profile’s other sign-ins and leaves saved
+  passwords alone. Google can decline a copy even when the refresh finishes.
 
 ## Other computers
 

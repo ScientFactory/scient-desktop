@@ -1689,6 +1689,15 @@ describe("what a copy must not carry over", () => {
     assert.deepEqual(NodeFS.readFileSync(NodePath.join(secrets, `${request}.bin`)), sealed);
     assert.equal(vaultProtection(target), "file");
 
+    const detailsOnly = NodePath.join(root, "details-only", "scient-next-dev");
+    write(
+      NodePath.join(detailsOnly, "secrets", "personal-details-v1.bin"),
+      encrypt(own.key, "personal-details-v1", Buffer.from("sample")),
+    );
+    assert.equal(
+      (await importDevIdentity({ targetStateDir: detailsOnly, home })).status,
+      "target-vault-not-portable",
+    );
     const keyless = NodePath.join(root, "keyless", "scient-next-dev");
     write(NodePath.join(keyless, "secrets", `${request}.bin`), sealed);
     const result = await importDevIdentity({ targetStateDir: keyless, home });

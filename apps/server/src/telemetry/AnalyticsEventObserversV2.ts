@@ -21,6 +21,7 @@ import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.t
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef, conversationDigest } from "./AnalyticsRunRef.ts";
+import { createWorkObserver } from "./WorkObservations.ts";
 import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import {
@@ -602,6 +603,7 @@ export function createV2AnalyticsEventMapper(
 export const makeV2AnalyticsObservers = Effect.gen(function* () {
   const analytics = yield* AnalyticsService;
   const mapper = createV2AnalyticsEventMapper(yield* BrowserToolCalls, yield* ToolCalls);
+  const work = createWorkObserver();
   const lifecycle = createProviderLifecycleAnalyticsMapper();
   const accounts = createProviderAccountAnalyticsMapper();
   const extensions = createProviderExtensionAnalyticsMapper();
@@ -615,6 +617,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     const { available } = availability;
     if (!available) {
       mapper.clear();
+      work.clear();
       lifecycle.clear();
       accounts.clear();
       extensions.clear();
@@ -653,6 +656,7 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     if (!(yield* enabled)) return;
     const observations = mapper.event(entry, context);
     yield* record(observations);
+    yield* record(work.event(entry, context?.driver));
     if (credentialAnalytics === undefined) return;
     if (entry.type !== "run.created" && entry.type !== "run.updated") return;
     for (const observation of observations) {

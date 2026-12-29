@@ -39,12 +39,14 @@ import {
 } from "~/scient/fileSurfaces/scientDocumentSession";
 import {
   isScientNotebookFile,
+  isScientWordFile,
   ScientComputeFileSurface,
   ScientDataFileTable,
   ScientLatexSurface,
   ScientNotebookSurface,
   ScientPdfReader,
   ScientSurfaceSuspense,
+  ScientWordSurface,
 } from "~/scient/fileSurfaces/scientLazyFileSurfaces";
 import { useScientFileReadRecovery } from "~/scient/fileSurfaces/scientFileReadRecovery";
 import { isScientDataFile } from "~/scient/dataTable/dataFiles";
@@ -193,6 +195,7 @@ import {
 } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
+import { useServerConfigs } from "~/state/entities"; // SCIENT-FORK
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
@@ -2631,6 +2634,10 @@ function FilePreviewPanelContent({
   const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
   // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
+  const supportsWord =
+    useServerConfigs().get(environmentId)?.environment.capabilities.wordEditor === true;
+  const canEditWord = canWriteFiles && supportsWord;
+  const isProjectWord = canEditWord && !isHostFile && isScientWordFile(relativePath);
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
@@ -3969,7 +3976,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
-          scope={threadRef.threadId} // SCIENT-FORK
+          scope={JSON.stringify([threadRef.threadId, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4102,6 +4109,22 @@ function FilePreviewPanelContent({
                 reloadKey={`${manualReloadKey}:${fileRefreshRevision}`}
               />
             </ScientSurfaceSuspense>
+          ) : // SCIENT-FORK:END
+          // SCIENT-FORK:START — an open Word file lives on the server, shared by people and agents
+          isProjectWord ? (
+            <ShelfItem shelfKey={`word:${documentShelfKey}`}>
+              <ScientSurfaceSuspense>
+                <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath! }}>
+                  <ScientWordSurface
+                    key={`${environmentId}:${threadRef.threadId}:${cwd}:${relativePath}`}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath!}
+                    onPendingChange={handlePendingChange}
+                  />
+                </OfficeFileContext>
+              </ScientSurfaceSuspense>
+            </ShelfItem>
           ) : // SCIENT-FORK:END
           // SCIENT-FORK:START — notebooks live on the server, cell by cell, and never load as text
           isProjectNotebook ? (

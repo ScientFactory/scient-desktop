@@ -1568,6 +1568,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    if (closeSession && !reopening) privateSignIns.releaseDetails(tab.tabId);
     tab.closing = true;
     // SCIENT-FORK:START
     tab.activityLifetime.abort();
@@ -2501,7 +2502,7 @@ const make = Effect.gen(function* () {
     chooser
       .element()
       .evaluate(
-        (element) =>
+        (element: { ownerDocument: unknown }) =>
           element.ownerDocument === (globalThis as unknown as { document: unknown }).document,
       )
       .catch(() => false);

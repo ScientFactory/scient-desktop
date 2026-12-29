@@ -243,6 +243,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverBrowser: Schema.optionalKey(Schema.Boolean),
   /** Prints an existing server browser page and publishes its PDF in this environment. */
   serverBrowserPdfExport: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK: older servers reject the entire document host registration on unknown operations.
+  wordEditor: Schema.optionalKey(Schema.Boolean),
   /** Server links to other environments (`PeerLink`) and its agents can work
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
