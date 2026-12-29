@@ -17,7 +17,7 @@ const failed = Effect.mapError(
 );
 const selectionError = (message: string) =>
   new ScientOfficeToolError({
-    message: `${message} Check the edit receipt before claiming success. Refresh scient_word_context and confirm the target. For a direct replacement, send only selection (copy the string in selection.handle) and new. Never fall back to search or a paragraph rewrite.`,
+    message: `${message} If the handle expired, check scient_word_context. Retry only for the same range and version using selection.handle and new. Never fall back to search or a paragraph rewrite.`,
   });
 const statusFields = ({ saved, saveProblem }: Pick<OfficeStatus, "saved" | "saveProblem">) => ({
   saved,

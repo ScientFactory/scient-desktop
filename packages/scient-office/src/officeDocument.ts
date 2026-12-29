@@ -1,12 +1,8 @@
 // oxlint-disable effecttsgo/global-date -- framework-free engine code.
 import type { AutomationHandle, AutomationOperation } from "@docx-editor.dev/core/automation";
-import {
-  enclosedBookmarkDeletions,
-  isValidXmlText,
-  type OoxmlPackage,
-  writeOoxmlPackage,
-} from "@docx-editor.dev/core/store";
+import { isValidXmlText, type OoxmlPackage, writeOoxmlPackage } from "@docx-editor.dev/core/store";
 
+import { keepInlineObjects, replaceBookmarked } from "./agentReplacement.ts";
 import { type AgentReview, keepPending, reviewSuggestion } from "./agentReview.ts";
 import { type MergeConflict, type MergeEdit, type OfficeStep, planMerge } from "./merge.ts";
 import { type Change, type Entry, isChange, wordVersion } from "./ordered/change.ts";
@@ -495,11 +491,12 @@ export class OfficeDocument {
       ...beside("before"),
       ...beside("after").toReversed(),
     ];
-    const operationsOf = (
+    // Run each change against the same unpublished window, one operation at a time.
+    const applyChange = (
       change: Exclude<OfficeChange, { readonly op: "insert" | "replyComment" | "resolveComment" }>,
       handles: ReadonlyMap<string, AutomationHandle>,
-      current: WordPackage,
-    ): AutomationOperation[] => {
+      view: ServerWindow,
+    ): void => {
       const paragraph = handles.get(change.paragraph);
       const read = paragraphs.get(change.paragraph);
       if (paragraph === undefined || read === undefined)
@@ -522,7 +519,7 @@ export class OfficeDocument {
       });
       switch (change.op) {
         case "table":
-          return [
+          view.run([
             {
               op: "insertTable",
               span: { paragraph },
@@ -531,46 +528,50 @@ export class OfficeDocument {
               rowCount: change.rows.length,
               values: change.rows,
             },
-          ];
+          ]);
+          return;
         case "replace": {
-          if (change.start === change.end)
-            return change.text === ""
-              ? []
-              : [
-                  {
-                    op: "insertText",
-                    at: { paragraph, offset: behind(change.start) },
-                    text: change.text,
-                  },
-                ];
+          if (change.start === change.end) {
+            if (change.text !== "")
+              view.run([
+                {
+                  op: "insertText",
+                  at: { paragraph, offset: behind(change.start) },
+                  text: change.text,
+                },
+              ]);
+            return;
+          }
           const range = span(change.start, change.end);
-          // A replacement drops enclosed bookmarks or leaves them on the tracked deletion.
-          // An earlier step in this batch may already have shortened the bookmarked text.
-          const paragraphId = read.nodeId;
           if (
             actor !== "outside" &&
-            enclosedBookmarkDeletions(
-              current.parts.get(current.mainDocumentPart)!,
-              { paragraphId, offset: range.start.offset },
-              { paragraphId, offset: range.end.offset },
-              [paragraphId],
-            ).length
+            replaceBookmarked(
+              view,
+              read.nodeId,
+              range,
+              read.text.slice(change.start, change.end),
+              change.text,
+              byOf(change),
+            )
           )
-            throw new Error("This replacement would break a Word bookmark. Nothing was changed.");
-          return [{ op: "replaceSpan", span: range, text: change.text }];
+            return;
+          view.run([{ op: "replaceSpan", span: range, text: change.text }]);
+          return;
         }
         case "delete":
-          return [{ op: "deleteParagraph", paragraph }];
+          view.run([{ op: "deleteParagraph", paragraph }]);
+          return;
         case "style":
-          return [
+          view.run([
             {
               op: "setStyle",
               span: { paragraph },
               name: styles.get(change.style)!,
             },
-          ];
+          ]);
+          return;
         case "format":
-          return [
+          view.run([
             {
               op: "setFont",
               span: span(change.start, change.end),
@@ -582,16 +583,18 @@ export class OfficeDocument {
                   : { underline: change.underline ? "Single" : "None" }),
               },
             } as AutomationOperation,
-          ];
+          ]);
+          return;
         case "comment":
-          return [
+          view.run([
             {
               op: "insertComment",
               span: span(change.start, change.end),
               text: change.comment,
               author: options.author,
             } as AutomationOperation,
-          ];
+          ]);
+          return;
       }
     };
     const usual = options.suggest ? options.author : undefined;
@@ -625,10 +628,7 @@ export class OfficeDocument {
                 ? { op: "replyToComment", comment, text: change.text, author: options.author }
                 : { op: "setCommentResolved", comment, resolved: change.resolved },
             ]);
-          }
-          // The engine takes one change to a paragraph at a time.
-          else
-            for (const operation of operationsOf(change, handles, view.pkg)) view.run([operation]);
+          } else applyChange(change, handles, view);
         }
         const deleted = changes.filter((c) => c.op === "delete");
         if (split.size) {
@@ -643,7 +643,7 @@ export class OfficeDocument {
         }
         for (const change of deleted) {
           suggestAs(byOf(change));
-          view.run(operationsOf(change, handles, view.pkg));
+          applyChange(change, handles, view);
         }
       });
       if (actor !== "outside") {
@@ -658,6 +658,9 @@ export class OfficeDocument {
           }
         }
         keepPending(pkg, view.pkg, own);
+        const replaced = new Set(placed.filter((c) => c.op === "replace").map((c) => c.paragraph));
+        for (const id of replaced)
+          keepInlineObjects(this.#room.tree.node(paragraphs.get(id)!.nodeId), view.window.shown);
       }
       // Verify the proposed result before the room, journal or any collaborator sees it.
       const expected = options.expectedText;
