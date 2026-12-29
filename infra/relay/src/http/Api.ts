@@ -665,6 +665,35 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   return { dnsMissing: verified.dnsMissing === true };
 });
 
+// SCIENT-FORK:START link-supersession
+// A switch can skip the allocation while registration or recovery holds its lock.
+const cleanupUnusedRecoveryTunnel = Effect.fn("relay.api.server.cleanupUnusedRecoveryTunnel")(
+  function* (input: { readonly userId: string; readonly environmentId: string }, tunnelId: string) {
+    const owner = { userId: input.userId, environmentId: input.environmentId };
+    const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+    const target = yield* provider.prepareDeprovision(owner);
+    if (target?.tunnelId !== tunnelId) return;
+
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const currentLink = yield* links.getForUser(owner);
+    if (currentLink?.endpoint.providerKind === "cloudflare_tunnel") return;
+    const forceDisconnect = currentLink === null;
+    if (forceDisconnect) {
+      const supersession = yield* LinkSupersession.LinkSupersession;
+      yield* supersession.clearUnusedInbox(target);
+    }
+    yield* provider.deprovision({ ...owner, target, forceDisconnect }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
+          ...owner,
+          cause,
+        }),
+      ),
+    );
+  },
+);
+// SCIENT-FORK:END link-supersession
+
 export const registerEnvironmentTunnelRecovery = Effect.fn(
   "relay.api.server.registerEnvironmentTunnelRecovery",
 )(function* (input: {
@@ -699,6 +728,16 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     return { status };
   }
   if (!(yield* allocations.enableRecovery(input))) {
+    // SCIENT-FORK:START link-supersession
+    yield* cleanupUnusedRecoveryTunnel(input, input.tunnelId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check the retired tunnel after registration", {
+          environmentId: input.environmentId,
+          errorTag: error._tag,
+        }),
+      ),
+    );
+    // SCIENT-FORK:END link-supersession
     return yield* new HttpApiError.Unauthorized({});
   }
   return { status };
@@ -771,23 +810,9 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     origin: input.origin,
   });
   if (!enabled) {
-    const owner = { userId: input.userId, environmentId: input.environmentId };
-    const target = yield* managedEndpointProvider.prepareDeprovision(owner);
-    const currentLink = target === null ? null : yield* links.getForUser(input);
-    if (
-      target !== null &&
-      (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
-    ) {
-      yield* managedEndpointProvider.deprovision({ ...owner, target }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
-            userId: input.userId,
-            environmentId: input.environmentId,
-            cause,
-          }),
-        ),
-      );
-    }
+    // SCIENT-FORK:START link-supersession
+    yield* cleanupUnusedRecoveryTunnel(input, recoveredTunnelId);
+    // SCIENT-FORK:END link-supersession
     return yield* new HttpApiError.Unauthorized({});
   }
   return {

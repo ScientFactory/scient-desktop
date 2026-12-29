@@ -334,6 +334,9 @@ const make = Effect.gen(function* () {
       // it could turn tunnels on and inherit the old one. Forced, because a host whose link was
       // revoked keeps its connector up, and Cloudflare refuses to delete a connected tunnel.
       if (existing === null) {
+        // SCIENT-FORK:START link-supersession — recovery may have left the old inbox behind.
+        if (allocated !== null) yield* supersession.clearUnusedInbox(allocated);
+        // SCIENT-FORK:END link-supersession
         const removed = yield* managedEndpointProvider.deprovision({
           ...key,
           target: allocated,

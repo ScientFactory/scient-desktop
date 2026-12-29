@@ -7,6 +7,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import { ManagedEndpointAllocations } from "../src/environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import { LinkSupersession } from "../src/environments/LinkSupersession.ts";
 import { relayManagedEndpointAllocations } from "../src/persistence/schema.ts";
@@ -245,6 +246,91 @@ describe("Connect account supersession", () => {
           Story.ok({ environments: [{ environmentId: host.id }] }),
           Story.User.listEnvironments(firstLink ? next : old),
           Story.ok({ environments: [] }),
+        ),
+    );
+  }
+
+  for (const scenario of ["idle", "connected", "register", "relink", "publish-only"] as const) {
+    const connected = scenario === "connected" || scenario === "publish-only";
+    it.effect(
+      `cleans up only retired resources when recovery overlaps a link change (${scenario})`,
+      () =>
+        story(
+          Story.User.link(old, host),
+          Story.Host.setPreferences(host, { holdWebhooksWhileOffline: true }),
+          Story.Host.respondWith(host, { onHook: () => new Response("", { status: 530 }) }),
+          Story.Hook.send(host, { body: "before the switch" }),
+          Story.status(202),
+          Story.Cloudflare.setConnections(host, connected ? 1 : 0),
+          Story.do("switch accounts before recovery can enable the tunnel", (state) =>
+            Effect.gen(function* () {
+              const tunnel = state.getLinkedHost(host).tunnelId!;
+              const allocations = yield* state.ctx.run(ManagedEndpointAllocations);
+              const enable = allocations.enableRecovery;
+              const ready = yield* Deferred.make<void>();
+              const resume = yield* Deferred.make<void>();
+              using _pause = vi
+                .spyOn(allocations, "enableRecovery")
+                .mockImplementationOnce((input) =>
+                  Deferred.succeed(ready, undefined).pipe(
+                    Effect.andThen(Deferred.await(resume)),
+                    Effect.andThen(enable(input)),
+                  ),
+                );
+              const request =
+                scenario === "register"
+                  ? Story.Host.registerRecovery(host, {
+                      origin: { localHttpHost: "127.0.0.1", localHttpPort: 4884 },
+                    })
+                  : Story.Host.recoverTunnel(host, { dnsMissing: true });
+              const recovery = yield* Effect.forkChild(request.run(state));
+              yield* Deferred.await(ready);
+              if (scenario === "publish-only") {
+                for (const step of Story.User.link(old, host, { managedTunnelsEnabled: false })) {
+                  yield* step.run(state);
+                }
+                yield* Deferred.succeed(resume, undefined);
+                yield* Fiber.join(recovery);
+                expect(state.ctx.cloudflare.tunnels.get(tunnel)?.connections).toBe(1);
+                expect(state.ctx.hookInbox.clearedEndpoints).toEqual([]);
+                return;
+              }
+              // PGlite has one connection. Model SKIP LOCKED during recovery's provisioning.
+              using _skip = vi
+                .spyOn(yield* state.ctx.run(LinkSupersession), "cleanup")
+                .mockImplementationOnce(() => Effect.void);
+              for (const step of Story.User.link(next, host)) yield* step.run(state);
+              if (scenario === "relink") {
+                // Let recovery resume after the replacement exists but before its link commits.
+                const provider = yield* state.ctx.run(
+                  ManagedEndpointProvider.ManagedEndpointProvider,
+                );
+                const provision = provider.provision;
+                using _relink = vi.spyOn(provider, "provision").mockImplementationOnce((input) =>
+                  provision(input).pipe(
+                    Effect.tap(() => Deferred.succeed(resume, undefined)),
+                    Effect.tap(() => Fiber.await(recovery)),
+                  ),
+                );
+                for (const step of Story.User.link(old, host)) yield* step.run(state);
+                yield* Fiber.join(recovery);
+                const replacement = state.getLinkedHost(host).tunnelId!;
+                expect(replacement).not.toBe(tunnel);
+                expect(state.ctx.cloudflare.tunnels.get(replacement)?.deletedAt).toBeNull();
+              } else {
+                yield* Deferred.succeed(resume, undefined);
+                yield* Fiber.join(recovery);
+              }
+              expect(state.ctx.cloudflare.tunnels.get(tunnel)?.deletedAt).toBeTruthy();
+            }),
+          ),
+          ...(scenario === "relink" ? [] : [Story.status(401)]),
+          ...(scenario === "publish-only" || scenario === "relink"
+            ? []
+            : Story.User.link(old, host)),
+          ...(scenario === "publish-only"
+            ? []
+            : [Story.Host.wakeHooks(host), Story.ok({ pending: false })]),
         ),
     );
   }
