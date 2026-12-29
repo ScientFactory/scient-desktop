@@ -14,10 +14,12 @@ import {
   devToolsEndpoint,
   launchInstalled,
   linuxMainCandidates,
+  observeMacRecovery,
   payload,
   prepareMacUpdateCache,
   qualifyTiming,
   requireGracefulQuit,
+  requireMacDeferral,
   timingEvents,
   verifyHandoff,
   verifyMacUpdateTransfer,
@@ -207,6 +209,68 @@ function receipts() {
 }
 const qualify = (events) => qualifyTiming(events, "0.0.1", "0.0.2");
 const named = (events, name) => events.find((event) => event.event === name);
+
+test("only an unconfirmed native Quit with its matching unspent download can try launch recovery", () => {
+  const consent = { ...identity, event: "confirmed" };
+  const deferred = { ...identity, event: "abandoned", reason: "native-unconfirmed" };
+  const ready = { version: identity.targetVersion };
+  const check = (events, record = ready) =>
+    requireMacDeferral(events, record, identity.fromVersion, identity.targetVersion);
+  NodeAssert.equal(check([consent, deferred]), identity.attemptId);
+  for (const events of [
+    [],
+    [deferred],
+    [consent, { ...deferred, reason: "install-failed" }],
+    [consent, { ...deferred, reason: "install-cancelled" }],
+    [consent, { ...deferred, targetVersion: "0.0.3" }],
+    [consent, { ...deferred, attemptId: "another" }],
+    [consent, deferred, { ...identity, event: "native-handoff" }],
+  ])
+    NodeAssert.throws(() => check(events));
+  NodeAssert.throws(() => check([consent, deferred], { version: "0.0.3" }));
+  NodeAssert.throws(() => check([consent, deferred], { ...ready, launchAttempted: true }));
+});
+
+test("Mac recovery tracks the native PID before validating readiness and reports incomplete restarts", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "mac-recovery-"));
+  const trace = NodePath.join(root, "desktop.trace.ndjson");
+  const pids = [];
+  const observe = (rows) => {
+    const quit = { ...identity, attemptId: "quit", event: "abandoned" };
+    const events = [quit, ...rows].map((row) => ({
+      name: "restart timing",
+      attributes: { component: "desktop-restart", ...row },
+    }));
+    NodeFS.writeFileSync(trace, JSON.stringify({ events }));
+    return observeMacRecovery(
+      trace,
+      {
+        quitId: "quit",
+        from: identity.fromVersion,
+        to: identity.targetVersion,
+        onLaunch: (pid) => pids.push(pid),
+        signal: new AbortController().signal,
+      },
+      10,
+    );
+  };
+  try {
+    await NodeAssert.rejects(
+      observe([receipts()[0], { ...identity, event: "abandoned" }]),
+      /Restart attempt was abandoned/,
+    );
+    NodeAssert.deepEqual(pids, []);
+    await NodeAssert.rejects(observe(receipts().slice(0, -1)), /workspace-settled/);
+    NodeAssert.deepEqual(pids, [launch.processId]);
+    const unusable = receipts();
+    named(unusable, "workspace-ready").composerUsable = false;
+    await NodeAssert.rejects(observe(unusable), /composerUsable/);
+    NodeAssert.deepEqual(pids, [launch.processId, launch.processId]);
+    NodeAssert.deepEqual(await observe(receipts()), qualify(receipts()));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("reports preparation, shutdown and genuinely usable workspace separately", () => {
   NodeAssert.deepEqual(qualify(receipts()), {

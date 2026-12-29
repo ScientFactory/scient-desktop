@@ -141,6 +141,23 @@ export function qualifyTiming(events, fromVersion, targetVersion) {
   };
 }
 
+// The isolated profile must show exactly one consented Quit, not a failed or already handed-off
+// update. A timeout alone is never evidence of deferral.
+export function requireMacDeferral(events, ready, fromVersion, targetVersion) {
+  NodeAssert.deepEqual(events.map(({ event }) => event).sort(), ["abandoned", "confirmed"]);
+  const abandoned = events.find(({ event }) => event === "abandoned");
+  NodeAssert.equal(abandoned.reason, "native-unconfirmed");
+  NodeAssert.ok(abandoned.attemptId);
+  for (const event of events) {
+    NodeAssert.equal(event.attemptId, abandoned.attemptId);
+    NodeAssert.equal(event.fromVersion, fromVersion);
+    NodeAssert.equal(event.targetVersion, targetVersion);
+  }
+  NodeAssert.equal(ready.version, targetVersion);
+  NodeAssert.ok(ready.launchAttempted === undefined || ready.launchAttempted === false);
+  return abandoned.attemptId;
+}
+
 function digestFile(filename, algorithm, encoding) {
   const hash = NodeCrypto.createHash(algorithm);
   const fd = NodeFS.openSync(filename, "r");
@@ -575,13 +592,15 @@ function serveFeed(root, port, corrupt, overrides, tlsDir, macTransfer) {
   });
 }
 
+class ReceiptTimeout extends Error {}
+
 function waitForTrace(filename, predicate, signal, timeout = TIMEOUT) {
   return new Promise((resolve, reject) => {
     const directory = NodePath.dirname(filename);
     NodeFS.mkdirSync(directory, { recursive: true });
     const watcher = NodeFS.watch(directory, inspect);
     const deadline = setTimeout(
-      () => finish(new Error("Timed out waiting for a native restart receipt")),
+      () => finish(new ReceiptTimeout("Timed out waiting for a native restart receipt")),
       timeout,
     );
     const abort = () => finish(new Error("Native receipt observation cancelled"));
@@ -718,6 +737,17 @@ export function linuxMainCandidates(processes, executableName) {
     .map(({ pid, command }) => ({ pid, command }));
 }
 
+function macProcesses() {
+  return NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
+    encoding: "utf8",
+    timeout: STEP_TIMEOUT,
+  })
+    .split("\n")
+    .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
+    .filter((row) => row !== null)
+    .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+}
+
 function requireSingleMain(pid, executable, platform) {
   let candidates;
   let parentOf;
@@ -743,14 +773,7 @@ function requireSingleMain(pid, executable, platform) {
       )
       .map((row) => ({ pid: row.ProcessId, command: row.CommandLine }));
   } else if (platform === "darwin") {
-    const rows = NodeChildProcess.execFileSync("ps", ["-axo", "pid=,ppid=,comm="], {
-      encoding: "utf8",
-      timeout: STEP_TIMEOUT,
-    })
-      .split("\n")
-      .map((row) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(row))
-      .filter((row) => row !== null)
-      .map((row) => ({ pid: Number(row[1]), ppid: Number(row[2]), command: row[3] }));
+    const rows = macProcesses();
     const parents = new Map(rows.map((row) => [row.pid, row.ppid]));
     parentOf = (child) => parents.get(child) ?? 0;
     candidates = rows.filter((row) => row.command === executable);
@@ -1289,6 +1312,114 @@ function captureWindow(pid, filename, platform) {
   NodeAssert.ok(NodeFS.statSync(filename).size > 0, "The relaunched window capture is empty");
 }
 
+// A failed readiness assertion must not strand the native app. Register its PID for
+// cleanup at launch, but still require the entire restart and both workspace receipts.
+export async function observeMacRecovery(
+  trace,
+  { quitId, from, to, onLaunch, signal },
+  stepTimeout = STEP_TIMEOUT,
+) {
+  let seenLaunch = false;
+  const observe = (milestone) => (events) => {
+    const attempt = events.filter(
+      (row) => row.attemptId !== quitId && row.fromVersion === from && row.targetVersion === to,
+    );
+    const launched = attempt.find((row) => row.event === "launched");
+    if (!seenLaunch && Number.isSafeInteger(launched?.processId) && launched.processId > 0) {
+      seenLaunch = true;
+      onLaunch(launched.processId);
+    }
+    return attempt.some((row) => row.event === milestone || row.event === "abandoned");
+  };
+  let events;
+  try {
+    await waitForTrace(trace, observe("workspace-ready"), signal);
+    signal.throwIfAborted();
+    events = await waitForTrace(trace, observe("workspace-settled"), signal, stepTimeout);
+  } catch (error) {
+    if (!(error instanceof ReceiptTimeout)) throw error;
+    events = timingEvents(NodeFS.readFileSync(trace, "utf8"));
+    observe("workspace-settled")(events);
+  }
+  return qualifyTiming(
+    events.filter((row) => row.attemptId !== quitId),
+    from,
+    to,
+  );
+}
+
+// This launch must exit into ShipIt before the app loads. Don't attach DevTools or send Quit:
+// either could mask a failed launch install by triggering another install opportunity.
+async function recoverMacQuit({
+  executable,
+  appEnv,
+  evidence,
+  profiles,
+  source,
+  target,
+  onLaunch,
+}) {
+  const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
+  const ready = JSON.parse(
+    NodeFS.readFileSync(
+      NodePath.join(profiles.baseDir, "runtime", "desktop-update-ready.json"),
+      "utf8",
+    ),
+  );
+  const from = source.manifest.version;
+  const to = target.manifest.version;
+  const quitId = requireMacDeferral(
+    timingEvents(NodeFS.readFileSync(trace, "utf8")),
+    ready,
+    from,
+    to,
+  );
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", source),
+    "The signed source must still be installed",
+  );
+  verifySignature(NodePath.resolve(executable, "../../.."), "darwin");
+  NodeAssert.ok(
+    !macProcesses().some(({ command }) => command === executable),
+    "Quit reopened Scient",
+  );
+
+  const output = NodeFS.openSync(NodePath.join(evidence, "deferred-launch-output.log"), "w");
+  let child;
+  try {
+    child = NodeChildProcess.spawn(executable, [], {
+      env: appEnv,
+      stdio: ["ignore", output, output],
+    });
+  } finally {
+    NodeFS.closeSync(output);
+  }
+  const exited = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const observation = new AbortController();
+  let timings;
+  try {
+    [timings] = await Promise.all([
+      observeMacRecovery(trace, { quitId, from, to, onLaunch, signal: observation.signal }),
+      deadline(exited, TIMEOUT, "The next launch did not hand off").then((exit) =>
+        NodeAssert.deepEqual(exit, { code: 0, signal: null }),
+      ),
+    ]);
+  } finally {
+    observation.abort();
+    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  NodeAssert.notEqual(timings.processId, child.pid);
+  NodeAssert.ok(
+    installedTarget(executable, "darwin", target),
+    "The next launch must install the target",
+  );
+  requireSingleMain(timings.processId, executable, "darwin");
+  return { quitId, timings };
+}
+
 async function qualify(options) {
   const platform = HostProcess.Platform.defaultValue();
   NodeAssert.ok(platformManifest[platform], "Unsupported native qualification platform");
@@ -1428,7 +1559,8 @@ async function qualify(options) {
       await skipOnboarding.click();
     }
     await addProject.click();
-    await page.getByText("Local folder", { exact: true }).click();
+    // "Open folder" launches the native dialog. Use the in-app picker to type the fixture path.
+    await page.getByText("Browse in Scient", { exact: true }).click();
     // The picker fills in its starting folder once it has read it; a path typed before that is
     // merged into it (seen once on Windows), so wait for it, then require the typed path.
     const pathInput = page.getByRole("combobox");
@@ -1528,10 +1660,31 @@ async function qualify(options) {
       await app.quit();
       // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
       const deadline = Date.now() + TIMEOUT;
+      let recovery;
       while (!installedTarget(executable, platform, target)) {
-        NodeAssert.ok(Date.now() < deadline, "The downloaded update did not apply on quit");
+        if (Date.now() >= deadline) {
+          NodeAssert.equal(platform, "darwin", "The downloaded update did not apply on quit");
+          recovery = await recoverMacQuit({
+            executable,
+            appEnv,
+            evidence,
+            profiles,
+            source,
+            target,
+            onLaunch: (pid) => {
+              updatedPid = pid;
+            },
+          });
+          captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
+          quitOwnedUpdatedProcess(updatedPid, executable, platform);
+          NodeAssert.ok(await waitForExit(updatedPid, STEP_TIMEOUT), "Recovered app did not quit");
+          updatedPidQuit = true;
+          break;
+        }
         await delay(1000);
       }
+      if (platform === "darwin")
+        verifySignature(NodePath.resolve(executable, "../../.."), platform);
       // A force-relaunched single-instance app would own the profile and prevent this launch.
       await delay(5000);
       relaunched = await launch("relaunched-app");
@@ -1547,6 +1700,8 @@ async function qualify(options) {
         sourceVersion: source.manifest.version,
         targetVersion: target.manifest.version,
         quitGracefully: true,
+        installedAt: recovery ? "next-launch" : "quit",
+        recovery,
         passed: true,
       };
     } else if (options.scenario === "ordinary-quit") {
@@ -1751,11 +1906,11 @@ async function qualify(options) {
         NodeAssert.equal(processAlive(sourceMainPid), false, "The old app must exit after handoff");
         captureWindow(updatedPid, NodePath.join(evidence, "restarted-window.png"), platform);
         quitOwnedUpdatedProcess(updatedPid, executable, platform);
-        updatedPidQuit = true;
         NodeAssert.ok(
-          await waitForExit(updatedPid, 60_000),
+          await waitForExit(updatedPid, STEP_TIMEOUT),
           "The natively relaunched app must quit normally",
         );
+        updatedPidQuit = true;
         // The natively relaunched app was started without switches, so its restored workspace is
         // checked in the next ordinary launch of the installed target.
         relaunched = await launch("relaunched-app");
@@ -1816,7 +1971,10 @@ async function qualify(options) {
       await relaunched?.stop().catch((error) => console.error("Could not stop the app:", error));
       await app?.stop().catch((error) => console.error("Could not stop the app:", error));
     } finally {
-      await new Promise((resolve) => server.close(resolve));
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
       // After the app stopped, so its trace is complete.
       const logs = NodePath.join(profiles.baseDir, "userdata", "logs");
       if (NodeFS.existsSync(logs))
