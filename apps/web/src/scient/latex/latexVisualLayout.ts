@@ -113,10 +113,33 @@ function optionList(value: string): string[] {
 /** A bounded interpretation of familiar class/geometry settings, never a TeX evaluator. */
 const profileCache = new Map<string, LatexVisualLayoutProfile>();
 
+// Body edits revisit the same layout many times. Reuse only a boundary
+// already verified by the scanner, including the entire first environment
+// opener. An ambiguous or non-canonical opener always goes through the scanner.
+const documentOpener = "\\begin{document}";
+let recentLayout: { prefix: string; profile: LatexVisualLayoutProfile } | undefined;
+
+function rememberLayout(source: string, end: number, profile: LatexVisualLayoutProfile) {
+  if (
+    end <= 65_536 &&
+    source.startsWith(documentOpener, end) &&
+    source.indexOf("\\begin") === end
+  ) {
+    // A sliced string can keep the entire manuscript alive after its tab closes.
+    const prefix = JSON.parse(
+      JSON.stringify(source.slice(0, end + documentOpener.length)),
+    ) as string;
+    recentLayout = { prefix, profile };
+  }
+  return profile;
+}
+
 export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfile {
-  const preamble = withoutComments(source.slice(0, latexPreambleEnd(source)));
+  if (recentLayout && source.startsWith(recentLayout.prefix)) return recentLayout.profile;
+  const end = latexPreambleEnd(source);
+  const preamble = withoutComments(source.slice(0, end));
   const cached = profileCache.get(preamble);
-  if (cached) return cached;
+  if (cached) return rememberLayout(source, end, cached);
   const depthAt = new Uint32Array(preamble.length + 1);
   let depth = 0;
   for (let index = 0; index < preamble.length; index += 1) {
@@ -174,14 +197,17 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
   readGeometry(
     classOptions.filter((option) => /paper$|^(?:landscape|portrait)$/u.test(option)).join(","),
   );
+  let lastGeometry = -1;
   for (const match of topLevel(
     /\\(?:usepackage|RequirePackage)\s*(?:\[([^\]]*)\])?\s*\{([^{}]+)\}|\\geometry\s*\{((?:[^{}]|\{[^{}]*\})*)\}/gu,
   )) {
     if (match[2]) {
       const names = optionList(match[2]);
       names.forEach((name) => packages.add(name));
-      if (names.includes("geometry")) readGeometry(match[1] ?? "");
+      if (!names.includes("geometry")) continue;
+      readGeometry(match[1] ?? "");
     } else readGeometry(match[3] ?? "");
+    lastGeometry = match.index;
   }
   let paper: keyof typeof LATEX_PAPER_SIZES = "letter";
   for (const [key, value] of geometry) {
@@ -216,11 +242,10 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     classOptions.includes("twoside") ||
     (documentClass === "book" && !classOptions.includes("oneside"));
   const defaultLeft = horizontalSpace * (twoSided ? 0.4 : 0.5);
+  const headerPt = 12 + (documentClass === "book" ? (baseFontPt === 10 ? 18.0675 : 19.873) : 25);
   const defaultTop =
     standardClass && !hasGeometry
-      ? verticalSpace / 2 +
-        (12 + (documentClass === "book" ? (baseFontPt === 10 ? 18.0675 : 19.873) : 25) - 30) /
-          (2 * TEX_POINTS_PER_INCH)
+      ? verticalSpace / 2 + (headerPt - 30) / (2 * TEX_POINTS_PER_INCH)
       : verticalSpace * 0.4;
   const horizontal = (first: string, second: string, total: number, fallback: number) => {
     const a = latexLengthInches(geometry.get(first) ?? "");
@@ -253,6 +278,43 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
   };
   const bindingOffsetIn = Math.max(0, latexLengthInches(geometry.get("bindingoffset") ?? "") ?? 0);
   marginLeftIn += bindingOffsetIn;
+  // Explicit lengths following geometry override its computed registers.
+  // Changing the left edge alone preserves the measure, not the right margin.
+  for (const match of topLevel(
+    /\\setlength\s*\{\\(textwidth|oddsidemargin|textheight|topmargin)\}\s*\{([^{}]+)\}/gu,
+  )) {
+    if (match.index < lastGeometry) continue;
+    const value = latexLengthInches(match[2]!);
+    if (value === null) continue;
+    if (match[1] === "topmargin") {
+      // TeX places the header here. The body starts below the header and its gap.
+      if (
+        standardClass &&
+        !topLevel(/\\(?:headheight|headsep|voffset)\b/gu).length &&
+        !geometry.has("headheight") &&
+        !geometry.has("headsep")
+      ) {
+        const top = 1 + value + headerPt / TEX_POINTS_PER_INCH;
+        const height = paperHeightIn - marginTopIn - marginBottomIn;
+        if (top >= 0 && height > 0 && top + height <= paperHeightIn) {
+          marginTopIn = top;
+          marginBottomIn = paperHeightIn - top - height;
+        }
+      }
+      continue;
+    }
+    if (match[1] === "textheight") {
+      if (value > 0 && value + marginTopIn <= paperHeightIn)
+        marginBottomIn = paperHeightIn - marginTopIn - value;
+      continue;
+    }
+    const width = match[1] === "textwidth" ? value : paperWidthIn - marginLeftIn - marginRightIn;
+    const left = match[1] === "oddsidemargin" ? 1 + value : marginLeftIn;
+    if (width > 0 && left >= 0 && left + width <= paperWidthIn) {
+      marginLeftIn = left;
+      marginRightIn = paperWidthIn - left - width;
+    }
+  }
   [marginLeftIn, marginRightIn] = fitMargins(marginLeftIn, marginRightIn, paperWidthIn);
   [marginTopIn, marginBottomIn] = fitMargins(marginTopIn, marginBottomIn, paperHeightIn);
 
@@ -268,7 +330,7 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
   let paragraphIndentEm = packages.has("parskip") ? 0 : baseFontPt === 10 ? 1.5 : 17 / fontSizePt;
   let paragraphGapEm = packages.has("parskip") ? baselinePt / fontSizePt / 2 : 0;
   for (const match of topLevel(
-    /\\(?:linespread|setstretch)\s*\{([^{}]+)\}|\\(onehalfspacing|doublespacing|singlespacing)\b|\\setlength\s*\{\\(parindent|parskip)\}\s*\{([^{}]+)\}/gu,
+    /\\(?:linespread|setstretch)\s*\{([^{}]+)\}|\\(onehalfspacing|doublespacing|singlespacing)\b|\\setlength\s*\{\\(parindent|parskip)\}\s*\{([^{}]+)\}|\\(parindent|parskip)\s*=\s*(-?[\d.]+\s*(?:pt|cm|mm|in|em))\b/gu,
   )) {
     if (match[1]) {
       const value = Number(match[1]);
@@ -289,10 +351,10 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
               : baseFontPt === 11
                 ? 1.618
                 : 1.655;
-    if (match[3]) {
-      const value = lengthEm(match[4] ?? "", fontSizePt);
+    if (match[3] || match[5]) {
+      const value = lengthEm(match[4] ?? match[6] ?? "", fontSizePt);
       if (value !== null) {
-        if (match[3] === "parindent") paragraphIndentEm = value;
+        if ((match[3] ?? match[5]) === "parindent") paragraphIndentEm = value;
         else paragraphGapEm = value;
       }
     }
@@ -417,9 +479,13 @@ export function latexVisualLayoutProfile(source: string): LatexVisualLayoutProfi
     /\\pretitle\s*\{\\begin\{center\}\\fontsize\{([\d.]+)\}\{[\d.]+\}\\selectfont\}/gu,
   ).at(-1);
   if (titleFont) Object.assign(profile, { titleSizePt: Number(titleFont[1]) });
-  if (profileCache.size >= 16) profileCache.delete(profileCache.keys().next().value!);
-  profileCache.set(preamble, profile);
-  return profile;
+  // A file without a document environment can have a manuscript-sized
+  // preamble. Do not retain those strings in a session-wide layout cache.
+  if (end <= 65_536) {
+    if (profileCache.size >= 16) profileCache.delete(profileCache.keys().next().value!);
+    profileCache.set(preamble, profile);
+  }
+  return rememberLayout(source, end, profile);
 }
 
 /** The standard Computer Modern setup substitutes unsupported explicit sizes; scalable fonts keep them. */

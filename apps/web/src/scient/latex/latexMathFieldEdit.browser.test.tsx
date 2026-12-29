@@ -42,11 +42,11 @@ async function _cleanupFixture0(_fixture: _Fixture) {
   clearVisualDraft(draftKey);
 }
 
-/** Opens the only formula's editor; its caret is at the end. */
-async function openField(_fixture: _Fixture): Promise<MathfieldElement> {
+/** Opens the last formula's editor, or the first one's; its caret is at the end. */
+async function openField(_fixture: _Fixture, first = false): Promise<MathfieldElement> {
   let position = -1;
   editor(_fixture).state.doc.descendants((node, at) => {
-    if (node.type.name === "latexDisplayMath") position = at;
+    if (node.type.name === "latexDisplayMath" && (position < 0 || !first)) position = at;
   });
   editor(_fixture).commands.setNodeSelection(position);
   let field: MathfieldElement | null = null;
@@ -74,6 +74,12 @@ const replaceLastLetter = (_fixture: _Fixture, letter: string) =>
   typeAtEnd(_fixture, `{Backspace}${letter}`);
 
 describe("an edit in the mounted math field", () => {
+  const left = (steps: number) => "{ArrowLeft}".repeat(steps);
+  const MACROS = [
+    "\\newcommand{\\sq}[1]{\\sqrt{#1}}",
+    "\\newcommand{\\vect}[1]{\\mathbf{#1}}",
+    "\\def\\foo#1{\\mathsf{#1}}",
+  ].join("\n");
   const multline = (label: string) =>
     `\t\\begin{multline}${label}\r\n\ta + b \\\\\r\n\t + c\r\n\t\\end{multline}`;
 
@@ -112,6 +118,13 @@ describe("an edit in the mounted math field", () => {
     ["a + b", "+b", "a + b+b"],
     ["a + a", "+a", "a + a+a"],
     ["x^{2}", "+1", "x^{2}+1"],
+    // A command typed in full stays itself, though the menu lists longer ones (\top, \leftarrow).
+    ["x", "\\to 0", "x\\to0"],
+    ["x", "\\le 0", "x\\le0"],
+    // A key can wrap what is there in a new structure, or add a second script to it.
+    ["a + b", "/2", "a + \\frac{b}{2}"],
+    ["a", "f(x)/2", "\\frac{af\\left(x\\right)}{2}"],
+    ["\\sum_{i=1}", "^n", "\\sum_{i=1}^{n}"],
   ])("saves %s typed at the end with %s", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -122,7 +135,7 @@ describe("an edit in the mounted math field", () => {
       await advanceAdmissionClock();
       expect(_fixture.source).not.toBe(original);
     });
-    expect(_fixture.source).toBe(original.replace(formula, saved));
+    expect(_fixture.source).toBe(original.replace(`{equation}${formula}`, `{equation}${saved}`));
   });
 
   // Re-check R5, R11: MathLive reports an input a task later, after the keys that follow it.
@@ -144,10 +157,29 @@ describe("an edit in the mounted math field", () => {
     ["\\sqrt{a + a}", "{ArrowLeft}{Backspace}", "\\sqrt{a + }"],
     ["a + a + b", "{Home}{Delete}{Delete}", "a + b"],
     ["\\frac{a + a}{a}", "{ArrowLeft}{ArrowLeft}{ArrowLeft}+a", "\\frac{a + a+a}{a}"],
+    ["\\int_0 f", "{ArrowLeft}^1", "\\int_0^1 f"],
+    ["x_1 + y", "{ArrowLeft}{ArrowLeft}^2", "x_1^2 + y"],
+    [
+      "\\boldsymbol{\\Delta}^\\text{op}",
+      "{ArrowLeft}{ArrowLeft}x",
+      "\\boldsymbol{\\Delta}^\\text{opx}",
+    ],
+    // MathLive writes one-digit arguments without braces; the author's braces stay.
+    [`\\frac{1}{2} mv^2`, `${left(6)}{Backspace}3`, `\\frac{1}{3} mv^2`],
+    [`\\frac{1}{2} mv^2`, `${left(4)}{Backspace}n`, `\\frac{1}{2} nv^2`],
+    // A macro call stays the author's, whatever is typed in it or beside it.
+    ["\\sq{2}", `${left(2)}3`, "\\sq{23}"],
+    ["E=\\sq{2} m", "{Backspace}n", "E=\\sq{2} n"],
+    ["\\vect{v}", "{ArrowLeft}{ArrowRight}_1", "\\vect{v}_1"],
+    ["\\foo{g}", "h", "\\foo{g}h"],
   ])("saves %s after the keys %s where they typed", async (formula, keys, saved) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await mount(_fixture, `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`);
+    await mount(
+      _fixture,
+      `Before.\n\n\\begin{equation}${formula}\\end{equation}\n\nAfter.`,
+      MACROS,
+    );
     const original = _fixture.source;
     await typeAtEnd(_fixture, keys);
     await vi.waitFor(async () => {
@@ -175,6 +207,20 @@ describe("an edit in the mounted math field", () => {
       "\\begin{pmatrix} d & d \\\\ c & d + d \\end{pmatrix}",
       "{ArrowLeft}+d",
       "\\begin{pmatrix} d & d \\\\ c & d + d+d \\end{pmatrix}",
+    ],
+    // Deleting stops at a cell's edge: the cell, its row and the grid stay.
+    [
+      "align",
+      "a &= b \\\\ c &= d",
+      "{ArrowLeft}{Backspace}{Backspace}{Backspace}x",
+      "a &= b \\\\ c &x",
+    ],
+    ["gather", "a \\\\ b", "{ArrowLeft}{Backspace}{Backspace}x", "a \\\\ x"],
+    [
+      "equation",
+      "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+      "{ArrowLeft}{Delete}{Backspace}{Backspace}x",
+      "\\begin{pmatrix} a & b \\\\ c & x \\end{pmatrix}",
     ],
   ])("saves keys in the last row of %s %s: %s", async (environment, formula, keys, saved) => {
     await using _fixture = _createFixture();
@@ -226,7 +272,120 @@ describe("an edit in the mounted math field", () => {
       expect(_fixture.source).toBe(original.replace(formula, saved));
     },
   );
+
+  it("starts new text after Escape from an equation that another equation follows", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+    await mount(_fixture, "Before.\n\n\\[a + b\\]\n\\[c + d\\]\n\nAfter.");
+    await openField(_fixture, true);
+    await userEvent.keyboard("{Escape}");
+    await advanceAdmissionClock(300);
+    await userEvent.keyboard("T");
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(_fixture.source).toMatch(/\\\[a \+ b\\\]\s+T\s+\\\[c \+ d\\\]/u);
+    });
+  });
+
+  it.each<[string, string, string, string?]>([
+    // A label's own line goes with it: the blank line would not build.
+    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}% keep\n"],
+    ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
+    // A first label goes into the equation as written.
+    [
+      "\n  c\n    = d\n  ",
+      "\n  c\n    = d\n  ",
+      "\\eqref{eq:uno}",
+      "\n  c\n    = d\n  \\label{eq:uno}\n  ",
+    ],
+  ])(
+    "changes the label of %j from its Label field, and Numbered off saves %j without %s",
+    async (body, off, reference, named = body.replace("eq:a", "eq:uno")) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+      await mount(
+        _fixture,
+        `Before${reference}.\n\n\\begin{equation}${body}\\end{equation}\n\nAfter.`,
+        "\\usepackage{hyperref,cleveref}",
+      );
+      const original = _fixture.source;
+      await openField(_fixture);
+      const label = _fixture.host.querySelector<HTMLTextAreaElement>(
+        "[aria-label='Equation reference label']",
+      )!;
+      await userEvent.click(label);
+      await act(() => label.select());
+      await userEvent.keyboard("eq:uno");
+      await act(() => label.blur());
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(100);
+        expect(_fixture.source).toBe(original.replace(`{equation}${body}`, `{equation}${named}`));
+      });
+      // Back in the equation, the field takes the keys again.
+      await userEvent.click(page.getByText("After."));
+      await userEvent.click(_fixture.host.querySelector(".scient-latex-visual-display-math")!);
+      expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+      // The switch has no size without the app's utility styles, so press it in the page.
+      const press = () =>
+        act(() => _fixture.host.querySelector<HTMLElement>("[data-latex-number-toggle]")!.click());
+      const labelled = _fixture.source;
+      await press();
+      await advanceAdmissionClock(600);
+      await expect
+        .element(page.getByText("The text refers to this equation. Remove those references first."))
+        .toBeInTheDocument();
+      expect(_fixture.source).toBe(labelled);
+      // Nothing refers to it any more: its label goes with its number.
+      const from = 1 + "Before".length;
+      const to = editor(_fixture).state.doc.child(0).content.size;
+      await act(() => editor(_fixture).commands.deleteRange({ from, to }));
+      // The author's comment stays where the reference was.
+      const comment = /%.*\n/u.exec(reference)?.[0] ?? "";
+      const unreferenced = labelled.replace(reference, comment);
+      expect(_fixture.source).toBe(unreferenced);
+      await press();
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(100);
+        expect(_fixture.source).toBe(
+          original.replace(/Before[^]*After/u, () => `Before${comment}.\n\n\\[${off}\\]\n\nAfter`),
+        );
+      });
+      await act(() => editor(_fixture).commands.undo());
+      await advanceAdmissionClock(600);
+      expect(_fixture.source).toBe(unreferenced);
+    },
+  );
 });
+
+// SCIENT-FORK:START ? use the mounted owner and admission clock above.
+describe("live math history", () => {
+  async function start(fixture: _Fixture) {
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(fixture, "Twin $\\frac{1}{2}$.\n\n\\[\\frac{1}{2}\\]\n\nAfter.");
+  }
+
+  it("admits a Retry after a controlled readiness timeout without touching source", async () => {
+    await using fixture = _createFixture();
+    await start(fixture);
+    const original = fixture.source;
+    readiness.hold = true;
+    editor(fixture).commands.setNodeSelection(1 + "Twin ".length);
+    await advanceAdmissionClock(4000);
+    const retry = [...fixture.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry",
+    );
+    expect(retry).toBeDefined();
+    expect(fixture.source).toBe(original);
+    readiness.hold = false;
+    retry!.click();
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+    });
+    expect(fixture.source).toBe(original);
+  });
+});
+// SCIENT-FORK:END
 
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
   await page.viewport(1400, 900);

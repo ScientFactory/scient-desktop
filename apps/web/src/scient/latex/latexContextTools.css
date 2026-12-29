@@ -22,6 +22,27 @@
   min-width: 0;
   max-width: 60%;
 }
+/* Fields shown in the footer itself keep their width. Where the caret is gives way first; a count
+   that no longer fits whole wraps out of the one line shown. */
+.scient-latex-reader-footer:has(.scient-latex-context-tools[data-inline]) {
+  .scient-document-footer-options {
+    flex: 1 1 auto;
+  }
+  .scient-document-footer-status {
+    flex: 0 1000 auto;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: flex-end;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+    line-height: 1.4;
+  }
+  .scient-document-footer-position {
+    flex: 1 1 0;
+    max-width: max-content;
+  }
+}
 .scient-latex-context-inspector {
   position: absolute;
   z-index: 60;
@@ -132,14 +153,6 @@
   color: var(--muted-foreground);
   font: inherit;
 }
-.scient-latex-context-tools[data-inspector] .scient-latex-math-source-popover {
-  position: static;
-  width: 100%;
-  max-width: none;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-}
 .scient-latex-property-row {
   display: flex;
   gap: 6px;
@@ -175,81 +188,18 @@
   white-space: nowrap;
   font: var(--scient-document-footer-font-size, 11px)/16px var(--font-sans);
 }
+@container scient-document-footer (max-width: 500px) {
+  .scient-latex-context-tools[data-inspector][data-inline]
+    .scient-latex-context-toolbar[data-context-presentation="inline"]:not([hidden]) {
+    gap: 2px;
+  }
+}
 .scient-latex-context-tools[data-inspector][data-inline]
   .scient-latex-context-toolbar[data-context-presentation="inline"]
   > button:not([data-slot]) {
   height: var(--scient-document-footer-control-height, 24px);
   min-height: var(--scient-document-footer-control-height, 24px);
   padding: 3px 6px;
-}
-.scient-latex-context-tools[data-inspector][data-inline] .scient-latex-math-source-popover {
-  position: absolute;
-  z-index: 60;
-  inset-inline-start: 8px;
-  width: min(360px, calc(100% - 16px));
-  max-height: min(400px, 70dvh);
-  overflow: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  box-shadow: 0 6px 22px #0002;
-}
-.scient-latex-context-tools[data-inspector]
-  .scient-latex-context-toolbar
-  .scient-latex-math-source-popover
-  textarea {
-  min-height: 64px;
-  max-height: min(320px, 60dvh);
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--background);
-  font: 12px/1.5 var(--font-mono);
-  resize: none;
-}
-.scient-latex-source-resize-handle {
-  position: absolute;
-  z-index: 1;
-  top: 0;
-  right: 0;
-  width: 16px;
-  height: 16px;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.scient-latex-source-resize-handle::after {
-  content: "";
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 9px;
-  height: 9px;
-  color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
-  background: repeating-linear-gradient(45deg, transparent 0 2px, currentColor 2px 3px);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-.scient-latex-source-resize-handle:is(:hover, :focus-visible)::after {
-  color: var(--muted-foreground);
-}
-.scient-latex-source-resize-handle:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.scient-latex-context-tools[data-inspector]
-  .scient-latex-context-toolbar
-  .scient-latex-math-source-popover:focus-within
-  textarea {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.scient-latex-context-tools[data-inline]
-  .scient-latex-math-source-popover
-  .scient-latex-math-source-error {
-  margin: 0;
-  padding: 0 10px 8px;
-  white-space: normal;
 }
 .scient-latex-reference-label-control {
   display: flex;

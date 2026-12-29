@@ -247,6 +247,7 @@ export default function OfficeViewer(
       />
     ) : (
       <Presentation
+        original={prepared.originalOfficeBytes}
         bytes={prepared.bytes}
         session={opened.session}
         onDetails={setDetails}

@@ -6,12 +6,20 @@ import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/m
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
 
 const { disk, refresh } = vi.hoisted(() => ({
-  disk: { source: "", revision: "r1" },
+  disk: { source: "", revision: "r1", reading: false },
   refresh: () => {},
 }));
 vi.mock("~/state/projects", () => ({
   projectEnvironment: { fileChanges: () => ({}) },
 }));
+vi.mock("~/state/use-atom-query-runner", () => {
+  const read = async () => ({
+    _tag: "Success",
+    value: { contents: disk.source, truncated: false },
+  });
+  return { useAtomQueryRunner: () => read };
+});
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   const { AsyncResult } = await import("effect/reactivity");
@@ -19,14 +27,16 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
 });
 vi.mock("~/components/files/projectFilesQueryState", () => ({
   useProjectFileQuery: (_environment: unknown, _cwd: unknown, path: string) => ({
-    authoritativeData: {
-      relativePath: path,
-      contents: disk.source,
-      revision: disk.revision,
-      byteLength: disk.source.length,
-      truncated: false,
-    },
-    isPending: false,
+    authoritativeData: disk.reading
+      ? null
+      : {
+          relativePath: path,
+          contents: disk.source,
+          revision: disk.revision,
+          byteLength: disk.source.length,
+          truncated: false,
+        },
+    isPending: disk.reading,
     error: null,
     refresh,
   }),
@@ -174,6 +184,31 @@ describe("References bibliography session", () => {
         .find((button) => button.textContent === "Close")!
         .click(),
     );
+
+  // A file being read used to block Undo in the adjacent Source pane.
+  it("reports unsaved bibliography edits, never a pending read, to the history guard", async () => {
+    await using fixture = await setup();
+    disk.reading = true;
+    try {
+      await mount(fixture);
+      expect(onDraftChange).toHaveBeenLastCalledWith(false);
+      expect(onDraftChange).not.toHaveBeenCalledWith(true);
+    } finally {
+      disk.reading = false;
+    }
+    await mount(fixture);
+    expect(field(fixture)?.value).toBe("Original");
+    expect(onDraftChange).not.toHaveBeenCalledWith(true);
+    await act(() => {
+      expect(tab.change(disk.source + "% note", 0)).toBe(true);
+    });
+    expect(onDraftChange).toHaveBeenLastCalledWith(true);
+    await act(async () => {
+      publication.resolve({ revision: "r2" });
+      expect(await tab.flushNow()).toBe(true);
+    });
+    expect(onDraftChange).toHaveBeenLastCalledWith(false);
+  });
 
   it("closes without discarding an unsaved entry and restores it on reopening", async () => {
     await using _fixture = await setup();

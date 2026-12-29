@@ -1,3 +1,4 @@
+import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -220,11 +221,13 @@ describe("recovery when a document opens", () => {
           retainsFile: (path) => path === "chapter.tex",
         },
       );
+    using quota = refuseProjectFiles(SOURCE);
     checkpointVisualDraft(KEY, "Tiny.", "r1", [
       { path: "chapter.tex", source: "Tiny.", baseRevision: "c1" },
     ]);
     expect(flushVisualDraft(KEY)).toBe(true);
     expect(readVisualDraft(KEY)?.source).toBe("Tiny.");
+    quota.mockRestore();
     checkpoint("First", "Tiny.", "Tiny.");
     expect(flushVisualDraft(KEY)).toBe(true);
     const first = localStorage.getItem(SOURCE)!;
@@ -284,13 +287,17 @@ describe("recovery when a document opens", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  test("offers the newest work first and keeps the rest", () => {
+  test("offers the newest work first and keeps the rest, also beside an entry it cannot read", () => {
     typing(tex("Base"), "Typed later");
     storeCheckpoint("Source copy", "r1");
     const { recovery } = openFile();
     expect(parked()).toHaveLength(2);
     expect(recovery).toMatchObject({ origin: "source", source: tex("Source copy") });
-    removeRecovery(KEY, recovery!);
+    // Damaged storage: the entry stays as stored and the others can still be discarded.
+    localStorage.setItem(PARKED, JSON.stringify([null, ...parked()]));
+    expect(removeRecovery(KEY, recovery!)).toBe(true);
+    expect(parked()).toHaveLength(2);
+    expect(parked()).toContain(null);
     expect(readStoredRecovery(KEY)).toMatchObject({ origin: "typing", source: tex("Typed later") });
   });
 
@@ -764,9 +771,7 @@ describe("the check made when recovered work is applied", () => {
       ["root.tex", "r1"],
       ["chapter.tex", "c1"],
     ]);
-    checkpointVisualDraft(KEY, "Book", revision, [
-      { path: "chapter.tex", source: "Book", baseRevision: "c1" },
-    ]);
+    checkpointVisualDraft(KEY, "Book", revision);
     expect(flushVisualDraft(KEY)).toBe(true);
     const offered = readStartupRecovery(KEY, { source: "Root" }).recovery!;
     expect(offered.source).toBe("Book");

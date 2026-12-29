@@ -8,8 +8,11 @@ import {
   latexWholeDocument,
 } from "./latexProgressiveLoading";
 import {
+  bibliographyRequest,
   compiledBibliographyItems,
+  linkedBibliographyItems,
   type CompiledBibliographyItem,
+  type LinkedBibliography,
 } from "./latexCompiledBibliography";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
@@ -24,6 +27,7 @@ import {
   latexWithoutComments,
 } from "./latexSourceSyntax";
 import { latexHeadingSource } from "./latexHeadingSource";
+import { latexHeadingWithMath } from "./latexNavigationEntries";
 import { latexFrontMatterText } from "./latexFrontMatter";
 import {
   isLatexBodyDefinition,
@@ -78,13 +82,7 @@ interface EquationReferences {
   contentsDepth: number;
   titlePage: boolean;
   headings: Map<number, { number: string | null; chapterName: string }>;
-  floatContents: {
-    position: number;
-    level: number;
-    number: string | null;
-    title: string;
-    kind: "figure" | "table";
-  }[];
+  floatContents: (ContentsEntry & { kind: "figure" | "table" })[];
   equations: Map<number, EquationRow[]>;
   labels: Map<string, EquationTarget>;
   statements: Map<number, StatementPresentation>;
@@ -94,7 +92,7 @@ interface EquationReferences {
   listings: Map<number, { number: string | null }>;
   algorithmLines: Map<number, { indent: number; number: string }>;
   anchors: Map<string, EquationTarget>;
-  contents: { position: number; level: number; number: string | null; title: string }[];
+  contents: ContentsEntry[];
   footnotes: Map<number, { number: string | null; body: string }>;
   citations: Map<string, EquationTarget>;
   bibliographies: Map<
@@ -104,6 +102,18 @@ interface EquationReferences {
   manualCitations: boolean;
   environments: LatexEnvironmentDeclaration[];
   defaultProofEnd: boolean;
+}
+
+interface HeadingTitle {
+  title: string;
+  /** The title as LaTeX when it holds a formula, to draw instead of `title`. */
+  source?: string | undefined;
+}
+
+interface ContentsEntry extends HeadingTitle {
+  position: number;
+  level: number;
+  number: string | null;
 }
 
 export const latexEquationReferencesKey = new PluginKey<EquationReferences>(
@@ -163,14 +173,18 @@ export function latexReferencePresentation(state: EditorState) {
 }
 
 function mapReferences(previous: EquationReferences, transaction: Transaction): EquationReferences {
-  const headingTitles = new Map<number, string>();
+  const headingTitles = new Map<number, HeadingTitle>();
   for (const [index, step] of transaction.steps.entries()) {
     if (!("from" in step) || typeof step.from !== "number") continue;
     const parent = transaction.docs[index]!.resolve(step.from);
     if (parent.parent.type.name !== "heading") continue;
     const mapped = transaction.mapping.slice(index).map(parent.before());
     const heading = transaction.doc.nodeAt(mapped);
-    if (heading?.type.name === "heading") headingTitles.set(mapped, referenceHeadingTitle(heading));
+    if (heading?.type.name === "heading")
+      headingTitles.set(mapped, {
+        title: referenceHeadingTitle(heading),
+        source: latexHeadingWithMath(heading),
+      });
   }
   return remapReferences(previous, (value) => transaction.mapping.map(value), headingTitles);
 }
@@ -183,7 +197,7 @@ function shiftReferences(references: EquationReferences, delta: number): Equatio
 function remapReferences(
   previous: EquationReferences,
   position: (value: number) => number,
-  headingTitles: ReadonlyMap<number, string>,
+  headingTitles: ReadonlyMap<number, HeadingTitle>,
 ): EquationReferences {
   const keyed = <T>(values: Map<number, T>) =>
     new Map([...values].map(([key, value]) => [position(key), value]));
@@ -215,20 +229,24 @@ function remapReferences(
     anchors: targets(previous.anchors),
     citations: targets(previous.citations),
     contents: entries(previous.contents).map((entry) => {
-      const title = headingTitles.get(entry.position);
-      return title !== undefined && title !== entry.title ? { ...entry, title } : entry;
+      const typed = headingTitles.get(entry.position);
+      return typed && !sameTitle(typed, entry) ? { ...entry, ...typed } : entry;
     }),
     floatContents: entries(previous.floatContents),
   };
   if (
     !previous.contents.some((entry) => {
-      const title = headingTitles.get(position(entry.position));
-      return title !== undefined && title !== entry.title;
+      const typed = headingTitles.get(position(entry.position));
+      return typed && !sameTitle(typed, entry);
     })
   )
     referenceLayouts.set(next, referenceLayouts.get(previous) ?? previous);
   referenceCounts.set(next, referenceCounts.get(previous) ?? previous);
   return next;
+}
+
+function sameTitle(left: HeadingTitle, right: HeadingTitle): boolean {
+  return left.title === right.title && left.source === right.source;
 }
 
 /** The contents entry LaTeX prints: a heading's short title when it has one. */
@@ -238,6 +256,15 @@ function contentsHeadingTitle(node: DocumentNode): string {
   return heading?.shortTitle
     ? latexFrontMatterText(source.slice(heading.shortTitle.from + 1, heading.shortTitle.to - 1))
     : referenceHeadingTitle(node);
+}
+
+/** That entry as LaTeX when it holds a formula, so the list can draw it. */
+function contentsHeadingWithMath(node: DocumentNode): string | undefined {
+  const source = node.attrs.latexSource;
+  const short = typeof source === "string" ? latexHeadingSource(source)?.shortTitle : null;
+  if (!short) return latexHeadingWithMath(node);
+  const title = source.slice(short.from + 1, short.to - 1);
+  return title.includes("$") ? title : undefined;
 }
 
 /** The list-of-figures or list-of-tables entry: a short caption when there is one. */
@@ -262,18 +289,23 @@ function referenceHeadingTitle(node: DocumentNode): string {
 
 const highlights = new WeakMap<
   EditorView,
-  { element: HTMLElement; timer: ReturnType<typeof setTimeout> }
+  { element: HTMLElement; timer: ReturnType<typeof setTimeout>; flash?: Animation | undefined }
 >();
 
-function clearHighlight(view: EditorView) {
+export function clearLatexReferenceHighlight(view: EditorView) {
   const current = highlights.get(view);
   if (!current) return;
   clearTimeout(current.timer);
+  current.flash?.cancel();
   current.element.removeAttribute("data-reference-highlight");
   highlights.delete(view);
 }
 
-export function navigateToEquation(view: EditorView, target: EquationTarget): void {
+export function navigateToEquation(
+  view: EditorView,
+  target: EquationTarget,
+  caller?: HTMLButtonElement,
+): void {
   const node = view.nodeDOM(target.position);
   const selector =
     target.kind === "listing"
@@ -310,19 +342,43 @@ export function navigateToEquation(view: EditorView, target: EquationTarget): vo
     target.kind === "equation"
       ? equation.querySelector<HTMLElement>(`[data-latex-equation-row="${target.row}"]`)
       : null;
-  scrollToLatexTarget(view, highlighted, row ?? highlighted);
+  const destination = row ?? highlighted;
+  // Only an explicit reference has a caller to return to. Outline and
+  // picker navigation must never capture an unrelated caret as the origin.
+  if (caller && view.dom.contains(caller)) {
+    view.dom.dispatchEvent(
+      new CustomEvent("scient-reference-jump", {
+        detail: { origin: caller, destination, caller },
+      }),
+    );
+  }
+  scrollToLatexTarget(view, highlighted, destination);
 }
 
 function scrollToLatexTarget(view: EditorView, highlighted: HTMLElement, scroll = highlighted) {
-  clearHighlight(view);
-  highlighted.setAttribute("data-reference-highlight", "");
+  clearLatexReferenceHighlight(view);
+  // PM owns a heading's attributes. An out-of-band attribute there makes
+  // its observer replace the heading, invalidating the navigation target.
+  const flash = highlighted.matches("h1,h2,h3,h4,h5,h6")
+    ? highlighted.animate(
+        [{ backgroundColor: "#e9f2ff" }, { backgroundColor: "transparent" }],
+        1400,
+      )
+    : undefined;
+  if (!flash) highlighted.setAttribute("data-reference-highlight", "");
+  // A distant smooth scroll can be interrupted by virtual page measurement.
+  const distant = Math.abs(scroll.getBoundingClientRect().top) > 2 * window.innerHeight;
   scroll.scrollIntoView({
     block: "center",
-    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    behavior:
+      distant || window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
   });
   highlights.set(view, {
     element: highlighted,
-    timer: setTimeout(() => clearHighlight(view), 1400),
+    flash,
+    timer: setTimeout(() => clearLatexReferenceHighlight(view), 1400),
   });
 }
 
@@ -361,6 +417,7 @@ export function navigateToFootnote(view: EditorView, position: number, toNote = 
       ? (marker.querySelector<HTMLElement>(".scient-latex-visual-command") ?? marker)
       : null;
   if (!(target instanceof HTMLElement)) return false;
+  if (toNote) target.focus({ preventScroll: true });
   scrollToLatexTarget(view, target);
   return true;
 }
@@ -371,6 +428,7 @@ function equationReferences(
   source: string,
   compiled: CompiledBibliographyItem[] | null,
   incomplete = false,
+  linked: LinkedBibliography = [],
 ): EquationReferences {
   // Body definitions change numbering where they stand, which the walk below reads; the
   // checks of the whole source skip them so earlier numbers stay known.
@@ -576,27 +634,30 @@ function equationReferences(
     if (node.type.name === "latexRichPreview" && node.attrs.kind === "bibliography") {
       result.manualCitations ||= citationsReliable;
       const external = node.attrs.sourceMeta?.externalBibliography === true;
-      // Compiled entries come from a thebibliography build; biblatex data is not read.
-      const compiledItems = node.attrs.sourceMeta?.biblatex === true ? [] : compiled;
+      const externalItems = external
+        ? linkedBibliographyItems(
+            bibliographyRequest(clean),
+            linked,
+            compiled,
+            node.attrs.sourceMeta?.biblatex === true,
+          )
+        : null;
       const items = external
-        ? (compiledItems ?? [])
+        ? (externalItems ?? [])
         : Array.isArray(node.attrs.items)
           ? node.attrs.items
           : [];
-      const entries = external
-        ? (compiledItems ?? []).map((entry) => ({
-            key: entry.label,
-            displayLabel: entry.displayLabel,
-          }))
-        : Array.isArray(node.attrs.sourceMeta?.entries)
-          ? (node.attrs.sourceMeta.entries as { key: string; displayLabel: string | null }[])
-          : [];
+      const entries = Array.isArray(node.attrs.sourceMeta?.entries)
+        ? (node.attrs.sourceMeta.entries as { key: string; displayLabel: string | null }[])
+        : [];
       let counter = 0;
       const labels = items.map((item: { label?: unknown }, row: number) => {
         const key = String(item.label ?? "");
-        const explicit = entries.find((entry) => entry.key === key)?.displayLabel;
+        const explicit = external
+          ? externalItems?.[row]?.displayLabel
+          : entries.find((entry) => entry.key === key)?.displayLabel;
         if (explicit == null) counter++;
-        const number = citationsReliable ? (explicit ?? String(counter)) : null;
+        const number = citationsReliable ? (explicit ?? String(counter)) : external ? key : null;
         if (result.citations.has(key) || duplicateCitations.has(key)) {
           duplicateCitations.add(key);
           result.citations.delete(key);
@@ -612,7 +673,7 @@ function equationReferences(
         return number;
       });
       result.bibliographies.set(position, {
-        ...(external ? { items: compiledItems } : {}),
+        ...(external ? { items: externalItems } : {}),
         title:
           // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX's printed name (\figurename, \refname…), which follows the document like the PDF
           documentClass === "book" || documentClass === "report" ? "Bibliography" : "References",
@@ -717,17 +778,16 @@ function equationReferences(
           level: level === 6 ? 0 : level,
           number,
           title: contentsHeadingTitle(node),
+          source: contentsHeadingWithMath(node),
         });
     }
     if (node.type.name === "latexRawBlock" && String(node.attrs.raw ?? "").includes("\\")) {
-      // Unknown source may introduce equations or change the counter.
+      headingsReliable = statementsReliable = false;
       reliable = false;
-      statementsReliable = false;
       tablesReliable = false;
       figuresReliable = false;
       algorithmsReliable = false;
       listingsReliable = false;
-      headingsReliable = false;
       footnotesReliable = false;
       return false;
     }
@@ -1015,7 +1075,9 @@ function equationReferences(
           ? `${chapterPrefix()}${latexCounterLabel(section, appendix && documentClass === "article" ? "Alph" : "arabic")}.`
           : "";
     // `subequations` takes one number and letters its rows: (2a), (2b).
-    const subequations = /^\\begin\{subequations\}/u.exec(String(node.attrs.lockedSource ?? ""));
+    const subequations = /^\\begin\{subequations\}/u.test(
+      String(node.attrs.lockedSource ?? node.attrs.numberingSource ?? ""),
+    );
     let letters = 0;
     if (subequations) {
       counter++;
@@ -1103,6 +1165,8 @@ function referenceInput(node: DocumentNode): string {
         "contentGroup",
         "fullWidthTitle",
         "macroHeading",
+        "macroLayout",
+        "macroField",
         "alignment",
       ].includes(String(node.attrs.layout?.kind)))
   ) {
@@ -1121,7 +1185,9 @@ function referenceInput(node: DocumentNode): string {
       )
         ? node.attrs.numbering
         : (projected?.commands ?? [[]]);
-    const shared = /^\\begin\{subequations\}/u.test(String(node.attrs.lockedSource ?? ""))
+    const shared = /^\\begin\{subequations\}/u.test(
+      String(node.attrs.lockedSource ?? node.attrs.numberingSource ?? ""),
+    )
       ? ["subequations", node.attrs.groupLabel ?? null]
       : null;
     value = JSON.stringify([
@@ -1191,6 +1257,8 @@ function referenceSourceInput(source: string): string {
     : clean.slice(0, boundary);
 }
 
+const emptyBibliography: LinkedBibliography = [];
+
 export function latexEquationReferences(
   source: () => string,
   compiledSource: () => string | null = () => null,
@@ -1198,6 +1266,7 @@ export function latexEquationReferences(
   opening: () => { readonly document: JSONContent; readonly start: number } | null = () => null,
   /** Whether the project's assembly is incomplete. */
   incomplete: () => boolean = () => false,
+  linked: () => LinkedBibliography = () => emptyBibliography,
 ) {
   let cachedSource: string | null | undefined;
   let compiled: CompiledBibliographyItem[] | null = null;
@@ -1215,6 +1284,7 @@ export function latexEquationReferences(
   let countedInput: string | undefined;
   let countedSource: string | undefined;
   let countedBibliography: CompiledBibliographyItem[] | null | undefined;
+  let countedLinked: LinkedBibliography | undefined;
   let lastSource: string | undefined;
   let sourceInput = "";
   const currentSourceInput = () => {
@@ -1222,21 +1292,29 @@ export function latexEquationReferences(
     if (next !== lastSource) {
       lastSource = next;
       sourceInput = referenceSourceInput(next);
+      if (/\\(?:bibliography|printbibliography)\b/u.test(next)) {
+        sourceInput += JSON.stringify(bibliographyRequest(next));
+      }
     }
     return sourceInput;
   };
   let countedIncomplete = false;
+  let openingCount:
+    | { doc: DocumentNode; references: EquationReferences; source: string }
+    | undefined;
   const count = (doc: DocumentNode) => {
     countedInput = referenceInput(doc);
     countedSource = currentSourceInput();
     countedBibliography = bibliography();
+    countedLinked = linked();
     countedIncomplete = incomplete();
-    return equationReferences(doc, source(), countedBibliography, countedIncomplete);
+    return equationReferences(doc, source(), countedBibliography, countedIncomplete, countedLinked);
   };
   const dependenciesUnchanged = (doc: DocumentNode) =>
     referenceInput(doc) === countedInput &&
     currentSourceInput() === countedSource &&
     bibliography() === countedBibliography &&
+    linked() === countedLinked &&
     incomplete() === countedIncomplete;
   return new Plugin({
     key: latexEquationReferencesKey,
@@ -1249,6 +1327,7 @@ export function latexEquationReferences(
         // blocks never change while the rest loads.
         const whole = latexWholeDocument(state.schema, plan.document);
         const references = count(whole);
+        openingCount = { doc: whole, references, source: source() };
         if (plan.start === 0) return references;
         let prefix = 0;
         for (let index = 0; index < plan.start; index++) prefix += whole.child(index).nodeSize;
@@ -1256,9 +1335,21 @@ export function latexEquationReferences(
       },
       apply: (transaction, previous, _oldState, state) => {
         if (isLatexVisualLoading(transaction)) {
-          // The document is whole: number it once, keeping an equal presentation.
-          if (transaction.getMeta(LATEX_VISUAL_LOADING) === "done")
+          // The initial count already includes forward references at their final
+          // positions. A prepend can shift the partial maps, so use the original
+          // whole count only after proving both content and external inputs.
+          if (transaction.getMeta(LATEX_VISUAL_LOADING) === "done") {
+            const prepared = openingCount;
+            openingCount = undefined;
+            if (
+              prepared &&
+              prepared.source === source() &&
+              prepared.doc.eq(state.doc) &&
+              dependenciesUnchanged(state.doc)
+            )
+              return prepared.references;
             return settleReferences(count(state.doc), previous);
+          }
           // Appended blocks already have their positions. A prepend shifts
           // every position by its size, including those of blocks not yet
           // loaded before it (negative until then), which mapping would not move.
@@ -1269,6 +1360,7 @@ export function latexEquationReferences(
               )
             : previous;
         }
+        if (transaction.docChanged) openingCount = undefined;
         if (transaction.getMeta(latexEquationReferencesKey)) {
           // While loading, the partial document would lose forward targets;
           // completion renumbers the whole document.
@@ -1326,7 +1418,7 @@ export function latexEquationReferences(
         return settleReferences(count(state.doc), previous);
       },
     },
-    view: (view) => ({ destroy: () => clearHighlight(view) }),
+    view: (view) => ({ destroy: () => clearLatexReferenceHighlight(view) }),
     props: {
       decorations(state) {
         const references = latexEquationReferencesKey.getState(state);

@@ -15,6 +15,7 @@ export function LatexStatementToolbar(props: {
   environment: string;
   proof: boolean;
   hasTitle: boolean;
+  titleLocked?: boolean;
   labels: readonly { id: string; value: string; draftKey: string | undefined }[];
   onType: (environment: string) => void;
   onTitle: () => void;
@@ -42,7 +43,7 @@ export function LatexStatementToolbar(props: {
       <button
         className={dockButtonClass()}
         type="button"
-        disabled={!props.editable}
+        disabled={!props.editable || props.titleLocked}
         aria-label={props.hasTitle ? gt`Edit statement title` : gt`Add statement title`}
         onClick={props.onTitle}
       >

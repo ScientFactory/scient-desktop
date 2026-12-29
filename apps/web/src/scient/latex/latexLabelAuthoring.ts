@@ -44,6 +44,25 @@ export function latexRepeatsLabel(before: string, after: string): boolean {
   return false;
 }
 
+/**
+ * Whether a reference in the document names this label. A command whose name ends in `ref`
+ * (`\zcref`, a document's own) counts too, though a rename does not write in it.
+ */
+export function latexLabelReferenced(source: string, label: string): boolean {
+  const { commands, uses } = latexLabelFacts(source);
+  if (uses.has(label)) return true;
+  return commands.some((command) => {
+    if (!command.name.endsWith("ref")) return false;
+    const at = command.to + (source[command.to] === "*" ? 1 : 0);
+    const keys = arg(source, arg(source, at, "[", "]")?.end ?? at)?.value;
+    return keys !== undefined && referenceKeys(keys).includes(label);
+  });
+}
+
+/** Whether the document refers to this label and no longer defines it. */
+export const latexLosesReferencedLabel = (after: string, label: string): boolean =>
+  !latexLabelFacts(after).definitions.has(label) && latexLabelReferenced(after, label);
+
 const REFERENCES = new Set(
   "ref eqref pageref autoref nameref cref Cref subref cpageref Cpageref labelcref namecref nameCref lcnamecref vref Vref vpageref fullref".split(
     " ",
@@ -54,6 +73,12 @@ const RANGES = new Set("crefrange Crefrange cpagerefrange Cpagerefrange vrefrang
 /** A key as TeX reads it: its comments, and the line end and indent after each, skipped. */
 export const latexKeyWithoutComments = (value: string) =>
   value.replace(/%[^\n]*(?:\n[\t ]*|$)/gu, "");
+
+/** The labels a reference's argument names. */
+const referenceKeys = (value: string) =>
+  latexKeyWithoutComments(value)
+    .split(",")
+    .map((key) => key.trim());
 
 function labelKey(
   source: string,
@@ -98,7 +123,7 @@ function readLabelFacts(source: string) {
         references.push({
           from: reference.from,
           to: reference.to,
-          keys: reference.value.split(",").map((key) => key.trim()),
+          keys: referenceKeys(reference.value),
         });
   }
   const uses = new Map<string, number>();

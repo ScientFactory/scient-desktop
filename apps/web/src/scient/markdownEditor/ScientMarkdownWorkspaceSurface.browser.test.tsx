@@ -87,6 +87,7 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
     owner: undefined,
     beginMove: () => null,
     getSnapshot: coordinator.getSnapshot,
+    registerUnpublishedInput: () => () => {},
     getPendingInput: () => null,
     getRenameIntent: () => null,
     canEditPendingInput: () => true,

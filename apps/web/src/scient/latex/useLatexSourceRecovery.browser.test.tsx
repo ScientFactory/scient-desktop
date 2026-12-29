@@ -114,6 +114,53 @@ describe("Source recovery without a Visual editor", () => {
     expect(readPersistedVisualDraft(key)).toEqual({ source: mine, baseRevision: "r1" });
     expect(write).not.toHaveBeenCalled();
   });
+  // regression: a choice made before Visual opened left Visual's record, offered once it did
+  it("forgets the draft given up for the file in a project record nobody opened", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const project = "recovery\0/synthetic\0project-visual:";
+    const slot = (root: string) => `scient:latex-visual-draft:source:${project}${root}`;
+    const file = (path: string, source: string) => ({ path, source, baseRevision: "r1" });
+    const revisions = (paper: string) =>
+      JSON.stringify([
+        ["paper.tex", paper],
+        ["two.tex", "t1"],
+      ]);
+    const store = (root: string, record: unknown) =>
+      localStorage.setItem(slot(root), JSON.stringify(record));
+    const stored = (root: string): unknown => JSON.parse(localStorage.getItem(slot(root))!);
+    const foreign = { source: newer, baseRevision: "r1" };
+    store("paper.tex", { source: mine, baseRevision: "r1" });
+    store("alone.tex", {
+      source: null,
+      baseRevision: revisions("r1"),
+      files: [file("paper.tex", mine)],
+    });
+    store("both.tex", {
+      source: null,
+      baseRevision: revisions("r1"),
+      files: [file("paper.tex", mine), file("two.tex", "Two, mine.")],
+    });
+    store("other.tex", foreign);
+    lease.change(mine, lease.getSnapshot().editVersion);
+    const theirs = base.replace("Original", "Theirs");
+    disk = { source: theirs, revision: "r2" };
+    await mount(_fixture);
+    await act(async () => expect(await lease.flushNow()).toBe(false));
+    await act(async () => expect(await lease.resolveWithDisk("r2")).toBe(true));
+
+    expect(stored("paper.tex")).toBeNull();
+    expect(stored("alone.tex")).toBeNull();
+    expect(stored("both.tex")).toEqual({
+      source: null,
+      baseRevision: revisions("r2"),
+      files: [file("two.tex", "Two, mine.")],
+    });
+    expect(stored("other.tex")).toEqual(foreign);
+    const { recovery } = readStartupRecovery(`${project}paper.tex`, { source: theirs });
+    expect(recovery).toBeNull();
+  });
   it("offers a reopened source copy without writing, then applies only the compared version", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -171,63 +218,64 @@ describe("Source recovery without a Visual editor", () => {
     expect(_fixture.recovery.recovery?.source).toBe(newer);
     expect(readStoredRecovery(key)?.source).toBe(newer);
   });
-  it.each(["draft", "\\frac{1}{27}"])(
-    "recovers one interrupted %s over changed disk",
-    async (edit) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-      await mount(_fixture);
-      const unsaved = base.replace("Original", edit) + "\r\n% untouched \u{1F9ED}\n\\opaque{a}\r\n";
-      await act(async () => {
-        lease.change(unsaved, lease.getSnapshot().editVersion);
-      });
-      expect(lease.getSnapshot().pending).toBe(true);
-      window.dispatchEvent(new Event("pagehide"));
-      expect(readPersistedVisualDraft(key)?.source).toBe(unsaved);
-      expect(disk.source).toBe(base);
-      await act(async () => await _fixture.root0.rerender(null));
-      lease.release();
-      disk = { source: newer, revision: "external" };
-      lease = openLease();
-      await mount(_fixture);
-      expect(_fixture.recovery.recovery?.source).toBe(unsaved);
-      expect(_fixture.recovery.apply(base)).toBe(false);
-      expect(disk.source).toBe(newer);
-      expect(write).not.toHaveBeenCalled();
-      await act(async () => {
-        expect(_fixture.recovery.apply(newer)).toBe(true);
-      });
-      expect(_fixture.recovery.apply(newer)).toBe(false);
-      expect(lease.getSnapshot().draftSource).toBe(unsaved);
-      await act(async () => {
-        expect(await lease.flushNow()).toBe(true);
-      });
-      expect(write).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ source: unsaved, expectedRevision: "external" }),
-      );
-      expect(disk.source).toBe(unsaved);
-      expect(readStoredRecovery(key)).toBeNull();
-      expect(readPersistedVisualDraft(key)).toBeNull();
-    },
-  );
+  it("recovers one interrupted fraction with its mixed line endings over changed disk", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await mount(_fixture);
+    const unsaved =
+      base.replace("Original", "\\frac{1}{27}") + "\r\n% untouched \u{1F9ED}\n\\opaque{a}\r\n";
+    await act(async () => {
+      lease.change(unsaved, lease.getSnapshot().editVersion);
+    });
+    expect(lease.getSnapshot().pending).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(readPersistedVisualDraft(key)?.source).toBe(unsaved);
+    expect(disk.source).toBe(base);
+    await act(async () => await _fixture.root0.rerender(null));
+    lease.release();
+    disk = { source: newer, revision: "external" };
+    lease = openLease();
+    await mount(_fixture);
+    expect(_fixture.recovery.recovery?.source).toBe(unsaved);
+    expect(_fixture.recovery.apply(base)).toBe(false);
+    expect(disk.source).toBe(newer);
+    expect(write).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(_fixture.recovery.apply(newer)).toBe(true);
+    });
+    expect(_fixture.recovery.apply(newer)).toBe(false);
+    expect(lease.getSnapshot().draftSource).toBe(unsaved);
+    await act(async () => {
+      expect(await lease.flushNow()).toBe(true);
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ source: unsaved, expectedRevision: "external" }),
+    );
+    expect(disk.source).toBe(unsaved);
+    expect(readStoredRecovery(key)).toBeNull();
+    expect(readPersistedVisualDraft(key)).toBeNull();
+  });
   it("retains a failed save through retry until the exact source is acknowledged", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
     await mount(_fixture);
+    const held = mine + "\r\n% held\r\n";
     write.mockRejectedValueOnce(offline);
     await act(async () => {
-      lease.change(mine, lease.getSnapshot().editVersion);
+      lease.change(held, lease.getSnapshot().editVersion);
       expect(await lease.flushNow()).toBe(false);
     });
     window.dispatchEvent(new Event("pagehide"));
-    expect(readPersistedVisualDraft(key)?.source).toBe(mine);
+    expect(readPersistedVisualDraft(key)?.source).toBe(held);
+    expect(lease.getSnapshot()).toMatchObject({ pending: true, draftSource: held });
     expect(disk.source).toBe(base);
     await act(async () => {
       expect(await lease.retry()).toBe(true);
     });
-    expect(disk.source).toBe(mine);
+    expect(disk.source).toBe(held);
+    expect(lease.getSnapshot()).toMatchObject({ pending: false, error: null });
     expect(readPersistedVisualDraft(key)).toBeNull();
   });
   it.each(["in flight", "coalesced", "second undo"])(
@@ -240,6 +288,7 @@ describe("Source recovery without a Visual editor", () => {
       const first = base.replace("Original", "\\frac{1}{27} and \\frac{1}{2}");
       const twin = base.replace("Original", "\\frac{1}{2} and \\frac{1}{27}");
       const original = base.replace("Original", "\\frac{1}{2} and \\frac{1}{2}");
+      const typedOn = base.replace("Original", "\\frac{1}{2} and \\frac{1}{278}");
       const change = (text: string) =>
         expect(lease.change(text, lease.getSnapshot().editVersion)).toBe(true);
       change(original);
@@ -259,10 +308,11 @@ describe("Source recovery without a Visual editor", () => {
         // Also exercise coalescing two consecutive accepted versions.
         expect(readPersistedVisualDraft(key)).toBeNull();
         expect(flushVisualDraft(key)).toBe(true);
-        change(twin.replace("27", "278"));
+        change(typedOn);
         if (order === "second undo") change(original);
       }
-      const active = lease.getSnapshot().draftSource;
+      const active = publishing ? twin : order === "coalesced" ? typedOn : original;
+      expect(lease.getSnapshot().draftSource).toBe(active);
       const startup = publishing ? readStartupRecovery(key, { source: active }).recovery : null;
       if (publishing) {
         expect(readPersistedVisualDraft(key)?.source).toBe(twin);
@@ -343,6 +393,34 @@ describe("Source recovery without a Visual editor", () => {
     expect(readPersistedVisualDraft(key)?.source).toBe(newer);
     expect(readStartupRecovery(key, { source: disk.source }).recovery?.source).toBe(newer);
     expect(disk).toBe(outside);
+  });
+
+  it("offers nothing after a held draft is undone, and leaves another window's held copy alone", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    await mount(fixture);
+    const change = (text: string) =>
+      act(async () => {
+        expect(lease.change(text, lease.getSnapshot().editVersion)).toBe(true);
+        flushVisualDraft(key);
+      });
+    await change(mine);
+    disk = { source: newer, revision: "r2" };
+    await act(async () => void (await lease.flushNow({ stopOnConflict: true })));
+    expect(lease.getSnapshot().conflict).toMatchObject({ externalSource: newer });
+    expect(readPersistedVisualDraft(key)?.source).toBe(mine);
+    await change(base);
+    expect(lease.getSnapshot().conflict).toMatchObject({ externalSource: newer });
+    expect(readPersistedVisualDraft(key)).toBeNull();
+    expect(fixture.recovery.storageFailed).toBe(false);
+    // Another window holds its own draft of the same file: this one says that it has no copy.
+    const other = JSON.stringify({ source: "other", baseRevision: "r1" });
+    localStorage.setItem("scient:latex-visual-draft:source:" + key, other);
+    await change(mine);
+    expect(fixture.recovery.storageFailed).toBe(true);
+    await change(base);
+    expect(localStorage.getItem("scient:latex-visual-draft:source:" + key)).toBe(other);
   });
 
   it("preserves an undo to disk while an earlier write is still in flight", async () => {

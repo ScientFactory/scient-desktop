@@ -1,4 +1,9 @@
+// The workspace's display:contents wrapper must pass its flex constraint
+// through to the scroll pane, just as in the file panel.
+import "../../index.css";
+import { userEvent } from "vite-plus/test/browser";
 import type { Editor } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import type { ReactNode } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
@@ -10,6 +15,8 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 import { mountVisual, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { paperZoom } from "./latexNaturalMeasurement";
+import { mathReadingPreviewReady } from "./mathReadingPreview";
 
 const mount = (source: string, width = 1200) =>
   mountVisual("browser-paged-glue", source, { width });
@@ -70,6 +77,24 @@ describe("an equation after a paragraph that interword shrink shortens", () => {
   );
 });
 
+it("updates the spacing of a line that still fits after typing", async () => {
+  await using visual = await mount(
+    source("word ".repeat(10), "m").replace("\\end{document}", "\\section{Later}\n\\end{document}"),
+  );
+  const { editor } = visual;
+  await stableLayout(editor);
+  const line = editor.view.dom.querySelector<HTMLElement>("p[data-paged-glue]")!;
+  const before = line.style.wordSpacing;
+  const at = editor.view.posAtDOM(line, 0) + 1;
+  editor.view.dispatch(editor.state.tr.insertText("i", at));
+  await stableLayout(editor);
+  const typed = line.style.wordSpacing;
+  await compareFresh(editor);
+  expect(typed).not.toBe("");
+  expect(typed).not.toBe(before);
+  expect(typed).toBe(line.style.wordSpacing);
+});
+
 it("keeps a display's measured height even near the end of a long paper", async () => {
   await using visual = await mount(doc("\\[x=1\\]"));
   const { editor, container } = visual;
@@ -87,7 +112,7 @@ it("keeps paragraphs in place while the reader scrolls between layout slices", a
   const body = Array.from({ length: 6 }, (_, index) => prose + index).join("\n\n");
   await using visual = await mountVisual("browser-paged-scroll", doc(body), { height: 600 });
   const { editor, container } = visual;
-  container.style.cssText += ";display:flex;flex-direction:column";
+  Object.assign(container.style, { display: "flex", flexDirection: "column" });
   await settled(editor, container);
   const { dom } = editor.view;
   const pane = dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
@@ -138,6 +163,28 @@ it("restores offscreen blocks after batching and places the same lines as indivi
       .geometry.map(({ from, to, page, column }) => [from, to, page, column]);
   const batched = geometry();
   expect(batched.at(-1)![2]).toBeGreaterThan(0);
+
+  // Late previews invalidate existing measurements. Adjacent paragraphs must
+  // still share a reveal, or each one can force a separate layout.
+  const paragraph = blocks.at(-2)!;
+  const adjacent = blocks.at(-1)!;
+  const check = paragraph.checkVisibility.bind(paragraph);
+  let shared = false;
+  {
+    using _probe = vi.spyOn(paragraph, "checkVisibility").mockImplementation((options) => {
+      shared ||= adjacent.style.contentVisibility === "visible";
+      return check(options);
+    });
+    for (const block of [paragraph, adjacent])
+      block.dispatchEvent(
+        new CustomEvent("scient-latex-math-preview", { bubbles: true, detail: { pending: false } }),
+      );
+    await settled(editor, container);
+  }
+  expect(shared).toBe(true);
+  expect(blocks.every((block) => !block.style.contentVisibility)).toBe(true);
+  expect(geometry()).toEqual(batched);
+
   for (const block of blocks) block.style.contentVisibility = "visible";
   editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
   await settled(editor, container);
@@ -168,10 +215,12 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   );
   await using visual = await mount(doc(body.join("\n\n")));
   const { editor, container } = visual;
-  container.style.cssText += ";display:flex;flex-direction:column";
+  Object.assign(container.style, { display: "flex", flexDirection: "column", height: "600px" });
   await settled(editor, container);
   const view = editor.view;
   const scroll = view.dom.closest<HTMLElement>(".scient-latex-visual-scroll")!;
+  expect(scroll.scrollHeight).toBeGreaterThan(scroll.clientHeight);
+  expect(scroll.getBoundingClientRect().bottom).toBeLessThanOrEqual(window.innerHeight);
   const blocks: HTMLElement[] = [];
   view.state.doc.forEach((_node, offset) => blocks.push(view.nodeDOM(offset) as HTMLElement));
   const reserved = blocks.filter((block) => block.style.containIntrinsicBlockSize);
@@ -289,4 +338,230 @@ it("reveals blocks at their reserved size without paging again, but follows one 
   await expect.poll(() => passes, { timeout: 5000 }).toBeGreaterThan(0);
   await settled(editor, container);
   expect(misplaced()).toEqual([]);
+});
+
+async function stableLayout(editor: Editor) {
+  await expect
+    .poll(() => pagedLayoutSettled(editor.view) && !!latexPagedKey.getState(editor.state)?.plan, {
+      timeout: 20000,
+    })
+    .toBe(true);
+}
+function readPage(editor: Editor) {
+  const screen = latexPagedKey.getState(editor.state)!;
+  const root = editor.view.dom,
+    rect = root.getBoundingClientRect();
+  const boxes = [
+    ...root.querySelectorAll(
+      "p,.scient-latex-equation-numbers,[data-latex-equation-row],.scient-latex-pagination-gap",
+    ),
+  ].map((el) => {
+    const r = el.getBoundingClientRect();
+    return [r.x - rect.x, r.y - rect.y, r.width, r.height, Math.max(0, r.right - rect.right)];
+  });
+  return {
+    pages: screen.plan!.pages,
+    labels: screen.plan!.labels,
+    numbers: [...root.querySelectorAll("[data-latex-equation-row]")].map((n) => n.textContent),
+    lines: screen.geometry.map((g) => [g.from, g.to, g.column, g.page]),
+    boxes: [
+      ...boxes,
+      ...screen.geometry.map((g) => [g.top]),
+      ...screen.plan!.placements.map((p) => [p.top, p.height, p.gap ?? 0]),
+    ],
+  };
+}
+async function compareFresh(editor: Editor) {
+  await stableLayout(editor);
+  const before = readPage(editor);
+  const selection = editor.state.selection;
+  const prior = latexPagedKey.getState(editor.state)!.plan;
+  editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
+  await stableLayout(editor);
+  expect(latexPagedKey.getState(editor.state)!.plan).not.toBe(prior);
+  const after = readPage(editor);
+  expect({ ...after, boxes: null }).toEqual({ ...before, boxes: null });
+  expect(after.boxes.length).toBe(before.boxes.length);
+  for (const [i, box] of before.boxes.entries())
+    for (const [j, x] of box.entries())
+      expect(Math.abs(x - after.boxes[i]![j]!), "box " + i + " component " + j).toBeLessThan(0.6);
+  expect(editor.state.selection.eq(selection)).toBe(true);
+}
+
+it("refreshes equal-height line cuts and hits after a growing denominator and undo", async () => {
+  const body = String.raw`Lead paragraph.
+
+A series of fractions needs a short explanation. The first value is $\frac{1}{2}$ followed by these words in the sentence.
+
+Twin $\frac{1}{2}$ here.
+
+Following paragraph.`;
+  // Fit zoom scales a fixed sheet. Leave room for the word on the first
+  // line with a short denominator and make the long fraction wrap.
+  const text = doc(body, "\\usepackage[textwidth=5.25in]{geometry}\n");
+  await using visual = await mount(text, 620);
+  const { editor, container } = visual;
+  const root = editor.view.dom;
+  await expect.poll(() => root.querySelectorAll(".scient-latex-math-preview").length).toBe(2);
+  const ready = () =>
+    [...root.querySelectorAll(".scient-latex-math-preview")].every((el) =>
+      mathReadingPreviewReady(el),
+    );
+  await expect.poll(ready).toBe(true);
+  await document.fonts.ready;
+  await stableLayout(editor);
+  const read = () => {
+    const p = root.querySelectorAll("p")[1]!,
+      box = p.getBoundingClientRect();
+    const n = [...p.childNodes].find(
+      (n) => n.nodeType === Node.TEXT_NODE && n.textContent?.includes("followed"),
+    )!;
+    const i = n.textContent!.indexOf("followed");
+    const range = document.createRange();
+    range.setStart(n, i);
+    // Sample the first glyph, not the union of a word's line fragments.
+    range.setEnd(n, i + 1);
+    const b = range.getBoundingClientRect();
+    expect(b.width).toBeGreaterThan(0);
+    const hit = editor.view.posAtCoords({ left: b.left + b.width / 2, top: b.top + b.height / 2 });
+    expect(hit).toBeTruthy();
+    expect(Math.abs(hit!.pos - editor.view.posAtDOM(n, i))).toBeLessThanOrEqual(1);
+    return { height: box.height, word: b.y - box.y, lines: readPage(editor).lines };
+  };
+  const initial = read();
+  const change = async (digits: string) => {
+    let pos = -1;
+    editor.state.doc.descendants((node, p) => {
+      if (pos < 0 && node.type.name === "latexInlineMath") pos = p;
+    });
+    const tr = closeHistory(editor.state.tr);
+    editor.view.dispatch(
+      tr.setNodeMarkup(pos, undefined, {
+        ...tr.doc.nodeAt(pos)!.attrs,
+        tex: "\\frac{1}{" + digits + "}",
+      }),
+    );
+    await vi.waitFor(() => expect(visual.source).toBe(text.replace("{2}", "{" + digits + "}")));
+    await expect
+      .poll(
+        () =>
+          ready() &&
+          root
+            .querySelector(".scient-latex-math-preview")
+            ?.shadowRoot?.querySelector("[data-math-preview-content]")
+            ?.textContent?.includes(digits),
+      )
+      .toBe(true);
+    await stableLayout(editor);
+  };
+  await change("3");
+  await compareFresh(editor);
+  await change("278456789123456789123456789");
+  const after = read();
+  expect(Math.abs(after.height - initial.height)).toBeLessThan(0.6);
+  expect(after.word - initial.word).toBeGreaterThan(8);
+  expect(after.lines).not.toEqual(initial.lines);
+  await compareFresh(editor);
+  expect(editor.commands.undo()).toBe(true);
+  await vi.waitFor(() => expect(visual.source).toBe(text.replace("{2}", "{3}")));
+  await expect.poll(ready).toBe(true);
+  await stableLayout(editor);
+  expect(read().lines).toEqual(initial.lines);
+  await compareFresh(editor);
+  expect(editor.commands.redo()).toBe(true);
+  await vi.waitFor(() =>
+    expect(visual.source).toBe(text.replace("{2}", "{278456789123456789123456789}")),
+  );
+  await expect.poll(ready).toBe(true);
+  await stableLayout(editor);
+  expect(read().lines).toEqual(after.lines);
+  await compareFresh(editor);
+  container.style.width = "375px";
+  await vi.waitFor(() => expect(root.getBoundingClientRect().width).toBeLessThan(370));
+  await compareFresh(editor);
+});
+
+it("matches full reflow through spill, split, join and late invalidation", async () => {
+  const text = doc(
+    Array.from({ length: 80 }, (_, i) =>
+      i === 60
+        ? "\\begin{equation}x=2\\end{equation}"
+        : "Head " + i + " reads a sentence on this page.",
+    ).join("\n\n") + "\n\n\\section{Later heading}",
+  );
+  await using visual = await mount(text);
+  const { editor } = visual;
+  await document.fonts.ready;
+  await stableLayout(editor);
+  const root = editor.view.dom;
+  const opened = latexPagedKey.getState(editor.state)!;
+  const laidOut = vi.fn();
+  root.addEventListener("scient-latex-layout", laidOut, { once: true });
+  editor.view.dispatch(editor.state.tr.insertText("z", 3, 3));
+  await vi.waitFor(() => expect(visual.source).toBe(text.replace("Head", "Hezad")));
+  await vi.waitFor(() => expect(laidOut).toHaveBeenCalled());
+  await stableLayout(editor);
+  // The line count is the same, so the settled plan is mapped along, not published again.
+  const typed = latexPagedKey.getState(editor.state)!;
+  expect(typed.revision).toBe(opened.revision);
+  expect(typed.plan).toBe(opened.plan);
+  expect(typed.geometry.at(-1)!.from).toBe(opened.geometry.at(-1)!.from + 1);
+  // A forced reflow must retain the mapped spacer when its block did not change.
+  const gap = root.querySelector(".scient-latex-pagination-gap");
+  expect(gap).not.toBeNull();
+  await compareFresh(editor);
+  expect(root.querySelector(".scient-latex-pagination-gap")).toBe(gap);
+  const state = latexPagedKey.getState(editor.state)!;
+  const i = state.geometry.findIndex((g) => g.page === 1);
+  expect(i).toBeGreaterThan(2);
+  const at = state.geometry[i - 2]!.from + 3,
+    extra = " wider words".repeat(43);
+  const before = readPage(editor);
+  const edit = async (from: number, to: number, insert: string) => {
+    editor.view.dispatch(editor.state.tr.insertText(insert, from, to));
+    await stableLayout(editor);
+    await compareFresh(editor);
+  };
+  await edit(at, at, extra);
+  expect(readPage(editor).lines[i - 1]![0]).not.toBe(before.lines[i - 1]![0]);
+  await edit(at, at + extra.length, "");
+  expect(readPage(editor).lines).toEqual(before.lines);
+  editor.view.dispatch(editor.state.tr.split(at));
+  await compareFresh(editor);
+  editor.view.dispatch(editor.state.tr.join(at + 1));
+  await compareFresh(editor);
+  expect(readPage(editor).lines).toEqual(before.lines);
+  const preview = root.querySelector(".scient-latex-math-preview")!;
+  for (const pending of [true, false])
+    preview.dispatchEvent(
+      new CustomEvent("scient-latex-math-preview", { bubbles: true, detail: { pending } }),
+    );
+  document.fonts.dispatchEvent(new Event("loadingdone"));
+  await compareFresh(editor);
+  expect(root.querySelector("[data-latex-equation-row]")?.textContent).toBe("(1)");
+  // Let the scroll observer report the sheet after a page jump.
+  const page = visual.container.querySelector<HTMLInputElement>('input[aria-label="Page number"]')!;
+  const scroller = root.closest(".scient-latex-visual-scroll")!;
+  await userEvent.click(page);
+  await userEvent.clear(page);
+  await userEvent.keyboard("2{Enter}");
+  await expect.poll(() => scroller.scrollTop).toBeGreaterThan(300);
+  // Return by scrolling alone so the field cannot echo the submitted value.
+  const destination = scroller.scrollTop;
+  scroller.scrollTop = 0;
+  await expect.poll(() => page.value).toBe("1");
+  scroller.scrollTop = destination;
+  await expect.poll(() => page.value).toBe("2");
+});
+
+it("converts deep page coordinates without rounding the sheet width", () => {
+  const box = document.createElement("div");
+  document.body.append(box);
+  try {
+    box.style.cssText = "box-sizing:border-box;width:654.875px;transform:scale(.7528125)";
+    const zoom = paperZoom({ dom: box });
+    expect(Math.abs(26112 * zoom - 26112 * 0.7528125)).toBeLessThan(0.03);
+  } finally {
+    box.remove();
+  }
 });

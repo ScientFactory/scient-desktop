@@ -100,9 +100,13 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
 - Brief holds stay out of sight. A failure that lasts, or isn't transient, shows one
   notice (`ScientMarkdownPersistenceNotice`, shared by Markdown and LaTeX) with the
   real reason and **Save a copy**.
-- A clean document adopts a change from elsewhere. With unsaved local edits,
-  changes merge if they can. Otherwise the person's text is saved, the other
-  version goes to history, and a small line offers **Use the other version**.
+- A clean document adopts a change from elsewhere. When a manuscript or
+  bibliography and its file both change, `keepBothVersions` pauses publication.
+  The LaTeX surface shows the manuscript comparison. The shared save notice
+  offers **Keep my draft** and **Use the file** for a bibliography.
+- For Markdown, unsaved changes merge if they can. Otherwise the person's text
+  is saved, the other version goes to history, and a small line offers
+  **Use the other version**.
   After a save whose outcome is unknown, its text may be on disk, and a merge could take the
   person's undo for someone else's change. So once they have typed on from it nothing merges
   until a later save lands. A failure reported as `"unchanged"` leaves no such doubt.

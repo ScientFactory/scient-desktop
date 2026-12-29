@@ -11,7 +11,7 @@ import {
 } from "../scient/documentExport/DocumentExportTestUtils.ts";
 import { revisionForBytes } from "../scient/workspace/WorkspaceFileMutations.ts";
 import * as ServerConfig from "../config.ts";
-import { WorkspaceFileMutationUnavailableError } from "../scient/workspace/WorkspaceFileErrors.ts";
+
 import { layerKnownWorkspacesAllowAll } from "../scient/workspace/knownWorkspaces.testkit.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -108,7 +108,12 @@ describe("Office project saves", () => {
           const input = yield* f.save("restarted");
           const result = yield* saveOfficeFile(input);
           // The restarted server still finds the file as it was saved.
-          expect(yield* restarted(saveOfficeFile(input))).toEqual(result);
+          const files = yield* ServerFileSystem.WorkspaceFileSystem;
+          const readBackOnly = Effect.provideService(ServerFileSystem.WorkspaceFileSystem, {
+            ...files,
+            writeBinaryFile: () => Effect.die("a replay must never reach publication"),
+          });
+          expect(yield* restarted(readBackOnly(saveOfficeFile(input)))).toEqual(result);
           yield* Effect.promise(() => NodeFSP.writeFile(f.file, f.original));
           const refused = {
             _tag: "Failure",
@@ -121,27 +126,26 @@ describe("Office project saves", () => {
           expect((yield* restarted(saveOfficeFile(next))).mutationId).toBe("another");
         }),
     );
-    it.effect("writes a repeated request that surely was not written before", () =>
+    it.effect("can retry after File versions could not retain the original", () =>
       Effect.gen(function* () {
-        const f = yield* fixture(true);
-        const input = yield* f.save("refused");
-        const files = yield* ServerFileSystem.WorkspaceFileSystem;
-        const refuses = Effect.provideService(ServerFileSystem.WorkspaceFileSystem, {
-          ...files,
-          writeBinaryFile: () =>
-            Effect.fail(
-              new WorkspaceFileMutationUnavailableError({
-                workspaceRoot: f.cwd,
-                relativePath: input.relativePath,
-                resolvedPath: f.file,
-                publicationOutcome: "unchanged",
-              }),
-            ),
-        });
-        expect((yield* Effect.result(refuses(saveOfficeFile(input))))._tag).toBe("Failure");
-        expect((yield* restarted(saveOfficeFile(input))).revision).toBe(
-          revisionForBytes(yield* f.read),
+        const f = yield* fixture();
+        const input = yield* f.save("no-history");
+        const config = yield* ServerConfig.ServerConfig;
+        const save = restarted(saveOfficeFile(input)).pipe(
+          Effect.provideService(ServerConfig.ServerConfig, { ...config, baseDir: f.cwd }),
         );
+        const blocker = yield* Effect.promise(() =>
+          writeFixtureFile(f.cwd, "file-history", f.original),
+        );
+        expect(yield* Effect.result(save)).toMatchObject({
+          _tag: "Failure",
+          failure: { failure: "operation_failed", publicationOutcome: "unchanged" },
+        });
+        expect(yield* f.read).toEqual(f.original);
+        yield* Effect.promise(() => NodeFSP.unlink(blocker));
+        const result = yield* save;
+        expect(result.revision).toBe(revisionForBytes(yield* f.read));
+        expect(result.revision).not.toBe(input.expectedRevision);
       }),
     );
     it.effect("admits only one of two concurrent edits and refuses a stale base", () =>

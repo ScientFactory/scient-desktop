@@ -20,7 +20,12 @@ vi.mock("./mathFieldReadiness", async (importOriginal) => {
 });
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
+import { SOON } from "./latexVisualBrowser.testkit";
+import { batch, click, press } from "./latexCdpInput.testkit";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { heldKeys, retireHeldKey } from "./equationCheckpoint";
+import { readStoredRecovery, removeRecovery } from "./visualRecovery";
+import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { clearVisualDraft } from "./visualDrafts";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import "./scient-latex.css";
@@ -48,6 +53,9 @@ function selectFormula(_fixture: _Fixture, index: number) {
 async function _cleanupFixture0(_fixture: _Fixture) {
   readiness.hold = false;
   await _fixture.root0?.unmount();
+  const recovery = readStoredRecovery(draftKey);
+  if (recovery) removeRecovery(draftKey, recovery);
+  for (const row of await heldKeys(draftKey)) await retireHeldKey(row);
   _fixture.host?.remove();
   clearVisualDraft(draftKey);
 }
@@ -68,7 +76,7 @@ it("protects the pending equation from typing, IME, paste and drop without chang
   readiness.hold = true;
   await userEvent.click(reading.querySelector<HTMLElement>(".scient-latex-mathfield")!);
   await vi.waitFor(async () => expect(reading.querySelector("math-field")).toBeTruthy());
-  expect(document.activeElement).toBe(reading.querySelector("[data-node-view-wrapper]"));
+  expect(document.activeElement).toBe(reading.querySelector(".scient-latex-math-receiver"));
   expect((document.activeElement as HTMLElement).isContentEditable).toBe(false);
   await advanceAdmissionClock();
   expect(highlight()).toBeNull();
@@ -102,6 +110,366 @@ it("protects the pending equation from typing, IME, paste and drop without chang
   expect(reading.querySelector("math-field")).toBeNull();
 });
 
+// SCIENT-FORK:START — exercises the private admission fixture with real browser input
+async function denominator(f: _Fixture, digit: Element) {
+  // A settled page can still have unpainted paragraphs above the digit.
+  // Wait before measuring, never between the click and the key.
+  await rendered(f);
+  const rect = digit.getBoundingClientRect();
+  let hit = false;
+  f.host.addEventListener(
+    "pointerdown",
+    (e) => {
+      hit = (digit.getRootNode() as ShadowRoot)
+        .elementsFromPoint(e.clientX, e.clientY)
+        .includes(digit);
+    },
+    { once: true, capture: true },
+  );
+  return { rect, hit: () => hit };
+}
+
+const RATE = String.raw`\newcommand{\ratio}[2]{\frac{#1}{#2}}
+\let\rate=\ratio`;
+const OPTIONAL = String.raw`\newcommand{\rate}[2][1]{\frac{#1}{#2}}
+\newcommand{\eval}[2][\right]{\relax \ifx#1\right\relax \left.\fi#2#1\rvert}`;
+it.each([
+  [
+    "an aliased fraction in a grouped alignment",
+    String.raw`\begin{subequations}\begin{eqnarray} T&=&\rate{n}{2}\label{aa}\\ U&=&v\label{bb}\end{eqnarray}\end{subequations}`,
+    RATE,
+    "{2}",
+    "{27}",
+  ],
+  ["a nested optional call", String.raw`\[ T=\rate[3]{\eval{2}} \]`, OPTIONAL, "{2}", "{27}"],
+  [
+    "a diagram object",
+    String.raw`\[ \begin{tikzcd} A \ar[r, "f"] & 2 \end{tikzcd} \]`,
+    "",
+    "& 2",
+    "& 27",
+  ],
+  [
+    "the second row of a labelled alignment",
+    "\\begin{align}\n x &= 1 \\\\\n y &= \\frac{1}{2}\\label{eq:second}\n\\end{align}",
+    "",
+    "{2}",
+    "{27}",
+  ],
+])(
+  "inserts an immediate key once at the clicked digit of %s, before another frame",
+  async (_name, formula, preamble, from, to) => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(fixture, "Before.\n" + formula + "\nAfter.", preamble);
+    const original = fixture.source;
+    const host = readers(fixture)[0]!;
+    const preview = host.querySelector(".scient-latex-math-preview")!;
+    const sheet = preview.shadowRoot!.querySelector("style")!;
+    const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
+      (element) => !element.children.length && element.textContent === "2",
+    )!;
+    const { rect, hit } = await denominator(fixture, digit);
+    await batch([
+      ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+      ...press("7", "Digit7", 55, { text: "7" }),
+    ]);
+    expect(hit()).toBe(true);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() => expect(fixture.source).toBe(original.replace(from, to)));
+    expect(host.querySelector<MathfieldElement>("math-field")!.hasFocus()).toBe(true);
+    const transferred = host.querySelector(".scient-latex-math-preview")!.shadowRoot!;
+    expect(transferred.querySelector("style")).toBe(sheet);
+    expect(transferred.contains(digit)).toBe(true);
+    expect(preview.shadowRoot!.childElementCount).toBe(0);
+    expect(await heldKeys(draftKey)).toEqual([]);
+    expect(readStoredRecovery(draftKey)).toBeNull();
+  },
+);
+
+it("keeps the second receiver when the previous formula repeats its sink focus", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(
+    f,
+    String.raw`First $\frac{1}{2}$.
+
+Second $\frac{1}{2}$.`,
+  );
+  const original = f.source;
+  const [previous, second] = readers(f);
+  if (!previous || !second) throw new Error("Both fraction previews must be mounted");
+  selectFormula(f, 0);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() =>
+    expect(previous.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
+  );
+  const sink = previous
+    .querySelector("math-field")!
+    .shadowRoot!.querySelector<HTMLElement>(".ML__keyboard-sink")!;
+  const preview = second.querySelector(".scient-latex-math-preview")!;
+  const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
+    (element) => !element.children.length && element.textContent === "2",
+  )!;
+  const { rect, hit } = await denominator(f, digit);
+  readiness.hold = true;
+  await batch([
+    ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+    ...press("7", "Digit7", 55, { text: "7" }),
+  ]);
+  expect(hit()).toBe(true);
+  const receiver = second.querySelector(".scient-latex-math-receiver");
+  expect(receiver).toBeTruthy();
+  expect(document.activeElement).toBe(receiver);
+  // Deliver the old sink callback deterministically while admission is pending.
+  sink.focus();
+  expect(document.activeElement).toBe(receiver);
+  await advanceAdmissionClock(120);
+  const field = second.querySelector<MathfieldElement>("math-field")!;
+  field.dataset.scientMathReady = "true";
+  await advanceAdmissionClock(600);
+  expect(field.hasFocus()).toBe(true);
+  const at = original.lastIndexOf("{2}");
+  expect(f.source).toBe(original.slice(0, at) + "{27}" + original.slice(at + 3));
+  expect(readStoredRecovery(draftKey)).toBeNull();
+});
+
+/** The layout is settled and the browser has drawn every paragraph, so a click hits its text. */
+async function rendered(f: _Fixture) {
+  await vi.waitFor(async () => {
+    await advanceAdmissionClock();
+    // The clock is faked; an observer reports only after a frame of the browser.
+    await new Promise<void>((frame) => {
+      new IntersectionObserver((_, observer) => {
+        observer.disconnect();
+        frame();
+      }).observe(f.host);
+    });
+    expect(pagedLayoutSettled(editor(f).view)).toBe(true);
+    for (const line of f.host.querySelectorAll(".tiptap > p"))
+      expect(line.firstElementChild?.checkVisibility({ contentVisibilityAuto: true })).not.toBe(
+        false,
+      );
+  });
+}
+
+it("types each key into the formula clicked just before it, between two open formulas", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a+b$.\n\nSecond $c+d$.");
+  const original = f.source;
+  const hosts = readers(f);
+  for (const index of [0, 1]) {
+    selectFormula(f, index);
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() =>
+      expect(hosts[index]!.querySelector<MathfieldElement>("math-field")?.hasFocus()).toBe(true),
+    );
+  }
+  const after = (index: number, letter: string) => {
+    const root = hosts[index]!.querySelector("math-field")!.shadowRoot!;
+    const glyph = [...root.querySelectorAll("*")].findLast(
+      (element) => !element.children.length && element.textContent === letter,
+    )!;
+    const rect = glyph.getBoundingClientRect();
+    return click(rect.left + 0.85 * rect.width, rect.top + 0.5 * rect.height);
+  };
+  await rendered(f);
+  const pressed: number[] = [];
+  const focused: number[] = [];
+  let during: PointerEvent | undefined;
+  f.host.addEventListener(
+    "pointerdown",
+    (event) => {
+      during = event;
+      pressed.push(hosts.findIndex((host) => host.contains(event.target as Node)));
+    },
+    true,
+  );
+  // The press itself must move the keyboard, while it is still being dispatched: the next key
+  // is already on the way.
+  f.host.addEventListener("focusin", (event) => {
+    if (during?.eventPhase)
+      focused[pressed.length - 1] = hosts.findIndex((host) => host.contains(event.target as Node));
+  });
+  await batch([
+    ...after(0, "b"),
+    ...press("x", "KeyX", 88, { text: "x" }),
+    ...after(1, "d"),
+    ...press("y", "KeyY", 89, { text: "y" }),
+  ]);
+  expect(pressed).toEqual([0, 1]);
+  expect(focused).toEqual([0, 1]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() =>
+    expect(f.source).toBe(original.replace("a+b", "a+bx").replace("c+d", "c+dy")),
+  );
+  expect(await heldKeys(draftKey)).toEqual([]);
+  // An open formula takes the height it is drawn with, so the text below it stays in place.
+  await rendered(f);
+  expect(f.host.querySelector(".scient-latex-pagination-gap")).toBeNull();
+});
+
+it("opens an equation where the click just before Alt+= put the caret", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "First $a$ line.\n\nSecond $c+d$.");
+  const original = f.source;
+  editor(f).commands.focus("end");
+  await advanceAdmissionClock(600);
+  await rendered(f);
+  const text = document.createRange();
+  text.selectNodeContents(
+    [...f.host.querySelector(".tiptap p")!.childNodes].findLast((node) => node instanceof Text)!,
+  );
+  const rect = text.getBoundingClientRect();
+  await batch([
+    ...click(rect.right - 1, rect.top + 0.5 * rect.height),
+    ...press("=", "Equal", 187, { modifiers: 1 }),
+    ...press("x", "KeyX", 88, { text: "x" }),
+  ]);
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).not.toBe(original));
+  expect(f.source.replace(/\\\(|\\\)/gu, "$")).toBe(original.replace("line.", "line.$x$"));
+});
+
+it.each(["digit", "erase", "space"])(
+  "hands off a queued key and retires its receipt (%s)",
+  async (kind) => {
+    const space = kind === "space";
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(fixture, "Before.\n\\[ T_n = \\frac{n(n+1)}{2}. \\]\nAfter.");
+    const original = fixture.source;
+    const preview = readers(fixture)[0]!.querySelector(".scient-latex-math-preview")!;
+    const digit = [...(preview.shadowRoot ?? preview).querySelectorAll("*")].find(
+      (element) => !element.children.length && element.textContent === "2",
+    )!;
+    const { rect, hit } = await denominator(fixture, digit);
+    readiness.hold = true;
+    await batch([
+      ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+      ...(space ? press(" ", "Space", 32, { text: " " }) : press("7", "Digit7", 55, { text: "7" })),
+    ]);
+    expect(hit()).toBe(true);
+    await advanceAdmissionClock(120);
+    const host = readers(fixture)[0]!;
+    const hint = host.querySelector<HTMLElement>(".scient-latex-math-admission-hint")!;
+    expect(getComputedStyle(hint).pointerEvents).toBe("none");
+    expect(fixture.source).toBe(original);
+    const field = host.querySelector<MathfieldElement>("math-field")!;
+    field.dataset.scientMathReady = "true";
+    field.dispatchEvent(new CustomEvent("scient-latex-math-ready", { bubbles: true }));
+    expect(field.hasFocus()).toBe(true);
+    expect(field.getValue()).toContain(space ? "{2}" : "{27}");
+    expect(hint.isConnected).toBe(false);
+    if (kind === "erase") {
+      await batch(press("Backspace", "Backspace", 8));
+      expect(field.getValue()).toContain("{2}");
+      field.blur();
+    }
+    await advanceAdmissionClock(600);
+    await vi.waitFor(() =>
+      expect(fixture.source).toBe(kind === "digit" ? original.replace("{2}", "{27}") : original),
+    );
+    expect(await heldKeys(draftKey)).toEqual([]);
+    expect(readStoredRecovery(draftKey)).toBeNull();
+  },
+);
+it("orders pending plain paste, composition and a left arrow at the clicked denominator", async () => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  // MathLive counts nearby taps across field instances. Keep this independent
+  // gesture away from the previous test's coordinates even with fake clocks.
+  await mount(fixture, "Introduction.\n\nBefore.\n\\[ T_n = \\frac{n(n+1)}{2}. \\]\nAfter.");
+  const original = fixture.source;
+  const preview = readers(fixture)[0]!.querySelector(".scient-latex-math-preview")!;
+  const digit = [...(preview.shadowRoot ?? preview).querySelectorAll("*")].find(
+    (element) => !element.children.length && element.textContent === "2",
+  )!;
+  const { rect, hit } = await denominator(fixture, digit);
+  await batch(click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height));
+  const input = document.activeElement!;
+  expect(hit()).toBe(true);
+  expect(input.matches(".scient-latex-math-receiver")).toBe(true);
+  const data = new DataTransfer();
+  data.setData("text/plain", "346");
+  input.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+  );
+  await userEvent.keyboard("{Backspace}");
+  input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  input.dispatchEvent(
+    new InputEvent("beforeinput", {
+      data: "9",
+      inputType: "insertCompositionText",
+      bubbles: true,
+      isComposing: true,
+    }),
+  );
+  await advanceAdmissionClock(120);
+  expect(fixture.source).toBe(original);
+  input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "5" }));
+  await userEvent.keyboard("{ArrowLeft}8");
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(fixture.source).toBe(original.replace("{2}", "{23485}")));
+});
+
+it.each(["moved", "occluded", "focus", "selection", "miss"])(
+  "keeps unplaced %s input without publishing",
+  async (why) => {
+    await using f = _createFixture();
+    f.cleanup.defer(() => _cleanupFixture0(f));
+    await mount(f, "Start.\n\\[ T_n = \\frac{n(n+1)}{2}. \\]\nEnd.");
+    const original = f.source;
+    const host = readers(f)[0]!;
+    const preview = host.querySelector(".scient-latex-math-preview")!;
+    const digit = [...preview.shadowRoot!.querySelectorAll("*")].find(
+      (e) => !e.childElementCount && e.textContent === "2",
+    )!;
+    const { rect, hit } = await denominator(f, digit);
+    readiness.hold = true;
+    if (why === "miss")
+      f.host.addEventListener(
+        "pointerdown",
+        () => {
+          (preview as HTMLElement).style.transform = "translateY(-18px)";
+        },
+        { capture: true, once: true },
+      );
+    await batch([
+      ...click(rect.left + 0.8 * rect.width, rect.top + 0.55 * rect.height),
+      ...press("7", "Digit7", 55, { text: "7" }),
+    ]);
+    expect(hit()).toBe(true);
+    await vi.waitFor(() => expect(host.querySelector("math-field")).toBeTruthy());
+    const field = host.querySelector<MathfieldElement>("math-field")!;
+    if (why === "moved")
+      field.style.setProperty("transform", "translateX(-100px) scale(1.12)", "important");
+    if (why === "occluded") {
+      const mask = document.createElement("div");
+      mask.style.cssText = "position:fixed;inset:0;z-index:2147483647";
+      document.body.append(mask);
+      f.cleanup.defer(() => mask.remove());
+      expect(document.elementFromPoint(rect.x, rect.y)).toBe(mask);
+    }
+    if (why === "selection") editor(f).commands.setTextSelection(2);
+    const other = document.createElement("input");
+    f.host.append(other);
+    if (why === "focus") {
+      other.focus();
+      await userEvent.keyboard("q");
+      expect(other.value).toBe("q");
+    }
+    field.dataset.scientMathReady = "true";
+    await advanceAdmissionClock(600);
+    expect(f.source).toBe(original);
+    expect(readStoredRecovery(draftKey)).toMatchObject({ source: null, text: "7" });
+    if (why === "focus") expect(document.activeElement).toBe(other);
+  },
+);
+// SCIENT-FORK:END
+
 it("types what was typed while the equation editor was prepared once it is ready", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -125,7 +493,7 @@ it("types what was typed while the equation editor was prepared once it is ready
 });
 
 it.each([
-  ["a locked alignat", String.raw`\begin{alignat}{2}x&=1&y&=2\end{alignat}`, ""],
+  ["an overfull alignat", String.raw`\begin{alignat}{1}x&=1&y&=2\end{alignat}`, ""],
   [
     "a locked formula in a theorem",
     String.raw`\begin{theorem}AB $\mathbbm{1}$ CD.\end{theorem}`,
@@ -152,8 +520,67 @@ it.each([
   expect(_fixture.host.querySelector(".scient-latex-math-admission-hint")).toBeNull();
 });
 
+// SCIENT-FORK:START - the local-rendering tests exercise the private real-editor fixture.
+import { refreshMathReadingContext } from "./mathReadingNodeView";
+
+function localFixture() {
+  const f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  return f;
+}
+function contentAt(f: _Fixture, index: number) {
+  const preview = readers(f)[index]!.querySelector(".scient-latex-math-preview")!;
+  return preview.shadowRoot!.querySelector<HTMLElement>("[data-math-preview-content]")!;
+}
+
+it("carries the clicked denominator through translation during admission", async () => {
+  await using f = localFixture();
+  await mount(f, "A.\n\nB.\n\nC.\n\nD.\n\\[T=\\frac{1}{2}.\\]\nAfter.");
+  const digit = [...contentAt(f, 0).querySelectorAll("span")].find(
+    (n) => !n.children.length && n.textContent === "2",
+  )!;
+  const box = digit.getBoundingClientRect();
+  const original = f.source;
+  await batch(click(box.left + box.width * 0.8, box.top + box.height / 2));
+  expect(document.activeElement?.matches(".scient-latex-math-receiver")).toBe(true);
+  f.host.style.transform = "translate(32px,-45px)";
+  await userEvent.keyboard("7");
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).toBe(original.replace("{2}", "{27}")));
+});
+
+it("keeps a staged composing receiver and the admitted field across unrelated refreshes", async () => {
+  await using f = localFixture();
+  await mount(f, "Lead.\n\nFirst $x$ and second $x$.");
+  const ed = editor(f);
+  readiness.hold = true;
+  const first = contentAt(f, 0).firstChild;
+  selectFormula(f, 1);
+  const second = readers(f)[1]!;
+  await vi.waitFor(() => expect(second.querySelector("math-field")).toBeTruthy());
+  const field = second.querySelector<MathfieldElement>("math-field")!;
+  const input = second.querySelector(".scient-latex-math-receiver")!;
+  input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  refreshMathReadingContext(ed);
+  expect(input.isConnected).toBe(true);
+  expect(second.querySelector("math-field")).toBe(field);
+  input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "7" }));
+  field.dataset.scientMathReady = "true";
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).toContain("second $x7$"));
+  expect(f.source).toContain("First $x$");
+  expect(field.hasFocus()).toBe(true);
+  const selection = field.selection;
+  refreshMathReadingContext(ed);
+  expect(field.isConnected).toBe(true);
+  expect(field.selection).toEqual(selection);
+  expect(contentAt(f, 0).firstChild).toBe(first);
+});
+
+// SCIENT-FORK:END
+
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
-  await page.viewport(1400, 900);
+  if (window.innerWidth !== 1400 || window.innerHeight !== 900) await page.viewport(1400, 900);
   _fixture.publishSource(
     `\\documentclass{article}\n\\usepackage{amsmath}\n${preamble}\n\\begin{document}\n${body}\n\\end{document}`,
   );
@@ -192,16 +619,18 @@ async function mount(_fixture: _Fixture, body: string, preamble = "") {
     );
   }
   await _fixture.root0.rerender(<Harness />);
-  await vi.waitFor(() => expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull());
-  await vi.waitFor(async () => expect(readers(_fixture).length).toBeGreaterThan(0));
   await vi.waitFor(
-    async () =>
+    () => {
+      expect(readMountedLatexVisualTestEditor(_fixture.host)).not.toBeNull();
+      const mounted = readers(_fixture);
+      expect(mounted.length).toBeGreaterThan(0);
       expect(
-        readers(_fixture).every((element) =>
+        mounted.every((element) =>
           mathReadingPreviewReady(element.querySelector(".scient-latex-math-preview")!),
         ),
-      ).toBe(true),
-    { timeout: 10000 },
+      ).toBe(true);
+    },
+    { ...SOON, timeout: 10000 },
   );
   await document.fonts.ready;
   _fixture.clock ??= _fixture.stack.use(fakeTimers());

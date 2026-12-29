@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { documentWasSaved } from "~/scient/markdownEditor/persistence/documentPublication";
 import {
   checkpointVisualDraft,
   confirmVisualDraft,
+  discardFileDraft,
   discardVisualDraft,
   flushVisualDraft,
 } from "./visualDrafts";
@@ -16,6 +17,9 @@ import {
   type LatexVisualRecovery,
 } from "./visualRecovery";
 
+const noCopy = () => false;
+const noSubscription = () => () => {};
+
 /** Accepted Source and Visual edits share the existing, explicitly applied recovery store. */
 export function useLatexSourceRecovery(
   lease: MarkdownPersistenceLease | null,
@@ -27,6 +31,10 @@ export function useLatexSourceRecovery(
     recovery: LatexVisualRecovery | null;
   } | null>(null);
   const [storageFailed, setStorageFailed] = useState(false);
+  const separateCopy = useSyncExternalStore(
+    lease?.subscribe ?? noSubscription,
+    lease?.hasBlockedDraft ?? noCopy,
+  );
   const recovery = offered?.key === key ? offered.recovery : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the lease snapshot stream to checkpoint and confirm recovery drafts in the recovery store
   useEffect(() => {
@@ -47,6 +55,11 @@ export function useLatexSourceRecovery(
         snapshot.draftSource === snapshot.baselineSource &&
         (snapshot.publicationSource === null || snapshot.publicationSource === snapshot.draftSource)
       ) {
+        // While a choice is open the lease stays pending: the undone draft is not kept until then.
+        if (snapshot.conflict && ownDraft) {
+          discardVisualDraft(key, ownDraft);
+          ownDraft = null;
+        }
         return;
       }
       ownDraft = { source: snapshot.draftSource, baseRevision: snapshot.baselineRevision };
@@ -63,6 +76,21 @@ export function useLatexSourceRecovery(
       const next = lease.getSnapshot();
       const before = previous;
       previous = next;
+      // "Use disk": also what Visual keeps for the project goes now, before Visual can offer it.
+      if (
+        before.conflict &&
+        !next.conflict &&
+        next.recoverySource === before.draftSource &&
+        next.draftSource === next.baselineSource
+      ) {
+        const { environmentId, cwd, relativePath } = lease.target;
+        discardFileDraft(
+          `${environmentId}\0${cwd}\0project-visual:`,
+          relativePath,
+          before.draftSource,
+          next.baselineRevision,
+        );
+      }
       if (documentWasSaved(before, next)) {
         confirmVisualDraft(key, next.baselineSource);
         if (ownDraft?.source === next.baselineSource) ownDraft = null;
@@ -118,7 +146,7 @@ export function useLatexSourceRecovery(
   };
   return {
     recovery,
-    storageFailed,
+    storageFailed: storageFailed && !separateCopy,
     blocked: recovery !== null && !recovery.parked,
     apply: (comparedSource: string) => {
       if (lease === null || recovery?.source == null) return false;
