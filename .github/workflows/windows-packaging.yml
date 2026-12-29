@@ -58,14 +58,25 @@ jobs:
           if-no-files-found: error
 
   # SCIENT-FORK:START — the web client for the installer below, built on Linux as releases build
-  # it, while the installer job sets up. That job never waits for it: when this is not ready it
-  # builds the client itself. Nightly, main and manual runs always build it on Windows.
+  # it, while the installer job sets up. That job never waits for it: when it is not ready, the
+  # installer job builds the client itself. The Windows copy is only a check: it proves, beside
+  # the installer instead of inside it, that the client still builds there with Windows' own
+  # packages and their licenses. Both are required. Other events build it in the installer job.
   web_client:
-    name: Windows packaging / Web client
+    name: Windows packaging / Web client (${{ matrix.os }})
     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
+      # As in the installer job.
+      - name: Use the D drive for temporary files
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       # The installer job's checkout, for the same reasons.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -93,10 +104,12 @@ jobs:
           APP_VERSION: 0.6.22
         run: vp run --filter @t3tools/web build
       - name: Pack the web client
+        if: ${{ runner.os == 'Linux' }}
         run: |
           set -euo pipefail
           tar -C apps/web -cf - dist | zstd -3 -T0 -q -o "$RUNNER_TEMP/web-client.tar.zst"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: ${{ runner.os == 'Linux' }}
         with:
           name: windows-packaging-web-client
           path: ${{ runner.temp }}/web-client.tar.zst
@@ -331,7 +344,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=windows-packaging-web-client" \
+          id="$(timeout 20 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=windows-packaging-web-client" \
             --jq '[.artifacts[] | select(.expired == false)] | max_by(.created_at) | .id // empty')" || id=""
           echo "artifact-id=$id" >> "$GITHUB_OUTPUT"
           echo "Web client from Linux: ${id:-not ready, so this job builds it}"
