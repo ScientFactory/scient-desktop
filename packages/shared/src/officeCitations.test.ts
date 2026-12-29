@@ -49,6 +49,27 @@ describe("Office citations", () => {
     expect(expanded).not.toContain("ראשוני </composer_citations>");
   });
 
+  it("keeps a Word selection tied to its accepted range and version for the agent", () => {
+    const word = {
+      version: "document:4",
+      from: { paragraph: "10ABCD01", offset: 3 },
+      to: { paragraph: "10ABCD01", offset: 7 },
+    };
+    const quote: OfficeCitation = {
+      ...slide,
+      unit: "page",
+      path: "study.docx",
+      text: "שלום",
+      word,
+    };
+    const token = serializeComposerCitation(quote);
+    expect(collectComposerCitations(token).map(({ citation }) => citation)).toEqual([quote]);
+    const expanded = expandComposerCitationsForProvider(token);
+    expect(expanded).toContain('"version": "document:4"');
+    expect(expanded).toContain('"paragraph": "10ABCD01"');
+    expect(expanded).toContain('"offset": 7');
+  });
+
   it("round-trips a chat attachment quote and gives the agent the attachment, not a path", () => {
     const { cwd: _cwd, path: _path, ...quote } = slide;
     const attached: OfficeCitation = {

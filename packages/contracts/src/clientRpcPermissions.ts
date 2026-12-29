@@ -57,6 +57,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // SCIENT-FORK:END
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookEdit]: AuthFilesystemWriteScope,
+  [WS_METHODS.officeSend]: AuthFilesystemWriteScope,
   [WS_METHODS.notebookFreshStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.notebookFreshStatus]: AuthFilesystemReadScope,
   [WS_METHODS.notebookFreshStop]: AuthOrchestrationOperateScope,

@@ -14,6 +14,7 @@ import {
   ScientDocumentExportResult,
 } from "@t3tools/contracts/scientDocumentExport";
 import { ScientPdfBuildInput, ScientPdfBuildResult } from "@t3tools/contracts/htmlPdfBuild";
+import { FilePathString } from "@t3tools/contracts/baseSchemas";
 import { ProjectFilePublicationOutcome } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 import * as Digest from "effect/crypto/Digest";
@@ -162,6 +163,39 @@ const documentOperation = (id: string): OperationDefinition => ({
   requiredCapabilities: ["documents:build"],
 });
 
+export class ScientFileOpenError extends Schema.TaggedError<ScientFileOpenError>()(
+  "ScientFileOpenError",
+  { message: Schema.String },
+) {}
+
+const ScientFileOpenTool = Tool.make("scient_file_open", {
+  description:
+    "Show an existing project file in this conversation’s Scient side panel. Use when asked to open or show a file, including Word documents. Reuses an open tab. Confirms tab selection only. If unconfirmed, link the returned path. Skip for reading or editing alone.",
+  parameters: Schema.Struct({
+    path: FilePathString.check(Schema.isMaxLength(4096)).annotate({
+      description: "Path to a file in this project, relative or absolute.",
+    }),
+  }),
+  success: Schema.Struct({
+    path: Schema.String,
+    panel: Schema.Literals(["selected", "unconfirmed"]),
+  }),
+  failure: ScientFileOpenError,
+  dependencies: [
+    AgentInvocationContext.AgentInvocationContext,
+    WorkspaceBindingResolver.WorkspaceBindingResolver,
+    DocumentHostBroker.DocumentHostBroker,
+    FileSystem.FileSystem,
+    Path.Path,
+  ],
+})
+  .annotate(Tool.Title, "Open a project file in Scient")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(ScientOperation, documentOperation("documents.file.open"));
+
 const ScientPdfBuildTool = Tool.make("scient_pdf_build", {
   description:
     "Build a project HTML file into a PDF at the project path you give, and open it in Scient. Needs a connected Scient desktop. It does not check how the pages look.",
@@ -222,6 +256,7 @@ const ScientDocumentRuntimeTool = Tool.make("scient_document_runtime", {
   .annotate(ScientOperation, documentOperation("documents.runtime"));
 
 export const ScientDocumentsToolkit = Toolkit.make(
+  ScientFileOpenTool,
   ScientPdfBuildTool,
   ScientLatexBuildTool,
   ScientDocumentExportTool,

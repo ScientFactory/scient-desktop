@@ -99,6 +99,7 @@ function Chat(props: {
       ctrl("c", "thread.copyReference", true),
       ...compileResolvedKeybindingsConfig([
         { key: "mod+e", command: "chat.find", when: "composerFocus" },
+        { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
       ]),
@@ -126,6 +127,7 @@ function Chat(props: {
           props.composerKeys.push(key);
           return true;
         },
+        openControl: (name) => void props.toggles?.push(name),
         isModelPickerOpen: () => false,
         toggleModelPicker: () => void props.toggles?.push("main"),
       } as Partial<ChatComposerHandle> as ChatComposerHandle,
@@ -759,3 +761,40 @@ it("keeps Space out of the composer while a video is fullscreen", async () => {
   expect(document.activeElement).toBe(document.body);
   expect(composerKeys).toEqual([]);
 });
+
+// SCIENT-FORK:START — Word Replace needs the private Chat shortcut harness above.
+it.each(["MacIntel", "Linux x86_64", "Win32"])(
+  "keeps the host shortcut except for Word Replace on %s",
+  async (platform) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    const mac = platform === "MacIntel";
+    const controls: string[] = [];
+    await using screen = await render(
+      <>
+        <Chat composerKeys={[]} toggles={controls} />
+        <div data-scient-word-editor="">
+          <div tabIndex={0} data-page="" />
+        </div>
+      </>,
+      options,
+    );
+    const press = (target: Element) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "H",
+          code: "KeyH",
+          ctrlKey: !mac,
+          metaKey: mac,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    expect(press(screen.container.querySelector("[data-page]")!)).toBe(mac);
+    expect(controls).toEqual(mac ? [] : ["composer.host"]);
+    controls.length = 0;
+    expect(press(document.body)).toBe(false);
+    expect(controls).toEqual(["composer.host"]);
+  },
+);
+// SCIENT-FORK:END

@@ -72,6 +72,7 @@ const descriptor = {
   orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
   capabilities: {
     repositoryIdentity: true,
+    wordEditor: true, // SCIENT-FORK: the project file panel can join a Word document.
     sideChats: true,
     freshContext: true,
     worktreeLaunchWithoutBaseRef: true,

@@ -69,6 +69,8 @@ export const PreviewAutomationOperation = Schema.Literals([
   ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   "documentPdfRender",
   "documentPdfPresent",
+  "documentFilePresent",
+  "documentWordView",
   "documentLatexPresent",
   "documentPagePdfRender",
 ]);

@@ -36,6 +36,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import { CODE_FREE_MARKS, scientMarkdownSchema } from "./schema";
 import { selectMarkdownTable } from "./tables";
 import { nextScientMarkdownFootnoteLabel } from "../footnotes";
+import { TABLE_PICKER_LIMIT, type TableSize } from "../../writing/tableSizePicker";
 import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { type FontRun, steppedFontSize, steppedRuns, wordAround } from "../../writing/fontTarget";
 import { catalogueFont, normalizeFontSize } from "@scientfactory/scient-markdown";
@@ -104,17 +105,14 @@ export interface ScientSlashCommandItem {
   readonly label: string;
 }
 
-export interface ScientMarkdownTableDimensions {
-  readonly columns: number;
-  readonly rows: number;
-}
+export type ScientMarkdownTableDimensions = TableSize;
 
 export const DEFAULT_SCIENT_MARKDOWN_TABLE_DIMENSIONS = {
   columns: 3,
   rows: 3,
 } as const satisfies ScientMarkdownTableDimensions;
 
-export const MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION = 15;
+export const MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION = TABLE_PICKER_LIMIT;
 
 const SCIENT_MARKDOWN_SLASH_COMMANDS: ReadonlyArray<ScientSlashCommandItem> = [
   { command: "paragraph", label: WRITING_COMMAND_LABELS.text, keywords: "paragraph body" },

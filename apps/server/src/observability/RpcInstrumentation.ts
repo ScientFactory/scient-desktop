@@ -413,6 +413,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.notebookReadOutput]: "filesystem",
   [WS_METHODS.notebookEdit]: "filesystem",
   [WS_METHODS.notebookRecordRun]: "filesystem",
+  [WS_METHODS.officeSend]: "filesystem",
+  [WS_METHODS.subscribeOfficeDocument]: "filesystem",
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookFreshStart]: "compute",
   [WS_METHODS.notebookFreshStatus]: "compute",

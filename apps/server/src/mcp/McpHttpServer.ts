@@ -188,6 +188,8 @@ import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { layer as ScientAnnotationsLive } from "../scient/annotations/ScientAnnotations.ts";
 import { ScientAnnotationsToolkitHandlersLive } from "./toolkits/annotations/handlers.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
+import { ScientOfficeToolkitHandlersLive } from "./toolkits/office/handlers.ts";
+import { ScientOfficeToolkit } from "./toolkits/office/tools.ts";
 // SCIENT-FORK:END
 import {
   ScientSourcesLibraryToolkitHandlersLive,
@@ -2468,6 +2470,7 @@ export const layerTools = Layer.mergeAll(
   ScientSystematicReviewsToolkitRegistrationLive,
   // SCIENT-FORK:START — PDF annotation agent tools.
   ScientAnnotationsToolkitRegistrationLive,
+  registerScientToolkit(ScientOfficeToolkit).pipe(Layer.provide(ScientOfficeToolkitHandlersLive)),
   // SCIENT-FORK:END
   ScientSkillsToolkitRegistrationLive,
   ScientDocumentsToolkitRegistrationLive,

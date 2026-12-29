@@ -8,6 +8,7 @@ import type * as Tool from "effect/ai/Tool";
 
 import { operationDefinitionForTool } from "./ScientOperationTool.ts";
 import { ScientAnnotationsToolkit } from "./toolkits/annotations/tools.ts";
+import { ScientOfficeToolkit } from "./toolkits/office/tools.ts";
 import { ScientBrowserNetworkToolkit } from "./toolkits/browserNetwork/tools.ts";
 import { ScientComputeToolkit } from "./toolkits/compute/tools.ts";
 import { ScientGoogleToolkit } from "./toolkits/google/tools.ts";
@@ -53,6 +54,7 @@ export const scientTools = [
   ...Object.values(ScientReferencesToolkit.tools),
   ...Object.values(ScientSystematicReviewsToolkit.tools),
   ...Object.values(ScientAnnotationsToolkit.tools),
+  ...Object.values(ScientOfficeToolkit.tools),
   ...Object.values(ScientSkillsToolkit.tools),
   ...Object.values(ScientDocumentsToolkit.tools),
   ...Object.values(ScientDocumentRuntimeToolkit.tools),

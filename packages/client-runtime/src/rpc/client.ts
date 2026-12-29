@@ -93,6 +93,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeComputeSessions
   // SCIENT-FORK:START — keep fresh notebook run updates on the streaming client.
   | typeof WS_METHODS.subscribeNotebookFreshRun
+  | typeof WS_METHODS.subscribeOfficeDocument
   // SCIENT-FORK:END
   | typeof WS_METHODS.subscribeComputeActiveWork
   | typeof WS_METHODS.subscribeDocumentBindingChanges

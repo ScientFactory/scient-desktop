@@ -139,6 +139,8 @@ export function observeSelectionActions({
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
+  // SCIENT-FORK: Editors such as Word handle pointerdown themselves, suppressing mouseup.
+  let preventedStart: SelectionPoint | null = null;
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -198,10 +200,22 @@ export function observeSelectionActions({
       (!event.defaultPrevented || allowPreventedSelectionStart?.(event.target) === true);
     dismissed = !gestureActive;
     touch = event.pointerType === "touch";
+    // SCIENT-FORK: A double click needs room for the next click.
+    preventedStart = event.defaultPrevented ? { x: event.clientX, y: event.clientY } : null;
   };
   const onPointerUp = (event: PointerEvent) => {
     // Preventing pointerdown (for example on a toolbar) can suppress mouseup.
-    if (event.isPrimary && event.button === 0) pointerDown = false;
+    // SCIENT-FORK:START — complete a gesture accepted through allowPreventedSelectionStart.
+    if (!event.isPrimary || event.button !== 0) return;
+    pointerDown = false;
+    if (gestureActive && preventedStart) {
+      gestureActive = false;
+      // Tiny movements between clicks must not put Ask under a third click.
+      const moved =
+        Math.hypot(preventedStart.x - event.clientX, preventedStart.y - event.clientY) > 3;
+      schedule(0, moved && !touch ? { x: event.clientX, y: event.clientY } : null);
+    }
+    // SCIENT-FORK:END
   };
   const onMouseUp = (event: MouseEvent) => {
     if (event.button !== 0) return;
