@@ -15,18 +15,19 @@ function word<T extends string>(
 const start = "customXmlDelRangeStart";
 const end = "customXmlDelRangeEnd";
 
+/** Where a comment or reply is anchored. It holds no words. */
+const isCommentAnchor = (node: WordNode) =>
+  word(node, "commentRangeStart") ||
+  word(node, "commentRangeEnd") ||
+  (word(node, "r") &&
+    node.children.some((c) => word(c, "commentReference")) &&
+    node.children.every((c) => word(c, "rPr") || word(c, "commentReference")));
+
 /** A reply to a tracked result can put its anchors inside the markup ranges. */
 function beside(parent: WordElement, index: number, step: -1 | 1) {
   for (let i = index + step; parent.children[i]; i += step) {
     const node = parent.children[i]!;
-    if (word(node, "commentRangeStart") || word(node, "commentRangeEnd")) continue;
-    if (
-      word(node, "r") &&
-      node.children.some((c) => word(c, "commentReference")) &&
-      node.children.every((c) => word(c, "rPr") || word(c, "commentReference"))
-    )
-      continue;
-    return node;
+    if (!isCommentAnchor(node)) return node;
   }
 }
 
@@ -68,8 +69,8 @@ export function controlReview(
 ): Effect[] {
   const effects: Effect[] = [];
   // Paragraph joins can move the markers before this cleanup runs.
-  const remove = (id: string) =>
-    effects.push({ kind: "splice", parent: parentOf(id), after: null, gone: [id], put: [] });
+  const remove = (id: string, put: string[] = []) =>
+    effects.push({ kind: "splice", parent: parentOf(id), after: null, gone: [id], put });
   const decidesDeletion = (node: WordNode): boolean =>
     !isText(node) &&
     ((word(node, "del") && verdicts.has(node.id)) || node.children.some(decidesDeletion));
@@ -92,9 +93,10 @@ export function controlReview(
       (attributeOf(childNamed(properties, "alias"), "val") ||
         attributeOf(childNamed(properties, "tag"), "val"));
     const name = label ? `content control “${label.slice(0, 80)}”` : "content control";
-    const first = content.children[0];
-    const last = content.children.at(-1);
-    const deleted = content.children.slice(1, -1);
+    const tracked = content.children.filter((c) => !isCommentAnchor(c));
+    const first = tracked[0];
+    const last = tracked.at(-1);
+    const deleted = tracked.slice(1, -1);
     const verdict = deleted[0] && verdicts.get(deleted[0].id);
     // One author can delete the value in several steps at different times.
     const sameAuthor = (n: WordNode) => attributeOf(n, "author") === attributeOf(left, "author");
@@ -133,12 +135,17 @@ export function controlReview(
           c.id !== first.id &&
           c.id !== last.id &&
           verdicts.get(c.id) !== "yes" &&
+          !isCommentAnchor(c) &&
           !(placeholder && blankRun(c)),
       )
     )
       return refuse(`this ${name} still contains other content. Review it in Word`);
     remove(left.id);
-    remove(control.id);
+    // A reply to one piece of the value can stand inside the control. It stays.
+    remove(
+      control.id,
+      inner.children.filter(isCommentAnchor).map((c) => c.id),
+    );
     remove(right.id);
   };
   const visit = (node: WordElement) => {
