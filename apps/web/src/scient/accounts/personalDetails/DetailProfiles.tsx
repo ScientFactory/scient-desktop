@@ -9,6 +9,7 @@ import {
   type Browse,
   inProfile,
   profileName,
+  draftPath,
   profilePath,
   roleSeparator,
 } from "./profileMembership";
@@ -231,13 +232,7 @@ export function ProfileFields({
   const gt = useGT();
   const [choosing, setChoosing] = useState(false);
   const path = draft && profilePath(draft.name, draft.role);
-  const valid =
-    draft?.name.trim() &&
-    !draft.name.includes(roleSeparator) &&
-    !draft.role.includes(roleSeparator) &&
-    path &&
-    path.length <= 100 &&
-    !selected.includes(path);
+  const valid = !!draftPath(draft, selected);
   const available = [...new Set(paths.flatMap((path) => [profileName(path), path]))].filter(
     (name) => !selected.includes(name),
   );

@@ -141,6 +141,17 @@ it.effect(
         revision: saved.revision,
         fields: { ...fields, purpose: "Thesis forms" },
       });
+      // An unrelated change does not invalidate an edit, but a different item version does.
+      const edit = {
+        action: "show" as const,
+        id: row.id,
+        revision: saved.revision,
+        version: row.version,
+      };
+      expect((yield* store.run(edit)).revision).toBe(second.revision);
+      expect((yield* Effect.flip(store.run({ ...edit, version: "stale" }))).reason).toBe(
+        "conflict",
+      );
       const call = (
         input: { profileId?: string; id?: string; query?: string; field?: string; task?: string },
         projectId = project,

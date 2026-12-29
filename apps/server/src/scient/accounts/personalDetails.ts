@@ -99,7 +99,11 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
         const prior = "id" in input ? book.items.find((row) => row.id === input.id) : undefined;
         if (
           book.revision !== input.revision &&
-          !(input.action === "save" && prior && prior.version === input.version)
+          !(
+            (input.action === "save" || input.action === "show") &&
+            prior &&
+            prior.version === input.version
+          )
         )
           return yield* conflict();
         if ("id" in input && input.id !== undefined && !prior) return yield* conflict();

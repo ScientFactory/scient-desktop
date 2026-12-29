@@ -3121,7 +3121,13 @@ export const PersonalDetailsInput = Schema.Union([
     fields: DetailFields,
     value: Schema.optional(DetailValue),
   }),
-  Schema.Struct({ action: Schema.Literals(["remove", "show"]), revision: Caption, id: Caption }),
+  Schema.Struct({ action: Schema.Literal("remove"), revision: Caption, id: Caption }),
+  Schema.Struct({
+    action: Schema.Literal("show"),
+    revision: Caption,
+    id: Caption,
+    version: Schema.optional(Caption),
+  }),
 ]);
 export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
 export const PersonalDetailsResult = Schema.Struct({

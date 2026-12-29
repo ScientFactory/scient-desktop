@@ -33,7 +33,14 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { mergeProfiles } from "../accountsView";
 import { AddExisting, DetailFilters, ProfileFields } from "./DetailProfiles";
-import { type Browse, inView, inProfile, profilePaths } from "./profileMembership";
+import {
+  type Browse,
+  inView,
+  inProfile,
+  profilePaths,
+  profileName,
+  draftPath,
+} from "./profileMembership";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useProjects } from "~/state/entities";
@@ -157,7 +164,7 @@ export function Collection({
     if (!result.ok) {
       // The metadata still permits owner removal or replacement after an unreadable value.
       // An ordinary empty editor cannot save until a replacement is entered.
-      if (edit && input.action === "show") {
+      if (edit && input.action === "show" && result.unavailable) {
         setEditing(edit);
         setCurrent("");
         setRemoving("");
@@ -189,7 +196,8 @@ export function Collection({
     }
     if (input.action === "renameCard") {
       setQuery("");
-      setView({ by: "profile", path: input.to || null });
+      const parent = profileName(input.from);
+      setView({ by: "profile", path: input.to || (parent !== input.from ? parent : null) });
     }
   }
   const paths = profilePaths(book?.items ?? []);
@@ -549,7 +557,12 @@ export function Collection({
                                   onClick={() => {
                                     if (!privateDetail(item.kind)) {
                                       void change(
-                                        { action: "show", revision: book.revision, id: item.id },
+                                        {
+                                          action: "show",
+                                          revision: book.revision,
+                                          id: item.id,
+                                          version: item.version,
+                                        },
                                         item,
                                       );
                                       return;
@@ -653,10 +666,11 @@ function Editor({
   const [filter, setFilter] = useState("");
   const hidden = privateDetail(kind);
   const single = ["name", "email", "phone"].includes(kind);
+  const pendingProfile = draftPath(draft, groups);
   const canSave =
     !!label.trim() &&
     (!!value.trim() || (!!prior && hidden)) &&
-    !(draft?.name.trim() || draft?.role.trim()) &&
+    (!!pendingProfile || !(draft?.name.trim() || draft?.role.trim())) &&
     groups.length <= 32 &&
     groups.every((c) => c.length <= 100) &&
     !reading &&
@@ -871,7 +885,7 @@ function Editor({
                 kind,
                 label: label.trim(),
                 purpose: purpose.trim(),
-                cards: groups,
+                cards: pendingProfile ? [...groups, pendingProfile] : groups,
                 ...linked,
               },
               ...(value.trim() ? { value: Redacted.make(single ? value.trim() : value) } : {}),

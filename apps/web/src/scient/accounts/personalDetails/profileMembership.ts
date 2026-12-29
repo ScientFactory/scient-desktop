@@ -22,3 +22,17 @@ export const profilePaths = (items: readonly DetailSummary[]) =>
 export function profilePath(name: string, role: string) {
   return [name.trim(), role.trim()].filter(Boolean).join(roleSeparator);
 }
+
+export function draftPath(
+  draft: { name: string; role: string } | null,
+  selected: readonly string[],
+) {
+  if (
+    !draft?.name.trim() ||
+    draft.name.includes(roleSeparator) ||
+    draft.role.includes(roleSeparator)
+  )
+    return;
+  const path = profilePath(draft.name, draft.role);
+  if (path.length <= 100 && selected.length < 32 && !selected.includes(path)) return path;
+}

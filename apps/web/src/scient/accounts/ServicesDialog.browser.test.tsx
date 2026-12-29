@@ -310,9 +310,10 @@ it("opens Personal details from the ordinary Accounts list and returns to it", a
     await page.getByRole("textbox", { name: "Profile name", exact: true }).fill(profile);
     if (profile === "University")
       await page.getByRole("textbox", { name: "Role (optional)" }).fill("Teaching");
-    await button("Add profile").click();
+    if (profile === "University") await button("Add profile").click();
   }
   await button("Save").click();
+  expect(saved?.fields.cards).toEqual(["University / Teaching", "Work"]);
   await button("By profile").click();
   await button("Unassigned").click();
   await expect.element(page.getByText("No matching details")).toBeVisible();
@@ -422,4 +423,41 @@ it("adds an existing ID to a role without reading the value or changing access",
   expect(calls.filter((item) => item.action !== "list")).toEqual([
     { action: "save", id, version, revision: "sample", fields: { ...fields, cards: [role] } },
   ]);
+});
+
+it("offers reload for a stale edit and a replacement field only for an unavailable value", async () => {
+  using _server = accountsServer([]);
+  let reason: "conflict" | "unavailable" = "conflict";
+  using _details = answerRpc(WS_METHODS.accountsDetails, (input: PersonalDetailsInput) => {
+    if (input.action === "show")
+      return Effect.fail(new AccountsError({ reason, message: "Cannot open." }));
+    return Effect.succeed({
+      revision: "sample",
+      items: [
+        {
+          id: "one",
+          kind: "email",
+          version: "one",
+          label: "Contact",
+          purpose: "",
+          projects: [],
+          accounts: [],
+          profiles: [],
+          cards: [],
+        },
+      ],
+    });
+  });
+  await using _app = await openApp("/settings/accounts");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const value = page.getByRole("textbox", { name: "Value", exact: true });
+  await button("Personal details").click();
+  await button("Edit").click();
+  await expect.element(button("Reload saved details")).toBeVisible();
+  expect(value.query()).toBeNull();
+  await button("Reload saved details").click();
+  reason = "unavailable";
+  await button("Edit").click();
+  await expect.element(value).toBeVisible();
+  await expect.element(button("Save")).toBeDisabled();
 });

@@ -260,6 +260,7 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
         ...(projectId ? { projectId } : {}),
       });
       if (current.current !== token || document.hidden) {
+        if (current.current === token) close();
         if (!preview && result._tag === "Success") await release();
         record("failed", { outcome: "stale" });
         return;
@@ -274,7 +275,12 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
         review: preview,
       });
       if (typeof status === "object") {
-        if (!preview || current.current !== token || document.hidden) return;
+        if (current.current !== token) return;
+        if (!preview || document.hidden) {
+          record("failed", { outcome: "stale" });
+          close();
+          return;
+        }
         setConfirm({ item, preview: status.preview });
         setBusy(false);
         return;
