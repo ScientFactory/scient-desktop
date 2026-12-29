@@ -63,13 +63,13 @@ export function Handles({
           },
     );
   }
-  function end() {
-    if (outline) onMove(outline);
-    cancel();
-  }
   function cancel() {
     drag.current = undefined;
     setOutline(undefined);
+  }
+  function end() {
+    if (outline) onMove(outline);
+    cancel();
   }
   return (
     <div

@@ -86,6 +86,36 @@ function hasExif(bytes: Uint8Array) {
   return false;
 }
 
+async function readPicture(input: File): Promise<Picture> {
+  if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new Error("Image size");
+  let bytes = new Uint8Array(await input.arrayBuffer());
+  const ext =
+    bytes[0] === 137 && bytes[1] === 80
+      ? "png"
+      : bytes[0] === 255 && bytes[1] === 216
+        ? "jpeg"
+        : null;
+  if (!ext) throw new Error("Unknown image");
+  const bitmap = await createImageBitmap(input);
+  try {
+    // PowerPoint ignores EXIF orientation. Embed the browser's upright pixels
+    // for tagged photos only. Never re-encode pictures already in the deck.
+    if (ext === "jpeg" && hasExif(bytes)) {
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("No image canvas");
+      context.drawImage(bitmap, 0, 0);
+      const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.96 });
+      if (jpeg.type !== "image/jpeg" || jpeg.size > OFFICE_PREVIEW_MAX_BYTES)
+        throw new Error("Image size");
+      bytes = new Uint8Array(await jpeg.arrayBuffer());
+    }
+    return { ext, bytes, aspect: bitmap.width / bitmap.height };
+  } finally {
+    bitmap.close();
+  }
+}
+
 function editingBackground(color: string) {
   const rgb = Number.parseInt(color.slice(1), 16);
   return themeRelativeLuminance({ r: rgb >> 16, g: (rgb >> 8) & 255, b: rgb & 255 }) < 0.179
@@ -474,38 +504,11 @@ function Editor({
   async function addPicture(input: File) {
     setLoadingPicture(true);
     try {
-      if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new Error("Image size");
-      let bytes = new Uint8Array(await input.arrayBuffer());
-      const ext =
-        bytes[0] === 137 && bytes[1] === 80
-          ? "png"
-          : bytes[0] === 255 && bytes[1] === 216
-            ? "jpeg"
-            : null;
-      if (!ext) throw new Error("Unknown image");
-      const bitmap = await createImageBitmap(input);
-      try {
-        // PowerPoint ignores EXIF orientation. Embed the browser's upright pixels
-        // for tagged photos only. Never re-encode pictures already in the deck.
-        if (ext === "jpeg" && hasExif(bytes)) {
-          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-          const context = canvas.getContext("2d");
-          if (!context) throw new Error("No image canvas");
-          context.drawImage(bitmap, 0, 0);
-          const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.96 });
-          if (jpeg.type !== "image/jpeg" || jpeg.size > OFFICE_PREVIEW_MAX_BYTES)
-            throw new Error("Image size");
-          bytes = new Uint8Array(await jpeg.arrayBuffer());
-        }
-        insert({ ext, bytes, aspect: bitmap.width / bitmap.height });
-      } finally {
-        bitmap.close();
-      }
+      insert(await readPicture(input));
     } catch {
       setWarning(gt`Choose a PNG or JPEG that fits in the 50 MB presentation limit.`);
-    } finally {
-      setLoadingPicture(false);
     }
+    setLoadingPicture(false);
   }
   function move(rect: Rect) {
     if (!part || !selected || blocked) return;
@@ -585,7 +588,7 @@ function Editor({
     let upload: ArrayBuffer | undefined;
     let digest: string | undefined;
     let inFlight: { digest: string; bytes: ArrayBuffer; parts: Parts } | undefined;
-    try {
+    const publish = async () => {
       const checked = await renderDeck(now.parts, controller.signal, true);
       const retry = draft.pending && (draft.pendingId ?? draft.id) === draft.id;
       const bytes = (retry && draft.pending) || checked.bytes;
@@ -645,7 +648,8 @@ function Editor({
       if (result.mutationId !== draft.id || result.revision !== digest)
         throw new Error("Save not confirmed");
       accept(draft, bytes, digest);
-    } catch (cause) {
+    };
+    const handleFailure = async (cause: unknown) => {
       if (isOfficeSaveError(cause)) {
         if (cause.failure === "revision_conflict") {
           if (upload && digest && cause.currentRevision === digest) accept(draft, upload, digest);
@@ -672,10 +676,13 @@ function Editor({
         }
       }
       setWarning(gt`Save unconfirmed. Your edits are here. Retry or download a copy from More.`);
-    } finally {
-      controller.abort();
-      setSaving(false);
-    }
+    };
+    await publish()
+      .catch(handleFailure)
+      .finally(() => {
+        controller.abort();
+        setSaving(false);
+      });
   }
   async function close(discard = false) {
     if (dirty && !discard) {
