@@ -50,7 +50,9 @@ it.each(["acceptAllRevisions", "rejectAllRevisions"] as const)(
 it("keeps ambiguous or partially deleted controls pending without deciding adjacent text", () => {
   for (const unsupported of [
     line.replace(start(15), start(15).replace("Ada", "Ben")),
+    line.replace(del(14, "087"), del(14, "087").replace("Ada", "Ben")),
     line.replace(end(13), end(19)),
+    line.replace("087</w:delText>", "087</w:delText><w:tab/>"),
     line.replace(
       del(14, "087"),
       '<w:bookmarkStart w:id="20" w:name="result"/>' +

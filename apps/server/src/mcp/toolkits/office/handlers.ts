@@ -164,7 +164,8 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
       occurrence !== undefined
     )
       return yield* new ScientOfficeToolError({
-        message: "Use either a single replacement or edits. Put all batch fields inside edits.",
+        message:
+          "Use either a single replacement or edits. In a batch, put paragraph, old, new and occurrence on each replacement. Keep dependsOn and suggest at the top level.",
       });
     for (const item of input.edits ?? []) {
       if (item.op === "insert") {

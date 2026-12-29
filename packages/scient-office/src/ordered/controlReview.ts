@@ -96,9 +96,7 @@ export function controlReview(
       !verdict ||
       !deleted.every((c) => deletedText(c) && sameAuthor(c) && verdicts.get(c.id) === verdict)
     )
-      return refuse(
-        `Cannot safely decide the tracked deletion of this ${name}. Review it in Word.`,
-      );
+      return refuse(`the tracked deletion of this ${name} is ambiguous. Review it in Word`);
 
     if (verdict === "no") {
       remove(left.id);
@@ -123,7 +121,7 @@ export function controlReview(
           !(placeholder && blankRun(c)),
       )
     )
-      return refuse(`This ${name} still contains other content. Review it in Word.`);
+      return refuse(`this ${name} still contains other content. Review it in Word`);
     remove(left.id, control.id, right.id);
   };
   const visit = (node: WordElement) => {
