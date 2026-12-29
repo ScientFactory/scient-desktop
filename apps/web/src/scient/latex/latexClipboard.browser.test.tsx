@@ -1404,3 +1404,20 @@ it("resolves links beside and inside a table against the clipboard page", async 
     { rows: [[String.raw`\href{https://x.org/doc/a}{1}`, "2"]] },
   ]);
 });
+
+it("renames a copied equation without changing the original reference and undoes the paste", async () => {
+  await using fixture = clipboardFixture();
+  const equation = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+  const editor = await fixture.mount(equation + "\n\nSee \\eqref{eq:x}.\n\nAB");
+  const original = fixture.source;
+  editor.view.focus();
+  editor.commands.setTextSelection(editor.state.doc.content.size - 2);
+  const data = new DataTransfer();
+  data.setData("text/plain", equation);
+  clipboard(editor, "paste", data);
+  await expect.poll(() => fixture.source).toContain("\\label{eq:x-copy}");
+  expect(fixture.source).toContain(equation);
+  expect(fixture.source).toContain("See \\eqref{eq:x}.");
+  editor.commands.undo();
+  await expect.poll(() => fixture.source).toBe(original);
+});

@@ -7,6 +7,7 @@ import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   LATEX_PASTE_MARKER,
   latexClipboardBlocks,
+  latexEquationPasteSource,
   latexClipboardContent,
   latexExactPasteEdit,
   latexSelectedBlocksSource,
@@ -355,4 +356,16 @@ After.`);
     expect(latexSelectionClipboard(slice)).toBe("fore.\n\n\\setcounter{section}{3}\n\nAfte");
     expect(latexSelectionHoldsProtectedSource(slice)).toBe(true);
   });
+});
+
+it("reserves existing and unresolved keys and rewrites references only in the pasted copy", () => {
+  const equation = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+  const paper = equation + "\n\nSee \\ref{eq:x} and \\ref{eq:x-copy}.";
+  const payload = "See \\eqref{eq:x}.\n\n" + equation;
+  expect(latexEquationPasteSource(payload, paper, paper, () => "")).toBe(
+    payload.replaceAll("eq:x", "eq:x-copy-2"),
+  );
+  expect(latexEquationPasteSource(payload, paper, paper, () => equation)).toBe(payload);
+  const section = "\\section{Example}\\label{eq:x}";
+  expect(latexEquationPasteSource(section, paper, paper, () => "")).toBe(section);
 });

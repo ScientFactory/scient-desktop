@@ -5,6 +5,7 @@ import {
 } from "@scientfactory/scient-document";
 import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { latexSourceLineEnding } from "./latexBlockConversion";
+import { latexLabelInventory, renameLatexLabel } from "./latexLabelAuthoring";
 import { activeLatexSource } from "./latexLiteral";
 import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
 import { latexReadsAsMarked } from "./latexCarriedPieces";
@@ -28,6 +29,51 @@ import {
 import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { latexDocumentBoundary } from "./latexSourceSyntax";
 import { newMathSymbolPackages } from "./mathSymbols";
+
+/** Give copied equations their own labels without redirecting references in the paper.
+ * A cut or a replacement of the original equation keeps its key. */
+export function latexEquationPasteSource(
+  source: string,
+  documentSource: string,
+  setupSource: string,
+  replaced: () => string,
+): string {
+  if (!source.includes("\\label") || !source.includes("\\begin")) return source;
+  const incoming = latexLabelInventory(source);
+  if (!incoming.targets.length || incoming.incomplete) return source;
+  const destination = latexLabelInventory(documentSource);
+  const defined = new Set(destination.targets.map(({ key }) => key));
+  const conflicts = incoming.targets.filter(({ key, duplicate }) => !duplicate && defined.has(key));
+  if (!conflicts.length) return source;
+
+  const removed = new Set(latexLabelInventory(replaced()).targets.map(({ key }) => key));
+  const reserved = new Set([...defined, ...destination.unresolved, ...incoming.unresolved]);
+  for (const target of incoming.targets) reserved.add(target.key);
+  if (setupSource !== documentSource) {
+    const setup = latexLabelInventory(setupSource);
+    for (const target of setup.targets) reserved.add(target.key);
+    for (const key of setup.unresolved) reserved.add(key);
+  }
+  const { blocks } = projectLatexVisualDocument(source, 0, setupSource);
+  let result = source;
+  for (const { key, from, to } of conflicts) {
+    if (removed.has(key) || source.slice(from, to) !== key) continue;
+    const equation = blocks.find((block) => block.from <= from && to <= block.to);
+    if (
+      equation?.node.type !== "latexDisplayMath" ||
+      !equation.node.attrs?.numberingSource ||
+      equation.node.attrs.lockedSource
+    )
+      continue;
+    let next = key + "-copy";
+    for (let n = 2; reserved.has(next); n++) next = key + "-copy-" + n;
+    const renamed = renameLatexLabel(result, key, next);
+    if ("error" in renamed) return source;
+    reserved.add(next);
+    result = renamed.source;
+  }
+  return result;
+}
 
 /** A copied formula carries its whole source: wrapper arguments, labels and comments. */
 export function latexMathNodeSource(
