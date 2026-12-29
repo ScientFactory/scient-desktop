@@ -140,7 +140,7 @@ vi.mock("../../state/queries", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { editDraft } from "./scheduledTaskDraft";
-import { rebaseScheduledTaskDraftOnto } from "./scientScheduledTaskEdits";
+import { rebaseMobileScheduledTaskDraft } from "@t3tools/client-runtime/scheduled-task-draft-rebase";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
@@ -222,9 +222,11 @@ describe("scheduled task edits of a task changed elsewhere", () => {
   it("keeps a thread bound by the first run while the checkout path was edited", () => {
     const initial = editDraft(opened);
     const latest = editDraft({ ...opened, title: "Updated", threadId: ThreadId.make("first-run") });
-    const merged = rebaseScheduledTaskDraftOnto(
-      initial,
-      { ...initial, workspace: "existing_worktree", checkoutPath: "/my checkout" },
+    const { draft: merged } = rebaseMobileScheduledTaskDraft(
+      {
+        base: initial,
+        draft: { ...initial, workspace: "existing_worktree", checkoutPath: "/my checkout" },
+      },
       latest,
     );
     expect(merged.threadId).toBe(latest.threadId);

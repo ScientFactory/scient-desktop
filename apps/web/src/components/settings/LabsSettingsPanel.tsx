@@ -30,7 +30,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { useSearchableSetting, useSettingsSubsection } from "./settingsSearch";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -44,10 +44,10 @@ import { SidebarNavRailSettingRow } from "~/scient/sidebar/SidebarNavRailSetting
 // SCIENT-FORK:END
 
 export function LabsSettingsPanel() {
-  const gt = useGT();
+  const subsection = useSettingsSubsection();
   return (
     <SettingsPageContainer banner={<LabsNotice />}>
-      <SettingsSection id="beta" title={gt`Beta`}>
+      <SettingsSection {...subsection("beta")}>
         <BoringSidebarRow />
         {/* SCIENT-FORK:START — the sidebar's icon rail, on by default. */}
         <SidebarNavRailSettingRow />

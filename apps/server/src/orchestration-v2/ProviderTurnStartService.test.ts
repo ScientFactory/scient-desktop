@@ -231,6 +231,7 @@ function startWithMissingWorktree(
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
@@ -384,6 +385,7 @@ const layerRestoreLeaseTest = () =>
         } as never),
         layerWorktreeLocation(),
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
           listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -503,6 +505,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -1767,6 +1770,7 @@ function makeLocalCommandHarness(input: {
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
               repositoryRoot: () => Effect.succeed(null),
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,

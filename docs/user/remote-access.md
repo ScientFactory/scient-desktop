@@ -133,6 +133,10 @@ Sharing & access** shows how many are in use, and says so when a new computer
 doesn't fit. To free a place, select **Manage tunnels**, then **Deregister** a
 computer you no longer use, and turn Scient Connect on again.
 
+Your other devices remove that computer the next time they check your account.
+Connections you added separately stay available. Restarting the computer does not
+add it back. Link it again to reconnect.
+
 Scient Connect runs on macOS (Apple Silicon and Intel), Windows (x64, and ARM on
 Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
@@ -763,7 +767,7 @@ A **No project** thread continues in its own new folder under **No project** on 
 
 A thread in a Git checkout continues in a new worktree of the project with the same repository. After any move, the copy here becomes read-only with a way to open it there.
 
-If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
+If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Review comments, terminal excerpts and page annotations come along when Scient is up to date on both machines. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
 
 If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A Git repository needs at least one commit to move.
 

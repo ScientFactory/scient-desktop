@@ -243,12 +243,14 @@ export class TaskFolders extends Context.Service<
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
-     * the full record stays so the folder can be restored when its thread resumes.
+     * the full record stays so the folder can be restored when its thread resumes. Checkouts
+     * that are not on `resumeBranch`, that thread's branch, then come back on what they held.
      */
     readonly remove: (input: {
       readonly root: string;
       readonly force: boolean;
       readonly forget: boolean;
+      readonly resumeBranch?: string | null | undefined;
       /** Anything but permitted leaves the project's teardown command out. */
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
@@ -1149,6 +1151,12 @@ const make = Effect.gen(function* () {
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
       Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+    // A project's own layout command rebuilds every checkout on the thread's branch.
+    const resumeBranch =
+      input.resumeBranch !== undefined &&
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create === undefined
+        ? input.resumeBranch
+        : undefined;
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     // SCIENT-FORK:START guarded-task-folder-cleanup — read even when this request may not run it:
@@ -1224,24 +1232,31 @@ const make = Effect.gen(function* () {
         return false;
       }
       // SCIENT-FORK:START guarded-task-folder-cleanup
-      if (input.removeCheckout !== undefined) {
-        const guardedKeep = yield* input.removeCheckout(checkout);
-        if (guardedKeep !== null) {
-          kept.push({ path: checkout.worktreePath, reason: guardedKeep });
-          return false;
-        }
-        removed.push(checkout.worktreePath);
-        return true;
-      }
+      const removal: Effect.Effect<void, GitCommandError | TaskFolderError> =
+        input.removeCheckout !== undefined
+          ? input
+              .removeCheckout(checkout)
+              .pipe(
+                Effect.flatMap((reason) =>
+                  reason === null
+                    ? Effect.void
+                    : Effect.fail(new TaskFolderError({ operation: "remove", detail: reason })),
+                ),
+              )
+          : removeCheckout(
+              checkout,
+              force,
+              keepBranchIn.has(checkout.repositoryPath) ||
+                input.deleteBranchIn?.has(checkout.repositoryPath) === false
+                ? undefined
+                : input.deleteBranch,
+              allowUntracked,
+            );
       // SCIENT-FORK:END guarded-task-folder-cleanup
-      return yield* removeCheckout(
-        checkout,
-        force,
-        keepBranchIn.has(checkout.repositoryPath) ||
-          input.deleteBranchIn?.has(checkout.repositoryPath) === false
-          ? undefined
-          : input.deleteBranch,
-        allowUntracked,
+      return yield* (
+        resumeBranch === undefined
+          ? removal
+          : git.removeKeepingHead({ path: checkout.worktreePath, branch: resumeBranch }, removal)
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -73,6 +74,22 @@ describe("DesktopEnvironment", () => {
       assert.equal(development.stateDir, "/Users/alice/.scient-next/scient-next-dev");
       assert.equal(production.stateDir, "/Users/alice/.scient-next/userdata");
       // SCIENT-FORK:END desktop-state-isolation
+    }),
+  );
+
+  // regression: #67749
+  it.effect("expands a home-relative SCIENT_NEXT_HOME the way the server does", () =>
+    Effect.gen(function* () {
+      const nested = yield* makeEnvironment(
+        { isPackaged: true },
+        { SCIENT_NEXT_HOME: "~/t3-data" },
+      );
+      const bare = yield* makeEnvironment({ isPackaged: true }, { SCIENT_NEXT_HOME: "~" });
+
+      assert.equal(nested.stateDir, "/Users/alice/t3-data/userdata");
+      assert.equal(bare.stateDir, "/Users/alice/userdata");
+      // Scient never forwards a T3 home to the AppImage handler.
+      assert.deepEqual(nested.configuredT3Home, Option.none());
     }),
   );
 

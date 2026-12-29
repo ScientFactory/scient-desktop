@@ -478,8 +478,8 @@ export function PreviewView({
     profileId?: string,
     keepEditableFocus = false,
   ) => {
+    if (serverInputDisabled) return null;
     if (isServerTab && serverSurfaceRef.current) {
-      if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
       rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
@@ -564,6 +564,8 @@ export function PreviewView({
   };
 
   const handleRefresh = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
   };
@@ -674,11 +676,15 @@ export function PreviewView({
   };
 
   const handleBack = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.goBack(runtimeTabId);
   };
 
   const handleForward = () => {
+    // SCIENT-FORK: keyboard commands follow the toolbar while control attaches.
+    if (serverInputDisabled) return;
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
@@ -1294,7 +1300,7 @@ export function PreviewView({
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
+        captureDisabled={recordingRuntimeTabId === null && (!desktopOverlay || isUnreachable)}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
@@ -1507,10 +1513,12 @@ export function PreviewView({
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
             onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
+            openDisabled={serverInputDisabled}
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
             // SCIENT-FORK:START — Scient: these links open in the profile the toolbar shows.
             home={
               <BrowserHome
+                disabled={serverInputDisabled}
                 threadRef={threadRef}
                 profileId={activeProfileId}
                 incognito={incognito}

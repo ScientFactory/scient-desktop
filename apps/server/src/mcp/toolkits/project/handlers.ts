@@ -182,7 +182,7 @@ export const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(
       // Not peeled: a branch whose tip object is missing still resolves, so only an unborn HEAD exits 1.
       args: ["rev-parse", "--verify", "--quiet", "HEAD"],
       // SCIENT-FORK: the C locale keeps Git's "not a repository" text matchable for every user.
-      env: { LC_ALL: "C" },
+      env: { LC_ALL: "C", LANGUAGE: "C" },
       allowNonZeroExit: true,
       timeoutMs: 5_000,
     })
@@ -502,12 +502,8 @@ const launchesThread = McpToolAccess.startsThreads(
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
             yield* OrchestrationMcp.refuseUnavailableModel(provider, model); // SCIENT-FORK
           }
-          // A task delegated over a link takes this environment's saved options, as a local one does.
           const savedOptions =
-            requestedSelection.options === undefined &&
-            linkOrigin !== undefined &&
-            input.delegatedFrom !== undefined &&
-            projectSettings !== undefined
+            requestedSelection.options === undefined && projectSettings !== undefined
               ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
               : undefined;
           if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };

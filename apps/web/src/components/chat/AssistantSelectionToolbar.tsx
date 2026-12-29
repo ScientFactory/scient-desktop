@@ -21,6 +21,7 @@ import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings
 import {
   captureAssistantTextSelection,
   assistantCitationSourceRects,
+  withCiteClick,
   type AssistantCitationSourceAnchor,
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -57,7 +58,10 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   fileActions?: FileSelectionActions | undefined;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   viewport: HTMLElement | null;
-  capture: () => { citation: T; sourceAnchor: AssistantCitationSourceAnchor } | null;
+  capture: () => {
+    citation: T;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
+  } | null;
   onCite?:
     | ((
         citation: T,
@@ -67,7 +71,10 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     | undefined;
   /** Reads a reply aloud from the start of the selection, when the selection can be read. */
   readFromHere?:
-    | ((citation: T, sourceAnchor: AssistantCitationSourceAnchor) => (() => void) | null)
+    | ((
+        citation: T,
+        sourceAnchor: AssistantCitationSourceAnchor & { range: Range },
+      ) => (() => void) | null)
     | undefined;
   allowPreventedSelectionStart?: (target: EventTarget | null) => boolean;
   subscribeSelection?: (changed: () => void) => () => void;
@@ -82,7 +89,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       Parameters<typeof resolveSelectionToolbarPosition>[0],
       "bounds" | "selection" | "anchorLeft" | "release"
     >;
-    sourceAnchor: AssistantCitationSourceAnchor;
+    sourceAnchor: AssistantCitationSourceAnchor & { range: Range };
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const setFileToolbar = fileActions?.setToolbar;
@@ -260,19 +267,9 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     setSelection(null);
   };
   const cite = (destination: CitationDestination, event?: MouseEvent<HTMLButtonElement>) => {
-    let { sourceAnchor } = selection;
-    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
-    if (
-      event &&
-      event.detail > 0 &&
-      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
-    ) {
-      const source = sourceAnchor.source.getBoundingClientRect();
-      sourceAnchor = {
-        ...sourceAnchor,
-        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
-      };
-    }
+    const sourceAnchor = event
+      ? withCiteClick(selection.sourceAnchor, event)
+      : selection.sourceAnchor;
     if (tooLong || !onCite?.(selection.citation, sourceAnchor, destination)) return false;
     if (!preserveSelection) view.getSelection()?.removeAllRanges();
     dismiss();

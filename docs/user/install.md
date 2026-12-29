@@ -229,6 +229,7 @@ greater than 2147483647; unset or invalid values keep the defaults.
 | Provider            | Environment variable                   |
 | ------------------- | -------------------------------------- |
 | Codex               | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
+| GitHub Copilot      | `T3CODE_COPILOT_PROBE_TIMEOUT_MS`      |
 | Claude              | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
 | Grok Build          | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
 | Antigravity         | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |

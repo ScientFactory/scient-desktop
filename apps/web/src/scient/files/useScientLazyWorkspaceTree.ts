@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
 import type { FileTree, FileTreeRowDecorationRenderer } from "@pierre/trees";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProjectDirectoryEntry, ProjectDirectoryView } from "@t3tools/contracts/project";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -10,6 +10,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS } from "~/pierre-tree-theme";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 import type { useProjectPathSearch } from "~/state/queries";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -277,5 +278,15 @@ export function useScientLazyWorkspaceTreeLoading({
     (!hasCurrentSearch ||
       pathSearch.isPending ||
       (pathSearch.entries.length > 0 && searchResultKey !== primedSearchKey));
-  return { isSearchPending };
+  const listEntries = async (directoryPath: string) => {
+    const result = await executeAtomQuery(
+      appAtomRegistry,
+      projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } }),
+      { refresh: true, reportFailure: false, reportDefect: false },
+    );
+    return result._tag === "Success" ? result.value.entries : [];
+  };
+  const openSearchDirectory = (directory: string, hostFolder: boolean) =>
+    treeControllerRef.current?.openSearchDirectory(directory, hostFolder ? null : listEntries);
+  return { isSearchPending, openSearchDirectory };
 }

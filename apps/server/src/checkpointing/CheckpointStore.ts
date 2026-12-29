@@ -112,6 +112,8 @@ export class CheckpointStore extends Context.Service<
       input: VcsPrepareRestoreInput,
     ) => Effect.Effect<VcsPreparedRestore | undefined>;
 
+    readonly isIndexLocked: (cwd: string) => Effect.Effect<boolean>;
+
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
@@ -229,6 +231,18 @@ export const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),
   );
 
+  const isIndexLocked: CheckpointStore["Service"]["isIndexLocked"] = Effect.fn(
+    "CheckpointStore.isIndexLocked",
+  )(
+    function* (cwd) {
+      const checkpoints = yield* resolveCheckpoints(cwd);
+      return checkpoints.isIndexLocked === undefined
+        ? false
+        : yield* checkpoints.isIndexLocked(cwd);
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
@@ -275,6 +289,7 @@ export const make = Effect.gen(function* () {
     markCheckpointScope,
     copyCheckpointRefIfUnchanged,
     prepareRestore,
+    isIndexLocked,
     restoreCheckpoint,
     saveIndex,
     diffCheckpoints,
