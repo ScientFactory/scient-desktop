@@ -92,7 +92,7 @@ export async function pack(parts: Parts, check = false) {
   return bytes;
 }
 
-export function shapeId(el: Element) {
+function shapeId(el: Element) {
   return el.firstElementChild?.firstElementChild?.getAttribute("id");
 }
 export function shape(doc: XMLDocument, id: number) {
@@ -144,8 +144,16 @@ function replaceLine(p: Element, next: string) {
     const r = p.ownerDocument.createElementNS(A, "a:r");
     const t = p.ownerDocument.createElementNS(A, "a:t");
     t.textContent = next;
+    const end = child(p, A, "endParaRPr");
+    if (end) {
+      const props = p.ownerDocument.createElementNS(A, "a:rPr");
+      for (const attr of end.attributes)
+        props.setAttributeNS(attr.namespaceURI, attr.name, attr.value);
+      for (const node of end.childNodes) props.append(node.cloneNode(true));
+      r.append(props);
+    }
     r.append(t);
-    p.insertBefore(r, child(p, A, "endParaRPr") ?? null);
+    p.insertBefore(r, end ?? null);
     return;
   }
   let start = 0,
@@ -201,7 +209,8 @@ export function editText(parts: Parts, part: string, id: number, text: string, r
       const props = child(p, A, "pPr") ?? doc.createElementNS(A, "a:pPr");
       if (!props.parentNode) p.prepend(props);
       props.setAttribute("rtl", rtl ? "1" : "0");
-      props.setAttribute("algn", rtl ? "r" : "l");
+      const align = props.getAttribute("algn");
+      if (align === "r" || align === "l") props.setAttribute("algn", rtl ? "r" : "l");
     }
   });
   const next = new Map(parts);

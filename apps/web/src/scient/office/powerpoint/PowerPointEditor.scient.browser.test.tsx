@@ -52,7 +52,7 @@ function example(text: string, center = false, rtl = true) {
       [
         part,
         encode(
-          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr rtl="${rtl ? 1 : 0}" ${center ? 'algn="ctr"' : ""}/><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr rtl="${rtl ? 1 : 0}" ${center ? 'algn="ctr"' : ""}/><a:r><a:rPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
         ),
       ],
       ["ppt/media/image.png", media],
@@ -132,7 +132,10 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   await title.click();
   const input = page.getByRole("textbox", { name: "Title" });
   await expect.element(input).toHaveAttribute("dir", "rtl");
-  expect(getComputedStyle(input.element()).textAlign).toBe("left");
+  const style = getComputedStyle(input.element());
+  expect(style.textAlign).toBe("left");
+  expect(style.color).toBe("rgb(255, 255, 255)");
+  expect(style.backgroundColor).toBe("rgb(0, 0, 0)");
   await userEvent.keyboard("{Escape}");
   await expect.element(save).toBeDisabled();
   await title.click();
@@ -174,7 +177,16 @@ it.each([
     deck.dispose();
     expect(textLayout(frame).get(2)?.align).toBe("center");
     const box = frame.primitives.find((o) => o.kind === "textBox")!;
-    const paint = paintHebrewLine(box);
+    const withFallback = {
+      ...box,
+      lines: box.lines.map((l) => ({
+        ...l,
+        runs: l.runs.map((r) =>
+          /\p{Script=Hebrew}/u.test(r.text) ? { ...r, fontFamily: "fallback" } : r,
+        ),
+      })),
+    };
+    const paint = paintHebrewLine(withFallback);
     expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.text).toBe(
       isolate + text + "\u2069",
     );
@@ -196,9 +208,10 @@ it.each([
 
 it("isolates slide paint failure from verified edits and allows navigation and retry", async () => {
   const source = await example("First");
-  let attempts = 0;
+  let openedAfterFailure = false;
   const failingSlide: typeof preview = async (...args) => {
     const view = await renderDeck(...args);
+    const fresh = openedAfterFailure;
     const slide = view.opened.slides[0]!;
     return {
       ...view,
@@ -206,7 +219,10 @@ it("isolates slide paint failure from verified edits and allows navigation and r
         ...view.opened,
         slides: [slide, { ...slide }],
         paint: async (index) => {
-          if (index === 1 && ++attempts <= 2) throw new Error("No bitmap");
+          if (index === 1 && !fresh) {
+            openedAfterFailure = true;
+            throw new Error("No bitmap");
+          }
         },
       },
     };

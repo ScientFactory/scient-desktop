@@ -287,7 +287,8 @@ To change a project PowerPoint file (`.pptx`), choose **Edit** in the reader.
 Click a text box to type. Press **Escape** to finish typing. Drag the top handle
 to move an object or its corner to resize it. The toolbar adds slides, text
 boxes and pictures. Open **…** for more tools, including duplicate, move and
-delete slide. Speaker notes, tables, charts and some complex objects are
+delete slide. Decks with sections or custom shows keep their existing slide
+list. Speaker notes, tables, charts and some complex objects are
 view-only. Check slide layout and fonts in PowerPoint before presenting.
 
 Press **⌘S** on macOS or **Ctrl+S** on Windows and Linux to save to the same

@@ -75,6 +75,21 @@ it("keeps rich runs, the final newline and every untouched ZIP part across a mix
   expect(el.getElementsByTagNameNS(A, "pPr")[0]?.getAttribute("rtl")).toBe("1");
   expect(s.getElementsByTagNameNS(P, "timing").length).toBe(1);
 });
+it("inherits empty paragraph styling without overriding centered or inherited alignment", () => {
+  const source = parts(
+    '<a:p><a:pPr algn="ctr"/><a:endParaRPr b="1" sz="4000"><a:latin typeface="Arial"/></a:endParaRPr></a:p><a:p/><a:p><a:pPr algn="l"/></a:p>',
+  );
+  const doc = read(editText(source, first, 2, "כותרת\n2\n3", true), first);
+  const run = doc.getElementsByTagNameNS(A, "rPr")[0]!;
+  expect(run.getAttribute("b")).toBe("1");
+  expect(run.getAttribute("sz")).toBe("4000");
+  expect(run.firstElementChild?.getAttribute("typeface")).toBe("Arial");
+  expect(Array.from(doc.getElementsByTagNameNS(A, "pPr"), (p) => p.getAttribute("algn"))).toEqual([
+    "ctr",
+    null,
+    "r",
+  ]);
+});
 it("keeps the second run style when replacing a whole word at a run boundary", () => {
   const changed = editText(parts(), first, 2, "Before שלום\n");
   const runs = shape(read(changed, first), 2).getElementsByTagNameNS(A, "t");

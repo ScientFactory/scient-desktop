@@ -21,6 +21,7 @@ import {
   PilcrowLeft,
 } from "lucide-react";
 import { T, useGT } from "gt-react";
+import { themeRelativeLuminance } from "@t3tools/shared/themeColors";
 import { randomUUID } from "~/lib/utils";
 import {
   ReaderButton,
@@ -60,6 +61,37 @@ import { preview } from "./preview";
 import { anchorSlide } from "./anchorSlide";
 import { useEditorFonts } from "./editorFonts";
 import { paragraphAlignment, type TextLayout } from "./textLayout";
+
+function hasExif(bytes: Uint8Array) {
+  // APP1 length includes the two length bytes. Stop before compressed scan data.
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let i = 2; i + 10 <= bytes.length && bytes[i] === 0xff;) {
+    const marker = bytes[i + 1];
+    if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0xff) {
+      i++;
+      continue;
+    }
+    const length = data.getUint16(i + 2);
+    if (length < 2) break;
+    if (
+      marker === 0xe1 &&
+      length >= 8 &&
+      data.getUint32(i + 4) === 0x45786966 &&
+      data.getUint16(i + 8) === 0
+    )
+      return true;
+    i += length + 2;
+  }
+  return false;
+}
+
+function editingBackground(color: string) {
+  const rgb = Number.parseInt(color.slice(1), 16);
+  return themeRelativeLuminance({ r: rgb >> 16, g: (rgb >> 8) & 255, b: rgb & 255 }) < 0.179
+    ? "white"
+    : "black";
+}
 
 const isOfficeSaveError = Schema.is(OfficeSaveError);
 async function readRevision(url: string, signal: AbortSignal) {
@@ -208,10 +240,7 @@ function Editor({
   const imageInput = useRef<HTMLInputElement>(null);
   const [loadingPicture, setLoadingPicture] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const [failedSlide, setFailedSlide] = useState<{
-    slide: View["opened"]["slides"][number];
-    attempt: number;
-  }>();
+  const [failedSlide, setFailedSlide] = useState<View["opened"]["slides"][number]>();
   const [paintAttempt, retryPaint] = useState(0);
   const [painted, setPainted] = useState<View["opened"]["slides"][number]>();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -284,12 +313,14 @@ function Editor({
   useEffect(() => {
     const controller = new AbortController();
     let published = false;
+    // Retry needs a fresh session after a worker timeout or crash.
     void renderDeck(rendered, controller.signal)
       .then((next) => {
         if (controller.signal.aborted) return;
         published = true;
         activeView.current?.close();
         activeView.current = next;
+        if (paintAttempt > 0) setFailedSlide(undefined);
         setView(next);
         setFailed(false);
       })
@@ -299,7 +330,7 @@ function Editor({
     return () => {
       if (!published) controller.abort();
     };
-  }, [rendered, renderDeck]);
+  }, [rendered, renderDeck, paintAttempt]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the last published worker on unmount.
   useEffect(() => () => activeView.current?.close(), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the selected slide through BetterOffice and cancel obsolete paints.
@@ -327,11 +358,11 @@ function Editor({
       .catch(() => {
         if (!controller.signal.aborted) {
           setPainted(undefined);
-          setFailedSlide({ slide, attempt: paintAttempt });
+          setFailedSlide(slide);
         }
       });
     return () => controller.abort();
-  }, [view, slide, page, paintAttempt]);
+  }, [view, slide, page]);
 
   async function persist(next: Draft | undefined) {
     owner.current = next;
@@ -444,7 +475,7 @@ function Editor({
     setLoadingPicture(true);
     try {
       if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new Error("Image size");
-      const bytes = new Uint8Array(await input.arrayBuffer());
+      let bytes = new Uint8Array(await input.arrayBuffer());
       const ext =
         bytes[0] === 137 && bytes[1] === 80
           ? "png"
@@ -453,9 +484,23 @@ function Editor({
             : null;
       if (!ext) throw new Error("Unknown image");
       const bitmap = await createImageBitmap(input);
-      const aspect = bitmap.width / bitmap.height;
-      bitmap.close();
-      insert({ ext, bytes, aspect });
+      try {
+        // PowerPoint ignores EXIF orientation. Embed the browser's upright pixels
+        // for tagged photos only. Never re-encode pictures already in the deck.
+        if (ext === "jpeg" && hasExif(bytes)) {
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext("2d");
+          if (!context) throw new Error("No image canvas");
+          context.drawImage(bitmap, 0, 0);
+          const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.96 });
+          if (jpeg.type !== "image/jpeg" || jpeg.size > OFFICE_PREVIEW_MAX_BYTES)
+            throw new Error("Image size");
+          bytes = new Uint8Array(await jpeg.arrayBuffer());
+        }
+        insert({ ext, bytes, aspect: bitmap.width / bitmap.height });
+      } finally {
+        bitmap.close();
+      }
     } catch {
       setWarning(gt`Choose a PNG or JPEG that fits in the 50 MB presentation limit.`);
     } finally {
@@ -1000,7 +1045,7 @@ function Editor({
                 maxWidth: slide.width,
               }}
             >
-              {failedSlide?.slide === slide && failedSlide.attempt === paintAttempt && !failed ? (
+              {failedSlide === slide && !failed ? (
                 <div
                   role="alert"
                   className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted text-xs text-foreground"
@@ -1054,7 +1099,7 @@ function Editor({
                         }
                       }}
                       onChange={(e) => replace(o.id, e.target.value)}
-                      className="absolute z-10 resize-none overflow-auto bg-white leading-[1.2] outline-1 outline-blue-600"
+                      className="absolute z-10 resize-none overflow-auto leading-[1.2] outline-1 outline-blue-600"
                       style={{
                         ...style,
                         fontFamily: o.metrics
@@ -1072,6 +1117,7 @@ function Editor({
                         fontWeight: (o.metrics?.bold ?? o.bold) ? 700 : 400,
                         fontStyle: o.metrics?.italic ? "italic" : "normal",
                         color: o.color,
+                        backgroundColor: editingBackground(o.color),
                       }}
                     />
                   ) : (

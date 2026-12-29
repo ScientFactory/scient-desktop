@@ -71,11 +71,18 @@ export function paintHebrewLine(primitive: SlideDisplayList["primitives"][number
         !line.runs.some((r) => /\d/u.test(r.text))
   )
     return primitive;
+  // BetterOffice inserts script fallback runs under the worker's private
+  // slide-N face names. Keep deliberately different fonts separate.
+  const authored = new Set(
+    primitive.paragraphs.flatMap((p) =>
+      p.runs.map((r) => r.fontFamily).filter((f) => !/^slide-\d+$/.test(f ?? "")),
+    ),
+  );
   if (
     line.runs.some(
       (r, i) =>
         r.fontSizePx !== first.fontSizePx ||
-        r.fontFamily !== first.fontFamily ||
+        (authored.size > 1 && r.fontFamily !== first.fontFamily) ||
         r.color !== first.color ||
         r.bold !== first.bold ||
         r.italic !== first.italic ||
