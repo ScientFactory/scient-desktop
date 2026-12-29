@@ -4978,7 +4978,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const citeTextStable = useStableCallback(citeText);
   // SCIENT-FORK:START — quotes sent here from the main chat's Ask in side chat.
-  useSideChatCitationInbox(routeThreadRef, citeTextStable);
+  useSideChatCitationInbox(
+    routeThreadRef,
+    insertComposerTextStable,
+    isComposerCollapsedMobile ? expandMobileComposerStable : undefined,
+  );
   // SCIENT-FORK:END
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;

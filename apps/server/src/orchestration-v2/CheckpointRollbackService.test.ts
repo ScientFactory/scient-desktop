@@ -274,6 +274,7 @@ it.effect.each([
             },
           }),
           Layer.mock(GitWorkflow.GitWorkflowService)({
+            findSavedWorktreeHead: () => Effect.succeed(null),
             pruneWorktrees: (input) =>
               Effect.sync(() => {
                 assert.deepEqual(input, { cwd: workspaceRoot, path: worktreePath, branch });

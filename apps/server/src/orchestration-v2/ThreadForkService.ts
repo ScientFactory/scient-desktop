@@ -131,8 +131,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
-        // The source's title job and rename stay with the source thread. An agent's title is a
-        // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
+        // SCIENT-FORK: Inherited messages count in the fork. Its next message need not be its
+        // first, so even a client placeholder can persist. Only an agent's choice marks a rename.
         titleRegeneration: null,
         lastTitleRegeneration: null,
         titleRenamed: input.createdBy === "agent" && input.title !== undefined,

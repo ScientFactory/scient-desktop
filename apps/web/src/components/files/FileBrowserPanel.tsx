@@ -793,7 +793,7 @@ export default function FileBrowserPanel({
               if (model.isSearchOpen() && item && "isExpanded" in item && !item.isExpanded()) {
                 const directory = path.slice(0, -1);
                 const tree = treeControllerRef.current;
-                if (tree) void tree.openSearchDirectory(directory);
+                if (tree) void tree.openSearchDirectory(directory, pathSearch.entries);
               }
               return;
             }

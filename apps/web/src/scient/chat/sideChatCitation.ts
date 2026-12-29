@@ -7,6 +7,7 @@ import { msg, useMessages } from "gt-react";
 import { createContext, useEffect, useRef } from "react";
 import { create } from "zustand";
 
+import { formatCitationForComposer } from "~/composer-logic";
 import { toastManager } from "~/components/ui/toast";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
@@ -89,7 +90,8 @@ function takeWaitingCitations(key: string): ReadonlyArray<ComposerCitation> {
 /** Adds quotes waiting for this thread to its composer. */
 export function useSideChatCitationInbox(
   threadRef: ScopedThreadRef,
-  cite: (citation: ComposerCitation) => boolean,
+  insert: (text: string, position: "cursor", options: { ensureLeadingBoundary: true }) => boolean,
+  expand?: () => void,
 ) {
   const key = scopedThreadKey(threadRef);
   const waiting = useSideChatInbox((state) => state.byThread[key] !== undefined);
@@ -98,13 +100,21 @@ export function useSideChatCitationInbox(
   useEffect(() => {
     if (!waiting) return;
     // Read here, not from render: StrictMode replays this effect.
-    for (const citation of takeWaitingCitations(key)) {
-      if (cite(citation)) continue;
+    const waitingQuotes = takeWaitingCitations(key);
+    if (!waitingQuotes.length) return;
+    // Insert the whole batch at one cursor. The next keystroke belongs to the question,
+    // so leave the optional per-quote comment editor closed.
+    const text = waitingQuotes
+      .map((quote) => formatCitationForComposer(quote, quote.comment))
+      .join("");
+    if (insert(text, "cursor", { ensureLeadingBoundary: true })) {
+      expand?.();
+    } else {
       toastManager.add({
         type: "warning",
         title: m(msg("Could not add the quote")),
         description: m(msg("The side chat's input is not ready. Select the text and try again.")),
       });
     }
-  }, [cite, key, m, waiting]);
+  }, [expand, insert, key, m, waiting]);
 }

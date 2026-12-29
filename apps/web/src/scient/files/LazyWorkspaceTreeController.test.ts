@@ -196,6 +196,27 @@ describe("LazyWorkspaceTreeController", () => {
     harness.destroy();
   });
 
+  it("leaves an ignored only child for the user to open during search", async () => {
+    const child = "src/node_modules";
+    const results = [{ path: child, kind: "directory", ignored: true }] as const;
+    const listed: string[] = [];
+    const harness = makeController(async (path) => {
+      listed.push(path);
+      if (!path) return complete(directory("src"));
+      return path === "src" ? complete(directory(child)) : complete();
+    });
+    try {
+      await harness.controller.start();
+      harness.model.setSearch("src");
+      await harness.controller.openSearchDirectory("src", results);
+      expect(listed).toEqual(["", "src"]);
+      await harness.controller.openSearchDirectory(child, results);
+      expect(listed).toContain(child);
+    } finally {
+      harness.destroy();
+    }
+  });
+
   it("filters primed paths in the same model and restores expansion and selection", async () => {
     const loadDirectory = vi.fn(
       async (relativeDirectory: string): Promise<ProjectListDirectoryResult> => {

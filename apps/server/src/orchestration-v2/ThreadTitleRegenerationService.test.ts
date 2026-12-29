@@ -224,52 +224,6 @@ function armRegeneration(input: { readonly command: string; readonly threadId: T
   });
 }
 
-function forkSeededSource(prefix: string, sideChat = false, rollbackPriorRun = true) {
-  return Effect.gen(function* () {
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const sourceThreadId = yield* createThread({
-      command: `${prefix}:create`,
-      thread: `${prefix}:source`,
-    });
-    yield* recordRun({
-      threadId: sourceThreadId,
-      runId: RunId.make(`${prefix}:run:0`),
-      ordinal: 1,
-      user: "Rolled back attempt",
-      assistant: "Discarded.",
-      status: rollbackPriorRun ? "rolled_back" : "completed",
-    });
-    yield* TestClock.adjust(1);
-    const forkRunId = RunId.make(`${prefix}:run:1`);
-    yield* recordRun({
-      threadId: sourceThreadId,
-      runId: forkRunId,
-      ordinal: 2,
-      user: "Move session storage from Redis to Postgres",
-      assistant: "Sessions now persist in the Postgres sessions table.",
-    });
-    yield* recordRun({
-      threadId: sourceThreadId,
-      runId: RunId.make(`${prefix}:run:2`),
-      ordinal: 3,
-      user: "Later work the fork never saw",
-      assistant: "Done.",
-    });
-    const forkThreadId = ThreadId.make(`${prefix}:target`);
-    yield* threads.dispatch({
-      type: "thread.fork",
-      commandId: CommandId.make(`${prefix}:fork`),
-      sourceThreadId,
-      targetThreadId: forkThreadId,
-      sourcePoint: { type: "run", runId: forkRunId },
-      sideChat,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    return { sourceThreadId, forkRunId, forkThreadId };
-  });
-}
-
 describe("ThreadTitleRegenerationService", () => {
   it.effect("keeps a title set before the first message unless it is a placeholder", () =>
     Effect.gen(function* () {
@@ -451,7 +405,18 @@ describe("ThreadTitleRegenerationService", () => {
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const { sourceThreadId, forkRunId } = yield* forkSeededSource("thread:title:named-fork");
+        const sourceThreadId = yield* createThread({
+          command: "thread:title:named-fork:create",
+          thread: "thread:title:named-fork:source",
+        });
+        const forkRunId = RunId.make("thread:title:named-fork:run");
+        yield* recordRun({
+          threadId: sourceThreadId,
+          runId: forkRunId,
+          ordinal: 1,
+          user: "Move session storage from Redis to Postgres",
+          assistant: "Sessions now persist in Postgres.",
+        });
         const seed = "Investigate storage cleanup";
         for (const [key, createdBy, title, renamed] of [
           ["named by an agent", "agent", "Disk space audit", true],
