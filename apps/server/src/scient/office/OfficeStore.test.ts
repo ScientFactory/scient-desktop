@@ -2315,11 +2315,17 @@ describe("Word page inspection", () => {
           yield* Deferred.await(ready);
           const first = yield* viewWord(on.cwd, query);
           expect(first.cached).toBe(false);
-          const lifted = liftScientToolImages(
-            new McpSchema.CallToolResult({ structuredContent: first, content: [] }),
-          );
-          expect(lifted.content.map((c) => c.type)).toEqual(["text", "image"]);
-          expect(lifted.structuredContent).not.toHaveProperty("images");
+          const delivered = (result: typeof first) => {
+            const lifted = liftScientToolImages(
+              new McpSchema.CallToolResult({ structuredContent: result, content: [] }),
+            );
+            // Strict clients validate the JSON that remains after extracting image blocks.
+            const schema = ScientOfficeToolkit.tools.scient_word_view.successSchema;
+            expect(Schema.is(schema)(lifted.structuredContent)).toBe(true);
+            expect(lifted.structuredContent).not.toHaveProperty("images");
+            return lifted.content.map((c) => c.type);
+          };
+          expect(delivered(first)).toEqual(["text", "image"]);
           yield* windowOn(on, store, "second");
           expect((yield* viewWord(on.cwd, query)).cached).toBe(true);
           const report = (pending: boolean) =>
@@ -2333,7 +2339,7 @@ describe("Word page inspection", () => {
           yield* report(false);
           expect(requests).toBe(1);
           const location = yield* viewWord(on.cwd, { ...query, layoutOnly: true });
-          expect(location.images).toHaveLength(0);
+          expect(delivered(location)).toEqual(["text"]);
           expect(location.cached).toBe(true);
           expect((yield* viewWord(on.cwd, query)).images).toHaveLength(1);
           expect((yield* Effect.flip(viewWord(on.cwd, { ...query, pages: [2] }))).message).toMatch(

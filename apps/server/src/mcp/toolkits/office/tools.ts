@@ -164,6 +164,8 @@ const ScientWordViewTool = Tool.make("scient_word_view", {
   }),
   success: Schema.Struct({
     ...WordPageResult.fields,
+    // The host always returns images. MCP moves them from the JSON into image blocks.
+    images: Schema.optionalKey(WordPageResult.fields.images),
     ...Status,
     mode: Schema.String,
     cached: Schema.Boolean,
