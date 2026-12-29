@@ -23,8 +23,8 @@ hosted app, and Alchemy's state store (`alchemy-state-store` Worker with its Sec
 Public ids live in `.env.example` (clients) and in the `scient-connect` GitHub environment
 (deploys). Secrets are in the owner's Scient Accounts vault and in that environment's secrets:
 `CLOUDFLARE_API_TOKEN`, `PLANETSCALE_API_TOKEN_ID`, `PLANETSCALE_API_TOKEN`, `AXIOM_TOKEN`,
-`CLERK_SECRET_KEY`, `CLERK_LEGACY_SECRET_KEY`, `APPLE_SIGN_IN_PRIVATE_KEY`. Never put a secret in `.env.example` or a client
-build.
+`CLERK_SECRET_KEY`, `CLERK_LEGACY_SECRET_KEY`, `APPLE_SIGN_IN_PRIVATE_KEY` and `APNS_PRIVATE_KEY`.
+Never put a secret in `.env.example` or a client build.
 
 Account-deletion confirmations are disabled by default. A separately approved relay deployment
 can opt in with `SCIENT_ACCOUNT_DELETION_EMAIL=true` in the deploy command's environment.
@@ -47,10 +47,15 @@ after cleanup finishes. While sending is off, cleanup still runs and no address 
 - **Desktop and server builds** read the four public values from `.env.example` in
   `release.yml`. Changing Clerk or the relay URL means editing `.env.example` and releasing.
 
-To deploy the relay from a computer, export the variables and secrets above plus
-`APNS_ENABLED=false`, then from `infra/relay` run `npx alchemy deploy --stage prod`. Set
+For a manual production deploy, match the workflow's variables and secrets, including
+the APNs credentials, then run `npx alchemy deploy --stage prod` from `infra/relay`. Set
 `T3CODE_RELAY_CLIENT_CONFIG_ENV` to a file outside the repository, or the deploy rewrites the
-repository-root `.env`.
+repository-root `.env`. Reserve `APNS_ENABLED=false` for Android-only development deploys.
+
+`deploy-relay.yml` passes `APNS_ENABLED=true` from the `scient-connect` environment.
+Treat delivery claims as live during rollout. The desktop flag
+`SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides mobile client management and activity
+publishing controls but does not disable relay delivery. Downloads remain available.
 
 ## Limits
 
@@ -174,15 +179,19 @@ alignment changes `infra/relay`:
   rewrites existing data.
 - Before merging, add any new relay variable or secret to the `scient-connect` environment and
   `deploy-relay.yml`.
-- Keep T3-only services (T3 Chat, phone notifications) off unless the owner turns them on.
+- Keep T3 Chat off unless the owner turns it on.
 - After merging, check the **Deploy Scient Connect relay** run and
   `https://relay.scientfactory.com/health`.
 
-### Delivery job key preflight
+### Delivery job key rollout
 
-Before merging Scient PR #1718 into `main`, check the target database using authorized
-read-only access. A push to `main` starts the production relay workflow and can apply
-`20261228095028_delivery_attempts_job_key` before the new worker runs.
+Apply `20261228095028_delivery_attempts_job_key` before any later T3 relay migration.
+The next migration's `snapshot.json` must name the job key snapshot as its parent in
+`prevIds`. Alchemy rejects out-of-order migrations. If a later migration lands first,
+stop and reconcile the unapplied migration with the new history before merging.
+
+Before merging to `main`, check the target database with authorized read-only access.
+The deploy can apply the migration before the new worker runs.
 
 ```sql
 SELECT EXISTS (
@@ -200,21 +209,30 @@ EXISTS (
 
 Proceed only if `missing_job_ids` is false and `job_index_ready` is true. The previous
 schema allowed missing job IDs. Preserve any such rows and investigate their origin
-before deciding how to handle them. Allow for a table lock. The migration reuses the job index,
-removes the creation-time and user indexes, and sets a three-second lock timeout. On a
-timeout, verify the migration ledger and previous key before retrying during lower traffic.
+before deciding how to handle them. Choose a low-traffic window. The migration reuses the
+job index and drops the creation-time and user indexes. The three-second `lock_timeout`
+limits each wait to acquire a lock. The scan for null job IDs can hold the exclusive table
+lock longer and block claims.
 
-Once `relay_migrations` records the migration, preserve its directory and SQL even if
-the worker rollout fails. Alchemy checks applied migration history on later deploys.
-Roll back worker code separately and use a new forward migration for any schema correction.
+Any later push to `main` can retry a failed deploy. Check `relay_migrations` and the
+primary key before the next push. If the migration is absent, confirm the key is still
+`id` and repeat the preflight before retrying.
+
+If recorded, confirm the key is `source_job_id`. For a worker rollback, keep the entire
+migration directory (SQL and snapshot) and the matching `infra/relay/src/persistence/schema.ts`.
+Alchemy checks applied history, and restoring the old schema can cause Drizzle to generate
+a reverse migration on deploy. Make any schema correction in a new forward migration.
+
+Revert only the failing worker behavior. Keep the required `sourceJobId` on inserts in
+`DeliveryAttempts.ts` and the job IDs in `AccountRecords.test.ts`. If you restore one-day
+retention, update the pruning boundary test in `DeliveryAttemptsMigration.scient.test.ts`
+to match. Run the relay tests and typecheck before deploying the rollback.
 
 Delivery history expires after 30 minutes. Confirm claim retries, pruning time and account
 deletion latency after deployment. Rolling the worker back cannot restore pruned history.
 
 ## Not yet on
 
-- Phone notifications: `SCIENT_DESKTOP_IDENTITY.mobileAppEnabled` hides mobile client
-  management and activity publishing. Downloads remain available. The relay runs with `APNS_ENABLED=false` and no FCM account.
 - T3 Chat links: the relay has no `T3CHAT_LINK_SECRET`, so clients hide T3 Chat plans.
 - Relay client tracing from the apps follows `outboundTelemetryEnabled`, which is off.
 - Sealed relay state: T3 encrypts the secrets in Alchemy state with an AWS KMS key

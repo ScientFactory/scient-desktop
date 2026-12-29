@@ -54,7 +54,7 @@ jobs:
       APNS_TEAM_ID: ${{ vars.APNS_TEAM_ID }}
       APNS_KEY_ID: ${{ vars.APNS_KEY_ID }}
       APNS_BUNDLE_ID: ${{ vars.APNS_BUNDLE_ID }}
-      # SCIENT-FORK:START — no Scient phone app yet, and the default tunnel cap is a deploy setting.
+      # SCIENT-FORK:START — the deployment environment sets APNs delivery and the default tunnel cap.
       APNS_ENABLED: ${{ vars.APNS_ENABLED }}
       RELAY_DEFAULT_TUNNEL_LIMIT: ${{ vars.RELAY_DEFAULT_TUNNEL_LIMIT }}
       # SCIENT-FORK:END
