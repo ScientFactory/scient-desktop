@@ -86,14 +86,12 @@ const LOCAL_ACCOUNTS_KEYS = ["senders", "senderKeys", "profileChoices"];
 const LOCAL_PROFILE_KEYS = ["send", "sharedWith", "received"];
 /** Personal files that follow their source until the dev app changes them; folders go by entry. */
 const PROFILE_PATHS = ["keybindings.json", "themes", "skills", "personal-skills.json"];
-/** Folders under a state directory the copy writes into; none may be a link elsewhere. */
+/** Folders written in place. Linked theme and skill folders are replaced as whole trees. */
 const WRITTEN_DIRS = [
   "secrets",
   "connectors",
   "electron-userdata",
   "electron-userdata/Partitions",
-  "themes",
-  "skills",
   STAGING_DIR,
 ];
 
@@ -300,19 +298,15 @@ class StagedChanges {
   }
 
   /** Returns the staged copy's path; its contents keep their timestamps when published. */
-  copyTree(source, destination, { dereference = false } = {}) {
+  copyTree(source, destination, { personal = false } = {}) {
     assertContained(this.#root, [destination]);
     NodeFS.mkdirSync(NodePath.dirname(destination), { recursive: true, mode: 0o700 });
     const staged = `${destination}${STAGED_SUFFIX}`;
     NodeFS.rmSync(staged, { recursive: true, force: true });
     // Listed first, so a copy that fails partway is cleaned up with the rest.
     this.#writes.push({ staged, path: destination, tree: true });
-    NodeFS.cpSync(source, staged, {
-      recursive: true,
-      errorOnExist: true,
-      force: false,
-      dereference,
-    });
+    if (personal) copyPersonalFile(source, staged);
+    else NodeFS.cpSync(source, staged, { recursive: true, errorOnExist: true, force: false });
     return staged;
   }
 
@@ -1368,54 +1362,102 @@ function refreshNews({ installedProfile, capture, waiting, home }) {
   return { notice, key };
 }
 
+/** Hash and copy the same files. Follow working links once per path, ignoring generated caches. */
+function visitPersonalFile(path, visit, relative = "", ancestors = new Set()) {
+  let stat;
+  try {
+    stat = NodeFS.statSync(path);
+  } catch (error) {
+    if (["ENOENT", "ELOOP", "ENOTDIR"].includes(error?.code) && isLink(path)) return;
+    throw error;
+  }
+  if (stat.isFile()) {
+    visit(path, relative, false);
+    return;
+  }
+  if (!stat.isDirectory()) return;
+  const id = `${stat.dev}:${stat.ino}`;
+  if (ancestors.has(id)) return;
+  ancestors.add(id);
+  visit(path, relative, true);
+  for (const name of NodeFS.readdirSync(path).sort()) {
+    if (name === "__pycache__" || name === ".DS_Store") continue;
+    visitPersonalFile(NodePath.join(path, name), visit, `${relative}/${name}`, ancestors);
+  }
+  ancestors.delete(id);
+}
+
+/** Materialize nested links too, including on Node versions where cpSync preserves them. */
+function copyPersonalFile(source, destination) {
+  visitPersonalFile(source, (path, relative, directory) => {
+    const to = NodePath.join(destination, relative);
+    if (directory) NodeFS.mkdirSync(to, { mode: 0o700 });
+    else NodeFS.copyFileSync(path, to, NodeFS.constants.COPYFILE_EXCL);
+  });
+}
+
 /** Content hashes of the personal files, one per file or per folder entry. */
-function profileFiles(stateDir) {
-  const hashOf = (path) => {
-    const hash = NodeCrypto.createHash("sha256");
-    const visit = (current, relative) => {
-      const directory = NodeFS.statSync(current).isDirectory();
-      hash.update(jsonBytes([relative, directory]));
-      if (!directory) hash.update(NodeFS.readFileSync(current));
-      else
-        for (const name of NodeFS.readdirSync(current).sort())
-          visit(NodePath.join(current, name), `${relative}/${name}`);
-    };
-    visit(path, "");
-    return hash.digest("hex");
-  };
+function profileFiles(stateDir, onLink) {
   const files = {};
   for (const name of PROFILE_PATHS) {
     const path = NodePath.join(stateDir, name);
-    if (!exists(path)) continue;
+    if (!NodeFS.existsSync(path)) continue;
     const entries = NodeFS.statSync(path).isDirectory()
       ? NodeFS.readdirSync(path)
           .filter((entry) => !entry.startsWith(".") && !isCopyArtifact(entry))
           .map((entry) => NodePath.join(name, entry))
       : [name];
     for (const entry of entries) {
-      // A dangling link has nothing to copy or compare.
-      if (NodeFS.existsSync(NodePath.join(stateDir, entry)))
-        files[entry] = hashOf(NodePath.join(stateDir, entry));
+      const file = NodePath.join(stateDir, entry);
+      if (!NodeFS.existsSync(file)) continue;
+      const hash = NodeCrypto.createHash("sha256");
+      visitPersonalFile(file, (current, relative, directory) => {
+        if (onLink && isLink(current)) onLink(entry, current, relative);
+        hash.update(jsonBytes([relative, directory]));
+        if (!directory) hash.update(NodeFS.readFileSync(current));
+      });
+      files[entry] = hash.digest("hex");
     }
   }
   return files;
 }
 
-/** Whether a file or folder is, or holds, a link: older copies kept links into their source. */
-const holdsLink = (path) =>
-  isLink(path) ||
-  (NodeFS.statSync(path).isDirectory() &&
-    NodeFS.readdirSync(path).some((name) => holdsLink(NodePath.join(path, name))));
-
-function stageProfileFiles({ changes, sourceStateDir, targetStateDir, preferences, legacySource }) {
+function stageProfileFiles({
+  changes,
+  sourceStateDir,
+  targetStateDir,
+  preferences,
+  homeStateDir,
+  legacy,
+}) {
   const inSource = (name) => NodePath.join(sourceStateDir, name);
   const inTarget = (name) => NodePath.join(targetStateDir, name);
-  for (const folder of ["themes", "skills"]) clearAbandonedCopies(inTarget(folder));
+  // Older launchers could leave a whole folder linked. Make all edits inside a private staged
+  // replacement, including removal of old staged entries. Never clean up through the link.
+  const detached = new Map();
+  for (const folder of ["themes", "skills"]) {
+    const path = inTarget(folder);
+    if (isLink(path)) {
+      const staged = changes.copyTree(path, path, { personal: true });
+      if (!NodeFS.existsSync(staged)) NodeFS.mkdirSync(staged, { mode: 0o700 });
+      detached.set(folder, staged);
+    }
+    clearAbandonedCopies(detached.get(folder) ?? path);
+  }
   const source = profileFiles(sourceStateDir);
-  const target = profileFiles(targetStateDir);
+  const materialize = new Set();
+  const target = profileFiles(targetStateDir, (name, path, relative) => {
+    if (
+      within(path, sourceStateDir) ||
+      within(path, homeStateDir) ||
+      sameFile(path, NodePath.join(inSource(name), relative))
+    ) {
+      materialize.add(name);
+    }
+  });
   // Older candidates copied these files once from the home. Adopt only copies that still match it.
-  if (legacySource !== undefined) {
-    for (const [name, hash] of Object.entries(profileFiles(legacySource))) {
+  if (legacy) {
+    for (const [name, hash] of Object.entries(profileFiles(homeStateDir))) {
       if (target[name] === hash) preferences.previous["file:" + name] ??= preferenceDigest(hash);
     }
   }
@@ -1428,19 +1470,23 @@ function stageProfileFiles({ changes, sourceStateDir, targetStateDir, preference
     );
     if (same === undefined) continue;
     preferences.previous["file:" + same] ??= preferences.previous["file:" + name];
+    materialize.add(same);
     target[same] = target[name];
     delete target[name];
   }
   const next = preferences.merge("file:", source, target);
-  // Contents, not links: a link back into the source would let a dev app write there.
-  for (const [name, hash] of Object.entries(next)) {
-    if (target[name] !== hash)
-      changes.copyTree(inSource(name), inTarget(name), { dereference: true });
-    else if (holdsLink(inTarget(name)))
-      changes.copyTree(inTarget(name), inTarget(name), { dereference: true });
-  }
-  for (const name of Object.keys(target)) {
-    if (!Object.hasOwn(next, name)) changes.remove(inTarget(name));
+  for (const name of new Set([...Object.keys(target), ...Object.keys(next)])) {
+    const unchanged = target[name] === next[name];
+    if (unchanged && !materialize.has(name)) continue;
+    const from = unchanged ? inTarget(name) : inSource(name);
+    const folder = detached.get(NodePath.dirname(name));
+    if (folder) {
+      const path = NodePath.join(folder, NodePath.basename(name));
+      NodeFS.rmSync(path, { recursive: true, force: true });
+      if (Object.hasOwn(next, name)) copyPersonalFile(from, path);
+    } else if (Object.hasOwn(next, name)) {
+      changes.copyTree(from, inTarget(name), { personal: true });
+    } else changes.remove(inTarget(name));
   }
 }
 
@@ -1526,6 +1572,7 @@ function stageSettings({
     if (Object.hasOwn(source, key)) next[key] = source[key];
     else delete next[key];
   }
+  // Only the candidate itself may re-enable access, including after replace-preferences.
   for (const key of ["enableAgentBrowserAccess", "enableAgentDeviceAccess"]) {
     if (local[key] === false) next[key] = false;
   }
@@ -2292,13 +2339,12 @@ async function copyIdentity({
     const clientSettings = stageClientSettings(profileSource);
     stageProfileFiles({
       ...profileSource,
-      legacySource:
-        installedProfile &&
+      homeStateDir: home.stateDir,
+      legacy:
+        installedProfile !== undefined &&
         previous?.status === "imported" &&
         previous.home === home.root &&
-        previous.settingsFrom === undefined
-          ? home.stateDir
-          : undefined,
+        previous.settingsFrom === undefined,
     });
     const homeEnvironmentId = readEnvironmentId(home.stateDir);
     if (homeEnvironmentId !== undefined) {
@@ -2745,12 +2791,12 @@ export async function seedDevIdentityHome({
         targetStateDir: home.stateDir,
         preferences,
       });
-      if (!refresh)
-        for (const path of PROFILE_PATHS) {
-          const from = NodePath.join(installed.stateDir, path);
-          if (exists(from))
-            changes.copyTree(from, NodePath.join(home.stateDir, path), { dereference: true });
-        }
+      for (const path of PROFILE_PATHS) {
+        const to = NodePath.join(home.stateDir, path);
+        if (refresh && !isLink(to)) continue;
+        const from = refresh ? to : NodePath.join(installed.stateDir, path);
+        if (NodeFS.existsSync(from)) changes.copyTree(from, to, { personal: true });
+      }
       const installedEnvironmentId = readEnvironmentId(installed.stateDir);
       if (installedEnvironmentId !== undefined) {
         const websites = await stageWebsiteSignIns({
@@ -3120,6 +3166,7 @@ export async function syncProtectedCheckout({
       return await copyIdentity({
         targetStateDir,
         home,
+        installed,
         environment: {},
         now: () => new Date(),
         approved: { ...approved, commit },

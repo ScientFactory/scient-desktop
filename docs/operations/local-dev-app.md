@@ -308,6 +308,12 @@ files follow the installed app until you edit or delete them in a candidate.
 When you delete one in the installed app, the next import removes its unchanged
 copy. On the first upgrade, an older candidate follows changes to personal
 files that still match the identity home. It keeps files that differ.
+Imports leave disabled agent access to accounts, the browser and devices
+disabled. To enable it, use the candidate's own settings.
+
+Imported themes and skills are independent files. The importer resolves links
+in them, skips broken or recursive links and ignores Python caches and Finder
+metadata. A skill linked only in the candidate to its own source stays linked.
 
 Set it up once, from an up-to-date checkout:
 

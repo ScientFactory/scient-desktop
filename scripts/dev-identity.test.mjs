@@ -1215,6 +1215,9 @@ describe("seedDevIdentityHome", () => {
     write(file("themes", "edited.json"), "2");
     NodeFS.rmSync(file("themes", "deleted.json"));
     write(file("shared", "SKILL.md"), "shared");
+    NodeFS.symlinkSync("SKILL.md", file("shared", "AGENTS.md"));
+    write(file("shared", "refs", "guide.md"), "reference");
+    NodeFS.symlinkSync("refs", file("shared", "docs"));
     NodeFS.mkdirSync(file("skills"));
     NodeFS.symlinkSync(file("shared"), file("skills", "linked"));
 
@@ -1230,8 +1233,63 @@ describe("seedDevIdentityHome", () => {
     // A linked skill arrives as its own files, so editing it here cannot reach the installed app.
     const skill = NodePath.join(target, "skills", "linked");
     assert.equal(NodeFS.lstatSync(skill).isSymbolicLink(), false);
+    for (const child of ["AGENTS.md", "docs"])
+      assert.equal(NodeFS.lstatSync(NodePath.join(skill, child)).isSymbolicLink(), false);
+    write(NodePath.join(skill, "AGENTS.md"), "local");
+    write(NodePath.join(skill, "docs", "guide.md"), "local");
+    assert.equal(NodeFS.readFileSync(file("shared", "SKILL.md"), "utf8"), "shared");
+    assert.equal(NodeFS.readFileSync(file("shared", "refs", "guide.md"), "utf8"), "reference");
     write(NodePath.join(skill, "SKILL.md"), "changed here");
     assert.equal(NodeFS.readFileSync(file("shared", "SKILL.md"), "utf8"), "shared");
+  });
+
+  it("keeps following a skill after running it and skips dangling and recursive links", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) => {
+      write(file("skills", "a", "SKILL.md"), "v1");
+      write(file("skills", "a", "scripts", "cached.py"), "pass");
+    });
+    await start();
+    const skill = NodePath.join(target, "skills", "a");
+    write(NodePath.join(skill, "scripts", "__pycache__", "cached.pyc"), "cache");
+    write(NodePath.join(skill, ".DS_Store"), "metadata");
+    write(file("skills", "a", "SKILL.md"), "v2");
+    write(file("settings.json"), JSON.stringify({ favorites: ["updated"] }));
+    NodeFS.symlinkSync("missing", file("skills", "a", "broken"));
+    NodeFS.symlinkSync(".", file("skills", "a", "cycle"));
+    NodeFS.symlinkSync("missing", NodePath.join(skill, "dangling"));
+    assert.equal((await start()).status, "imported");
+    assert.deepEqual(readJson(NodePath.join(target, "settings.json")).favorites, ["updated"]);
+    assert.equal(NodeFS.readFileSync(NodePath.join(skill, "SKILL.md"), "utf8"), "v2");
+    assert.deepEqual(NodeFS.readdirSync(skill).sort(), ["SKILL.md", "scripts"]);
+    assert.deepEqual(NodeFS.readdirSync(NodePath.join(skill, "scripts")), ["cached.py"]);
+  });
+
+  it("migrates linked profile folders without modifying their source or a dev-only skill link", async () => {
+    const { file, target, home, start, refresh } = await seededCandidate(({ file }) => {
+      write(file("skills", "shared", "SKILL.md"), "v1");
+    });
+    const linked = NodePath.join(target, "skills");
+    NodeFS.mkdirSync(target, { recursive: true });
+    const homeSkills = NodePath.join(home.stateDir, "skills");
+    NodeFS.rmSync(homeSkills, { recursive: true });
+    NodeFS.symlinkSync(file("skills"), homeSkills);
+    NodeFS.symlinkSync(homeSkills, linked);
+    write(file("skills", "keep.dev-identity-staged", "demo"), "not ours");
+    assert.equal((await start()).status, "imported");
+    assert.equal(NodeFS.lstatSync(linked).isSymbolicLink(), false);
+    assert.equal(
+      NodeFS.readFileSync(file("skills", "keep.dev-identity-staged", "demo"), "utf8"),
+      "not ours",
+    );
+    write(NodePath.join(linked, "shared", "SKILL.md"), "mine");
+    assert.equal(NodeFS.readFileSync(file("skills", "shared", "SKILL.md"), "utf8"), "v1");
+    await refresh();
+    assert.equal(NodeFS.lstatSync(homeSkills).isSymbolicLink(), false);
+    const own = NodePath.join(target, "my-sources");
+    write(NodePath.join(own, "SKILL.md"), "local");
+    NodeFS.symlinkSync(own, NodePath.join(linked, "dev-only"));
+    assert.equal((await start()).status, "imported");
+    assert.equal(NodeFS.lstatSync(NodePath.join(linked, "dev-only")).isSymbolicLink(), true);
   });
 
   it("replaces a link an older copy left into the installed app, even with equal contents", async () => {
@@ -1262,12 +1320,14 @@ describe("seedDevIdentityHome", () => {
     const { file, target, start } = await seededCandidate(({ file }) => {
       write(file("themes", "Sky.json"), "1");
       write(file("themes", "Sea.json"), "1");
+      write(file("themes", "Cloud.json"), "1");
     });
     await start();
     write(NodePath.join(target, "themes", "Sky.json"), "mine");
     NodeFS.renameSync(file("themes", "Sky.json"), file("themes", "sky.json"));
     NodeFS.renameSync(file("themes", "Sea.json"), file("themes", "sea.json"));
     write(file("themes", "sea.json"), "new");
+    NodeFS.renameSync(file("themes", "Cloud.json"), file("themes", "cloud.json"));
     await start();
     const contents = NodeFS.readdirSync(NodePath.join(target, "themes")).map((name) => [
       name.toLowerCase(),
@@ -1275,6 +1335,10 @@ describe("seedDevIdentityHome", () => {
     ]);
     assert.ok(contents.some(([name, text]) => name === "sky.json" && text === "mine"));
     assert.ok(contents.some(([name, text]) => name === "sea.json" && text === "new"));
+    NodeFS.rmSync(file("themes", "cloud.json"));
+    await start();
+    assert.equal(NodeFS.existsSync(NodePath.join(target, "themes", "Cloud.json")), false);
+    assert.equal(NodeFS.existsSync(NodePath.join(target, "themes", "cloud.json")), false);
   });
 
   it("refuses while the home app runs, and a second seed without --force", async () => {
@@ -2965,6 +3029,15 @@ it("requires a current worktree grant and never stages a file key for protected 
   }
   const name = "accounts-value-" + NodeCrypto.randomUUID();
   write(secret(home.stateDir, name), encrypt(sourceKey, name, Buffer.from("sample")));
+  const installed = { stateDir: NodePath.join(root, "installed") };
+  write(
+    NodePath.join(installed.stateDir, "settings.json"),
+    JSON.stringify({ favorites: ["current"] }),
+  );
+  write(
+    NodePath.join(home.stateDir, DEV_IDENTITY_MARKER),
+    JSON.stringify({ seededFrom: installed.stateDir }),
+  );
   const sentinel = NodeFS.readFileSync(secret(target, "accounts-vault"));
   const approve = (action) =>
     manageDevTrust({ home, checkout, action, authorize: async () => true });
@@ -2973,6 +3046,7 @@ it("requires a current worktree grant and never stages a file key for protected 
     syncProtectedCheckout({
       home,
       checkout,
+      installed,
       exchange: async (_owner, req) => {
         const transfer = Buffer.from(req.key, "base64");
         const convert = (rows, from, to) =>
@@ -2999,6 +3073,7 @@ it("requires a current worktree grant and never stages a file key for protected 
   await approve("trust");
   const result = await sync();
   assert.equal(result.status, "imported", JSON.stringify(result));
+  assert.deepEqual(readJson(NodePath.join(target, "settings.json")).favorites, ["current"]);
   assert.equal(
     decrypt(targetKey, name, NodeFS.readFileSync(secret(target, name))).toString(),
     "sample",
