@@ -1281,6 +1281,10 @@ it("quotes a Hebrew drag and a keyboard selection from Word into their chosen ch
     targetPosition: { x: 1, y: 7 },
     force: true,
   });
+  await expect.element(ask()).toBeVisible();
+  const action = ask().element().getBoundingClientRect();
+  const selected = line.getBoundingClientRect();
+  expect(action.top >= selected.bottom || action.bottom <= selected.top).toBe(true);
   await ask().click();
   expect(citeText).toHaveBeenCalledOnce();
   const [citation, anchor] = citeText.mock.calls[0]!;

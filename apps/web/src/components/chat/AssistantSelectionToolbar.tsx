@@ -51,6 +51,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   getShortcutContext,
   selectionOwnerId,
   preserveSelection = false,
+  keepSelectionVisible = false, // SCIENT-FORK
   readFromHere,
   fileActions,
   container,
@@ -82,6 +83,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
   preserveSelection?: boolean;
+  /** SCIENT-FORK: Align with the drag horizontally and leave the selected line readable. */
+  keepSelectionVisible?: boolean;
   /** Where the bar mounts, in place of the portal container: an editor's own stable host. */
   container?: HTMLElement | undefined;
 }) {
@@ -157,9 +160,13 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
+    const release = onCite ? (selection.placement.release ?? null) : null; // SCIENT-FORK
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      release: onCite ? (selection.placement.release ?? null) : null,
+      // SCIENT-FORK:START — use the same below-or-above placement as PDF quotes.
+      anchorLeft: keepSelectionVisible && release ? release.x : selection.placement.anchorLeft,
+      release: keepSelectionVisible ? null : release,
+      // SCIENT-FORK:END
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
