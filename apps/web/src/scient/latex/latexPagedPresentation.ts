@@ -980,15 +980,15 @@ export const LatexPagedPresentation = Extension.create<{
             };
             const blocks = doc.content.content;
             for (let index = 0; index < blocks.length;) {
-              // On first layout each reveal used to force the browser to lay out
-              // the entire paper. Read adjacent text and equations together.
+              // Reveal adjacent blocks together, including those invalidated by late
+              // previews. Revealing them individually can force a layout per paragraph.
               const run: HTMLElement[] = [];
               while (run.length < 16 && index + run.length < blocks.length) {
                 const block = blocks[index + run.length]!;
                 const element = elements.get(block);
                 if (
                   !element ||
-                  cache.has(block) ||
+                  (cache.has(block) && !dirty.has(block)) ||
                   !readsInPlace(block, view) ||
                   element.style.contentVisibility ||
                   element.contains(document.getSelection()?.anchorNode ?? null)

@@ -193,6 +193,13 @@ presentation transaction. Wrapping and structural changes still run the planner;
 font, width and document-style changes invalidate the measurements. Column
 boundaries keep their identities while their mounted container survives an edit.
 
+When a formula preview changes a paragraph's size, its cached measurement
+can be stale. Pagination measures adjacent invalidated blocks together, just
+as it does on the first pass. Revealing each block separately can force the
+browser to lay out the paper once per paragraph. To check this path, time
+the first page controls and the final stable count separately on a paper
+with many distinct formulas. Check scrolling and typing during that interval.
+
 Reading anchors map through edits below the reading line without synchronous
 hit testing. Capturing a new anchor uses the page geometry to find visible text
 before falling back to browser hit testing. Resize deliveries share one anchor

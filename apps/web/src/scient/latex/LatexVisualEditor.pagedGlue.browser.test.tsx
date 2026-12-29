@@ -163,6 +163,28 @@ it("restores offscreen blocks after batching and places the same lines as indivi
       .geometry.map(({ from, to, page, column }) => [from, to, page, column]);
   const batched = geometry();
   expect(batched.at(-1)![2]).toBeGreaterThan(0);
+
+  // Late previews invalidate existing measurements. Adjacent paragraphs must
+  // still share a reveal, or each one can force a separate layout.
+  const paragraph = blocks.at(-2)!;
+  const adjacent = blocks.at(-1)!;
+  const check = paragraph.checkVisibility.bind(paragraph);
+  let shared = false;
+  {
+    using _probe = vi.spyOn(paragraph, "checkVisibility").mockImplementation((options) => {
+      shared ||= adjacent.style.contentVisibility === "visible";
+      return check(options);
+    });
+    for (const block of [paragraph, adjacent])
+      block.dispatchEvent(
+        new CustomEvent("scient-latex-math-preview", { bubbles: true, detail: { pending: false } }),
+      );
+    await settled(editor, container);
+  }
+  expect(shared).toBe(true);
+  expect(blocks.every((block) => !block.style.contentVisibility)).toBe(true);
+  expect(geometry()).toEqual(batched);
+
   for (const block of blocks) block.style.contentVisibility = "visible";
   editor.view.dom.dispatchEvent(new Event("scient-latex-layout-config"));
   await settled(editor, container);

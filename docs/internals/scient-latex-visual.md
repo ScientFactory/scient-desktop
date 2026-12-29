@@ -2243,15 +2243,11 @@ adoption. Reference positions/counters account for the opening slice, then settl
 against the full document.
 
 `latexReadingPosition.ts` remembers up to 32 documents for the app session, using
-a top-level block plus visual offset. Restoration waits through progressive page
-plans. Explicit page/zoom navigation cancels restoration through a reader-owned
-event; disposal also retires scheduled work. This was repaired in
-`05468a46ebfedd753f804af3f86ac3adaa8b69bc`. The prior revalidation ran the maintained
-two-test Chromium fixture for progressive reopening and reader zoom cancellation.
-Outer-scroller/scrollbar interaction is a separate residual source risk: current
-interaction listeners are on the editor DOM, so those targets need their own
-mounted qualification. Do not describe all reader navigation as still broken or
-as fully proven safe.
+a top-level block plus visual offset. Restoration follows progressive page
+plans until layout settles. Wheel, pointer-down and key events on the scroll
+container cancel restoration, as do explicit page and zoom commands. A later
+layout also checks whether scrolling has moved away from the offset it set.
+This keeps restoration from undoing a newer navigation or scrollbar drag.
 
 The browser's own `overflow-anchor` is disabled. `latexReadingAnchor.ts` maps a
 visible line/block anchor through transactions and compensates for resized
