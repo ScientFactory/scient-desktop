@@ -20,7 +20,8 @@ export const MANAGED_RUNTIME_POLICY: Readonly<
   cursor: { revision: 1, historicalRevisions: [] },
   droid: { revision: 1, historicalRevisions: [] },
   pi: { revision: 1, historicalRevisions: [] },
-  omp: { revision: 1, historicalRevisions: [] },
+  // Older apps refuse to start OMP 19. Keep them on their compatible 18.x catalog.
+  omp: { revision: 2, historicalRevisions: [1] },
   scient: { revision: 1, historicalRevisions: [] },
   // Muse 1.4.24 downloads past the 512 MiB older installers allow on Windows; keep their
   // qualified feeds readable but never advertise a file they would reject.

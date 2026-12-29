@@ -8,6 +8,23 @@ import { OMP_PENDING_CONNECTION_DETAIL } from "./OmpModel.ts";
 import { connection, model, secondModel, setup } from "./OmpCustomModels.barrier.testkit.ts";
 
 describe("Oh My Pi custom-model refresh barrier", () => {
+  it.effect("refuses isolated model selection after the bridge reports a registration error", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, extension } = yield* setup({
+          label: "failed-bridge",
+          watch: false,
+          isolated: true,
+        });
+        yield* Effect.promise(() =>
+          extension.acknowledge(extension.applied(), "registration failed"),
+        );
+        const error = yield* client.setModel("scient_local", "local-model").pipe(Effect.flip);
+        expect(error.message).toContain("registration failed");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
+  );
+
   it.effect("a newly added model is selectable without an explicit refresh", () =>
     Effect.scoped(
       Effect.gen(function* () {

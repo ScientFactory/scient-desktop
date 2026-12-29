@@ -33,6 +33,7 @@ import {
   redactOmpLogValue,
 } from "./OmpRpcProcess.ts";
 import { ompTarget } from "./OmpTarget.ts";
+import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
 
 const toJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -261,7 +262,7 @@ describe("Oh My Pi redaction and executable lease", () => {
             unref: Effect.succeed(Effect.void),
             stdin: Sink.drain,
             stdout: Stream.make(
-              isVersionProbe ? encoder.encode("omp/19.0.0-beta.1\n") : new Uint8Array(),
+              isVersionProbe ? encoder.encode("omp/20.0.0-beta.1\n") : new Uint8Array(),
             ),
             stderr: Stream.empty,
             all: Stream.empty,
@@ -277,15 +278,15 @@ describe("Oh My Pi redaction and executable lease", () => {
           Effect.flip,
         ),
       );
-      expect(error.message).toMatch(/18\.x releases/u);
+      expect(error.message).toMatch(/18\.2\.8 through 19\.x/u);
       NodeFS.rmSync(root, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),
   );
   /**
-   * Answers `--version` with 18.3.0; every RPC child stays alive until Scient
+   * Answers the identity probe; every RPC child stays alive until Scient
    * closes its stdin, so closing a scope never waits out the shutdown grace.
    */
-  const fakeOmp = (spawned: Array<string>) =>
+  const fakeOmp = (spawned: Array<string>, version = "18.3.0") =>
     ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         const child = command as unknown as {
@@ -293,7 +294,8 @@ describe("Oh My Pi redaction and executable lease", () => {
           readonly args: ReadonlyArray<string>;
           readonly options: { readonly stdin?: { readonly stream?: Stream.Stream<Uint8Array> } };
         };
-        const isVersionProbe = child.args.includes("--version");
+        const isVersionProbe =
+          child.args.includes("--version") || child.args.includes("--runtime-info");
         spawned.push([child.command, ...child.args].join(" "));
         const exited = yield* Deferred.make<void>();
         if (!isVersionProbe && child.options.stdin?.stream) {
@@ -320,7 +322,18 @@ describe("Oh My Pi redaction and executable lease", () => {
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
           stdout: Stream.make(
-            isVersionProbe ? new TextEncoder().encode("omp/18.3.0\n") : new Uint8Array(),
+            isVersionProbe
+              ? new TextEncoder().encode(
+                  child.args.includes("--runtime-info")
+                    ? toJson({
+                        product: "scient-agent",
+                        version: "0.2.11",
+                        upstream: { name: "oh-my-pi", version },
+                        rpcProtocolVersions: [2],
+                      })
+                    : `omp/${version}\n`,
+                )
+              : new Uint8Array(),
           ),
           stderr: Stream.empty,
           all: Stream.empty,
@@ -329,6 +342,41 @@ describe("Oh My Pi redaction and executable lease", () => {
         });
       }),
     );
+
+  it.live("rewrites only isolated stock launches with an extension starting at 19.2", () =>
+    Effect.gen(function* () {
+      const { root, binary } = makeLifecycleBinary("isolated-args");
+      const extension = ["--extension", "bridge.mjs"];
+      const isolated = ["--no-tools", ...extension];
+      try {
+        for (const [target, version, extraArgs, expected] of [
+          [ompTarget, "19.1.1", isolated, isolated],
+          [ompTarget, "19.2.0", isolated, ["--tools=", "--no-lsp", ...extension]],
+          [ompTarget, "19.8.16", ["--no-tools"], ["--no-tools"]],
+          [ompTarget, "19.8.16", extension, extension],
+          [scientAgentTarget, "19.8.15", isolated, isolated],
+        ] as const) {
+          const spawned: Array<string> = [];
+          yield* makeOmpRpcProcess({
+            target,
+            command: binary,
+            extraArgs,
+            env: { PATH: "/usr/bin" },
+          }).pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              fakeOmp(spawned, version),
+            ),
+            Effect.provideService(OmpExecutableGate, yield* makeOmpExecutableGate()),
+            Effect.scoped,
+          );
+          expect(spawned.at(-1)).toContain(`--approval-mode yolo ${expected.join(" ")}`);
+        }
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.live(
     "leases the real executable for a PATH lookup, a symlink, and a managed path before spawning",
