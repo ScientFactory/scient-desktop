@@ -92,6 +92,8 @@ const WINDOWS_SCRIPT_PREFIXES = [
 
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
+  // Read by the license list generator, which the builder imports.
+  "apps/server/src/device/deviceToolVersions.json",
   "packages/shared/src/HostProcess.ts",
   "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
@@ -413,6 +415,8 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/scripts/lockfile-impact.mjs",
     "apps/server/src/config.ts",
     "apps/server/src/overleaf-packaging-probe.ts",
+    // Read by the license list generator, which the desktop builder imports.
+    "apps/server/src/device/deviceToolVersions.json",
     "pnpm-workspace.yaml",
     ".npmrc",
     ".pnpmfile.cjs",
