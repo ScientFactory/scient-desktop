@@ -1,4 +1,5 @@
 import "~/index.css";
+import type { FileEditor } from "~/components/files/FilePreviewPanel";
 import { render, type Screen, fakeTimers, act } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -47,7 +48,11 @@ const {
   requestManagedLatexInstall: vi.fn(),
   readLatexBuildStatus: vi.fn(),
   savePdfCopy: vi.fn(),
-  sourcePane: { props: null as null | Record<string, unknown>, real: false },
+  sourcePane: {
+    props: null as null | Record<string, unknown>,
+    real: false,
+    editor: null as FileEditor | null,
+  },
   exportDialog: { savedRevision: null as null | (() => Promise<string | null>) },
   exportMenu: {
     props: null as null | {
@@ -98,9 +103,20 @@ vi.mock("~/components/files/FilePreviewPanel", async (importOriginal) => {
       .MarkdownSourceSurface as React.ComponentType<Record<string, unknown>>,
   }));
   return {
-    MarkdownSourceSurface: (props: Record<string, unknown>) => {
+    MarkdownSourceSurface: (
+      props: Record<string, unknown> & { onEditorChange?: (editor: FileEditor | null) => void },
+    ) => {
       sourcePane.props = props;
-      if (sourcePane.real) return <RealSource {...props} />;
+      if (sourcePane.real)
+        return (
+          <RealSource
+            {...props}
+            onEditorChange={(editor: FileEditor | null) => {
+              sourcePane.editor = editor;
+              props.onEditorChange?.(editor);
+            }}
+          />
+        );
       return <div data-testid="source-pane" data-line="3" />;
     },
     useFileLineReveal: () => ({ onPostRender: () => () => {}, move: () => {} }),
@@ -476,6 +492,7 @@ describe("the LaTeX surface on a document session", () => {
     requestLatexRebuild.mockReset();
     cancelLatexBuild.mockReset();
     sourcePane.props = null;
+    sourcePane.editor = null;
     exportDialog.savedRevision = null;
     exportMenu.props = null;
     visual.props = null;
@@ -1173,11 +1190,21 @@ describe("the LaTeX surface on a document session", () => {
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
       if (mode === "split") {
-        // Source consumes beforeinput. Typing alone must identify the pane.
-        const input = textbox.element() as HTMLElement;
-        input.focus();
-        const line = input.querySelector("[data-line]")!;
-        document.getSelection()!.collapse(line, line.childNodes.length);
+        // The textbox can render before Source attaches. Place the caret
+        // through the attached editor so only typing (consumed in beforeinput)
+        // identifies the pane for review.
+        await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
+        const character = BASE.indexOf("\n");
+        const editor = sourcePane.editor!;
+        editor.focus({ lineNumber: 1, character, preventScroll: true });
+        await expect
+          .poll(() => document.activeElement?.shadowRoot?.activeElement)
+          .toBe(textbox.element());
+        expect(editor.getViewState().selections?.at(-1)?.start).toEqual({
+          line: 0,
+          character,
+        });
+        expect(visual.reviewCaret.current?.()).toBe(false);
       } else {
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
         await userEvent.keyboard("{End}");
