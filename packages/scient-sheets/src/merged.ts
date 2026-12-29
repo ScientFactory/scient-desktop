@@ -2,16 +2,33 @@ import { boxName, type CellBox, type CellPoint, inBox } from "./refs.ts";
 import { pointKey } from "./results.ts";
 import type { SheetContents } from "./session.ts";
 
-/** A formula can name something too, by looking the name up. One that calculates may come to something new. */
-export function sameName(old: SheetContents, next: SheetContents, at: CellPoint): boolean {
+/**
+ * How a cell says something else in a changed file. A formula can name something too: `name` when it looks that up,
+ * `number` when it only takes single cells, so that it may be an ID, and `total` when it calculates over many.
+ */
+export function change(
+  old: SheetContents,
+  next: SheetContents,
+  at: CellPoint,
+): "name" | "number" | "total" | undefined {
   const content = old.rows.get(at.row)?.get(at.col);
-  if (content !== next.rows.get(at.row)?.get(at.col)) return false;
-  if (!content?.startsWith("=")) return true;
-  const [was = "", is = ""] = [old, next].map(({ results }) => results.get(pointKey(at)));
+  if (content !== next.rows.get(at.row)?.get(at.col)) return "name";
+  const key = pointKey(at);
+  if (old.units.get(key) !== next.units.get(key)) return "name";
+  if (!content?.startsWith("=")) return undefined;
+  const [was = "", is = ""] = [old, next].map(({ results }) => results.get(key));
+  if (was === is) return undefined;
   const looks =
     /^=\s*(?:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]{1,3}\$?\d+\s*$/iu.test(content) ||
     /\b(?:[VHX]?LOOKUP|INDEX|OFFSET|INDIRECT|CHOOSE)\s*\(/i.test(content);
-  return was === is || !(looks || was.startsWith("text ") || is.startsWith("text "));
+  if (looks || was.startsWith("text ") || is.startsWith("text ")) return "name";
+  return /[A-Z\d]\s*:\s*\$?[A-Z\d]|\[/i.test(content) ? "total" : "number";
+}
+
+/** Whether a heading, or another cell that others go by, still says what it did. */
+export function sameName(old: SheetContents, next: SheetContents, at: CellPoint): boolean {
+  const how = change(old, next, at);
+  return how === undefined || how === "total";
 }
 
 /** The first cell of a merged one holds what it says. */

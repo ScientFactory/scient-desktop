@@ -1,10 +1,10 @@
 import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
-import { Headings } from "./headings.ts";
-import { MergedNames, sameName } from "./merged.ts";
-import { type CellPoint, cellName } from "./refs.ts";
+import { Headings, lastBefore, type Placed } from "./headings.ts";
+import { change, MergedNames, sameName } from "./merged.ts";
+import { boxCells, boxName, type CellBox, type CellPoint, cellName, inBox } from "./refs.ts";
 import { replay, standing } from "./replay.ts";
-import { pointKey } from "./results.ts";
+import { pointKey, pointOf } from "./results.ts";
 import {
   type Captured,
   type CellState,
@@ -111,7 +111,7 @@ export function carry(
       ...stuck,
       ...misplaced.map(({ at }) => at),
       ...headings.filter(({ col }) => !compare.sameHeading(from, to, col)),
-      ...edits.flatMap(({ at, is }) => (compare.formulaHolds(is, from, to) ? [] : [at])),
+      ...compare.strayed(edits, from, to),
     ]);
     for (const at of changed) clashes.push(`${now.sheets[to]?.name ?? ""}!${cellName(at)}`);
     const there = now.states(
@@ -315,15 +315,7 @@ class Comparison {
       number: [was, is].some(({ value }) => value.kind === "number" || value.kind === "formula"),
     }));
     const names = new MergedNames(old, next);
-    const headings = new Headings(old, next, placed, names, (cells) => {
-      const looks = this.before.states(from, cells);
-      return new Map(
-        cells.map((at) => {
-          const look = looks.get(cellName(at))?.look;
-          return [pointKey(at), look ? restOf(look) : ""];
-        }),
-      );
-    });
+    const headings = this.headings(old, next, from, placed, names);
     const mine = new Map<number, Set<number>>();
     for (const { at } of edits) mine.set(at.row, (mine.get(at.row) ?? new Set()).add(at.col));
     const rows = new Map(
@@ -343,7 +335,10 @@ class Comparison {
         const content = columns.get(at.col)?.get(at.row);
         return content !== undefined && wandered(old, next, at.col).has(content);
       });
-      const because = row?.changed ?? headings.changedOver(placed[index] ?? { at, number: true });
+      const above = headings.above(at);
+      const unit = above && !sameUnit(old, next, above) ? above : undefined;
+      const because =
+        row?.changed ?? headings.changedOver(placed[index] ?? { at, number: true }) ?? unit;
       if (because) misplaced.push({ at, because });
       // Another value may be this row's new one, or another row's.
       else if (!same && (!row?.named || went)) misplaced.push({ at, because: at });
@@ -352,30 +347,140 @@ class Comparison {
     return { misplaced, changed, headings };
   }
 
-  /** Whether a formula still speaks of the same cells. */
-  formulaHolds({ value }: CellState, from: number, to: number): boolean {
-    if (value.kind !== "formula") return true;
-    const code = value.formula.replace(/"(?:[^"]|"")*"/g, '""');
-    // Other files, and a run of sheets, which depends on the order of the tabs.
-    if (/\[\d+\]|:(?:'[^']*'|[\p{L}\p{N}_.]+)!/u.test(code)) return false;
-    const names = new Set<string>();
-    const uses = formulaUses(value.formula, undefined, (name) => {
-      names.add(name);
-      return undefined;
+  /** The formulas among these edits that would take their result from something else than they did. */
+  strayed(edits: readonly Edit[], from: number, to: number): readonly CellPoint[] {
+    const used = new Map<string, { source: number; target: number; boxes: Map<string, CellBox> }>();
+    const uses: { readonly at: CellPoint; readonly keys: readonly [string, string][] }[] = [];
+    const strayed: CellPoint[] = [];
+    for (const { at, is } of edits) {
+      if (is.value.kind !== "formula") continue;
+      const cells = this.cellsOf(is.value.formula, from, to);
+      if (!cells) {
+        strayed.push(at);
+        continue;
+      }
+      const keys = cells.map(({ source, target, box }): [string, string] => {
+        const [sheet, name] = [`${source} ${target}`, boxName(box)];
+        const known = used.get(sheet) ?? { source, target, boxes: new Map<string, CellBox>() };
+        used.set(sheet, known);
+        known.boxes.set(name, box);
+        return [sheet, name];
+      });
+      uses.push({ at, keys });
+    }
+    const other = new Map(
+      [...used].map(([key, { source, target, boxes }]) => [
+        key,
+        this.otherData(source, target, boxes),
+      ]),
+    );
+    for (const { at, keys } of uses)
+      if (keys.some(([sheet, name]) => other.get(sheet)?.has(name))) strayed.push(at);
+    return strayed;
+  }
+
+  /** The cells a formula takes, in both versions, or nothing when it is not sure that these are the same. */
+  private cellsOf(formula: string, from: number, to: number) {
+    // Another file.
+    if (/\[\d+\]/.test(formula.replace(/"(?:[^"]|"")*"/g, '""'))) return undefined;
+    let same = true;
+    const uses = formulaUses(formula, undefined, (name) => {
+      const stands = this.before.named(from, name);
+      same &&= stands === this.now.named(to, name);
+      return stands;
     });
-    for (const name of names) {
-      const known = [this.before.named(from, name), this.now.named(to, name)];
-      if ((known[0] === undefined) !== (known[1] === undefined)) return false;
-    }
-    const others = new Set(uses.cells.flatMap(({ sheet }) => (sheet === undefined ? [] : [sheet])));
-    for (const name of others) {
-      const [source, target] = [this.find(this.before, name), this.find(this.now, name)];
+    if (!same || uses.unknown) return undefined;
+    const cells: { source: number; target: number; box: CellBox }[] = [];
+    for (const { sheet, last, box } of uses.cells) {
+      // A run of sheets depends on the order of the tabs.
+      if (last !== undefined) return undefined;
+      if (sheet === undefined) {
+        cells.push({ source: from, target: to, box });
+        continue;
+      }
+      const [source, target] = [this.find(this.before, sheet), this.find(this.now, sheet)];
       if (source === undefined && target === undefined) continue;
-      if (source === undefined || target === undefined) return false;
+      if (source === undefined || target === undefined) return undefined;
       if (this.sheet(source, undefined) !== target || this.moved(source, target).length > 0)
-        return false;
+        return undefined;
+      cells.push({ source, target, box });
     }
-    return true;
+    return cells;
+  }
+
+  /** Which of these cells are about something else in the changed file, going by their headings and rows. */
+  private otherData(
+    source: number,
+    target: number,
+    boxes: ReadonlyMap<string, CellBox>,
+  ): ReadonlySet<string> {
+    const old = this.contents({ book: this.before, sheet: source });
+    const next = this.contents({ book: this.now, sheet: target });
+    const units = [...new Set([...old.units.keys(), ...next.units.keys()])].flatMap((key) =>
+      old.units.get(key) === next.units.get(key) ? [] : [pointOf(key)],
+    );
+    /** The lowest cells of each column in a box. All that heads the box heads these. */
+    const lowest = new Map<string, readonly Placed[]>();
+    for (const [name, box] of boxes) {
+      const cells: Placed[] = [];
+      for (const col of new Set([...old.columns.keys(), ...next.columns.keys()])) {
+        if (col < box.left || col > box.right) continue;
+        const row = Math.max(lastIn(old, col, box), lastIn(next, col, box));
+        if (row >= 0) cells.push({ at: { row, col }, number: true });
+      }
+      const at = { row: box.top, col: box.left };
+      lowest.set(name, cells.length === 0 && boxCells(box) === 1 ? [{ at, number: true }] : cells);
+    }
+    const names = new MergedNames(old, next);
+    const headings = this.headings(old, next, source, [...lowest.values()].flat(), names);
+    const renamed = [...old.rows].flatMap(([row, cells]) => {
+      const first = [...cells.keys()].reduce((least, col) => Math.min(least, col), Infinity);
+      return [...cells].flatMap(([col, content]) => {
+        const words = col === first || content.startsWith("text ") || content.startsWith("=");
+        return words && change(old, next, { row, col }) === "name" ? [{ row, col }] : [];
+      });
+    });
+    const other = new Set<string>();
+    for (const [name, box] of boxes) {
+      const heads = lowest.get(name)?.some((cell) => {
+        const over = headings.changedOver(cell);
+        // A number in the box itself is what the formula is about, not a heading of it.
+        const own = over && inBox(over, box) && !isWords(old, over) && !isWords(next, over);
+        return over !== undefined && !own;
+      });
+      const beside = (at: CellPoint) =>
+        at.row >= box.top && at.row <= box.bottom && (at.col < box.left || at.col > box.right);
+      const { top: row, left, right } = box;
+      const own = new Set<number>();
+      if (row === box.bottom)
+        for (const line of [old, next])
+          for (const col of line.rows.get(row)?.keys() ?? [])
+            if (col >= left && col <= right) own.add(col);
+      const rows =
+        row === box.bottom
+          ? comparedRow(old, next, headings, names, row, own).changed !== undefined
+          : renamed.some(beside);
+      if (heads || rows || units.some((at) => inBox(at, box))) other.add(name);
+    }
+    return other;
+  }
+
+  private headings(
+    old: SheetContents,
+    next: SheetContents,
+    from: number,
+    cells: readonly Placed[],
+    names: MergedNames,
+  ): Headings {
+    return new Headings(old, next, cells, names, (points) => {
+      const looks = this.before.states(from, points);
+      return new Map(
+        points.map((at) => {
+          const look = looks.get(cellName(at))?.look;
+          return [pointKey(at), look ? restOf(look) : ""];
+        }),
+      );
+    });
   }
 }
 
@@ -413,8 +518,18 @@ function comparedRow(
       onlyOne(old.columns.get(col), content) &&
       onlyOne(next.columns.get(col), content),
   );
+  // What a formula calculates can change with other rows. Without another name for this one, it may be the name.
+  const says = was.filter(
+    ([col]) =>
+      !change(old, next, { row, col }) && saysOnce(old, row, col) && saysOnce(next, row, col),
+  );
+  const words = says.some(([col]) => isWords(old, { row, col }));
   const other =
-    was.find(([col]) => !sameName(old, next, { row, col })) ??
+    was.find(([col]) => {
+      const how = change(old, next, { row, col });
+      if (how === undefined || how === "name") return how !== undefined;
+      return !words && !(how === "total" && says.some(([place]) => place < col));
+    }) ??
     is.find(
       ([col, content]) =>
         old.rows.get(row)?.get(col) === undefined &&
@@ -440,6 +555,38 @@ function changedGroup(
     if (above && !sameName(old, next, above)) return above;
   }
   return undefined;
+}
+
+/** What a cell comes to: its content, or the result of its formula. */
+const saysAt = (contents: SheetContents, { row, col }: CellPoint): string | undefined =>
+  contents.results.get(pointKey({ row, col })) ?? contents.rows.get(row)?.get(col);
+const isWords = (contents: SheetContents, at: CellPoint): boolean =>
+  saysAt(contents, at)?.startsWith("text ") ?? false;
+const sameUnit = (old: SheetContents, next: SheetContents, at: CellPoint): boolean =>
+  old.units.get(pointKey(at)) === next.units.get(pointKey(at));
+
+const said = new WeakMap<Line, Line>();
+/** Whether no other cell of its column says the same. */
+function saysOnce(contents: SheetContents, row: number, col: number): boolean {
+  const column = contents.columns.get(col);
+  if (!column) return false;
+  let line = said.get(column);
+  if (!line) {
+    line = new Map([...column.keys()].map((at) => [at, saysAt(contents, { row: at, col }) ?? ""]));
+    said.set(column, line);
+  }
+  return onlyOne(line, line.get(row) ?? "");
+}
+
+const filled = new WeakMap<Line, readonly number[]>();
+/** The last row of a box in which a column holds something, or -1. */
+function lastIn({ columns }: SheetContents, col: number, { top, bottom }: CellBox): number {
+  const column = columns.get(col);
+  if (!column) return -1;
+  const rows = filled.get(column) ?? [...column.keys()].toSorted((a, b) => a - b);
+  filled.set(column, rows);
+  const last = lastBefore(rows, bottom + 1) ?? -1;
+  return last < top ? -1 : last;
 }
 
 const counts = new WeakMap<Line, ReadonlyMap<string, number>>();

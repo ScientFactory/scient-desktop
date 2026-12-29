@@ -9,7 +9,7 @@ import { type CellBox, parseBox, parseCell, type SheetCommand } from "@scientfac
 import { makeWorkbook, numberCell, textCell } from "@scientfactory/scient-sheets/testing";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { mSource } from "gt-react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Transfer } from "~/components/files/office/worker-rpc";
@@ -4014,6 +4014,145 @@ describe("keeping edits when the file changed", () => {
     disk = new Uint8Array(both(start));
     await leave([enter("B1", "=Data!C2")], both(subjects(three, two, one)));
     await unplaced(["Sums!B1"], [["B1", "Data!C2"]]);
+  });
+
+  const figured = (place: string, formula: string, value: number) =>
+    `<c r="${place}"><f>${formula}</f><v>${value}</v></c>`;
+
+  it.each([
+    ["IDs!A1+0", undefined, false],
+    ["IDs!A1+0", "S1", true],
+    ["SUM(IDs!A1:A2)", undefined, false],
+    ["SUM(IDs!A1:A2)", "S1", true],
+  ])("a number that %s comes to may be what the row is about, beside %s", async (is, id, fits) => {
+    const book = (number: number) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "Sample"), textCell("B1", "Name"), textCell("C1", "Mass")],
+          [
+            figured("A2", is, number),
+            ...(id === undefined ? [] : [textCell("B2", id)]),
+            numberCell("C2", 10),
+          ],
+        ]),
+        IDs: sheetOf([[numberCell("A1", number)]]),
+      });
+    disk = new Uint8Array(book(1));
+    await leave([enter("C2", "99")], book(2));
+    if (!fits) return unplaced(["Data!C2"], [["C2", "<v>99</v>"]], ["Data!A2"]);
+    expect((await keep()).message).toBeUndefined();
+    expect(cell("C2")).toContain("<v>99</v>");
+  });
+
+  it("does not trust a heading that is a number a formula comes to", async () => {
+    const weeks = (first: number) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "ID"), numberCell("B1", 5), figured("C1", "Start!A1+7", first + 7)],
+          [textCell("A2", "S1"), numberCell("B2", 10), numberCell("C2", 11)],
+        ]),
+        Start: sheetOf([[numberCell("A1", first)]]),
+      });
+    disk = new Uint8Array(weeks(1));
+    await leave([enter("C2", "99")], weeks(8));
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]], ["Data!C1"]);
+  });
+
+  /** The test workbook's 0.00 format, with a unit in it. */
+  const unit = (pattern: string, bytes: Uint8Array) => {
+    const parts = unzipSync(bytes);
+    const styles = strFromU8(parts["xl/styles.xml"]!).replace(
+      "mm/dd/yyyy",
+      pattern.replaceAll('"', "&quot;"),
+    );
+    return zipSync({ ...parts, "xl/styles.xml": strToU8(styles) });
+  };
+  it.each([
+    ["a heading", '"Mass (mg)"', '"Mass (g)"', "B1", true],
+    ["the values above", '0.0 "mg"', '0.0 "g"', "B2", true],
+    ["the values above, now with more digits", '0.0 "mg"', '0.00 "mg"', "B2", false],
+  ])("sees a unit that is only in the format of %s", async (_, was, is, at, stops) => {
+    const book = (pattern: string) =>
+      unit(
+        pattern,
+        makeWorkbook({
+          Data: sheetOf([
+            [textCell("A1", "ID"), at === "B1" ? numberCell("B1", 1, 5) : textCell("B1", "Mass")],
+            [textCell("A2", "S1"), numberCell("B2", 10, at === "B2" ? 5 : 0)],
+          ]),
+        }),
+      );
+    disk = new Uint8Array(book(was));
+    await leave([enter("A3", "S2"), enter("B3", "99")], book(is));
+    if (stops) return unplaced(["Data!B3"], [["B3", "<v>99</v>"]], [`Data!${at}`]);
+    expect((await keep()).message).toBeUndefined();
+    expect(cell("B3")).toContain("<v>99</v>");
+  });
+
+  describe("with a formula", () => {
+    const names = (ref: string) =>
+      `<definedNames><definedName name="Factor">${ref}</definedName></definedNames>`;
+    const book = (rows: string, factor = "Data!$C$2") =>
+      makeWorkbook(
+        { Sums: sheetOf([[textCell("A1", "First mass")]]), Data: rows },
+        { names: names(factor) },
+      );
+    const grown = subjects(one, two, three, ["S4", "yes", 40]);
+    const [again, other] = [["S1", "yes", 12] as const, ["S9", "yes", 10] as const];
+
+    it.each<[string, string, Uint8Array]>([
+      ["a name that stands for another cell", "=Factor*2", book(start, "Data!$C$3")],
+      ["a row that is about another sample", "=Data!C2*2", book(subjects(other, two, three))],
+      [
+        "rows of which one is another sample's",
+        "=AVERAGE(Data!C2:C3)",
+        book(subjects(other, two, three)),
+      ],
+      ["a name for a row that is another sample's", "=Factor*2", book(subjects(other, two, three))],
+      [
+        "a column with another heading",
+        "=SUM(Data!C2:C4)",
+        book(start.replace(">Mass<", ">Dose<")),
+      ],
+      [
+        "a whole column with another heading",
+        "=SUM(Data!C:C)",
+        book(start.replace(">Mass<", ">Dose<")),
+      ],
+      ["cells it only names while calculating", '=SUM(INDIRECT("Data!C2"))', book(grown)],
+    ])("does not take it to %s", async (_, formula, outside) => {
+      disk = new Uint8Array(book(start));
+      await leave([enter("B1", formula)], outside);
+      await unplaced(["Sums!B1"], [["B1", "<f>"]]);
+    });
+
+    it.each<[string, string, Uint8Array]>([
+      ["was measured again", "=Data!C2*2", book(subjects(again, two, three))],
+      ["is one of a list that grew", "=SUM(Data!C:C)+Factor", book(grown)],
+      ["has another state now", "=SUM(Data!C2:C4)", book(subjects(again, two, three))],
+    ])("takes it along when what it uses %s", async (_, formula, outside) => {
+      disk = new Uint8Array(book(start));
+      await leave([enter("B1", formula)], outside);
+      expect((await keep()).message).toBeUndefined();
+      expect(cell("B1")).toContain("<f>");
+    });
+
+    it("does not take it to a table of another size", async () => {
+      const table = (rows: number) =>
+        makeWorkbook(
+          { Sums: sheetOf([[textCell("A1", "Sum")]]), Data: start },
+          {
+            parts: {
+              "xl/worksheets/_rels/sheet2.xml.rels":
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>',
+              "xl/tables/table1.xml": `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Results" displayName="Results" ref="A1:C${rows}"><tableColumns count="3"><tableColumn id="1" name="ID"/><tableColumn id="2" name="State"/><tableColumn id="3" name="Mass"/></tableColumns></table>`,
+            },
+          },
+        );
+      disk = new Uint8Array(table(3));
+      await leave([enter("B1", "=SUM(Results[Mass])")], table(4));
+      await unplaced(["Sums!B1"], [["B1", "Results[Mass]"]]);
+    });
   });
 
   it("keeps the day someone entered, whatever format the cells around it have now", async () => {

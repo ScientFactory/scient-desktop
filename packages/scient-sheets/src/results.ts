@@ -35,6 +35,10 @@ export interface FileResult {
 export function pointKey({ row, col }: CellPoint): string {
   return `${row},${col}`;
 }
+export function pointOf(key: string): CellPoint {
+  const [row = 0, col = 0] = key.split(",").map(Number);
+  return { row, col };
+}
 
 export function fileSheet(
   from: WorkbookPackage,

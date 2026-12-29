@@ -12,6 +12,7 @@ import { type FillHow, fillLine } from "./fill.ts";
 import {
   custom,
   formatKind,
+  formatWords,
   general,
   type NumberFormat,
   sameFormat,
@@ -258,6 +259,8 @@ export interface CellState {
 export interface SheetContents {
   /** By place, what each formula came to. */
   readonly results: ReadonlyMap<string, string>;
+  /** By place, the words and units a cell shows that only its number format holds. */
+  readonly units: ReadonlyMap<string, string>;
   readonly rows: ReadonlyMap<number, ReadonlyMap<number, string>>;
   readonly columns: ReadonlyMap<number, ReadonlyMap<number, string>>;
   readonly merges: readonly CellBox[];
@@ -437,25 +440,32 @@ export class SheetSession {
     const rows = new Map<number, Map<number, string>>();
     const columns = new Map<number, Map<number, string>>();
     const results = new Map<string, string>();
-    for (const { at, cell } of this.filledPoints(sheet)) {
+    const units = new Map<string, string>();
+    for (const { at, cell, format } of this.filledPoints(sheet)) {
       const key = contentKey(valueOf(cell));
       if (key === "" || rows.get(at.row)?.has(at.col)) continue;
       put(rows, at.row, at.col, key);
       put(columns, at.col, at.row, key);
       if (cell.formula !== null) results.set(pointKey(at), contentKey(resultOf(cell)));
+      const unit = formatWords(format);
+      if (unit !== "") units.set(pointKey(at), unit);
     }
-    return { rows, columns, results, merges: this.locksOf(sheet)?.merges ?? [] };
+    return { rows, columns, results, units, merges: this.locksOf(sheet)?.merges ?? [] };
   }
 
   /** The cells that hold something, by row and column. A sheet can be used in far more places than it is filled. */
-  private filledPoints(sheet: number): { at: CellPoint; cell: XlsxCellRead }[] {
+  private filledPoints(sheet: number) {
+    const points = (box: CellBox) => {
+      const styles = this.stylesIn(sheet, box);
+      return this.points(sheet, box).map((one) => ({ ...one, format: styles(one.at).format }));
+    };
     const used = this.usedBox(sheet);
     const part = this.source.sheets[sheet]?.part;
     if (!used || part === undefined) return [];
     const own = this.touched.get(sheet) ?? [];
     // What a formula entered here spills into is nowhere in the file.
     if (own.some((at) => this.written.get(`${sheet}!${cellName(at)}`)?.value.kind === "formula"))
-      return this.points(sheet, used);
+      return points(used);
     const boxes = columnRuns(own);
     let last: { box: CellBox; filled: number } | undefined;
     for (const { cells } of placedRows(this.source.text(part)).rows) {
@@ -471,9 +481,7 @@ export class SheetSession {
       }
     }
     if (last) boxes.push(last.box);
-    return boxes
-      .flatMap((box) => this.points(sheet, box))
-      .toSorted((a, b) => a.at.row - b.at.row || a.at.col - b.at.col);
+    return boxes.flatMap(points).toSorted((a, b) => a.at.row - b.at.row || a.at.col - b.at.col);
   }
 
   /** What a name or table stands for on a sheet. */

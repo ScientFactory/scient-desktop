@@ -69,6 +69,17 @@ export function formatDateOrder(format: NumberFormat): DateOrder | undefined {
   return day < month ? "dmy" : "mdy";
 }
 
+/** The words, units and currencies a format adds to a number: mg in 0.0 "mg". */
+export function formatWords(format: NumberFormat): string {
+  if (format.kind === "builtin") return builtinDollars.has(format.id) ? "$" : "";
+  const added = format.pattern.matchAll(/"([^"]*)"|\\(.)|\[\$([^\]-]*)[^\]]*\]|[_*].|(\$)/g);
+  return [...added]
+    .map(([, quoted, escaped, currency, dollar]) => quoted ?? escaped ?? currency ?? dollar ?? "")
+    .join("")
+    .replace(/[^\p{L}\p{N}\p{Sc}%‰°]/gu, "");
+}
+const builtinDollars = new Set([5, 6, 7, 8, 42, 44]);
+
 /** The first section of a pattern without its quoted, escaped and padding characters. */
 function bare(pattern: string): string {
   return (pattern.replace(/"[^"]*"|\\.|_.|\*./g, "").split(";")[0] ?? "").trim();

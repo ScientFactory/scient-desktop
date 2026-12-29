@@ -441,7 +441,7 @@ function indexFrom(places: readonly number[], place: number): number {
   }
   return low;
 }
-const lastBefore = (places: readonly number[] = [], place: number) =>
+export const lastBefore = (places: readonly number[] = [], place: number) =>
   places[indexFrom(places, place) - 1];
 const firstAfter = (places: readonly number[] = [], place: number) =>
   places[indexFrom(places, place + 1)];
