@@ -1,6 +1,11 @@
 // oxlint-disable effecttsgo/global-date -- framework-free engine code.
 import type { AutomationHandle, AutomationOperation } from "@docx-editor.dev/core/automation";
-import { isValidXmlText, type OoxmlPackage, writeOoxmlPackage } from "@docx-editor.dev/core/store";
+import {
+  enclosedBookmarkDeletions,
+  isValidXmlText,
+  type OoxmlPackage,
+  writeOoxmlPackage,
+} from "@docx-editor.dev/core/store";
 
 import { type AgentReview, keepPending, reviewSuggestion } from "./agentReview.ts";
 import { type MergeConflict, type MergeEdit, type OfficeStep, planMerge } from "./merge.ts";
@@ -493,6 +498,7 @@ export class OfficeDocument {
     const operationsOf = (
       change: Exclude<OfficeChange, { readonly op: "insert" | "replyComment" | "resolveComment" }>,
       handles: ReadonlyMap<string, AutomationHandle>,
+      current: WordPackage,
     ): AutomationOperation[] => {
       const paragraph = handles.get(change.paragraph);
       const read = paragraphs.get(change.paragraph);
@@ -526,7 +532,7 @@ export class OfficeDocument {
               values: change.rows,
             },
           ];
-        case "replace":
+        case "replace": {
           if (change.start === change.end)
             return change.text === ""
               ? []
@@ -537,7 +543,22 @@ export class OfficeDocument {
                     text: change.text,
                   },
                 ];
-          return [{ op: "replaceSpan", span: span(change.start, change.end), text: change.text }];
+          const range = span(change.start, change.end);
+          // A replacement drops enclosed bookmarks or leaves them on the tracked deletion.
+          // An earlier step in this batch may already have shortened the bookmarked text.
+          const paragraphId = read.nodeId;
+          if (
+            actor !== "outside" &&
+            enclosedBookmarkDeletions(
+              current.parts.get(current.mainDocumentPart)!,
+              { paragraphId, offset: range.start.offset },
+              { paragraphId, offset: range.end.offset },
+              [paragraphId],
+            ).length
+          )
+            throw new Error("This replacement would break a Word bookmark. Nothing was changed.");
+          return [{ op: "replaceSpan", span: range, text: change.text }];
+        }
         case "delete":
           return [{ op: "deleteParagraph", paragraph }];
         case "style":
@@ -606,7 +627,8 @@ export class OfficeDocument {
             ]);
           }
           // The engine takes one change to a paragraph at a time.
-          else for (const operation of operationsOf(change, handles)) view.run([operation]);
+          else
+            for (const operation of operationsOf(change, handles, view.pkg)) view.run([operation]);
         }
         const deleted = changes.filter((c) => c.op === "delete");
         if (split.size) {
@@ -621,7 +643,7 @@ export class OfficeDocument {
         }
         for (const change of deleted) {
           suggestAs(byOf(change));
-          view.run(operationsOf(change, handles));
+          view.run(operationsOf(change, handles, view.pkg));
         }
       });
       if (actor !== "outside") {

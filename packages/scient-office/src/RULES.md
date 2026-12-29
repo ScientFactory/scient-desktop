@@ -97,6 +97,9 @@ here, write the rule first.
      and field results count differently. Earlier clients without those positions can still quote.
      Replace only that range in one body paragraph, even when the same text appears elsewhere.
      Refuse an ambiguous or unsupported selection. Other edits still use the usual paragraph reads.
+   - **Text replacements keep Word bookmarks.** Refuse the whole command if a replacement would
+     erase a bookmark or leave it on the deleted text alone. Other words in the same paragraph
+     can still change.
 7. **An agent that asks again gets the same answer.** An answer can get lost. The same command is not
    done twice until it was answered and the agent has read what came of it. That a paragraph is gone it
    knows once it has read all the others. An undo names the edit it takes back, is its own agent's
