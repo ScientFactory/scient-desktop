@@ -1335,6 +1335,8 @@ export function BrowserProfiles({
         {source?.email ? <span className="truncate">{source.email}</span> : null}
         {addresses.some((row) => row.state === "signed-out") ? (
           <T>Signed out of Google</T>
+        ) : addresses.some((row) => row.state === "pending") ? (
+          <T>Checking again within a minute</T>
         ) : missing.length ? (
           <T>Couldn't check</T>
         ) : null}
@@ -1344,6 +1346,7 @@ export function BrowserProfiles({
             environmentId={environmentId}
             profileId={profile.id}
             name={profile.name}
+            states={addresses}
             addresses={addresses.map((row) => row.email)}
             newProfile={
               settings.browserProfiles.length < BROWSER_PROFILE_MAX_COUNT
@@ -1361,7 +1364,7 @@ export function BrowserProfiles({
               if (!response.ok) return false;
               const delay = response.value?.recheckAfterMs;
               window.dispatchEvent(new GoogleCheckFinished(environmentId, profile.id, delay));
-              return !delay;
+              return delay ? "pending" : true;
             }}
             disabled={disabled}
             connectChrome={canConnect ? () => setup[1](true) : undefined}

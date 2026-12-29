@@ -13,7 +13,16 @@ it("only trusts the visible Google account button, even when hidden labels and m
       <a href="https://accounts.google.com/SignOutOptions?hl=he" aria-label="Google (visible@example.com)">Account</a>`);
     const detect = () => page.evaluate<ProfileDetection>(googleDetectionScript);
     expect((await detect()).identity).toBe("visible@example.com");
-    await page.locator("body > a").evaluate((button) => button.remove());
+    const button = page.locator("body > a");
+    await button.evaluate((el) =>
+      el.setAttribute("aria-label", "Google visible@example.com (VISIBLE@example.com)"),
+    );
+    expect((await detect()).identity).toBe("visible@example.com");
+    await button.evaluate((el) =>
+      el.setAttribute("aria-label", "Google other@example.com (visible@example.com)"),
+    );
+    expect((await detect()).identity).toBeUndefined();
+    await button.evaluate((el) => el.remove());
     expect((await detect()).identity).toBeUndefined();
   } finally {
     await browser.close();

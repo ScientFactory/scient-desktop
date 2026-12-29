@@ -10,14 +10,20 @@ import {
   DialogPanel,
   DialogFooter,
 } from "~/components/ui/dialog";
-import { observeGoogleSession, missingGoogleAddresses, type GoogleAnswer } from "./googleRecovery";
+import {
+  observeGoogleSession,
+  missingGoogleAddresses,
+  type googleAddresses,
+  type GoogleAnswer,
+} from "./googleRecovery";
 
 interface Props {
   environmentId: EnvironmentId;
   name: string;
   profileId: string;
   addresses: readonly string[];
-  onChecked: (sessions: GoogleAnswer) => Promise<boolean>;
+  states?: ReturnType<typeof googleAddresses>;
+  onChecked: (sessions: GoogleAnswer) => Promise<boolean | "pending">;
   disabled: boolean;
   newProfile?: (() => void) | undefined;
   connectChrome?: (() => void) | undefined;
@@ -30,6 +36,7 @@ export function GoogleProfileRecovery({
   name,
   profileId,
   addresses,
+  states,
   onChecked,
   disabled,
   newProfile,
@@ -41,7 +48,7 @@ export function GoogleProfileRecovery({
   // Keep the original question visible even when the check clears the warning.
   const [requested, setRequested] = useState<readonly string[]>([]);
   const [answer, setAnswer] = useState<GoogleAnswer>();
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmed, setConfirmed] = useState<boolean | "pending">(false);
   const generation = useRef(0);
   const pending = useRef<(() => void) | undefined>(undefined);
   const check = async (emails: readonly string[]) => {
@@ -85,8 +92,20 @@ export function GoogleProfileRecovery({
   for (const { valid, email } of answer ?? [])
     if (valid && !rows.has(email.toLowerCase())) rows.set(email.toLowerCase(), email);
   const absent = missingGoogleAddresses(requested, answer ?? null);
-  const missing = !confirmed && absent?.length ? null : absent;
-  const working = answer?.some((s) => s.valid);
+  // A second check may be outstanding for just one address. Follow the live
+  // account rows until it finishes, including when the dialog stays open.
+  const status = (email: string) => {
+    if (!absent) return "unknown";
+    if (!absent.includes(email)) return "signed-in";
+    if (confirmed === "pending")
+      return (
+        states?.find((row) => row.email.toLowerCase() === email.toLowerCase())?.state ?? "unknown"
+      );
+    return confirmed ? "signed-out" : "unknown";
+  };
+  const statuses = [...rows.values()].map(status);
+  const missing = statuses.includes("signed-out");
+  const working = statuses.includes("signed-in");
   const busy = answer === undefined;
   const recover = (action: () => void) => () => {
     close();
@@ -133,9 +152,11 @@ export function GoogleProfileRecovery({
                       <span className="text-muted-foreground">
                         {busy ? (
                           <T>Checking…</T>
-                        ) : absent && !absent.includes(email) ? (
+                        ) : status(email) === "signed-in" ? (
                           <T>Signed in</T>
-                        ) : missing ? (
+                        ) : status(email) === "pending" ? (
+                          <T>Checking again within a minute</T>
+                        ) : status(email) === "signed-out" ? (
                           <T>Signed out</T>
                         ) : (
                           <T>Couldn't check</T>
@@ -144,7 +165,7 @@ export function GoogleProfileRecovery({
                     </div>
                   ))}
                 </div>
-                {!busy && (!missing || missing.length > 0) ? (
+                {!busy && (missing || statuses.includes("unknown")) ? (
                   <>
                     <p className="text-muted-foreground">
                       {!missing ? (
@@ -174,7 +195,7 @@ export function GoogleProfileRecovery({
               </div>
             </DialogPanel>
             <DialogFooter className="flex-wrap">
-              {!busy && missing?.length === 0 ? (
+              {!busy && statuses.every((state) => state === "signed-in") ? (
                 <Button size="sm" onClick={close}>
                   <T>Done</T>
                 </Button>
@@ -188,7 +209,7 @@ export function GoogleProfileRecovery({
                   >
                     <T>Check again</T>
                   </Button>
-                  {missing?.length && working && newProfile ? (
+                  {missing && working && newProfile ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -198,7 +219,7 @@ export function GoogleProfileRecovery({
                       <T>New profile</T>
                     </Button>
                   ) : null}
-                  {missing?.length && !working && copy ? (
+                  {missing && !working && copy ? (
                     <Button
                       size="sm"
                       variant="outline"
@@ -208,7 +229,7 @@ export function GoogleProfileRecovery({
                       {copy.label}
                     </Button>
                   ) : null}
-                  {missing?.length && !working && signIn ? (
+                  {missing && !working && signIn ? (
                     <Button
                       size="sm"
                       variant="outline"

@@ -98,7 +98,8 @@ export function watchGoogleSessions(
           );
           // Only the server knows which negative answers need confirmation.
           // Never start a polling loop when confirmation itself fails.
-          if (!targeted && result._tag === "Success") schedule(id, result.value.recheckAfterMs);
+          if (sessions !== null && result._tag === "Success")
+            schedule(id, result.value.recheckAfterMs);
         }
       };
       await Promise.all([worker(), worker()]);

@@ -105,7 +105,7 @@ it("asks Google again after a signed-in Google page, and a hung profile holds no
   }
 });
 
-it("confirms a single negative only in the affected profile and never polls", async () => {
+it("honors a second deadline in the same profile and stops after an unavailable check", async () => {
   vi.useFakeTimers();
   state.profiles = [
     { id: "work", kind: "custom" },
@@ -119,8 +119,16 @@ it("confirms a single negative only in the affected profile and never polls", as
     await vi.advanceTimersByTimeAsync(60_001);
     expect(watching.reads.map(({ profileId }) => profileId)).toEqual(["work", "home", "work"]);
     watching.reads[2]!.answer.resolve([]);
+    await vi.advanceTimersByTimeAsync(60_001);
+    expect(watching.reads.map(({ profileId }) => profileId)).toEqual([
+      "work",
+      "home",
+      "work",
+      "work",
+    ]);
+    watching.reads[3]!.answer.resolve(null);
     await vi.advanceTimersByTimeAsync(86_400_000);
-    expect(watching.reads).toHaveLength(3);
+    expect(watching.reads).toHaveLength(4);
   } finally {
     state.retry = false;
     watching.dispose();

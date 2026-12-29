@@ -107,3 +107,27 @@ it("keeps a confirmed address visible while another awaits a second check", asyn
   await expect.element(page.getByText("Couldn't check")).toBeVisible();
   expect(page.getByText("New Google sign-in").query()).toBeNull();
 });
+
+it("keeps recovery available for the signed-out address while a different address is pending", async () => {
+  using _bridge = stubGlobal("desktopBridge", { accounts: { googleSessions: async () => [] } });
+  await using _screen = await render(
+    <GoogleProfileRecovery
+      environmentId={EnvironmentId.make("synthetic")}
+      profileId="work"
+      name="Work"
+      addresses={["one@example.org", "two@example.org"]}
+      states={[
+        { email: "one@example.org", state: "signed-out" },
+        { email: "two@example.org", state: "pending" },
+      ]}
+      onChecked={async () => "pending" as const}
+      disabled={false}
+      signIn={vi.fn()}
+    />,
+  );
+  await page.getByRole("button", { name: "Check Google sign-in" }).click();
+  await expect.element(page.getByText("Signed out", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Checking again within a minute")).toBeVisible();
+  await expect.element(page.getByText("New Google sign-in")).toBeVisible();
+  expect(page.getByText("Couldn't check").query()).toBeNull();
+});
