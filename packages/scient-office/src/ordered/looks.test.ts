@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { smallFile } from "../testPeers.ts";
 import { isChange } from "./change.ts";
-import { desk, inFile, looks, marked, type TestPage, withPage } from "./testPage.ts";
+import { desk, inFile, looks, marked, seedRanges, type TestPage, withPage } from "./testPage.ts";
 import { elements, reopened, valueOf } from "./testRoom.ts";
 import { HOLD_MS, PAUSE_MS } from "./turn.ts";
 
@@ -18,7 +19,7 @@ afterEach(() => {
 
 const LINES = ["Plain line", "Middle", "End"];
 /** Ada's window has the turn, and says so to whoever asks, until she pauses. */
-function writing(lines: ReadonlyArray<string> = LINES) {
+function writing(lines: ReadonlyArray<string> | Uint8Array = LINES) {
   const all = desk(lines);
   const { server, ada, ben } = all;
   const free = all.writes();
@@ -383,15 +384,15 @@ describe("the letters and the look are two things", () => {
 });
 
 const SEEDS = Number(process.env["SEEDS"] ?? 150);
-const FIRST = Number(process.env["FIRST"] ?? 1);
+
 /** Ben types and gives three looks at any moment, and Ada changes some of that. */
-async function anyhow(seed: number) {
+async function anyhow(seed: number, file: Uint8Array) {
   let last = seed;
   const rnd = (n: number) => {
     last = (Math.imul(last ^ (last >>> 15), 2246822519) + 374761393) | 0;
     return ((last ^ (last >>> 13)) >>> 0) % n;
   };
-  const all = writing(["One word", "Two words", "Three words"]);
+  const all = writing(file);
   const { ben, ada } = all;
   ben.isSuggesting = rnd(2) === 0;
   const did: string[] = [];
@@ -441,10 +442,25 @@ async function anyhow(seed: number) {
     done.length + told.length === 3 && counts.every(Boolean) && left.every(([, waits]) => !waits);
   return { isRight, told: told.length, what: { seed, did, looked, says, left, told } };
 }
-it("does each look once or says that it did not, and keeps every letter, at any moment", async () => {
-  const all: Array<Awaited<ReturnType<typeof anyhow>>> = [];
-  for (let seed = FIRST; seed < FIRST + SEEDS; seed += 1) all.push(await anyhow(seed));
-  expect(all.flatMap(({ isRight, what }) => (isRight ? [] : [what])).slice(0, 3)).toEqual([]);
-  const { length } = all.filter(({ told }) => told > 0);
-  expect([length > SEEDS / 20, length < SEEDS / 2]).toEqual([true, true]);
+describe("concurrent formatting", () => {
+  let ran = 0;
+  let reported = 0;
+  afterAll(() => {
+    // Check the distribution only over the whole sample, even when the last batch is short.
+    if (ran === SEEDS) expect([reported > SEEDS / 20, reported < SEEDS / 2]).toEqual([true, true]);
+  });
+  it.each(seedRanges(SEEDS, 25))(
+    "applies or reports every format change and keeps all letters from seed $first",
+    async ({ first, end }) => {
+      const file = smallFile(["One word", "Two words", "Three words"]);
+      const faults = [];
+      for (let seed = first; seed < end; seed += 1) {
+        const result = await anyhow(seed, file);
+        if (!result.isRight) faults.push(result.what);
+        if (result.told > 0) reported += 1;
+        ran += 1;
+      }
+      expect(faults.slice(0, 3)).toEqual([]);
+    },
+  );
 });

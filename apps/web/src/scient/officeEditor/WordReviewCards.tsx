@@ -109,6 +109,8 @@ function usePlace(
       const page = pages.querySelector(".docx-page")?.getBoundingClientRect();
       if (page === undefined) return;
       const box = scroller.getBoundingClientRect();
+      // The review rail starts inside the leading gutter on platforms with classic scrollbars.
+      const left = box.left + scroller.clientLeft;
       const [from, scale] = [pages.getBoundingClientRect().top, editor.getRenderScale()];
       const tops: Record<string, number> = {};
       const ends: Record<string, number> = {};
@@ -127,7 +129,7 @@ function usePlace(
       }
       const next = {
         top: Math.round(from - box.top + scroller.scrollTop),
-        right: Math.round(page.right - box.left + scroller.scrollLeft),
+        right: Math.round(page.right - left + scroller.scrollLeft),
         // Floating cards are positioned in scroll coordinates. Keep the whole
         // card in view even after scrolling across to a distant marker.
         viewportEnd: scroller.clientWidth + scroller.scrollLeft,
@@ -140,9 +142,13 @@ function usePlace(
       setPlace((now) => (samePlace(now, next) ? now : next));
     };
     measure();
-    const stop = observeResize([scroller, pages, ...cards.values()], measure, {
-      box: "border-box",
-    });
+    // Gutter changes can resize the usable area without changing the outer box.
+    const stopViewport = observeResize(scroller, measure);
+    const stopContent = observeResize([pages, ...cards.values()], measure, { box: "border-box" });
+    const stop = () => {
+      stopViewport();
+      stopContent();
+    };
     if (paragraphs.length === 0) {
       if (!keys) return stop;
       // A narrow page can scroll horizontally even at minimum zoom. Keep

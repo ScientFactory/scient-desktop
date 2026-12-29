@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { desk, inFile, marked, TestPage, withPage } from "./testPage.ts";
+import { smallFile } from "../testPeers.ts";
+import { desk, inFile, marked, seedRanges, TestPage, withPage } from "./testPage.ts";
 import { wordsIn } from "./drafts.ts";
 import { suggestionsIn } from "./suggestions.ts";
 import { elements, REVISION, TestWindow } from "./testRoom.ts";
@@ -1711,15 +1712,15 @@ describe("a key takes away a whole letter of a draft", () => {
 });
 
 const SEEDS = Number(process.env["SEEDS"] ?? 60);
-const FIRST = Number(process.env["FIRST"] ?? 1);
+
 /** Ada writes other numbers while Ben changes digits, at any moment. */
-async function numbers(seed: number) {
+async function numbers(seed: number, fileBytes: Uint8Array) {
   let last = seed;
   const rnd = (n: number) => {
     last = (Math.imul(last ^ (last >>> 15), 2246822519) + 374761393) | 0;
     return ((last ^ (last >>> 13)) >>> 0) % n;
   };
-  const all = busy(desk(["Dose 100 mg", "Take 200 ml", "End"]));
+  const all = busy(desk(fileBytes));
   const { ada, ben, server } = all;
   const written = new Set(["100", "200"]);
   const over = new Set<string>();
@@ -1804,14 +1805,24 @@ async function numbers(seed: number) {
     isCard: ben.drafts.length > 0,
   };
 }
-it("never makes a number that nobody wrote, whenever the turn comes", async () => {
-  const [faults, cards]: [unknown[], boolean[]] = [[], []];
-  for (let seed = FIRST; seed < FIRST + SEEDS * 5; seed += 1) {
-    const made = await numbers(seed);
-    faults.push(...made.faults);
-    cards.push(made.isCard);
-  }
-  expect(faults.slice(0, 4)).toEqual([]);
-  const { length } = cards.filter(Boolean);
-  expect([length > SEEDS / 2, length < SEEDS * 4.5]).toEqual([true, true]);
+describe("concurrent number edits", () => {
+  let ran = 0;
+  let cards = 0;
+  afterAll(() => {
+    if (ran === SEEDS * 5) expect([cards > SEEDS / 2, cards < SEEDS * 4.5]).toEqual([true, true]);
+  });
+  it.each(seedRanges(SEEDS * 5, 60))(
+    "never makes a number that nobody wrote, from seed $first",
+    async ({ first, end }) => {
+      const fileBytes = smallFile(["Dose 100 mg", "Take 200 ml", "End"]);
+      const faults: unknown[] = [];
+      for (let seed = first; seed < end; seed += 1) {
+        const made = await numbers(seed, fileBytes);
+        faults.push(...made.faults);
+        if (made.isCard) cards += 1;
+        ran += 1;
+      }
+      expect(faults.slice(0, 4)).toEqual([]);
+    },
+  );
 });

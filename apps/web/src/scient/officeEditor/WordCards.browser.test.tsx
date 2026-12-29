@@ -1114,21 +1114,32 @@ it("keeps both review decisions reachable when fitting a narrow page", async () 
   const zoom = screen.getByRole("button", { name: /Zoom level:/i });
   await zoom.click();
   await page.getByRole("menuitemradio", { name: /Fit.*width/i }).click();
-  const scroller = root.querySelector(".docx-editor__scroll-container")!;
+  const scroller = root.querySelector<HTMLElement>(".docx-editor__scroll-container")!;
   const marker = screen.getByRole("button", { name: "Suggestion", exact: true });
   await vi.waitFor(() => {
     expect(reader.editor!.getZoom()).toBeGreaterThanOrEqual(0.5);
     expect(root.scrollWidth).toBe(root.clientWidth);
     expect(marker.element()).toBeVisible();
   });
+  const withinScroller = (element: Element) => {
+    // The document reserves a scrollbar gutter on both sides on some platforms.
+    const left = scroller.getBoundingClientRect().left + scroller.clientLeft;
+    const box = element.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(left);
+    expect(box.right).toBeLessThanOrEqual(left + scroller.clientWidth);
+    return box;
+  };
   const reachable = () => {
-    const bounds = scroller.getBoundingClientRect();
-    const box = marker.element().getBoundingClientRect();
-    expect(box.right).toBeLessThanOrEqual(bounds.left + scroller.clientWidth);
+    const box = withinScroller(marker.element());
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     expect(marker.element().contains(hit)).toBe(true);
   };
   await vi.waitFor(reachable);
+  // Exercise an inset client area even on systems with overlay scrollbars.
+  if (scroller.clientLeft === 0) {
+    scroller.style.borderInline = "15px solid transparent";
+    await vi.waitFor(reachable);
+  }
   scroller.scrollLeft = scroller.scrollWidth;
   await vi.waitFor(reachable);
   await marker.click();
@@ -1136,10 +1147,7 @@ it("keeps both review decisions reachable when fitting a narrow page", async () 
     scroller.scrollLeft = left;
     await vi.waitFor(() => {
       const card = root.querySelector('[data-card] [data-review="revision"]')!;
-      const bounds = scroller.getBoundingClientRect();
-      const rect = card.getBoundingClientRect();
-      expect(rect.left).toBeGreaterThanOrEqual(bounds.left);
-      expect(rect.right).toBeLessThanOrEqual(bounds.right);
+      withinScroller(card);
       for (const name of ["Accept", "Reject"]) {
         expect(screen.getByRole("button", { name, exact: true }).element()).toBeVisible();
       }

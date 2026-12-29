@@ -656,9 +656,23 @@ export const DECISIONS: Readonly<
 /** What someone reads who opens the saved file. */
 export const inFile = ({ pkg }: TestServer) => marked(reopened(pkg));
 
+// Keep each deterministic simulation within the normal test deadline on shared CI runners.
+// A failing range can be replayed with FIRST and SEEDS.
+export function seedRanges(count: number, batchSize: number) {
+  const start = Number(process.env["FIRST"] ?? 1);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || count < 1) {
+    throw new Error("FIRST and SEEDS must be integers with SEEDS > 0");
+  }
+  return Array.from({ length: Math.ceil(count / batchSize) }, (_, index) => {
+    const first = start + index * batchSize;
+    const end = Math.min(first + batchSize, start + count);
+    return { first, end };
+  });
+}
+
 /** Ada beside the server, and Ben in a page. */
-export function desk(lines: ReadonlyArray<string>) {
-  const server = new TestServer(smallFile(lines));
+export function desk(lines: ReadonlyArray<string> | Uint8Array) {
+  const server = new TestServer(lines instanceof Uint8Array ? lines.slice() : smallFile(lines));
   const ada = new TestWindow(server, "ada");
   const ben = new TestPage(server, "ben");
   const wait = (ms: number) => {

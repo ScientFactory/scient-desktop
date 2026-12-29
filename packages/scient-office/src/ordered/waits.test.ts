@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { smallFile } from "../testPeers.ts";
-import { DECISIONS, inFile, marked, TestPage, withPage } from "./testPage.ts";
+import { DECISIONS, inFile, marked, seedRanges, TestPage, withPage } from "./testPage.ts";
 import { isText, type WordNode } from "../word/tree.ts";
 import { elements, TestServer, TestWindow } from "./testRoom.ts";
 import type { WordLeft } from "./window.ts";
@@ -10,7 +10,7 @@ import type { WordLeft } from "./window.ts";
 // breaks or the turn is not his. Every word is another one, so that nothing can go unnoticed.
 
 const SEEDS = Number(process.env["SEEDS"] ?? 60);
-const FIRST = Number(process.env["FIRST"] ?? 1);
+
 const STEPS = 60;
 
 beforeEach(() => {
@@ -376,30 +376,36 @@ it("leaves alone what is typed elsewhere on the page", () => {
   expect(ben.session.turn.isMine).toBe(false);
 });
 
-describe("everything that can come between", () => {
-  it.each([false, true])(
-    "loses nothing and decides nothing unseen, with undo: %s",
-    async (canUndo) => {
-      const [faults, did]: [string[], Record<string, number>] = [[], {}];
+describe.each([false, true])("everything that can come between, with undo: %s", (canUndo) => {
+  const did: Record<string, number> = {};
+  let ran = 0;
+  afterAll(() => {
+    if (ran !== SEEDS) return;
+    const wanted = [
+      "ben",
+      "decide",
+      "let go",
+      "take up",
+      "cut",
+      "back",
+      "close",
+      "restart",
+      "goes in later",
+    ];
+    for (const name of wanted) expect([name, did[name]! > SEEDS / 4]).toEqual([name, true]);
+  });
+  it.each(seedRanges(SEEDS, 10))(
+    "loses nothing and decides nothing unseen from seed $first",
+    async ({ first, end }) => {
+      const faults: string[] = [];
       const file = smallFile(["Give 10 mg now", "Take 20 ml", "End 30"]);
-      for (let seed = FIRST; seed < FIRST + SEEDS; seed += 1) {
+      for (let seed = first; seed < end; seed += 1) {
         const made = await run(seed, canUndo, file);
         faults.push(...made.faults);
+        ran += 1;
         for (const [name, n] of Object.entries(made.did)) did[name] = (did[name] ?? 0) + n;
       }
       expect(faults.slice(0, 6)).toEqual([]);
-      const wanted = [
-        "ben",
-        "decide",
-        "let go",
-        "take up",
-        "cut",
-        "back",
-        "close",
-        "restart",
-        "goes in later",
-      ];
-      for (const name of wanted) expect([name, did[name]! > SEEDS / 4]).toEqual([name, true]);
     },
   );
 });
