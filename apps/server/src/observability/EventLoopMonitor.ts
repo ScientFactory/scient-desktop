@@ -6,6 +6,8 @@ import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+// SCIENT-FORK: coarse database scale alongside event-loop stall readings.
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
@@ -155,11 +157,22 @@ export interface StallLogOptions {
 const layerWith = (
   makeSampler: Effect.Effect<Effect.Effect<EventLoopReadings>, never, Scope.Scope>,
   stallLog: StallLogOptions,
+  dbPath?: string, // SCIENT-FORK: only a size is recorded.
 ) =>
   Layer.effect(
     EventLoopMonitor,
     Effect.gen(function* () {
       const sample = yield* makeSampler;
+      // SCIENT-FORK:START — sample file metadata only on severe stalls.
+      const fs = yield* Effect.serviceOption(FileSystem.FileSystem);
+      const size =
+        Option.isSome(fs) && dbPath !== undefined
+          ? fs.value.stat(dbPath).pipe(
+              Effect.map((stat) => Math.round(Number(stat.size) / 1048576)),
+              Effect.orElseSucceed(() => undefined),
+            )
+          : Effect.undefined;
+      // SCIENT-FORK:END
       const analytics = yield* Effect.serviceOption(AnalyticsService.AnalyticsService);
       // Clients sample on connect as well as the timer, and the sampler resets shared state.
       const sampling = yield* Semaphore.make(1);
@@ -178,10 +191,61 @@ const layerWith = (
           }).pipe(Effect.as(undefined)),
         ),
       );
+      // SCIENT-FORK:START — bounded, low-frequency comparison samples and matching pressure at delays.
+      const healthScope = yield* Effect.scope;
+      let nextHealth = 0;
+      // SCIENT-FORK:END
       const tick = Effect.gen(function* () {
         const readings = yield* sample;
         yield* recordGauges(readings);
         const delayMaxMs = stallMs(readings);
+        // SCIENT-FORK:START — stat latency includes scheduling. Never sample paths or process names.
+        const sampleNow = NodePerfHooks.performance.now();
+        if (Option.isSome(analytics) && (delayMaxMs !== undefined || sampleNow >= nextHealth)) {
+          const periodic = sampleNow >= nextHealth;
+          if (periodic) nextHealth = sampleNow + 300_000;
+          const service = analytics.value;
+          yield* Effect.gen(function* () {
+            const gib = 2 ** 30;
+            const free = NodeOS.freemem() / gib;
+            const memory = NodeOS.totalmem() / gib;
+            const start = NodePerfHooks.performance.now();
+            const databaseMb = yield* size;
+            const diskMs =
+              databaseMb === undefined
+                ? undefined
+                : Math.round(NodePerfHooks.performance.now() - start);
+            const cores = readings.cpuCount;
+            const utilization =
+              (readings.usage.userCPUTime + readings.usage.systemCPUTime) /
+              1000 /
+              Math.max(1, readings.elapsedMs);
+            const fields = {
+              memoryTier:
+                memory <= 8 ? "le8" : memory <= 16 ? "le16" : memory <= 32 ? "le32" : "gt32",
+              cores: cores <= 4 ? "le4" : cores <= 8 ? "le8" : cores <= 16 ? "le16" : "gt16",
+              available: free < 0.5 ? "critical" : free < 1 ? "low" : "normal",
+              load: utilization < 0.25 ? "light" : utilization < 0.8 ? "moderate" : "busy",
+              rssMb: Math.round(readings.rssBytes / 1048576),
+              databaseMb,
+              diskMs,
+            };
+            if (periodic)
+              yield* service.record("work.observed", {
+                signal: "machine",
+                step: "sample",
+                ...fields,
+              });
+            if (delayMaxMs !== undefined)
+              yield* service.record("work.observed", {
+                signal: "machine",
+                step: "stall",
+                lagMs: delayMaxMs,
+                ...fields,
+              });
+          }).pipe(Effect.ignoreCause, Effect.forkIn(healthScope));
+        }
+        // SCIENT-FORK:END
         if (delayMaxMs === undefined) return;
         const { utilization, usage, rssBytes, loadAverage, cpuCount } = readings;
         const now = yield* DateTime.now;
@@ -220,6 +284,18 @@ const layerWith = (
             utilization: attributes.utilization,
             rssMb: attributes.rssMb,
           });
+          // SCIENT-FORK:START — a bounded Scient health report. Full-tier T3 data remains excluded.
+          if (delayMaxMs >= 5_000) {
+            yield* analytics.value
+              .record("work.observed", {
+                signal: "event_loop_stall",
+                delayMaxMs,
+                rssMb: attributes.rssMb,
+                databaseMb: yield* size,
+              })
+              .pipe(Effect.ignoreCause);
+          }
+          // SCIENT-FORK:END
         }
         if (stallSink !== undefined) {
           yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
@@ -255,11 +331,15 @@ const layerWith = (
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const { serverTracePath } = yield* ServerConfig.ServerConfig;
+    const { serverTracePath, dbPath } = yield* ServerConfig.ServerConfig; // SCIENT-FORK: database scale
     const path = yield* Path.Path;
-    return layerWith(makeNodeSampler, {
-      filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
-      maxBytes: STALL_LOG_MAX_BYTES,
-    });
+    return layerWith(
+      makeNodeSampler,
+      {
+        filePath: path.join(path.dirname(serverTracePath), "event-loop-stalls.ndjson"),
+        maxBytes: STALL_LOG_MAX_BYTES,
+      },
+      dbPath,
+    ); // SCIENT-FORK: database scale
   }),
 );

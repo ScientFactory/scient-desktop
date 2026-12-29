@@ -1,3 +1,4 @@
+import { useSearchAction } from "../analytics/useSearchAction";
 import { useListState, useRememberListPage } from "./extensionHistory";
 import {
   type ConnectorSummary,
@@ -82,6 +83,7 @@ function SearchField({
   readonly value: string;
   readonly onChange: (value: string) => void;
 }) {
+  const searchAction = useSearchAction("extensions.search.edited");
   return (
     // A pill: the control radius is a theme variable the input group reads.
     <div className="w-full [--control-radius:9999px] sm:w-72">
@@ -94,7 +96,11 @@ function SearchField({
           aria-label={label}
           placeholder={label}
           value={value}
-          onChange={(event) => onChange(event.currentTarget.value)}
+          onBlur={searchAction.blurred}
+          onChange={(event) => {
+            searchAction.changed(event.currentTarget.value);
+            onChange(event.currentTarget.value);
+          }}
         />
       </InputGroup>
     </div>

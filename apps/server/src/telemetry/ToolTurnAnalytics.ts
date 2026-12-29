@@ -198,6 +198,7 @@ export function toolTurnSummary(
     tools: listed.map(([tool]) => tool),
     toolCalls: listed.map(([, tally]) => tally.calls),
     toolFailures: listed.map(([, tally]) => tally.failures),
+    toolRecovered: listed.map(([, tally]) => tally.failures - tally.unrecovered),
     toolCancelled: listed.map(([, tally]) => tally.cancelled),
     toolMs: listed.map(([, tally]) => tally.ms),
     toolMaxMs: listed.map(([, tally]) => tally.maxMs),
@@ -207,6 +208,7 @@ export function toolTurnSummary(
       : {
           otherToolCalls: sum("calls", rest),
           otherToolFailures: sum("failures", rest),
+          otherToolRecovered: sum("failures", rest) - sum("unrecovered", rest),
           otherToolCancelled: sum("cancelled", rest),
         }),
   };

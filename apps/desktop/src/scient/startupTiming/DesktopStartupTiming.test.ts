@@ -20,6 +20,8 @@ import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopObservability from "../../app/DesktopObservability.ts";
 import { LAST_STARTED_VERSION_FILE } from "./lastStartedVersionFile.ts";
 import * as DesktopUpdateFacts from "../updateOutcomes/DesktopUpdateFacts.ts";
+import * as Tracer from "effect/Tracer";
+import * as WindowsStartup from "./WindowsStartup.ts";
 import * as DesktopStartupTiming from "./DesktopStartupTiming.ts";
 
 function environmentLayer(home: string, appVersion: string) {
@@ -55,6 +57,7 @@ function launchLayer(home: string, appVersion: string) {
 function launch(home: string, appVersion: string, analytics: "true" | "false") {
   return Effect.gen(function* () {
     const timing = yield* DesktopStartupTiming.DesktopStartupTiming;
+    yield* (yield* WindowsStartup.WindowsStartup).mark("backend-requested", 0);
     yield* timing.backendReady;
     // What startup recovery does once the primary backend is ready, whatever analytics says.
     const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
@@ -69,7 +72,15 @@ function launch(home: string, appVersion: string, analytics: "true" | "false") {
     return facts;
   }).pipe(
     Effect.scoped,
-    Effect.provide(launchLayer(home, appVersion)),
+    Effect.provide(
+      Layer.merge(
+        launchLayer(home, appVersion),
+        WindowsStartup.layer(
+          Tracer.make({ span: (input) => new Tracer.NativeSpan(input) }),
+          Effect.succeed("launch"),
+        ),
+      ),
+    ),
     Effect.provideService(HostProcess.Environment, { SCIENT_ANALYTICS_ENABLED: analytics }),
   );
 }
@@ -164,6 +175,12 @@ describe("DesktopStartupTiming layer", () => {
           assert.equal(facts[0]?.appVersion, version);
           kinds.push(facts[0]?.properties.launchKind);
           assert.equal(facts[0]?.properties.platform, "windows");
+          assert.equal(facts[0]?.properties.shellBucket, "under-2s");
+          assert.equal(
+            facts[0]?.properties.backendWaitBucket,
+            facts[0]?.properties.backendReadyBucket,
+          );
+          assert.isString(facts[0]?.properties.restoreBucket);
           // Only buckets reach the journal, never a raw time.
           assert.include(
             ["under-2s", "2-4s", "4-8s", "8-15s", "15-30s", "30-60s", "1-3m"],

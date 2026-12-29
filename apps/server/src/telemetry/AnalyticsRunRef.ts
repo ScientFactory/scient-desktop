@@ -18,3 +18,11 @@ export function analyticsSignInRef(operationId: string): string {
     .digest("hex")
     .slice(0, 16);
 }
+
+/** A per-task reference for app-owned child deduplication, separate from the run namespace. */
+export function analyticsTaskRef(id: string): string {
+  return NodeCrypto.createHash("sha256")
+    .update("scient-analytics-task:" + id)
+    .digest("hex")
+    .slice(0, 16);
+}

@@ -52,11 +52,27 @@ export function makeAnalyticsUiAdapter(
   );
 
   const record = Effect.fn("AnalyticsUiAdapter.record")(function* (event: ScientAnalyticsUiEvent) {
+    // Run, child and recovery observations are exclusively server-side.
+    if (
+      event.name === "work.observed" &&
+      ![
+        "dictation",
+        "experience",
+        "voice",
+        "navigation",
+        "document",
+        "attention",
+        "agent_artifact",
+        "artifact",
+      ].includes(String(event.properties.signal))
+    )
+      return { accepted: false } as const;
     // Only the server can confirm a setup trial or save.
     if (event.name === "feature.used" && event.properties.feature === "accounts.huji_trial")
       return { accepted: false } as const;
     if (
       event.name.startsWith("voice.") ||
+      event.name === "work.observed" ||
       event.name === "panel.viewed" ||
       event.name === "settings.viewed" ||
       event.name === "usage.viewed" ||

@@ -41,7 +41,11 @@ export interface VoiceJobTranscriber {
 /** The analytics name of the engine that transcribed. */
 export type VoiceEngineClass = "local-whisper" | "chatgpt" | "other";
 
+import { quality, type Dictation } from "./dictationMeasure";
+import { elapsed } from "../analytics/experience";
+
 export interface VoiceJobInput {
+  readonly measure?: Dictation | undefined;
   /** Fixed at the stop click; the control showing this key displays the job. */
   readonly ownerKey: string;
   /** The recorder's final flush, already started. */
@@ -100,6 +104,19 @@ const listeners = new Set<() => void>();
 
 function record(job: VoiceJob, event: ScientAnalyticsUiEvent): void {
   try {
+    const d = job.input.measure;
+    if (d && (event.name.endsWith(".failed") || event.name.endsWith(".cancelled"))) {
+      d.observe(event.name.endsWith(".failed") ? "failed" : "cancelled", {
+        ...d.fields,
+        reason:
+          event.properties.failureClass === "audio"
+            ? event.properties.stage === "preparing"
+              ? "preparing"
+              : "empty"
+            : (event.properties.failureClass ?? event.properties.stage ?? "unknown"),
+        elapsedMs: elapsed(d.start),
+      });
+    }
     job.input.recordAnalytics(event);
   } catch {
     // Analytics must not prevent transcription, delivery, cancellation or fallback.
@@ -172,6 +189,14 @@ function complete(
 ): void {
   if (!settle(job)) return;
   try {
+    const d = job.input.measure;
+    if (d) {
+      if (job.correction) {
+        d.fields.correction = correctionOutcome;
+        d.fields.correctionMs = elapsed(job.correction.correctionStartedAt);
+      }
+      d.observe("transcribed", { ...d.fields, elapsedMs: elapsed(d.start) });
+    }
     job.input.deliver(text, job.input.send);
   } catch (error) {
     record(job, {
@@ -230,6 +255,12 @@ async function run(job: VoiceJob): Promise<void> {
     }
     return;
   }
+  const d = input.measure;
+  if (d) {
+    d.fields.flushMs = elapsed(d.start);
+    d.fields.quality = quality(clip);
+    d.fields.audioMs = clip.durationMs;
+  }
   const startedAt = performance.now();
   try {
     const vocabulary = input.loadVocabulary ? await input.loadVocabulary() : undefined;
@@ -257,12 +288,15 @@ async function run(job: VoiceJob): Promise<void> {
       const waiting = await wait(signal).catch(() => false);
       if (signal.aborted) return;
       if (job.waiting !== waiting) {
+        if (d && waiting) d.fields.waiting = true;
         job.waiting = waiting;
         publishJobs();
       }
       timer = setTimeout(() => void poll(), 1_000);
     };
     if (wait) timer = setTimeout(() => void poll(), 2_000);
+    const recognition = performance.now();
+    if (d) d.fields.vocabularyMs = Math.round(recognition - startedAt);
     const transcript = await input.voiceBridge
       .transcribe(request, job.abortController.signal)
       .finally(() => {
@@ -274,6 +308,10 @@ async function run(job: VoiceJob): Promise<void> {
     job.requestId = null;
     if (!job.active) return;
     const text = applySpelling(transcript.text.trim());
+    if (d) {
+      d.fields.recognitionMs = elapsed(recognition);
+      d.fields.spellingChanged = text !== transcript.text.trim();
+    }
     if (!text) {
       if (!settle(job)) return;
       record(job, {
