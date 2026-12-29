@@ -36,7 +36,7 @@ export interface DeliveryAttemptInput {
   readonly threadId: string | null;
   readonly deviceId: string | null;
   readonly kind: string;
-  readonly sourceJobId?: string | null;
+  readonly sourceJobId: string;
   readonly token: string | null;
   readonly apnsStatus?: number;
   readonly apnsReason?: string;
@@ -58,7 +58,7 @@ export class DeliveryAttempts extends Context.Service<
   DeliveryAttempts,
   {
     readonly claimSourceJob: (
-      input: DeliveryAttemptInput & { readonly sourceJobId: string },
+      input: DeliveryAttemptInput,
     ) => Effect.Effect<DeliverySourceJobClaimResult, DeliveryAttemptRecordPersistenceError>;
     readonly completeSourceJob: (
       input: DeliveryAttemptCompletionInput,
@@ -80,7 +80,7 @@ const PRUNE_TIME_LIMIT_MS = 2 * 60_000;
 const PRUNE_SLOW_BATCH_MS = 2_000;
 
 function insertValues(
-  input: DeliveryAttemptInput & { readonly sourceJobId: string },
+  input: DeliveryAttemptInput,
   id: string,
   createdAt: string,
 ): typeof relayDeliveryAttempts.$inferInsert {

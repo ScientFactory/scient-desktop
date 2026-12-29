@@ -193,7 +193,15 @@ stop and reconcile the unapplied migration with the new history before merging.
 This step changes the primary key only. Keep **24 hours** of delivery attempts and both
 lookup indexes (`created_at` for pruning and `user_id` for account deletion). Preserve
 those choices in later T3 alignments, including the Drizzle snapshot. Never replace an
-applied migration with the T3 version.
+applied migration with the T3 version. The migration ledger hashes SQL, not the snapshot.
+Alchemy can generate and run new SQL during deployment if the schema and snapshot diverge.
+On each alignment, reconcile any reintroduced indexes and run this from `infra/relay`:
+
+```sh
+pnpm exec drizzle-kit generate --dialect postgresql --schema ./src/persistence/schema.ts --out ./migrations/postgres --explain --output json
+```
+
+Require `no_changes`. Review the SQL and schema together even when this check passes.
 
 Before merging, confirm the migration isn't recorded in `relay_migrations` and the
 current primary key is `id`. Verify that a recent backup can be restored in isolation,
@@ -201,6 +209,14 @@ including claims, indexes and the migration ledger. Stop if any check is unconfi
 With authorized read-only access to the target database, run:
 
 ```sql
+SELECT max(split_part(name, '/', 1)) AS last_migration,
+       bool_or(split_part(name, '/', 1) = '20261228095028_delivery_attempts_job_key') AS recorded
+FROM relay_migrations;
+
+SELECT conname, pg_get_constraintdef(oid) AS current_key
+FROM pg_constraint
+WHERE conrelid = 'relay_delivery_attempts'::regclass AND contype = 'p';
+
 SELECT EXISTS (
   SELECT 1 FROM relay_delivery_attempts WHERE source_job_id IS NULL
 ) AS missing_job_ids,
@@ -208,36 +224,71 @@ EXISTS (
   SELECT 1 FROM pg_index
   WHERE indrelid = 'relay_delivery_attempts'::regclass
     AND indexrelid = to_regclass('idx_relay_delivery_attempts_source_job')
-    AND indisvalid AND indisready AND indisunique
+    AND indisvalid AND indisready AND indisunique AND NOT indisprimary
+    AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conindid = indexrelid)
     AND indpred IS NULL AND indexprs IS NULL
     AND indnkeyatts = 1 AND pg_get_indexdef(indexrelid, 1, true) = 'source_job_id'
 ) AS job_index_ready,
 (SELECT count(*) = 2 FROM pg_index
   WHERE indrelid = 'relay_delivery_attempts'::regclass
-    AND indisvalid AND indisready AND indpred IS NULL AND indexprs IS NULL
+    AND indisvalid AND indisready AND indnkeyatts = 1 AND indpred IS NULL AND indexprs IS NULL
     AND (indexrelid, pg_get_indexdef(indexrelid, 1, true)) IN (
       (to_regclass('idx_relay_delivery_attempts_created'), 'created_at'),
       (to_regclass('idx_relay_delivery_attempts_user'), 'user_id')
     )
 ) AS lookup_indexes_ready;
+
+SELECT pg_size_pretty(pg_relation_size(relid)) AS heap,
+       pg_size_pretty(pg_total_relation_size(relid)) AS total, n_live_tup, n_dead_tup
+FROM pg_stat_user_tables WHERE relid = 'relay_delivery_attempts'::regclass;
+
+SELECT l.mode, l.granted, count(*) AS locks,
+       max(now() - a.xact_start) AS oldest_transaction
+FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid = l.pid
+WHERE l.relation = 'relay_delivery_attempts'::regclass
+  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+GROUP BY l.mode, l.granted;
 ```
 
-Require `false, true, true`. Preserve and investigate any rows missing job IDs. Check for
-long transactions and lock contention and get approval for a low-traffic window. The
+Require `20261228001646_host_request_approver` as the last migration, `recorded = false`,
+`relay_delivery_attempts_pkey` on `id`, and `false, true, true` for the three data and
+index checks. Preserve and investigate any missing job IDs. Stop if access limits hide
+lock ages, requests are queued or long transactions are active.
+
+The indexed null probe does **not** predict the time to scan the heap. Rehearse the
+migration on an isolated restore at representative size and load. If the scan approaches
+five seconds, plan a separate `NOT VALID` check and validation before the key swap.
+Don't measure it by locking production. Get approval for a low-traffic window. The
 migration reuses the job index, but checking for nulls can block claims under an exclusive
 lock. Each lock wait is limited to three seconds and each statement to five seconds,
 not the entire transaction. If a scan times out, stop and plan separate constraint validation
 rather than extending the outage. The old worker can still be serving traffic after the key
-changes; check that both lookup indexes remain valid after deployment.
+changes. Confirm the Worker rollout as well as the ledger: match the deployed version
+to `cloudflare.script_version.id` on fresh relay traces. Verify both lookup indexes.
+
+If the migration committed but Worker deployment failed, the old five-minute cleanup job
+still deletes by the now unindexed `id`. Check for scans and write pressure. Prioritize
+completing the approved Worker rollout: resolve the failure and rerun **Deploy Scient
+Connect relay** on the reviewed main revision within the approved window. If that cannot
+be done safely, escalate rather than retrying blindly. For a large table, deploy and verify
+job-based cleanup separately before swapping keys, once null IDs have been ruled out.
 
 Any later push to `main` can retry a failed deploy. Check `relay_migrations` and the
 primary key before the next push. If the migration is absent, confirm the key is still
 `id` and repeat the preflight before retrying.
 
-If recorded, confirm the key is `source_job_id`. For a worker rollback, keep the entire
+If recorded, confirm the key is `source_job_id`. **Do not revert the whole PR.** Removing
+an applied migration can stop deployment before the Worker rolls back. Keep the entire
 migration directory (SQL and snapshot) and the matching `infra/relay/src/persistence/schema.ts`.
 Alchemy checks applied history, and restoring the old schema can cause Drizzle to generate
 a reverse migration on deploy. Make any schema correction in a new forward migration.
+
+A backup restore is disaster recovery, not a way to undo a key change. Restoring the
+whole database can discard newer writes across all relay tables and revive deleted
+accounts' records. With separate recovery approval, reconcile intervening writes and
+deletion requests, replay affected account cleanups (including resetting `completed_at`
+where needed), and reconcile Alchemy state with the restored ledger before reopening
+traffic. Do not assume an unchanged deploy will reapply missing migrations.
 
 Revert only the failing worker behavior. Keep the required `sourceJobId` on inserts,
 prune by `sourceJobId` (the old `id` is no longer unique), and keep job IDs in
