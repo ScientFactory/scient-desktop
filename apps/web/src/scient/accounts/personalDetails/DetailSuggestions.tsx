@@ -402,7 +402,7 @@ function LocalSuggestions({ runtime, tabId, threadRef, recording }: Props) {
                   <span className="block truncate">{item.label}</span>
                   <span className="block truncate text-xs text-muted-foreground">
                     {[
-                      conflict
+                      conflict && reason !== "remembered"
                         ? gt`Other saved detail`
                         : choices[index - 1]?.score !== score && choices[index + 1]?.score !== score
                           ? reasons[reason]

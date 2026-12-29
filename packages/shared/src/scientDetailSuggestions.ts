@@ -14,6 +14,7 @@ const intents = [
   "workshop workshops סדנה סדנאות",
   "legal official passport רשמי דרכון",
   "emergency חירום",
+  "teaching teach instructor lecturer professor הוראה מרצה",
 ].map((group) => new Set(group.split(" ")));
 // A written warning is never positive evidence. These hints cannot enforce an access policy.
 const negative =
@@ -55,7 +56,10 @@ export function rankDetails<T extends DetailSummary>(
   const account = contextAccount(context);
   const purpose = intents.filter((group) => shares(group, field));
   const tasks = intents.filter((group) => shares(group, task));
-  const subject = otherPerson.exec(hint.label)?.[0] ?? otherPerson.exec(hint.task ?? "")?.[0];
+  const headingSubject = otherPerson.exec(hint.task ?? "")?.[0];
+  const subject =
+    otherPerson.exec(hint.label)?.[0] ??
+    (headingSubject?.toLowerCase() === "guest" ? undefined : headingSubject);
   const section = normalize(hint.autocomplete ?? "").split(" ");
   const use = section.find((token) => token === "billing" || token === "shipping");
   const fieldIntent = purpose.length
@@ -73,11 +77,19 @@ export function rankDetails<T extends DetailSummary>(
   const qualifiers = [...field].filter(
     (word) => !generic.has(word) && !purpose.some((group) => group.has(word)),
   );
+  const requestText = " " + normalize(hint.task ?? "") + " ";
+  const mentions = (part: string) => {
+    const term = normalize(part);
+    return term.length > 1 && !generic.has(term) && requestText.includes(" " + term + " ");
+  };
+  const required = tasks.filter((group) => !group.has("workshop"));
   return items
     .flatMap((item) => {
       if (item.kind !== kind) return [];
       const name = normalize(item.label);
-      const notes = item.purpose.split(/[.,;!\n]/u);
+      const notes = item.purpose.split(
+        /[.,;!\n]|\s+(?=never\b|avoid\b|exclude\b|not\b|don['’]?t\b|except\b|without\b|לא\s)/iu,
+      );
       const tags = words(
         [item.label, ...item.cards, ...notes.filter((line) => !negative.test(line))].join(" "),
       );
@@ -89,13 +101,16 @@ export function rankDetails<T extends DetailSummary>(
       const specific =
         exact && (kind === "text" || qualifiers.length > 0 || fieldIntent.length > 0);
       const matches = fieldIntent.filter((group) => shares(group, tags)).length;
+      // Workshop and registration headings describe events rather than a required identity.
       const taskMatch = tasks.some((group) => shares(group, tags));
+      const namedContext = item.cards.some((path) => path.split(" / ").some(mentions));
+      const namedRole = item.cards.some((path) => path.split(" / ").slice(1).some(mentions));
       const subjectMismatch =
         !!subject && !normalize([item.label, ...item.cards].join(" ")).includes(normalize(subject));
       const wrongTask =
         !fieldIntent.length &&
-        tasks.length > 0 &&
-        !taskMatch &&
+        required.length > 0 &&
+        !required.some((group) => shares(group, tags)) &&
         intents.some((group) => shares(group, tags));
       const byAccount = !!account && item.accounts.includes(account);
       const byProfile = item.profiles.some((id) => id === context.profileId);
@@ -110,19 +125,20 @@ export function rankDetails<T extends DetailSummary>(
           (wrongTask ||
             fieldIntent.some((group) => !shares(group, tags)) ||
             (!specific && qualifiers.some((word) => !tags.has(word)))));
-      const remembered = !conflict && context.preferred === item.id;
+      const remembered = context.preferred === item.id;
       const semanticScore =
         (conflict ? -500 : 0) +
-        (remembered ? 1000 : 0) +
+        (remembered ? (conflict ? 200 : 1000) : 0) +
         (specific ? 100 : 0) +
         matches * 25 +
-        (taskMatch ? 8 : 0);
+        (taskMatch ? 8 : 0) +
+        (namedRole ? 20 : namedContext ? 10 : 0);
       const score = semanticScore + (byAccount ? 5 : 0) + (byProfile ? 2 : 0) + (bySite ? 1 : 0);
       const reason = remembered
         ? "remembered"
         : specific || matches
           ? "purpose"
-          : taskMatch
+          : taskMatch || namedContext
             ? "task"
             : byAccount
               ? "account"

@@ -135,8 +135,12 @@ export function detailStorage(store: AccountPersistence["Service"]) {
             ),
           );
     const current = stored.format === 2 ? stored : empty;
-    if (yield* store.exists(pending))
-      yield* clean(current, yield* readJson(pending, Schema.Array(Ref)));
+    // A damaged cleanup list concerns abandoned files only. Never block unrelated reads or
+    // substitute an older index while reclaiming them.
+    yield* Effect.gen(function* () {
+      if (yield* store.exists(pending))
+        yield* clean(current, yield* readJson(pending, Schema.Array(Ref)));
+    }).pipe(Effect.ignore);
     if (stored.format === 2) {
       if (!hasMirror && stored.revision !== "empty")
         yield* store.write(mirror, yield* encodePrivateJson(Index, stored)).pipe(Effect.ignore);

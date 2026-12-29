@@ -421,3 +421,21 @@ it.effect("reconciles interrupted publication on reopen and cannot resurrect rev
     ).toBe("new@example.test");
   }),
 );
+
+it.effect("removing a role keeps the parent and an unreadable cleanup record cannot hide it", () =>
+  Effect.gen(function* () {
+    const { service, blobs } = yield* makeHarness();
+    const book = service.personalDetails!;
+    const saved = yield* book.run({ ...first, fields: { ...fields, cards: ["HUJI / Teaching"] } });
+    blobs.set("personal-details-v2-pending", new Uint8Array(3));
+    expect((yield* book.run({ action: "list" })).items).toHaveLength(1);
+    const next = yield* book.run({
+      action: "renameCard",
+      from: "HUJI / Teaching",
+      to: "",
+      revision: saved.revision,
+    });
+    expect(next.items[0]?.cards).toEqual(["HUJI"]);
+    expect((yield* book.find(project, "huji")).count).toBe(1);
+  }),
+);

@@ -107,3 +107,28 @@ it("keeps generic labels and incompatible or negated hints behind the requested 
       ?.item,
   ).toBe(billing);
 });
+it("distinguishes a specific use from an event and remembers a manual choice among other suggestions", () => {
+  const work = row("Work email"),
+    prof = row("Prof. Levi");
+  for (const task of ["Workshop registration", "Guest registration"]) {
+    const offers = rankDetails([work, prof], { label: "Email", task }, context);
+    expect(offers.every((item) => !item.conflict)).toBe(true);
+  }
+  const manual = rankDetails(
+    [work, prof],
+    { label: "Supervisor email" },
+    { ...context, preferred: prof.id },
+  );
+  expect(manual[0]).toMatchObject({ item: prof, reason: "remembered", conflict: true });
+  const academic = { ...prof, purpose: "Use for research not billing" };
+  expect(rankDetails([academic], { label: "University email" }, context)[0]?.conflict).toBe(false);
+  expect(rankDetails([academic], { label: "Invoice email" }, context)[0]?.conflict).toBe(true);
+  const staff = { ...work, cards: ["HUJI / Teaching"] },
+    student = { ...prof, cards: ["HUJI / Research"] };
+  expect(
+    rankDetails([student, staff], { label: "Email", task: "HUJI teaching" }, context)[0]?.item,
+  ).toBe(staff);
+  expect(
+    rankDetails([staff, student], { label: "Email", task: "HUJI research" }, context)[0]?.item,
+  ).toBe(student);
+});

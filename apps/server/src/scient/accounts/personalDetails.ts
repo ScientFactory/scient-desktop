@@ -169,7 +169,13 @@ export function makePersonalDetails(store: AccountPersistence["Service"]) {
             const cards = [
               ...new Set(
                 item.cards.flatMap((name) =>
-                  !matches(name) ? [name] : to ? [to + name.slice(input.from.length)] : [],
+                  !matches(name)
+                    ? [name]
+                    : to
+                      ? [to + name.slice(input.from.length)]
+                      : input.from.includes(" / ")
+                        ? [input.from.split(" / ")[0]!]
+                        : [],
                 ),
               ),
             ];

@@ -197,7 +197,7 @@ export default function UsageDialog({
             gt`Task unavailable`
           )}
           {account && (pin.anyWay ? gt` · Any confirmed sign-in` : gt` · Only this sign-in`)}
-          {pin.waiting && gt` · Waiting for a sign-in`}
+          {pin.waiting && <> · {gt`Waiting`}</>}
         </>
       ),
       ...(account && canWrite ? { open: () => edit(account) } : {}),

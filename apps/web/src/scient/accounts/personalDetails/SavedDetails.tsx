@@ -110,6 +110,14 @@ export function Collection({
     const result = await run(input, { quiet: true });
     setBusy(false);
     if (!result.ok) {
+      // The metadata still permits owner removal or replacement after an unreadable value.
+      // An ordinary empty editor cannot save until a replacement is entered.
+      if (edit && input.action === "show") {
+        setEditing(edit);
+        setCurrent("");
+        setRemoving("");
+        setAdding(false);
+      }
       setError(result.message ?? gt`Could not open personal details.`);
       return;
     }
