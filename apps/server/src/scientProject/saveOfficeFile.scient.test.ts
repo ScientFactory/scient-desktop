@@ -108,7 +108,12 @@ describe("Office project saves", () => {
           const input = yield* f.save("restarted");
           const result = yield* saveOfficeFile(input);
           // The restarted server still finds the file as it was saved.
-          expect(yield* restarted(saveOfficeFile(input))).toEqual(result);
+          const files = yield* ServerFileSystem.WorkspaceFileSystem;
+          const readBackOnly = Effect.provideService(ServerFileSystem.WorkspaceFileSystem, {
+            ...files,
+            writeBinaryFile: () => Effect.die("a replay must never reach publication"),
+          });
+          expect(yield* restarted(readBackOnly(saveOfficeFile(input)))).toEqual(result);
           yield* Effect.promise(() => NodeFSP.writeFile(f.file, f.original));
           const refused = {
             _tag: "Failure",

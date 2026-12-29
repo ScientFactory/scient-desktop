@@ -1,5 +1,4 @@
 import { OfficeSaveError, OFFICE_SAVE_MAX_BYTES } from "@t3tools/contracts/scientProject";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -10,7 +9,7 @@ import { ServerConfig } from "../config.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
 import { workspaceEntryDisposition } from "../scient/workspace/WorkspaceEntryPolicy.ts";
 import { revisionForBytes } from "../scient/workspace/WorkspaceFileMutations.ts";
-import { recordOfficeSave } from "./officeSaveRecords.ts";
+import { claimOfficeSave } from "./officeSaveRecords.ts";
 
 // Check the container and part type here. Each editor verifies its own content before upload.
 async function matchesOfficeType(bytes: Uint8Array, part: string) {
@@ -102,7 +101,6 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
       return yield* invalid;
   }
   const { stateDir } = yield* ServerConfig;
-  const now = yield* Clock.currentTimeMillis;
   const write = files
     .writeBinaryFile({
       cwd,
@@ -147,7 +145,7 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
       ),
     );
   const record = Effect.tryPromise({
-    try: () => recordOfficeSave(stateDir, mutationId, now),
+    try: () => claimOfficeSave(stateDir, mutationId),
     catch: () =>
       new OfficeSaveError({
         mutationId,
@@ -156,28 +154,20 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
         message: "Scient could not start this save.",
       }),
   });
-  // Not interrupted between the note and the write, or the note would say too much.
-  const result = yield* Effect.uninterruptible(
+  yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const { repeated, ended } = yield* record;
-      const exit = yield* Effect.exit(
-        repeated && currentRevision !== requestedRevision
-          ? Effect.fail(conflict(currentRevision))
-          : write,
-      );
-      const failed = Exit.isFailure(exit)
-        ? Option.getOrUndefined(Exit.findErrorOption(exit))
-        : undefined;
-      const unwritten =
-        failed !== undefined &&
-        failed.failure !== "recovery_required" &&
-        (failed.publicationOutcome === "unchanged" ||
-          failed.failure === "revision_conflict" ||
-          (yield* read(destination).pipe(
-            Effect.map((now) => revisionForBytes(now) === expectedRevision),
-            Effect.orElseSucceed(() => false),
-          )));
-      yield* Effect.promise(() => ended(unwritten).catch(() => undefined));
+      const release = yield* record;
+      // Even when the bytes match, never send a replay to the writer. A
+      // concurrent restore could move the file back to its original base.
+      if (!release) return;
+      const exit = yield* Effect.exit(write);
+      if (Exit.isFailure(exit)) {
+        const failed = Option.getOrUndefined(Exit.findErrorOption(exit));
+        // A read equal to the base is not proof. It could itself be a restore.
+        if (failed?.publicationOutcome === "unchanged" || failed?.failure === "revision_conflict") {
+          yield* Effect.promise(() => release().catch(() => undefined));
+        }
+      }
       return yield* exit;
     }),
   );
@@ -185,5 +175,5 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
   // been restored to expectedRevision. Only acknowledge bytes still on disk.
   const published = revisionForBytes(yield* read(destination));
   if (published !== requestedRevision) return yield* conflict(published);
-  return { revision: result.revision, mutationId };
+  return { revision: published, mutationId };
 });
