@@ -1,6 +1,7 @@
 import { openWorkbook, type WorkbookHandle } from "@betteroffice/xlsx";
 import { strToU8, zipSync } from "fflate";
 
+import { refusedByExcel } from "./excelFunctions.ts";
 import { openPackage } from "./package.ts";
 import { fileSheet } from "./results.ts";
 
@@ -23,7 +24,7 @@ export function formulaProblem(formula: string): string | undefined {
       },
     ],
   });
-  return result.ok ? undefined : "This formula cannot be read";
+  return result.ok ? refusedByExcel(formula) : "This formula cannot be read";
 }
 
 /** How a file spells these formulas: newer functions and the names inside LET get a prefix there. */

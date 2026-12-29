@@ -1,0 +1,164 @@
+import type { XlsxCellRead } from "@betteroffice/xlsx";
+
+import type { FormulaPart } from "./calls.ts";
+import type { CellValue } from "./choices.ts";
+import type { SheetBox } from "./dependents.ts";
+import type { ArgumentCells } from "./doubts.ts";
+import type { CellBox, CellPoint } from "./refs.ts";
+
+interface SheetCells {
+  used(sheet: number): CellBox | undefined;
+  /** The cells of the box that are in the used ones. */
+  read(sheet: number, box: CellBox): readonly (readonly XlsxCellRead[])[];
+}
+
+const kinds = ["error", "number as text", "wildcard"] as const;
+type Kind = (typeof kinds)[number];
+interface Column {
+  readonly top: number;
+  readonly values: readonly CellValue[];
+  /** The rows that hold each kind, from the top. */
+  readonly rows: Readonly<Record<Kind, readonly number[]>>;
+}
+
+const mostValues = 100;
+const order = new Intl.Collator("en", { sensitivity: "accent" });
+
+/** Finds out about cells for as long as they do not change, reading each column once however many formulas use it. */
+export class CellFacts {
+  private readonly columns = new Map<string, Column>();
+  private readonly orders = new Map<string, boolean>();
+  private readonly cells: SheetCells;
+
+  constructor(cells: SheetCells) {
+    this.cells = cells;
+  }
+
+  of(find: (text: string) => readonly SheetBox[]): ArgumentCells {
+    const boxes = ({ text }: FormulaPart) => find(text);
+    return {
+      has: (arg, kind) => boxes(arg).some((one) => this.has(one, kind)),
+      errors: (arg, like) => {
+        const [size] = like ? boxes(like) : [];
+        return boxes(arg).flatMap(({ sheet, box }) => this.errors(sheet, sized(box, size?.box)));
+      },
+      at: (arg, { row, col }) => {
+        const [first] = boxes(arg);
+        if (!first) return { kind: "bool", value: false };
+        const { top, left } = first.box;
+        return this.value(first.sheet, { row: top + row, col: left + col });
+      },
+      values: (arg) =>
+        boxes(arg).flatMap(({ sheet, box }) => {
+          const cells = (box.bottom - box.top + 1) * (box.right - box.left + 1);
+          return cells > mostValues ? [] : this.valuesIn(sheet, box);
+        }),
+      sorted: (arg, along, down) => boxes(arg).every((one) => this.sorted(one, along, down)),
+    };
+  }
+
+  value(sheet: number, { row, col }: CellPoint): CellValue {
+    const { top, values } = this.column(sheet, col);
+    return values[row - top] ?? { kind: "empty" };
+  }
+
+  private valuesIn(sheet: number, box: CellBox): CellValue[] {
+    const values: CellValue[] = [];
+    const last = this.cells.used(sheet);
+    // One cell is told even when it is empty, a long column only as far as it is filled.
+    const bottom = Math.max(box.top, Math.min(box.bottom, last?.bottom ?? 0));
+    const right = Math.max(box.left, Math.min(box.right, last?.right ?? 0));
+    for (let row = box.top; row <= bottom; row++)
+      for (let col = box.left; col <= right; col++) values.push(this.value(sheet, { row, col }));
+    return values;
+  }
+
+  private has({ sheet, box }: SheetBox, kind: Kind): boolean {
+    const right = Math.min(box.right, this.cells.used(sheet)?.right ?? -1);
+    for (let col = box.left; col <= right; col++) {
+      const rows = this.column(sheet, col).rows[kind];
+      if ((rows[firstFrom(rows, box.top)] ?? Infinity) <= box.bottom) return true;
+    }
+    return false;
+  }
+
+  private errors(sheet: number, box: CellBox): CellPoint[] {
+    const right = Math.min(box.right, this.cells.used(sheet)?.right ?? -1);
+    const found: CellPoint[] = [];
+    for (let col = box.left; col <= right; col++) {
+      const rows = this.column(sheet, col).rows.error;
+      for (let index = firstFrom(rows, box.top); index < rows.length; index++) {
+        const row = rows[index] ?? Infinity;
+        if (row > box.bottom) break;
+        found.push({ row: row - box.top, col: col - box.left });
+      }
+    }
+    return found;
+  }
+
+  private column(sheet: number, col: number): Column {
+    const key = `${sheet} ${col}`;
+    const known = this.columns.get(key);
+    if (known) return known;
+    const rows: Record<Kind, number[]> = { error: [], "number as text": [], wildcard: [] };
+    const used = this.cells.used(sheet);
+    const top = used?.top ?? 0;
+    const read = used && col >= used.left && col <= used.right;
+    const values = !read
+      ? []
+      : this.cells
+          .read(sheet, { ...used, left: col, right: col })
+          .map(([cell]): CellValue => cell?.value ?? { kind: "empty" });
+    for (const [index, value] of values.entries()) {
+      if (value.kind === "error") rows.error.push(top + index);
+      if (value.kind !== "text") continue;
+      const text = value.value.trim();
+      if (text !== "" && Number.isFinite(Number(text))) rows["number as text"].push(top + index);
+      if (/[*?~]/.test(text)) rows.wildcard.push(top + index);
+    }
+    const column = { top, values, rows };
+    this.columns.set(key, column);
+    return column;
+  }
+
+  private sorted({ sheet, box }: SheetBox, along: string, down: boolean): boolean {
+    const byRow =
+      along === "row" || (along === "longest" && box.right - box.left > box.bottom - box.top);
+    const line = byRow ? { ...box, bottom: box.top } : { ...box, right: box.left };
+    const key = `${sheet} ${line.top} ${line.left} ${line.bottom} ${line.right} ${down}`;
+    const known = this.orders.get(key);
+    if (known !== undefined) return known;
+    const values = this.valuesIn(sheet, line);
+    let sorted = true;
+    let number = down ? Infinity : -Infinity;
+    let text: string | undefined;
+    for (const value of values) {
+      if (value.kind === "number") {
+        if (down ? value.value > number : value.value < number) sorted = false;
+        number = value.value;
+      } else if (value.kind === "text") {
+        const by = text === undefined ? 0 : order.compare(value.value, text);
+        if (down ? by > 0 : by < 0) sorted = false;
+        text = value.value;
+      } else if (value.kind !== "empty") sorted = false;
+    }
+    this.orders.set(key, sorted);
+    return sorted;
+  }
+}
+
+/** The place in a list of rows from which on they are at or below this one. */
+function firstFrom(rows: readonly number[], row: number): number {
+  let [from, to] = [0, rows.length];
+  while (from < to) {
+    const middle = (from + to) >> 1;
+    if ((rows[middle] ?? 0) < row) from = middle + 1;
+    else to = middle;
+  }
+  return from;
+}
+
+function sized({ top, left, bottom, right }: CellBox, like: CellBox | undefined): CellBox {
+  if (!like) return { top, left, bottom, right };
+  return { top, left, bottom: top + like.bottom - like.top, right: left + like.right - like.left };
+}

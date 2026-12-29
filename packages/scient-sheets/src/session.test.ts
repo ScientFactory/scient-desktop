@@ -668,6 +668,153 @@ describe("formulas", () => {
   });
 });
 
+// What Excel for Mac 16.118 says to each of these was looked up in Excel itself.
+describe("formulas Excel does not take", () => {
+  const taken = (text: string) => open().type("M5", text).ok;
+
+  it.each([
+    ["=COUNTBLANK(D2:D3,E2)", "COUNTBLANK has the wrong number of arguments"],
+    ["=MAX()", "MAX has the wrong number of arguments"],
+    ["=2*ROUND(D2)", "ROUND has the wrong number of arguments"],
+    ["=IF(SUM(D2,D3)>1,LEFT())", "LEFT has the wrong number of arguments"],
+    ["=SUMIFS(D2:D3,E2:E3)", "SUMIFS has the wrong number of arguments"],
+    ["=COUNTIF(5,5)", "COUNTIF needs cells where it has a value"],
+    ["=COUNTIF((5),5)", "COUNTIF needs cells where it has a value"],
+    ["=COUNTIF(-D2,5)", "COUNTIF needs cells where it has a value"],
+    ["=COUNTIF({1,2},5)", "COUNTIF needs cells where it has a value"],
+    ["=SUMIF(ABS(D2),5)", "SUMIF needs cells where it has a value"],
+    ["=SUMIFS(D2:D3,E2:E3,1,TRUE,1)", "SUMIFS needs cells where it has a value"],
+    ["=RANK(D2,3)", "RANK needs cells where it has a value"],
+    ["=SUBTOTAL(9,D2:D3,1)", "SUBTOTAL needs cells where it has a value"],
+  ])("refuses %s, with which it would call the file damaged", (text, reason) => {
+    expect(reasons(open().type("M5", text))).toEqual([`M5: ${reason}`]);
+  });
+
+  it.each([
+    "=COUNTIF((D2:D3),5)",
+    "=COUNTIF(CHOOSE(1,D2,D3),5)",
+    "=COUNTIF(INDEX(D2:D3,1),5)",
+    "=COUNTIF(MYADDIN(1),5)",
+    "=COUNTIFS(D2:D3,5,E2:E3,6)",
+    "=IF(D2,,)",
+    "=AREAS((D2,E2:E3))",
+    '=LEFT("a,b(,",2)',
+    "=LEFT(Lists!A1)",
+    "=PI()",
+    "=ROW()",
+    "=MYADDIN()",
+    '=SUM({1,2;3,4},1E+2,"3")',
+  ])("takes %s", (text) => {
+    expect(taken(text), text).toBe(true);
+  });
+});
+
+/** Compared with Excel: in each of these the engine gets another result, which would look like any other. */
+describe("results left to Excel", () => {
+  const list = (...column: readonly string[]) => {
+    const book = open(makeWorkbook({ Data: "<sheetData/>" }));
+    for (const [index, text] of column.entries()) if (text) book.type(`A${index + 1}`, text);
+    return book;
+  };
+  const noted = (result: SheetResult) => result.ok && result.notes.map((one) => one.kind);
+
+  it.each([
+    ["numbers written as text", '=COUNTIF(A1:A3,">1")', ["'1", "'2", "'10"], 5],
+    ["numbers written as text", '=COUNTIF(A1:A3,"<>"&A1)', ["'1", "'2", "'10"], 5],
+    ["a date in a criterion", '=COUNTIF(A1:A3,">=2025-01-31")', ["45688", "", ""], undefined],
+    ["an error among what is added", '=SUMIF(A1:A3,"<>7",A1:A3)', ["#N/A", "2", "3"], 1],
+    ["an error among what is added", '=SUMIFS(A1:A3,A1:A3,">0")', ["#N/A", "2", "3"], 1],
+    ["a wildcard", '=MATCH("ap*",A1:A3,0)', ["pear", "apple", ""], undefined],
+    ["a wildcard in the cell looked up", "=MATCH(A3,A1:A2,0)", ["ab", "a", "a*"], "a"],
+    ["a list that is not sorted", "=VLOOKUP(4,A1:B3,1)", ["3", "9", "1"], undefined],
+    ["the nearest", '=XLOOKUP(5,A1:A3,A1:A3,"none",-1)', ["3", "9", "1"], undefined],
+    ["a function the engine lacks", '=REGEXTEST(A1,"a")', ["a", "", ""], undefined],
+  ])("%s: %s", (_, formula, column, better) => {
+    const book = list(...column);
+    expect(noted(book.type("C1", formula))).toEqual(["waiting"]);
+    expect(book.value("C1")).toBeNull();
+    // What uses it waits as well, and both are in the file as formulas without a result.
+    book.type("C2", "=C1&1");
+    expect(book.value("C2")).toBeNull();
+    expect(book.saved("C1").xml).toMatch(/<f>.+<\/f><\/c>/);
+    expect(book.saved("C2").xml).toMatch(/<f>C1&amp;1<\/f><\/c>/);
+    expect(book.session.editText(0, { row: 0, col: 2 })).toBe(formula);
+    if (better === undefined) return;
+    // Tried again once the cells it uses allow it.
+    const others = column.flatMap((text, index) =>
+      /^['#]|\*/.test(text) ? [`A${index + 1}`] : [],
+    );
+    for (const cell of others)
+      expect(
+        book.set(cell, [[typeof better === "number" ? { number: better } : { text: better }]]).ok,
+      ).toBe(true);
+    expect(book.value("C1")).not.toBeNull();
+    expect(book.value("C2")).toBe(`${String(book.value("C1"))}1`);
+    expect(book.saved("C2").xml).toContain("<v>");
+    for (const _ of others) book.session.run({ kind: "undo" });
+    expect([book.value("C1"), book.value("C2")]).toEqual([null, null]);
+  });
+
+  it.each([
+    ['=COUNTIF(A1:A3,">1")', 2],
+    ['=COUNTIF(A1:A3,"<>b")', 3],
+    ['=SUMIF(A1:A3,">1")', 12],
+    ["=MATCH(4,A1:A3)", 2],
+    ["=MATCH(3,A1:A3,0)", 2],
+    ["=VLOOKUP(9,A1:B3,1,FALSE)", 9],
+    ["=XLOOKUP(3,A1:A3,A1:A3)", 3],
+    ["=RANK(A1,A1:A3)", 3],
+  ])("works out %s as Excel does", (formula, result) => {
+    const book = list("1", "3", "9");
+    expect(noted(book.type("C1", formula))).toEqual([]);
+    expect(book.value("C1")).toBe(result);
+  });
+
+  it("leaves only the groups with an error among them to Excel", () => {
+    const book = list("a", "b", "B", "5", "'5");
+    for (const [index, text] of ["1", "2", "#N/A", "8", "16"].entries())
+      book.type(`B${index + 1}`, text);
+    const result = (formula: string) => {
+      expect(book.type("D1", formula).ok).toBe(true);
+      return book.value("D1");
+    };
+    expect(result('=SUMIF(A1:A5,"a",B1:B5)')).toBe(1);
+    expect(result("=SUMIF(A1:A5,A1,B1)")).toBe(1);
+    expect(result("=SUMIFS(B1:B5,A1:A5,5)")).toBe(24);
+    expect(result('=AVERAGEIFS(B1:B5,A1:A5,"b",B1:B5,2)')).toBe(2);
+    expect(result('=SUMIF(A1:A5,"b",B1:B5)')).toBeNull();
+    expect(result("=SUMIF(A1:A5,A2,B1)")).toBeNull();
+    expect(result('=SUMIF(A1:A5,"<>a",B1:B5)')).toBeNull();
+    expect(result('=MAXIFS(B1:B5,A1:A5,"b*")')).toBeNull();
+    book.set("B3", [[{ number: 4 }]]);
+    expect(book.value("D1")).toBe(4);
+  });
+
+  it("works out a formula once what it looks up is typed", () => {
+    const book = list("", "S1", "S2");
+    book.type("C1", "=XLOOKUP(A1,A2:A3,A2:A3)");
+    expect(book.value("C1")).toBeNull();
+    book.type("A1", "S2");
+    expect(book.value("C1")).toBe("S2");
+  });
+
+  it("stops showing the result of a formula of the file once an edit makes it doubtful", () => {
+    const book = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${numberCell("A1", 1)}${numberCell("B1", 2)}<c r="C1"><f>SUMIF(A1:A2,1,B1:B2)</f><v>2</v></c><c r="D1"><f>C1*2</f><v>4</v></c></row><row r="2">${numberCell("A2", 1)}</row></sheetData>`,
+      }),
+    );
+    book.type("B2", "5");
+    expect([book.value("C1"), book.value("D1")]).toEqual([7, 14]);
+    book.type("B2", "#N/A");
+    expect([book.value("C1"), book.value("D1")]).toEqual([null, null]);
+    expect(book.saved("D1").xml).toContain("<f>C1*2</f></c>");
+    book.type("B2", "6");
+    expect([book.value("C1"), book.value("D1")]).toEqual([8, 16]);
+    expect(book.saved("D1").xml).toContain("<f>C1*2</f><v>16</v>");
+  });
+});
+
 describe("saving", () => {
   it("an unchanged workbook, and one with every kind of change, passes the check", () => {
     const book = open();

@@ -31,6 +31,8 @@ export interface KnownFormula extends FormulaNode {
    * never works this formula out.
    */
   readonly kept: boolean;
+  /** It fills one cell, without a mark the engine cannot write. */
+  readonly plain: boolean;
 }
 
 export interface EngineCopy {
@@ -159,6 +161,7 @@ function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<s
         text: () => shiftFormula(from.text, moved).replace(/_xl(?:fn|pm|udf|ws)\./g, ""),
         // The engine does not work out data tables, so what it shows for one is what the file holds.
         kept: formula.fills === "dataTable",
+        plain: formula.fills === "cell",
         uses:
           formula.fills === "dataTable"
             ? tableUses(formula)

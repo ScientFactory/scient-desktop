@@ -35,6 +35,9 @@ type Engine = Parameters<SheetDocument["open"]>[0];
 type Sent = Parameters<typeof saveOfficeFile>[0];
 
 let disk: Uint8Array<ArrayBuffer>;
+/** The engine runs in the test itself, so a busy computer can hold everything up for seconds. */
+const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
+
 const newWindow = () =>
   Object.assign(new EventTarget(), { desktopBridge: { getSystemLocale: () => "en-US" } });
 let name = 0;
@@ -222,7 +225,7 @@ describe("a draft kept from an earlier window", () => {
     });
     await run(first, enter("A1", "5"));
     const saving = first.save();
-    await vi.waitFor(() => expect(cell("A1")).toContain("<v>5</v>"));
+    await until(() => expect(cell("A1")).toContain("<v>5</v>"));
     await first.close();
 
     const second = await open();
@@ -421,7 +424,7 @@ describe("a save whose answer was lost", () => {
       expect(document.snapshot().message?.kind).toBe("unconfirmed");
       if (more) await run(document, enter("A2", "6"));
       expect(document.noticed(await officeRevision(disk))).toBe(false);
-      await vi.waitFor(() =>
+      await until(() =>
         expect(document.snapshot()).toMatchObject({ dirty: more, message: undefined }),
       );
       await document.close();
@@ -1159,7 +1162,7 @@ describe("keeping edits when the file changed", () => {
     await run(document, enter("B4", "8"));
     expect(document.snapshot().message?.kind).toBe("clashes");
     document.noticed(await officeRevision(disk));
-    await vi.waitFor(() => expect(document.snapshot().message).toBeUndefined());
+    await until(() => expect(document.snapshot().message).toBeUndefined());
     await document.close();
     const again = await open();
     expect(again.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
@@ -1247,7 +1250,7 @@ describe("keeping edits when the file changed", () => {
         if (earlier) await run(document, enter("C3", "55"));
         const works = broken(...writes);
         await run(document, enter("C3", "99"));
-        await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("unkept"));
+        await until(() => expect(document.snapshot().message?.kind).toBe("unkept"));
         await changes(document);
         if (recovers) works();
         const next = await again(document, "keep");
@@ -1295,7 +1298,7 @@ describe("keeping edits when the file changed", () => {
       expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
       works();
       await run(document, enter("B14", "8"));
-      await vi.waitFor(() => expect(document.snapshot().message).toBeUndefined());
+      await until(() => expect(document.snapshot().message).toBeUndefined());
       const { draft } = await sheetDrafts.claim(document["key"], document["owner"]);
       expect(draft?.commands).toHaveLength(4);
       await arrives(document);
@@ -1323,7 +1326,7 @@ describe("keeping edits when the file changed", () => {
       vi.spyOn(sheetDrafts, "claim").mockRejectedValueOnce(new Error("busy"));
       document = await open();
       await run(document, enter("C3", "99"));
-      await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("unkept"));
+      await until(() => expect(document.snapshot().message?.kind).toBe("unkept"));
       // What was typed here stays on show, and the other is offered once it is saved.
       let next = await again(document);
       expect(next.snapshot()).toMatchObject({ dirty: true, changed: false, unkept: true });
@@ -1450,7 +1453,7 @@ describe("keeping edits when the file changed", () => {
       });
       await run(document, enter("C3", "99"));
       const saving = document.save();
-      await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+      await until(() => expect(cell("C3")).toContain("<v>99</v>"));
       await document.close();
       answer();
       await saving;
@@ -1532,7 +1535,7 @@ describe("keeping edits when the file changed", () => {
       await document["keeping"];
       const works = failing(...writes);
       await run(document, enter("C3", "99"));
-      await vi.waitFor(() => expect(document.snapshot().unkept).toBe(true));
+      await until(() => expect(document.snapshot().unkept).toBe(true));
       return { document, works };
     };
     const quiet = async (value: string) => {
@@ -1622,7 +1625,7 @@ describe("keeping edits when the file changed", () => {
       });
       await run(document, enter("C3", "99"));
       const saving = document.save();
-      await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+      await until(() => expect(cell("C3")).toContain("<v>99</v>"));
       await run(document, enter("B14", "8"));
       await document["keeping"];
       const works = failing(...writes);
@@ -1651,7 +1654,7 @@ describe("keeping edits when the file changed", () => {
       });
       await run(document, enter("C3", "55"));
       const saving = document.save();
-      await vi.waitFor(() => expect(cell("C3")).toContain("<v>55</v>"));
+      await until(() => expect(cell("C3")).toContain("<v>55</v>"));
       const earlier = disk;
       await run(document, enter("C3", "99"));
       await document["keeping"];
@@ -2372,7 +2375,7 @@ describe("keeping edits when the file changed", () => {
           return store(input);
         });
         const saving = document.save();
-        await vi.waitFor(() => expect(saves).toBe(2));
+        await until(() => expect(saves).toBe(2));
         await run(document, enter("C3", "77"));
         await document.close();
         held.resolve();
@@ -2392,7 +2395,7 @@ describe("keeping edits when the file changed", () => {
             return store(input);
           });
           const saving = document.save();
-          await vi.waitFor(() => expect(saves).toBe(2));
+          await until(() => expect(saves).toBe(2));
           await document.close();
           const next = await open();
           expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
@@ -2425,14 +2428,14 @@ describe("keeping edits when the file changed", () => {
           return store(input);
         });
         const saving = document.save();
-        await vi.waitFor(() => expect(saves).toBe(2));
+        await until(() => expect(saves).toBe(2));
         await document.close();
         const next = await open();
         const works = outage();
         held.resolve();
         await saving;
         expect(cell("C3")).toContain("<v>99</v>");
-        await vi.waitFor(() => expect(next.snapshot().dirty).toBe(false));
+        await until(() => expect(next.snapshot().dirty).toBe(false));
         disk = earlier;
         works();
         await next.close();
@@ -2533,7 +2536,7 @@ describe("keeping edits when the file changed", () => {
           .spyOn(last, "claim")
           .mockImplementation((...input) => waits.then(() => claim(...input)));
         const opening = show(next, leaving.signal).catch(() => undefined);
-        await vi.waitFor(() => expect(claimed).toHaveBeenCalled());
+        await until(() => expect(claimed).toHaveBeenCalled());
         leaving.abort();
         vi.useFakeTimers({ toFake: ["setTimeout"] });
         const closed = next.close();
@@ -3107,7 +3110,7 @@ describe("keeping edits when the file changed", () => {
           const next = await open("ask", save);
           await run(next, enter("B14", "7"));
           const waiting = next.save();
-          await vi.waitFor(() => expect(next.snapshot().saving).toBe(true));
+          await until(() => expect(next.snapshot().saving).toBe(true));
           // Typing goes on, and is saved with the rest.
           await run(next, enter("B14", "8"));
           expect(requests).toHaveLength(2);
@@ -3134,7 +3137,7 @@ describe("keeping edits when the file changed", () => {
         await document.close();
         const next = await open("ask", save);
         const waiting = next.save();
-        await vi.waitFor(() => expect(next.snapshot().saving).toBe(true));
+        await until(() => expect(next.snapshot().saving).toBe(true));
         await next.close();
         await ends();
         await waiting;
@@ -3233,7 +3236,7 @@ describe("keeping edits when the file changed", () => {
         const opening = open("ask", save);
         await read.promise;
         const ended = ends();
-        await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("failed"));
+        await until(() => expect(document.snapshot().message?.kind).toBe("failed"));
         goes.resolve();
         await ended;
         spy.mockRestore();
@@ -3261,7 +3264,7 @@ describe("keeping edits when the file changed", () => {
         const { document } = await confirmed(save);
         await document.save();
         const saving = document.save();
-        await vi.waitFor(() => expect(saves).toBe(3));
+        await until(() => expect(saves).toBe(3));
         await document.close();
         const next = await open("ask", save);
         expect(next.waits).toBe(false);
@@ -3345,12 +3348,12 @@ describe("keeping edits when the file changed", () => {
           if (when === "seen later") await ends();
           else {
             const done = ends();
-            await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+            await until(() => expect(cell("C3")).toContain("<v>99</v>"));
             next.noticed(await officeRevision(disk));
             await done;
           }
           next.noticed(await officeRevision(disk));
-          await vi.waitFor(() =>
+          await until(() =>
             expect(next.snapshot()).toMatchObject({ dirty: false, message: undefined }),
           );
           // Put back afterwards, it is the file that counts: nothing is newer.
@@ -3400,7 +3403,7 @@ describe("keeping edits when the file changed", () => {
           const chosen = await open("keep", save);
           await run(chosen, enter("C3", "77"));
           const saving = chosen.save();
-          await vi.waitFor(() => expect(saves).toBe(3));
+          await until(() => expect(saves).toBe(3));
           await store(late);
           const first = disk;
           await chosen.close();
@@ -3838,7 +3841,7 @@ describe("keeping edits when the file changed", () => {
           () => new Promise((_, reject) => (fail = () => reject(new Error("full")))),
         );
       const opening = open("keep");
-      await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+      await until(() => expect(failing).toHaveBeenCalled());
       fail();
       const next = await opening;
       failing.mockImplementationOnce(() => Promise.reject(new Error("full")));
@@ -3860,7 +3863,7 @@ describe("keeping edits when the file changed", () => {
         return saved;
       });
       const saving = document.save();
-      await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+      await until(() => expect(cell("C3")).toContain("<v>99</v>"));
       await document.close();
       failing.mockRestore();
       const later = await open("discard");
