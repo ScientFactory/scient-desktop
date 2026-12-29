@@ -5,7 +5,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
-import { failedComputeStart } from "./ComputeFailures.ts";
+import type { ComputeRunStatus } from "./ComputeCallFacts.ts";
+import {
+  computeToolFailure,
+  failedComputeStart,
+  type ComputeToolFailure,
+} from "./ComputeFailures.ts";
 import {
   notebookRunAttribution,
   type FailureAttribution,
@@ -16,6 +21,33 @@ import type { OperationObservation } from "./OperationAnalytics.ts";
 /** Why a run ended short, kept beside its outcome or error object; never its message. */
 type NotebookRunFacts = FailureAttribution | "stopped";
 const marked = new WeakMap<object, NotebookRunFacts>();
+
+/** What an agent's call says of a run it waited for: how its code ended, and what else went wrong. */
+interface FreshRunCall {
+  readonly runStatus?: ComputeRunStatus;
+  readonly failure?: ComputeToolFailure;
+}
+const calls = new WeakMap<object, FreshRunCall>();
+
+/** How the code stood when a run failed for a reason of its own; absent when it never ran. */
+const RUN_STATUS_AT: Partial<Record<NotebookRunFailure, ComputeRunStatus>> = {
+  "cells-incomplete": "lost",
+  "output-copy-failed": "succeeded",
+  "notebook-not-saved": "succeeded",
+  "no-results": "succeeded",
+  "project-changed": "succeeded",
+  "publication-failed": "succeeded",
+};
+
+const notebookFailure = (attribution: FailureAttribution): ComputeToolFailure => ({
+  failureClass: "compute_notebook_failed",
+  failureOwner: attribution.failureOwner,
+  facts: { failureCategory: attribution.failureCategory },
+});
+
+/** An outcome no one marked says only that its run ended, or nothing when it did not succeed. */
+export const freshRunCall = (outcome: object): FreshRunCall =>
+  calls.get(outcome) ?? (fieldOf(outcome, "_tag") === "failed" ? {} : { runStatus: "succeeded" });
 
 /** A failed outcome whose closed reason the observer reads; the outcome itself is unchanged. */
 export function failedNotebookRun(
@@ -29,6 +61,34 @@ export function failedNotebookRun(
       ? notebookRunAttribution(failure)
       : failure,
   );
+  // Facts given whole are a cell's own: its code ran and failed.
+  if (failure === "stopped") calls.set(outcome, { runStatus: "cancelled" });
+  else if (typeof failure !== "string") calls.set(outcome, { runStatus: "failed" });
+  else {
+    const runStatus = RUN_STATUS_AT[failure];
+    calls.set(outcome, {
+      ...(runStatus === undefined ? {} : { runStatus }),
+      failure: notebookFailure(notebookRunAttribution(failure)),
+    });
+  }
+  return outcome;
+}
+
+/** A failed outcome of a script whose run ended in this state. */
+export function endedFreshRun(runStatus: ComputeRunStatus, message: string) {
+  const outcome = { _tag: "failed" as const, message };
+  calls.set(outcome, { runStatus });
+  return outcome;
+}
+
+/** A failed outcome of a run whose session never started, so none of its code ran. */
+export function unstartedFreshRun(start: ComputeToolFailure, message: string) {
+  const outcome = { _tag: "failed" as const, message };
+  marked.set(outcome, {
+    failureOwner: start.failureOwner,
+    failureCategory: start.facts?.failureCategory ?? "unknown",
+  });
+  calls.set(outcome, { runStatus: "cancelled", failure: start });
   return outcome;
 }
 
@@ -53,8 +113,17 @@ function errorFacts(error: unknown): NotebookRunFacts {
 }
 
 /** An error as a failed outcome, for a sweep that goes on: it keeps whose failure it was. */
-export const failedNotebookRunFrom = (error: { readonly message: string }) =>
-  failedNotebookRun(errorFacts(error), error.message);
+export function failedNotebookRunFrom(error: {
+  readonly message: string;
+  readonly cause?: unknown;
+}) {
+  const start = computeToolFailure(error);
+  if (start?.facts?.failureStep !== undefined) return unstartedFreshRun(start, error.message);
+  const facts = errorFacts(error);
+  const outcome = failedNotebookRun(facts, error.message);
+  if (facts !== "stopped") calls.set(outcome, { failure: notebookFailure(facts) });
+  return outcome;
+}
 
 export interface NotebookRunDimensions {
   readonly trigger: "user" | "agent";

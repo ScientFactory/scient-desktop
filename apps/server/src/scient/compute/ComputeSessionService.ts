@@ -2718,6 +2718,7 @@ const make = Effect.gen(function* () {
   ) =>
     markComputeFailure(computeError("start", reason, message, cause), {
       managed: live.chosenRuntime?.source === "managed",
+      ...(live.chosenRuntime === undefined ? {} : { runtime: live.chosenRuntime }),
       ...live.startChoice,
       ...mark,
     });

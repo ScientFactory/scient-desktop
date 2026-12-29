@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
+import { atComputeStep, noteFreshRun } from "../../../telemetry/ComputeCallFacts.ts";
 import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
 import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
 
@@ -95,9 +96,11 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
   const scriptPath = yield* projectFilePath(scope, input.path);
   const inputs =
     input.inputs === undefined ? undefined : yield* declaredInputs(scope, input.inputs);
+  yield* atComputeStep("execution");
   const outcome = yield* scope.gateway
     .rerunResults({
       cwd: scope.cwd,
@@ -118,6 +121,8 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
       Effect.timeoutOption(Duration.seconds(input.waitSeconds ?? DEFAULT_WAIT_SECONDS)),
       Effect.mapError(computeFailed),
     );
+  yield* atComputeStep("output");
+  yield* noteFreshRun(Option.getOrUndefined(outcome));
   if (Option.isNone(outcome))
     return {
       status: "running" as const,

@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 
 import type { ComputeStartFacts, ComputeStartStep } from "./ComputeFailures.ts";
 import { computeSessionKind, type ComputeSessionKind } from "./ComputeSessionAnalytics.ts";
-import { ToolFailureNote } from "./ScientMcpAnalytics.ts";
+import { freshRunCall } from "./NotebookRunAnalytics.ts";
+import { noteToolFailureClass, ToolFailureNote } from "./ScientMcpAnalytics.ts";
 
 /**
  * How far an agent's Compute call got. A failed session start names its own step instead
@@ -58,6 +59,29 @@ export const atComputeStep = Effect.fnUntraced(function* (step: ComputeCallStep)
 export const noteComputeCall = Effect.fnUntraced(function* (facts: ComputeCallFacts) {
   const note = yield* ToolFailureNote;
   if (note !== undefined) note.compute = { ...note.compute, ...facts };
+});
+
+/** Drops what a call noted of a session it no longer uses, so the next one starts from nothing. */
+export const forgetComputeSession = Effect.fnUntraced(function* () {
+  const note = yield* ToolFailureNote;
+  if (note?.compute === undefined) return;
+  const {
+    runtimeSource: _source,
+    runtimeOrigin: _origin,
+    runtimeVersion: _version,
+    sessionUse: _use,
+    ...kept
+  } = note.compute;
+  note.compute = kept;
+});
+
+/** Notes how a notebook or script run ended for the call that waited for it. */
+export const noteFreshRun = Effect.fnUntraced(function* (outcome: object | undefined) {
+  if (outcome === undefined) return yield* noteComputeCall({ runStatus: "running" });
+  const { runStatus, failure } = freshRunCall(outcome);
+  yield* noteComputeCall({ ...(runStatus === undefined ? {} : { runStatus }), ...failure?.facts });
+  if (failure !== undefined)
+    yield* noteToolFailureClass(failure.failureClass, failure.failureOwner);
 });
 
 /** The runtime's closed categories; its path, name and environment never leave this function. */

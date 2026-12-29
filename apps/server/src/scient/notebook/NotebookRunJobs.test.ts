@@ -5,7 +5,37 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { ComputeResultsError } from "@t3tools/contracts/scientComputeResults";
+import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { freshRunCall } from "../../telemetry/NotebookRunAnalytics.ts";
 import { makeNotebookRunJobs } from "./NotebookRunJobs.ts";
+
+// regression: a job turned its error into a bare failed outcome, so a missing Python read as code.
+it.effect("keeps why a run never started, or that it was stopped, for the agent that waited", () =>
+  Effect.gen(function* () {
+    const jobs = yield* makeNotebookRunJobs;
+    const start = markComputeFailure(
+      { _tag: "ComputeOperationError", operation: "start", reason: "runtime-missing" },
+      { step: "discovery", problem: "none-found" },
+    );
+    const job = yield* jobs.start("project/notebook", () =>
+      Effect.fail(new ComputeResultsError({ message: "No Python was found.", cause: start })),
+    );
+    const outcome = yield* jobs.wait("project/notebook", job.runId);
+    expect(outcome).toEqual({ _tag: "failed", message: "No Python was found." });
+    expect(freshRunCall(outcome)).toMatchObject({
+      runStatus: "cancelled",
+      failure: {
+        failureClass: "compute_runtime_missing",
+        failureOwner: "environment",
+        facts: { failureStep: "discovery", runtimeProblem: "none-found" },
+      },
+    });
+    const running = yield* jobs.start("other/notebook", () => Effect.never);
+    const stopped = yield* jobs.stop("other/notebook", running.runId);
+    expect(freshRunCall(stopped!.outcome!)).toEqual({ runStatus: "cancelled" });
+  }).pipe(Effect.scoped),
+);
 
 it.effect("keeps an accepted run after its caller stops waiting", () =>
   Effect.gen(function* () {

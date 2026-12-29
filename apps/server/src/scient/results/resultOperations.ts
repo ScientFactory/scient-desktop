@@ -29,6 +29,9 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
 import type * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
+import { computeRunStatus } from "../../telemetry/ComputeCallFacts.ts";
+import { failedStartOf } from "../../telemetry/ComputeFailures.ts";
+import { endedFreshRun, unstartedFreshRun } from "../../telemetry/NotebookRunAnalytics.ts";
 import type { ComputeRpcGateway } from "../compute/ComputeRpcGateway.ts";
 import type { makeNotebookRuns } from "../notebook/notebookRuns.ts";
 import type { ComputeRuntimeDescriptor } from "../compute/ComputeSessionService.ts";
@@ -378,10 +381,19 @@ export function makeResultOperations(input: {
         ),
       ),
     );
-    return yield* Effect.raceFirst(
+    const outcome = yield* Effect.raceFirst(
       input.results.publication(resultsProject.projectId, sessionId, executionId),
       stopped,
     );
+    if (outcome._tag !== "failed") return outcome;
+    // Telemetry only: whether the script's session never started, or its code failed.
+    const unstarted = failedStartOf(sessionId);
+    if (unstarted !== undefined) return unstartedFreshRun(unstarted, outcome.message);
+    const executions = yield* input.gateway
+      .listExecutions({ cwd: resultsProject.root, sessionId, limit: 200 })
+      .pipe(Effect.orElseSucceed(() => []));
+    const ended = executions.find((entry) => entry.request.executionId === executionId)?.result;
+    return ended == null ? outcome : endedFreshRun(computeRunStatus(ended.status), outcome.message);
   });
 
   /** Every linked result in a Markdown manuscript, with the state the editor would show. */

@@ -20,6 +20,7 @@ import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts"
 import {
   atComputeStep,
   computeSessionFacts,
+  forgetComputeSession,
   noteComputeCall,
   type ComputeCallFacts,
 } from "../../../telemetry/ComputeCallFacts.ts";
@@ -297,7 +298,10 @@ export const useOwnedSession = <A, E extends { readonly message: string }, R>(
   const attempt = ownedSession(scope, requestedLanguage, owner).pipe(Effect.flatMap(use));
   return attempt.pipe(
     Effect.catchIf(sessionClosed, () =>
-      noteComputeCall({ sessionRetried: true }).pipe(Effect.andThen(attempt)),
+      forgetComputeSession().pipe(
+        Effect.andThen(noteComputeCall({ sessionRetried: true })),
+        Effect.andThen(attempt),
+      ),
     ),
     Effect.mapError(computeFailed),
   );

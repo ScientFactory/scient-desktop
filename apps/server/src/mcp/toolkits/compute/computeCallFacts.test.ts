@@ -18,7 +18,16 @@ import * as Stream from "effect/Stream";
 import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
-import { markComputeFailure, rememberFailedStart } from "../../../telemetry/ComputeFailures.ts";
+import {
+  computeToolFailure,
+  markComputeFailure,
+  rememberFailedStart,
+} from "../../../telemetry/ComputeFailures.ts";
+import {
+  failedNotebookRun,
+  failedNotebookRunFrom,
+  unstartedFreshRun,
+} from "../../../telemetry/NotebookRunAnalytics.ts";
 import {
   noteToolFailure,
   scientToolOutcome,
@@ -26,7 +35,13 @@ import {
   type ToolFailureFacts,
 } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
-import { runScientCompute, runScientComputeFile } from "./handlers.ts";
+import {
+  listScientComputeInventory,
+  readScientComputeOutput,
+  runScientCompute,
+  runScientComputeFile,
+} from "./handlers.ts";
+import { runScientResults } from "./resultHandlers.ts";
 
 const THREAD = "thread-call-facts";
 const PRIVATE = "C:\\Users\\private\\patients.csv";
@@ -273,6 +288,100 @@ describe("what an agent's Compute call reports", () => {
       );
       expect(submits).toBe(2);
       expect(sent).toMatchObject({ outcome: "ok", sessionRetried: true });
+    }),
+  );
+
+  // regression: the retry's failure was reported with the runtime of the session that closed.
+  it.effect("drops the closed session's runtime when its replacement cannot start", () =>
+    Effect.gen(function* () {
+      let looked = 0;
+      const sent = yield* reported(
+        runScientCompute({ code: "1" }),
+        gateway({
+          ownedSessions: () => Effect.succeed((looked += 1) === 1 ? [session({ runtime })] : []),
+          submitExecution: () => Effect.fail(failure("session-not-running")),
+          startSession: () =>
+            Effect.fail(markComputeFailure(failure("capacity-reached"), { step: "admission" })),
+        }),
+      );
+      expect(sent).toMatchObject({
+        sessionRetried: true,
+        sessionUse: "started",
+        failureStep: "admission",
+        failureClass: "compute_capacity_reached",
+      });
+      expect(sent).not.toHaveProperty("runtimeSource");
+      expect(sent).not.toHaveProperty("runtimeVersion");
+    }),
+  );
+
+  // regression: noting the language decoded an argument the named session ignores.
+  it.effect("runs in a named session whatever its ignored language says", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* reported(
+          runScientCompute({ code: "1", session: "session", language: " " }),
+          gateway({ listSessions: () => Effect.succeed([session()]) }),
+        ),
+      ).toMatchObject({ outcome: "ok", language: "python", sessionUse: "named" });
+    }),
+  );
+
+  it.effect("places a failed read of a run, and an inventory that could not be read", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* reported(
+          readScientComputeOutput({ session: "session" }),
+          gateway({ listExecutions: () => Effect.fail(failure("persistence-failed")) }),
+        ),
+      ).toMatchObject({ outcome: "error", failureStep: "session" });
+      expect(
+        yield* reported(
+          listScientComputeInventory(),
+          gateway({ runtimeInventory: () => Effect.fail(failure("operation-failed")) }),
+        ),
+      ).toMatchObject({ outcome: "error", failureStep: "operation" });
+    }),
+  );
+
+  it.effect("tells a fresh run's failed code from one that never started or was stopped", () =>
+    Effect.gen(function* () {
+      const rerun = (outcome: object) =>
+        reported(
+          runScientResults({ path: "analysis.ipynb" }),
+          gateway({ rerunResults: () => Effect.succeed(outcome) }),
+        );
+      const start = markComputeFailure(failure("runtime-missing"), {
+        step: "discovery",
+        problem: "none-found",
+      });
+      const unstarted = {
+        runStatus: "cancelled",
+        failureClass: "compute_runtime_missing",
+        failureOwner: "environment",
+        failureStep: "discovery",
+        runtimeProblem: "none-found",
+      };
+      expect(yield* rerun(unstartedFreshRun(computeToolFailure(start)!, "private"))).toMatchObject(
+        unstarted,
+      );
+      expect(
+        yield* rerun(failedNotebookRunFrom({ message: "private", cause: start })),
+      ).toMatchObject(unstarted);
+      const code = yield* rerun(
+        failedNotebookRun({ failureOwner: "code", failureCategory: "code-error" }, "private"),
+      );
+      expect(code).toMatchObject({ outcome: "ok", runStatus: "failed" });
+      expect(code).not.toHaveProperty("failureClass");
+      const stopped = yield* rerun(failedNotebookRun("stopped", "private"));
+      expect(stopped).toMatchObject({ runStatus: "cancelled" });
+      expect(stopped).not.toHaveProperty("failureClass");
+      expect(yield* rerun(failedNotebookRun("publication-failed", "private"))).toMatchObject({
+        runStatus: "succeeded",
+        failureClass: "compute_notebook_failed",
+        failureOwner: "scient",
+        failureCategory: "publication-failed",
+      });
     }),
   );
 

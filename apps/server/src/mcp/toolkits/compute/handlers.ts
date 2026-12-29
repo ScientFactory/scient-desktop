@@ -579,13 +579,15 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
   readonly includeImages?: boolean | undefined;
 }) {
   const scope = yield* agentScope();
-  yield* noteComputeCall({ language: agentComputeLanguageId(input.language), entry: "console" });
+  yield* noteComputeCall({ entry: "console" });
   const requestedSession =
     input.session === undefined ? undefined : yield* requireSession(scope, input.session);
   yield* atComputeStep("request");
   const language =
     requestedSession?.languageId ??
     (input.language === undefined ? undefined : agentComputeLanguageId(input.language));
+  // A session the call names decides the language, so an argument it ignores is never read.
+  yield* noteComputeCall({ language: language ?? agentComputeLanguageId() });
   const file = yield* matchSavedScript(scope, input.code, language);
   if (file !== undefined) yield* noteComputeCall({ entry: "file" });
   const { held, execution } = yield* inAgentSession(
@@ -1147,6 +1149,7 @@ export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(f
   readonly session?: string | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
   const relativePath = yield* projectFilePath(scope, input.path);
   const fileLanguage = isNotebookPath(relativePath) ? null : fileSessionLanguage(relativePath);
   if (fileLanguage === undefined) {
@@ -1155,6 +1158,7 @@ export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(f
       "Save as .ipynb or as a script in a Compute language: .py, .r, .jl, .sql or .m.",
     );
   }
+  yield* atComputeStep("session");
   const sessions: ReadonlyArray<ComputeSessionRecord> =
     input.session !== undefined
       ? [yield* requireSession(scope, input.session, "existing")]
@@ -1186,6 +1190,7 @@ export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(f
       `Session '${sessions[0]?.sessionId}' runs ${language}. Save it as .ipynb or with that language's extension.`,
     );
   }
+  yield* atComputeStep("output");
   const saved = yield* scope.gateway
     .saveSessionFile({ cwd: scope.cwd, sessions, relativePath })
     .pipe(
@@ -1220,7 +1225,9 @@ export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(
   readonly includeImages?: boolean | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("session");
   const named = yield* findSession(scope, input.session);
+  if (named !== null) yield* noteSession(named, { sessionUse: "named" });
   const waitSeconds = input.waitSeconds ?? 0;
   const includeImages = input.includeImages ?? true;
   if (input.run === undefined) {
@@ -1274,6 +1281,8 @@ const describeSessionRun = Effect.fn("ScientComputeToolkit.describeSessionRun")(
   waitSeconds: number,
   includeImages: boolean,
 ) {
+  yield* atComputeStep("execution");
+  yield* noteSession(session);
   const { session: current, execution } = yield* waitedRun(scope, session, runId, waitSeconds);
   return {
     ...(execution === null
@@ -1359,6 +1368,7 @@ const listScientComputeVariables = Effect.fn("ScientComputeToolkit.variables")(f
 }) {
   const scope = yield* agentScope();
   const session = yield* requireSession(scope, input.session);
+  yield* atComputeStep("operation");
   const snapshot = yield* scope.gateway
     .inspectVariables({
       cwd: scope.cwd,
@@ -1384,6 +1394,7 @@ const controlScientCompute = Effect.fn("ScientComputeToolkit.control")(function*
 }) {
   const scope = yield* agentScope();
   const session = yield* requireSession(scope, input.session);
+  yield* atComputeStep("operation");
   const command = {
     cwd: scope.cwd,
     sessionId: session.sessionId,
@@ -1526,6 +1537,7 @@ const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (in
 
 export const listScientComputeInventory = Effect.fn("ScientComputeToolkit.inventory")(
   function* () {
+    yield* atComputeStep("operation");
     const gateway = yield* ComputeMcpGateway;
     const cwd = yield* consumeAgentWorkspace().pipe(
       Effect.map((workspace) => workspace.binding.canonicalRoot),

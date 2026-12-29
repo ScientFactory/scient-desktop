@@ -46,7 +46,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
-import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { failedStartOf, markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 import { markPackageInstallFailure } from "../../telemetry/PackageInstallAnalytics.ts";
 import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import {
@@ -1303,6 +1303,12 @@ describe("compute session analytics", () => {
           yield* waitForExecution(ComputeExecutionId.make("waiting"), "cancelled");
         }),
       );
+      // What the agent's own call reports, though the session's record never got its runtime.
+      expect(failedStartOf(SESSION_ID)?.facts).toMatchObject({
+        failureStep: "connection",
+        runtimeSource: entry.source,
+        runtimeVersion: "3.12.0",
+      });
       const failure = {
         runtimeSource: entry.source,
         runtimeVersion: "3.12.0",

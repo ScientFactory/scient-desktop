@@ -38,6 +38,7 @@ import {
   atComputeStep,
   computeRunStatus,
   noteComputeCall,
+  noteFreshRun,
   worstRunStatus,
 } from "../../../telemetry/ComputeCallFacts.ts";
 import { notebookSourceDigest } from "../../../scient/notebook/notebookRevisionSource.ts";
@@ -756,10 +757,7 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       })
       .pipe(Effect.mapError(computeFailed));
     yield* atComputeStep("output");
-    yield* noteComputeCall({
-      runStatus:
-        outcome === undefined ? "running" : outcome._tag === "failed" ? "failed" : "succeeded",
-    });
+    yield* noteFreshRun(outcome);
     return {
       ...describeNotebook(yield* requireNotebook(scope, input.path)),
       freshRun: current ?? { ...freshRun, ...(outcome === undefined ? {} : { outcome }) },

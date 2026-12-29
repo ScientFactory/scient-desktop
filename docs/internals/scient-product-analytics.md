@@ -1210,7 +1210,8 @@ Each comes from the service that owns the outcome, at a seam other changes shoul
   `empty-notebook`, `project-changed`, `not-a-notebook`, `notebook-busy` (`input`),
   `output-copy-failed`, `publication-failed` (`scient`), `no-results` (a sweep setting that wrote
   none, `code`), `notebook-not-saved` (`unknown`: the file may have been edited meanwhile) or
-  `cells-incomplete` (the session ended first; its own end says why). A run whose cells finished
+  `cells-incomplete` (the session ended first; its own end says why). Up to 0.6.45 a session that
+  never started was reported as `cancelled` or `cells-incomplete`. A run whose cells finished
   but whose results or notebook could not be saved is `failed`. A sweep that saved any setting
   completes. Stop, and interrupting a cell, is `cancelled`. Cells run interactively stay
   `compute-run` events with `entry: cell`; cells of a fresh run carry `lifetime: fresh`.
@@ -1243,7 +1244,10 @@ optional, and a field that is not known is left out rather than guessed.
   `runStatus: failed` is code that ran and failed. `runStatus` is `succeeded`, `failed`,
   `cancelled`, `lost`, `queued` or `running` (still going when the wait ended); a notebook run
   reports its worst cell. A run whose session never started is `ok` with `cancelled` or `lost` and
-  carries the start's `failureStep`, `failureClass` and owner.
+  carries the start's `failureStep`, `failureClass` and owner. Count runs that never started by that
+  step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook or
+  results run whose code may have succeeded but whose notebook or results could not be saved, with
+  the `notebook-run` reason in `failureCategory`.
 - **Why:** the typed reason is `failureClass` (`compute_capacity_reached`, `compute_runtime_missing`,
   `compute_session_not_running`, ...), with the owner and `failureCategory` from the rule above. A
   call Scient's tools refuse themselves has a class from `ComputeRefusal`
