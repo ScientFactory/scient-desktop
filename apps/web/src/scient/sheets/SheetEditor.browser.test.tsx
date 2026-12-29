@@ -1,8 +1,8 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { moveWorkspaceFocus } from "~/lib/workspaceFocus";
-import { openSheet } from "../../../test/openSheet";
+import { openSheet, until } from "../../../test/openSheet";
 
 const typing = () =>
   Object.keys(localStorage).filter((key) => key.startsWith("scient:sheet-typing:"));
@@ -13,7 +13,7 @@ it("can be left and used with the keyboard alone", async () => {
   const field = root.querySelector("textarea")!;
   expect(root.getAttribute("aria-readonly")).toBe("false");
   root.focus();
-  await vi.waitFor(() => expect(document.activeElement).toBe(field));
+  await until(() => expect(document.activeElement).toBe(field));
   moveWorkspaceFocus(1);
   const toolbar = panel.querySelector("[data-sheet-toolbar]")!;
   expect(toolbar.contains(document.activeElement)).toBe(true);
@@ -30,7 +30,7 @@ it("offers the other readings of every column that was pasted, also to the keybo
   const data = new DataTransfer();
   data.setData("text/plain", Array.from({ length: 6 }, () => "1e5").join("\t"));
   field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
-  const notes = await vi.waitFor(() => {
+  const notes = await until(() => {
     const status = root.querySelector('[role="status"]')!;
     expect(status.querySelectorAll("button")).toHaveLength(6);
     return status;
@@ -47,7 +47,7 @@ it("offers the other readings of every column that was pasted, also to the keybo
   expect(document.activeElement).toBe(field);
   moveWorkspaceFocus(1);
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(notes.querySelectorAll("button")[0]!.textContent).toBe("Text"));
+  await until(() => expect(notes.querySelectorAll("button")[0]!.textContent).toBe("Text"));
   expect(grid.active()).toEqual({ row: 2, col: 1 });
   expect(document.activeElement).toBe(field);
 });
@@ -71,7 +71,7 @@ it("shows why a formula was refused without covering the formula", async () => {
   root.focus();
   grid.select({ row: 2, col: 1 });
   await userEvent.keyboard("=COUNTBLANK(A1:A3,2,3,4,5){Enter}");
-  await vi.waitFor(() =>
+  await until(() =>
     expect(root.querySelector('[role="status"]')?.textContent).toContain("COUNTBLANK"),
   );
   const [typed, said] = [field, root.querySelector('[role="status"]')].map((one) =>
@@ -95,5 +95,5 @@ it("writes down what is typed with every key, until it is entered or given up", 
   await userEvent.keyboard("{Escape}");
   expect(typing()).toEqual([]);
   await userEvent.keyboard("43{Enter}");
-  await vi.waitFor(() => expect(typing()).toEqual([]));
+  await until(() => expect(typing()).toEqual([]));
 });

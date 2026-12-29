@@ -11,6 +11,9 @@ import { render } from "./render";
 
 import "~/index.css";
 
+/** Waits for the workbook's worker, which can take seconds to start on a busy computer. */
+export const until = <T,>(check: () => T) => vi.waitFor(check, { timeout: 10_000 });
+
 /** Shows a workbook open for editing, in a panel whose width can change. */
 export async function openSheet() {
   const rows = Array.from(
@@ -60,7 +63,7 @@ export async function openSheet() {
       { container: panel },
     ),
   );
-  const grid = await vi.waitFor(() => {
+  const grid = await until(() => {
     const handle = sheet?.snapshot().grid;
     if (!handle?.rect({ top: 0, left: 0, bottom: 0, right: 0 }))
       throw new Error("Waiting for cells");
@@ -70,7 +73,7 @@ export async function openSheet() {
   const canvas = root.querySelector("canvas")!;
   const resize = async (width: number) => {
     panel.style.width = `${width}px`;
-    await vi.waitFor(() => expect(canvas.clientWidth).toBe(root.clientWidth));
+    await until(() => expect(canvas.clientWidth).toBe(root.clientWidth));
   };
   const dispose = cleanup.move();
   return { root, grid, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
