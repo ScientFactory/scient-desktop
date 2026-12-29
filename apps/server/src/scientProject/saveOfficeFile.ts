@@ -1,11 +1,16 @@
 import { OfficeSaveError, OFFICE_SAVE_MAX_BYTES } from "@t3tools/contracts/scientProject";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Yauzl from "yauzl";
+import { ServerConfig } from "../config.ts";
 import { WorkspaceFileSystem } from "../workspace/WorkspaceFileSystem.ts";
 import { workspaceEntryDisposition } from "../scient/workspace/WorkspaceEntryPolicy.ts";
 import { revisionForBytes } from "../scient/workspace/WorkspaceFileMutations.ts";
+import { recordOfficeSave } from "./officeSaveRecords.ts";
 
 // Check the container and part type here. Each editor verifies its own content before upload.
 async function matchesOfficeType(bytes: Uint8Array, part: string) {
@@ -42,6 +47,13 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
     failure: "operation_failed",
     message: "This Office file could not be verified.",
   });
+  const conflict = (currentRevision: string) =>
+    new OfficeSaveError({
+      mutationId,
+      failure: "revision_conflict",
+      currentRevision,
+      message: "The file changed outside this editor.",
+    });
   const cwd = yield* fs.realPath(input.cwd).pipe(Effect.mapError(() => invalid));
   const part = /\.pptx$/iu.test(relativePath)
     ? "ppt/presentation.xml"
@@ -79,12 +91,7 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
   // Let the writer check its receipt when the first reply was lost. Its atomic revision
   // guard still applies even after these preliminary checks and the history copy.
   if (currentRevision !== expectedRevision && currentRevision !== requestedRevision)
-    return yield* new OfficeSaveError({
-      mutationId,
-      failure: "revision_conflict",
-      currentRevision,
-      message: "The file changed outside this editor.",
-    });
+    return yield* conflict(currentRevision);
   for (const data of [original, bytes]) {
     if (
       !(yield* Effect.tryPromise({
@@ -94,7 +101,9 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
     )
       return yield* invalid;
   }
-  const result = yield* files
+  const { stateDir } = yield* ServerConfig;
+  const now = yield* Clock.currentTimeMillis;
+  const write = files
     .writeBinaryFile({
       cwd,
       relativePath,
@@ -137,15 +146,44 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
           }),
       ),
     );
+  const record = Effect.tryPromise({
+    try: () => recordOfficeSave(stateDir, mutationId, now),
+    catch: () =>
+      new OfficeSaveError({
+        mutationId,
+        failure: "operation_failed",
+        publicationOutcome: "unchanged",
+        message: "Scient could not start this save.",
+      }),
+  });
+  // Not interrupted between the note and the write, or the note would say too much.
+  const result = yield* Effect.uninterruptible(
+    Effect.gen(function* () {
+      const { repeated, ended } = yield* record;
+      const exit = yield* Effect.exit(
+        repeated && currentRevision !== requestedRevision
+          ? Effect.fail(conflict(currentRevision))
+          : write,
+      );
+      const failed = Exit.isFailure(exit)
+        ? Option.getOrUndefined(Exit.findErrorOption(exit))
+        : undefined;
+      const unwritten =
+        failed !== undefined &&
+        failed.failure !== "recovery_required" &&
+        (failed.publicationOutcome === "unchanged" ||
+          failed.failure === "revision_conflict" ||
+          (yield* read(destination).pipe(
+            Effect.map((now) => revisionForBytes(now) === expectedRevision),
+            Effect.orElseSucceed(() => false),
+          )));
+      yield* Effect.promise(() => ended(unwritten).catch(() => undefined));
+      return yield* exit;
+    }),
+  );
   // A receipt proves a previous publication, even if the project has since
   // been restored to expectedRevision. Only acknowledge bytes still on disk.
   const published = revisionForBytes(yield* read(destination));
-  if (published !== requestedRevision)
-    return yield* new OfficeSaveError({
-      mutationId,
-      failure: "revision_conflict",
-      currentRevision: published,
-      message: "The file changed outside this editor.",
-    });
+  if (published !== requestedRevision) return yield* conflict(published);
   return { revision: result.revision, mutationId };
 });
