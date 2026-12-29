@@ -29,6 +29,7 @@ import {
   slidePlainText,
   slideTextSpans,
 } from "~/scient/office/slideText";
+import { textLayout, paintHebrewLine } from "~/scient/office/powerpoint/textLayout";
 import type { WordSpan } from "./word-protocol";
 // SCIENT-FORK:END
 import { PreviewError } from "../previewFailure";
@@ -107,6 +108,36 @@ serveWorker<SlideMethods>({
       ...size,
       hidden: text.hidden[index] ?? false,
       notes: slide.notes?.trim() || undefined,
+      // SCIENT-FORK:START — editable top-level objects in the same coordinates as the bitmap.
+      ...(input.edit
+        ? {
+            part: slide.sourcePartPath,
+            objects: slide.shapes.flatMap((shape) => {
+              const g = shape.inherited ?? shape;
+              if (
+                shape.hidden ||
+                g.rotationDeg ||
+                g.flipH ||
+                g.flipV ||
+                g.width <= 0 ||
+                g.height <= 0 ||
+                (shape.kind !== "shape" && shape.kind !== "picture")
+              )
+                return [];
+              return [
+                {
+                  id: shape.sourceId,
+                  name: shape.name,
+                  x: g.x,
+                  y: g.y,
+                  width: g.width,
+                  height: g.height,
+                },
+              ];
+            }),
+          }
+        : {}),
+      // SCIENT-FORK:END
     }));
   },
   paint: async (input, signal) => {
@@ -117,6 +148,7 @@ serveWorker<SlideMethods>({
   },
   vectors: (input) => required().vectors(input),
   // SCIENT-FORK:START
+  editLayout: (input) => required().editLayout(input.index),
   text: (input) => required().text(input.index),
   find: async (input) => {
     const deck = required();
@@ -217,6 +249,10 @@ function createDeck(
 
   return {
     // SCIENT-FORK:START
+    editLayout: async (index: number) => {
+      const laid = await frame(index);
+      return laid ? textLayout(laid) : new Map();
+    },
     text: (index: number) => {
       const cached = texts.get(index);
       if (cached) return cached;
@@ -307,7 +343,9 @@ function createDeck(
         );
 
       const primitives: SlidePrimitive[] = [];
-      for (const primitive of laid.primitives) primitives.push(await tileScale(primitive));
+      // SCIENT-FORK: keep bidi punctuation with its line when painting.
+      for (const primitive of laid.primitives)
+        primitives.push(await tileScale(paintHebrewLine(primitive)));
       const scaled = { ...laid, primitives };
       const shadowed = await attempt(scaled);
 
