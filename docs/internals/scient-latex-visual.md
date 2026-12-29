@@ -479,16 +479,17 @@ until the user chooses a version. `ScientLatexSurface` checks the compared
 external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
-editor used if it is still visible. A pointer press, caret navigation or
-typing identifies that editor. Source handles some edits in `beforeinput`
-without firing `input`, so both events count. Automatically focusing a heading
-or the first visible line when a file opens or a menu closes does not establish
-a return point. Source must show the file under review,
-including in Split. A manuscript conflict without a matching caret returns
-focus to the active LaTeX view button. Bibliography choices and discarding
-a blocked copy return focus to the matching editor caret when available,
-otherwise to the enclosing workspace area. Focus moves before the comparison closes
-so that the next keys cannot change the title or another chapter.
+editor used if it is still visible. A pointer press, caret navigation,
+typing or pasting identifies that editor. Source can consume `beforeinput`
+or `paste` without firing `input`, so all three events count. Automatically
+focusing a heading or the first visible line when a file opens or a menu
+closes does not establish a return point. Source must show the file under
+review, including in Split. A manuscript conflict without a matching caret returns
+focus to the active LaTeX view button. For a bibliography, a restored
+Markdown draft or a blocked copy, the choice returns focus to the matching
+editor caret when available and to the enclosing workspace area otherwise.
+Focus moves before the comparison closes so that the next keys cannot
+change the title or another chapter.
 Typing while the disk check is pending preserves the new text and requires
 a fresh comparison. When disk
 wins, Source drops the discarded native undo history and maps the caret

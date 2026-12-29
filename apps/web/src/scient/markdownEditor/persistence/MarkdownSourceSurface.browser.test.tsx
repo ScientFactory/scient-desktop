@@ -2,6 +2,7 @@ import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import { render, stubGlobal } from "../../../../test/render";
 import "../../../index.css";
 
+import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { expect, it, vi } from "vite-plus/test";
@@ -13,7 +14,11 @@ import {
   focusSourceCaret,
 } from "../../fileSurfaces/scientFileEditorBindings";
 import { type FileEditor, MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
-import { keepBothVersions, MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
+import {
+  keepBothVersions,
+  MarkdownPersistenceRegistry,
+  type MarkdownPersistenceLease,
+} from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { holdLock } from "../../multiWindow/windowLocks";
 import { createBlockedDraft, readBlockedDrafts } from "../../latex/blockedSourceDraft";
@@ -145,6 +150,99 @@ it("tells a folder flush while an input method composes in the source editor", a
   expect(editorCompositions.targets()).not.toContainEqual(target);
 });
 
+function reviewPanel(lease: MarkdownPersistenceLease) {
+  const target = lease.target;
+  let editor: FileEditor | null = null;
+  return {
+    editor: () => editor,
+    panel: (
+      <div
+        data-workspace-area="panel"
+        tabIndex={-1}
+        style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
+      >
+        <div contentEditable suppressContentEditableWarning>
+          Title
+        </div>
+        <ScientMarkdownPersistenceNotice
+          persistence={lease}
+          returnToSource={() => focusSourceCaret(editor)}
+        />
+        <MarkdownSourceSurface
+          persistence={lease}
+          {...target}
+          composerDraftTarget={{
+            environmentId: target.environmentId,
+            threadId: ThreadId.make("source-review"),
+          }}
+          resolvedTheme="light"
+          revealRequestId={0}
+          wordWrap={false}
+          onEditorChange={(current) => {
+            editor = current;
+          }}
+          onPostRender={() => {}}
+        />
+      </div>
+    ),
+  };
+}
+
+it.each(["Keep my draft", "Use the file"])(
+  "ignores automatic focus after %s in restored Markdown Source",
+  async (choice) => {
+    const target = {
+      environmentId: EnvironmentId.make("restored-md"),
+      cwd: "/synthetic",
+      relativePath: "notes.md",
+    };
+    const draftSource = "First paragraph";
+    let disk = { source: "Outside edit", revision: "outside" };
+    const registry = new MarkdownPersistenceRegistry({
+      checkpointStore: createTestCheckpointStore([
+        [
+          projectFileOperationKey(target),
+          {
+            token: "saved",
+            baselineSource: "Original",
+            baselineRevision: "initial",
+            draftSource,
+            conflict: true,
+          },
+        ],
+      ]),
+      createTransport: () => ({
+        read: async () => disk,
+        write: async ({ source }) => {
+          disk = { source, revision: disk.revision + "!" };
+          return { revision: disk.revision };
+        },
+        classifyFailure: () => "terminal",
+        subscribe: () => () => {},
+        project: () => {},
+      }),
+    });
+    const lease = await registry.open(target);
+    using _lease = { [Symbol.dispose]: () => lease.release() };
+    const controller = createWorkspaceFocusController(document);
+    using _focus = { [Symbol.dispose]: () => controller.dispose() };
+    const { panel, editor } = reviewPanel(lease);
+    await using _screen = await render(panel, { router: false });
+    await expect.poll(() => editor()?.getFile()?.contents).toBe(draftSource);
+    focusFileEditorFromPanel(editor()!, null);
+    await expect
+      .poll(() => document.activeElement?.shadowRoot?.activeElement)
+      .toBe(page.getByRole("textbox").element());
+    await userEvent.click(page.getByRole("button", { name: "Review changes" }));
+    await userEvent.click(page.getByRole("button", { name: choice }));
+    await expect.poll(() => lease.getSnapshot().restoredDraft).toBe(false);
+    await userEvent.keyboard("NEWEST");
+    expect(await lease.flushNow()).toBe(true);
+    expect(disk.source).toBe(choice === "Keep my draft" ? draftSource : "Outside edit");
+    expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
+  },
+);
+
 it("returns to the bibliography caret through the review popover", async () => {
   const target = {
     environmentId: EnvironmentId.make("bib-caret"),
@@ -183,43 +281,28 @@ it("returns to the bibliography caret through the review popover", async () => {
   using _lease = { [Symbol.dispose]: () => lease.release() };
   const controller = createWorkspaceFocusController(document);
   using _focus = { [Symbol.dispose]: () => controller.dispose() };
-  let editor: FileEditor | null = null;
   let hasCaret = true;
-  await using _screen = await render(
-    <div
-      data-workspace-area="panel"
-      tabIndex={-1}
-      style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
-    >
-      <div contentEditable suppressContentEditableWarning>
-        Title
-      </div>
-      <ScientMarkdownPersistenceNotice
-        persistence={{ ...lease, getRecoveryCopyStatus: () => (hasCaret ? null : "owned") }}
-        returnToSource={() => focusSourceCaret(editor)}
-      />
-      <MarkdownSourceSurface
-        persistence={lease}
-        {...target}
-        composerDraftTarget={{
-          environmentId: target.environmentId,
-          threadId: ThreadId.make("bib-caret"),
-        }}
-        resolvedTheme="light"
-        revealRequestId={0}
-        wordWrap={false}
-        onEditorChange={(current) => {
-          editor = current;
-        }}
-        onPostRender={() => {}}
-      />
-    </div>,
-    { router: false },
-  );
+  const { panel, editor } = reviewPanel({
+    ...lease,
+    getRecoveryCopyStatus: () => (hasCaret ? null : "owned"),
+  });
+  await using _screen = await render(panel, { router: false });
   const source = page.getByRole("textbox");
   await expect.element(source).toHaveAttribute("contenteditable", "true");
-  await userEvent.click(source, { position: { x: 300, y: 5 } });
-  await userEvent.keyboard(" mine");
+  // Pierre handles paste directly, without emitting beforeinput or input.
+  await expect.poll(editor).not.toBeNull();
+  editor()!.focus({ lineNumber: 1, character: original.indexOf("\r"), preventScroll: true });
+  await expect.poll(() => document.activeElement?.shadowRoot?.activeElement).toBe(source.element());
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", " mine");
+  source.element().dispatchEvent(
+    new ClipboardEvent("paste", {
+      clipboardData,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    }),
+  );
   disk = { source: original.replace("Paper", "Other"), revision: "outside" };
   await lease.refresh();
   const choose = async (name: string) => {
@@ -257,9 +340,9 @@ it("returns to the bibliography caret through the review popover", async () => {
   disk = { source: original, revision: "outside-again" };
   await lease.refresh();
   await expect.element(page.getByText(/Changes aren’t backed up/)).toBeVisible();
-  await expect.poll(() => editor).not.toBeNull();
-  editor!.setSelections([]);
-  focusFileEditorFromPanel(editor!, null);
+  await expect.poll(editor).not.toBeNull();
+  editor()!.setSelections([]);
+  focusFileEditorFromPanel(editor()!, null);
   await expect.poll(() => document.activeElement?.shadowRoot?.activeElement).toBe(source.element());
   await choose("Keep my draft");
   // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- a completed disk read removes the trigger, then the workspace recovers focus.
@@ -273,8 +356,8 @@ it("returns to the bibliography caret through the review popover", async () => {
   lease.change(draft + " more", lease.getSnapshot().editVersion);
   disk = { source: original, revision: "outside-final" };
   await lease.refresh();
-  await expect.poll(() => editor).not.toBeNull();
-  focusFileEditorFromPanel(editor!, null);
+  await expect.poll(editor).not.toBeNull();
+  focusFileEditorFromPanel(editor()!, null);
   await choose("Use the file");
   await userEvent.keyboard("XX");
   expect(lease.getSnapshot().draftSource).toBe(original);
@@ -392,44 +475,15 @@ it.each([
       const controller = createWorkspaceFocusController(document);
       using _focus = { [Symbol.dispose]: () => controller.dispose() };
       const hasCaret = caret === "deliberate";
-      let editor: FileEditor | null = null;
-      await using _screen = await render(
-        <div
-          data-workspace-area="panel"
-          tabIndex={-1}
-          style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
-        >
-          <div contentEditable suppressContentEditableWarning>
-            Title
-          </div>
-          <ScientMarkdownPersistenceNotice
-            persistence={lease}
-            returnToSource={() => focusSourceCaret(editor)}
-          />
-          <MarkdownSourceSurface
-            persistence={lease}
-            {...target}
-            composerDraftTarget={{
-              environmentId: target.environmentId,
-              threadId: ThreadId.make("contested-journal"),
-            }}
-            resolvedTheme="light"
-            revealRequestId={0}
-            wordWrap={false}
-            onEditorChange={(current) => {
-              editor = current;
-            }}
-            onPostRender={() => {}}
-          />
-        </div>,
-        { router: false },
-      );
+      const { panel, editor } = reviewPanel(lease);
+      await using _screen = await render(panel, { router: false });
       await expect.element(page.getByText("Earlier edits available")).toBeVisible();
       const source = page.getByRole("textbox");
       await expect.element(source).toHaveAttribute("contenteditable", "true");
       if (caret === "automatic") {
         // The panel focuses the first visible line when the file opens.
-        focusFileEditorFromPanel(editor!, null);
+        await expect.poll(editor).not.toBeNull();
+        focusFileEditorFromPanel(editor()!, null);
         await expect
           .poll(() => document.activeElement?.shadowRoot?.activeElement)
           .toBe(source.element());

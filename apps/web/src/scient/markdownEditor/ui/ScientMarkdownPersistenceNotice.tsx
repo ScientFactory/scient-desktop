@@ -471,7 +471,7 @@ function DocumentVersionNotice({
   const gt = useGT();
   const review = useVersionReview(
     restored ? returnToSource : undefined,
-    supportsBlockedDraft(persistence.target.relativePath),
+    restored || supportsBlockedDraft(persistence.target.relativePath),
   );
   const label = restored
     ? gt`File changed on disk`

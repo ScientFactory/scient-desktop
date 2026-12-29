@@ -66,7 +66,7 @@ export function useReviewEditor(surfaceRef: RefObject<HTMLElement | null>, enabl
       if (editor && last.current?.deref() !== editor) last.current = new WeakRef(editor);
     };
     const controller = new AbortController();
-    for (const type of ["pointerdown", "keydown", "beforeinput", "input"]) {
+    for (const type of ["pointerdown", "keydown", "beforeinput", "input", "paste"]) {
       surface.addEventListener(type, remember, { capture: true, signal: controller.signal });
     }
     return () => {
@@ -81,7 +81,7 @@ const sourceSurfaces = new WeakMap<
   object,
   {
     surface: HTMLElement;
-    gesture: ReturnType<typeof useReviewEditor> | null;
+    gesture: ReturnType<typeof useReviewEditor>;
   }
 >();
 
@@ -105,8 +105,8 @@ export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, 
   if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
   const binding = sourceSurfaces.get(editor);
   const host = binding?.surface.querySelector("diffs-container");
-  if (binding?.gesture && binding.gesture.current?.deref() !== host) return false;
-  const input = host?.shadowRoot?.querySelector<HTMLElement>(
+  if (!host || binding?.gesture.current?.deref() !== host) return false;
+  const input = host.shadowRoot?.querySelector<HTMLElement>(
     '[data-content][contenteditable="true"]',
   );
   if (!input?.isConnected) return false;
@@ -114,7 +114,7 @@ export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, 
   // The review button disappears in this event, before the next key arrives.
   editor.focus({ preventScroll: true });
   input.focus({ preventScroll: true });
-  return host?.shadowRoot?.activeElement === input;
+  return host.shadowRoot?.activeElement === input;
 }
 
 // The disk version and the draft can change adjacent lines. One coarse
@@ -346,19 +346,17 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     mathEditable.current = !editingBlocked;
   });
-  // The manuscript surface tracks both panes together. A bibliography can
-  // open directly in the panel or in a linked Source pane.
-  const bibliography = /\.bib$/iu.test(relativePath);
-  const gesture = useReviewEditor(surfaceRef, bibliography);
+  // Any session with a version choice can be focused automatically on entry.
+  const gesture = useReviewEditor(surfaceRef, externalPersistence !== undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind review focus to this editor's mounted input
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     if (!editor || !surface || !externalPersistence || !viewActive || editingBlocked) return;
-    sourceSurfaces.set(editor, { surface, gesture: bibliography ? gesture : null });
+    sourceSurfaces.set(editor, { surface, gesture });
     return () => {
       sourceSurfaces.delete(editor);
     };
-  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked, bibliography, gesture]);
+  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked, gesture]);
 
   const canEditMath = useStableCallback(() => mathEditable.current);
   const mathInput = (() => {
