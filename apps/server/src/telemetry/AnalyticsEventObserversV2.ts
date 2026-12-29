@@ -2,6 +2,8 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { contextFailure, conversationAnalytics } from "./ConversationAnalytics.ts";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
@@ -18,7 +20,7 @@ import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
-import { analyticsRunRef } from "./AnalyticsRunRef.ts";
+import { analyticsRunRef, conversationDigest } from "./AnalyticsRunRef.ts";
 import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
 import {
@@ -57,6 +59,10 @@ type Observation = {
 type EventContext = {
   readonly driver?: ProviderDriverKind;
   readonly refork?: boolean;
+  readonly sourceProvider?: string;
+  readonly forkAt?: number;
+  /** A confirmed direct Scient fork, independent of provider session and workspace. */
+  readonly forkParent?: string;
   /** SCIENT-FORK: the fork's own setup state, read when its thread event is observed. */
   readonly conversationFork?: ScientConversationFork | null;
   /** The provider runtime's own version, such as Scient Agent's. */
@@ -136,6 +142,8 @@ export function createV2AnalyticsEventMapper(
   browserCalls?: BrowserToolCallLedger,
   toolCalls?: ToolCallLedger,
 ) {
+  const conversations = conversationAnalytics();
+  const failedSetups = new Map<string, true>();
   const submissions = new Map<string, true>();
   const runMetadata = new Map<
     string,
@@ -150,6 +158,7 @@ export function createV2AnalyticsEventMapper(
     string,
     {
       provider: string;
+      instanceId: string;
       model: string;
       providerVersion: string | undefined;
       /** Null until the run starts; a run can fail while its session is still opening. */
@@ -167,14 +176,31 @@ export function createV2AnalyticsEventMapper(
   const terminals = new Map<string, true>();
   const forks = new Map<
     string,
-    { workspaceMode: string; boundaryClass: string; refork: boolean }
+    {
+      workspaceMode: string;
+      boundaryClass: string;
+      refork: boolean;
+      conversationRef: string;
+      parentConversationRef: string;
+    }
   >();
+  const completedForks = new Map<string, true>();
   const rollbacks = new Map<string, string>();
   const reverted = new Map<string, true>();
   const event = (
     entry: OrchestrationV2DomainEvent,
     context: EventContext = {},
   ): ReadonlyArray<Observation> => {
+    const activeId = entry.type === "turn-item.updated" ? entry.payload.runId : entry.runId;
+    const active = activeId ? runs.get(activeId) : undefined;
+    conversations.observe(entry, active?.rootNodeId, context.sourceProvider, context.forkAt);
+    const turnRefs = (runId: string) => ({
+      runRef: analyticsRunRef(runId),
+      conversationRef: conversationDigest(entry.threadId),
+      ...(context.forkParent === undefined
+        ? {}
+        : { parentConversationRef: conversationDigest(context.forkParent) }),
+    });
     if (
       entry.type === "turn-item.updated" &&
       entry.payload.type === "user_message" &&
@@ -199,6 +225,8 @@ export function createV2AnalyticsEventMapper(
           name: "provider.turn.sent",
           properties: {
             provider: driver,
+            ...turnRefs(item.runId),
+            submissionKind: "steer",
             model: metadata?.model,
             runtimeMode: metadata?.runtimeMode,
             interactionMode: metadata?.interactionMode,
@@ -237,6 +265,8 @@ export function createV2AnalyticsEventMapper(
           name: "provider.turn.sent",
           properties: {
             provider: driver,
+            ...turnRefs(key),
+            submissionKind: "initial",
             model: run.modelSelection.model,
             runtimeMode: run.runtimeMode,
             interactionMode: run.interactionMode,
@@ -245,6 +275,15 @@ export function createV2AnalyticsEventMapper(
       }
       const known = runs.get(key);
       if (known !== undefined) {
+        // A steering restart can keep the run id but replace its model and provider.
+        const changed = known.instanceId !== run.providerInstanceId;
+        if (changed || live) {
+          known.instanceId = run.providerInstanceId;
+          known.model = run.modelSelection.model;
+          known.provider = context.driver ?? driver ?? (changed ? "other" : known.provider);
+          if (changed || context.providerVersion !== undefined)
+            known.providerVersion = context.providerVersion;
+        }
         known.rootNodeId = run.rootNodeId;
         if (known.startedAt === null && run.startedAt !== null)
           known.startedAt = DateTime.toEpochMillis(run.startedAt);
@@ -257,6 +296,7 @@ export function createV2AnalyticsEventMapper(
         // A run seen from its creation is followed even if it never starts, so a failure to open
         // its session is reported too. Older runs are followed from when they start running.
         remember(runs, key, {
+          instanceId: run.providerInstanceId,
           provider: driver,
           model: run.modelSelection.model,
           providerVersion: context.providerVersion,
@@ -293,7 +333,8 @@ export function createV2AnalyticsEventMapper(
       const properties = {
         provider: correlation.provider,
         model: correlation.model,
-        runRef: analyticsRunRef(key),
+        ...turnRefs(key),
+        ...conversations.finish(run),
         ...(correlation.providerVersion === undefined
           ? {}
           : { providerVersion: correlation.providerVersion }),
@@ -322,6 +363,7 @@ export function createV2AnalyticsEventMapper(
         failure?.authFailure ??
         analyticsAuthFailure(correlation.provider, failure?.code ?? undefined, failure?.httpStatus);
       const failureCode = analyticsFailureCode(correlation.provider, failure?.code ?? null);
+      const limit = contextFailure(failureCode, failure?.message);
       const outcome: Observation[] =
         run.status === "completed"
           ? [
@@ -349,6 +391,7 @@ export function createV2AnalyticsEventMapper(
                         (correlation.startedAt === null ? "unknown" : "provider_error"),
                       failureCode,
                     ),
+                    ...(limit ? { contextLimitSignal: limit } : {}),
                     started: correlation.startedAt !== null,
                     ...(failureCode === undefined ? {} : { failureCode }),
                     ...(failure?.httpStatus === undefined
@@ -442,19 +485,71 @@ export function createV2AnalyticsEventMapper(
     }
     if (entry.type === "thread.created") {
       const fork = context.conversationFork;
-      // A new worktree is set up after the fork commits; it completes when the setup is ready.
-      if (fork?.workspaceMode === "new-worktree")
-        remember(forks, entry.threadId, {
-          workspaceMode: fork.workspaceMode,
-          boundaryClass: fork.checkpointRef === null ? "conversation" : "checkpoint",
-          refork: context.refork === true,
-        });
+      const thread = entry.payload;
+      if (!fork) {
+        if (
+          !isListedThreadLineage(thread.lineage) ||
+          thread.historyOrigin === "scient_fork" ||
+          thread.forkLineage ||
+          thread.forkedFrom ||
+          thread.movedFrom ||
+          thread.delegatedFrom
+        )
+          return [];
+        return [
+          {
+            name: "thread.created",
+            properties: {
+              conversationRef: conversationDigest(thread.id),
+              creationSource:
+                thread.historyOrigin === "conversation_import" ||
+                thread.historyOrigin === "v1_import"
+                  ? "import"
+                  : "new",
+              initiator: thread.createdBy === "user" ? "user" : "automated",
+            },
+          },
+        ];
+      }
+      if (completedForks.has(entry.threadId) || fork.status === "abandoned") return [];
+      const facts = {
+        conversationRef: conversationDigest(entry.threadId),
+        parentConversationRef: conversationDigest(fork.sourceThreadId),
+        workspaceMode: fork.workspaceMode,
+        boundaryClass: fork.checkpointRef === null ? "conversation" : "checkpoint",
+        refork: context.refork === true,
+      };
+      // Local forks commit ready. A quick worktree setup can also finish before this read.
+      if (fork.status === "ready") {
+        forks.delete(entry.threadId);
+        remember(completedForks, entry.threadId, true);
+        return [{ name: "thread.fork.completed", properties: facts }];
+      }
+      remember(forks, entry.threadId, facts);
+      if (fork.status === "failed" && !failedSetups.has(entry.threadId)) {
+        remember(failedSetups, entry.threadId, true);
+        return [
+          { name: "thread.fork.failed", properties: { ...facts, failureClass: "provisioning" } },
+        ];
+      }
     }
     if (entry.type === "thread.metadata-updated") {
       const thread = entry.payload;
       const fork = forks.get(entry.threadId);
+      if (fork && context.conversationFork?.status === "abandoned") forks.delete(entry.threadId);
+      if (
+        fork &&
+        context.conversationFork?.status === "failed" &&
+        !failedSetups.has(entry.threadId)
+      ) {
+        remember(failedSetups, entry.threadId, true);
+        return [
+          { name: "thread.fork.failed", properties: { ...fork, failureClass: "provisioning" } },
+        ];
+      }
       if (fork !== undefined && context.conversationFork?.status === "ready") {
         forks.delete(entry.threadId);
+        remember(completedForks, entry.threadId, true);
         return [{ name: "thread.fork.completed", properties: fork }];
       }
       const completed = thread.rollbackCompletedRequestId;
@@ -487,11 +582,14 @@ export function createV2AnalyticsEventMapper(
   const clear = () => {
     browserCalls?.clear();
     toolCalls?.clear();
+    conversations.clear();
+    failedSetups.clear();
     submissions.clear();
     runMetadata.clear();
     runs.clear();
     terminals.clear();
     forks.clear();
+    completedForks.clear();
     rollbacks.clear();
     reverted.clear();
   };
@@ -631,6 +729,9 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
     );
   // Each instance's runtime version, so an outcome says which agent build produced it.
   const versions = new Map<string, string>();
+  // The fork parent is immutable. Warm once on first use after restart or cache eviction.
+  // A provider child, side chat or delegated thread is not a Scient conversation fork.
+  const parents = new Map<string, string | null>();
   const observeProviders = (snapshot: ReadonlyArray<ServerProvider>) => {
     versions.clear();
     for (const provider of snapshot)
@@ -672,12 +773,53 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
                 .pipe(Effect.orElseSucceed(() => null))
             : null;
         const origin =
-          entry.type === "thread.created" && fork?.workspaceMode === "new-worktree"
+          entry.type === "thread.created" && fork != null
             ? yield* projections
-                .getThreadShell(fork.sourceThreadId)
+                .findThread(fork.sourceThreadId)
                 .pipe(Effect.orElseSucceed(() => null))
             : null;
+        if (entry.type === "thread.created") {
+          remember(
+            parents,
+            entry.threadId,
+            fork?.sourceThreadId ?? entry.payload.forkLineage?.originThreadId ?? null,
+          );
+        } else if (
+          !parents.has(entry.threadId) &&
+          (entry.type === "run.created" ||
+            entry.type === "run.updated" ||
+            (entry.type === "turn-item.updated" &&
+              entry.payload.type === "user_message" &&
+              entry.payload.inputIntent === "steer"))
+        ) {
+          const thread = yield* projections
+            .findThread(entry.threadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (thread !== null)
+            remember(parents, entry.threadId, thread.forkLineage?.originThreadId ?? null);
+        }
+        const transfer =
+          entry.type === "context-transfer.updated" || entry.type === "context-transfer.created"
+            ? entry.payload
+            : undefined;
+        const source =
+          transfer?.targetRunId &&
+          transfer.sourceProviderInstanceId &&
+          (transfer.type === "fork" || transfer.type === "provider_handoff")
+            ? yield* instances.getInstance(transfer.sourceProviderInstanceId)
+            : undefined;
+        const boundary =
+          transfer?.targetRunId && transfer.type === "fork" && transfer.sourcePoint.runId
+            ? (transfer.frozenSource?.sourceRun ??
+              (yield* projections
+                .getRun(transfer.sourcePoint.threadId, transfer.sourcePoint.runId)
+                .pipe(Effect.orElseSucceed(() => undefined))))
+            : undefined;
+        const forkParent = parents.get(entry.threadId);
         yield* observer.event(entry, {
+          ...(source === undefined ? {} : { sourceProvider: source.driverKind }),
+          ...(boundary === undefined ? {} : { forkAt: boundary.ordinal }),
+          ...(forkParent == null ? {} : { forkParent }),
           ...(instance === undefined ? {} : { driver: instance.driverKind }),
           ...(providerVersion === undefined ? {} : { providerVersion }),
           ...(origin === null ? {} : { refork: origin.forkLineage != null }),

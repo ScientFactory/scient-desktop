@@ -7,6 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { FEEDBACK_CLIENT_ID_HEADER, FeedbackReport } from "@t3tools/contracts/scient/feedback";
+import { analyticsRunRef } from "@t3tools/shared/scientAnalyticsRunRef";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
@@ -142,12 +143,13 @@ describe("desktop feedback identity", () => {
       expect(JSON.stringify(prepared)).not.toContain(installationId);
       const result = yield* feedback.submit({
         message: "test",
-        source: "sidebar",
+        source: "turn-error",
         screen: "chat",
         contactEmail: null,
         details: prepared.details,
         includeInstallationId: mode !== "undisclosed",
-        error: null,
+        error: { message: "Stopped" },
+        failedRunId: "test-private-failed-run",
         screenshot: null,
         logs: null,
         conversation: null,
@@ -160,6 +162,10 @@ describe("desktop feedback identity", () => {
       const raw = form.get("report");
       const report = decodeReport(raw);
       expect(report.app.installationId).toBe(expectedId);
+      expect(report.error?.runRef).toBe(
+        expectedId ? analyticsRunRef("test-private-failed-run") : undefined,
+      );
+      expect(raw).not.toContain("test-private-failed-run");
       expect(raw).not.toContain("never-forward-this");
       expect(
         NodeFS.readFileSync(

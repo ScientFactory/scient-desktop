@@ -27,6 +27,8 @@ export function ChatBannerLane(props: {
   threadError: string | null;
   threadErrorClass: OrchestrationV2ProviderFailureClass | null;
   threadErrorCode: string | null;
+  // SCIENT-FORK: optional provenance for the removable error.
+  failedRunId?: string | null;
   threadErrorBannerKey: string | null;
   setThreadError: (threadId: ThreadId | null, error: string | null) => void;
   setThreadErrorBannerDismissTick: Dispatch<SetStateAction<number>>;
@@ -66,6 +68,7 @@ export function ChatBannerLane(props: {
             ? () =>
                 requestFeedback({
                   source: "turn-error",
+                  ...(props.failedRunId ? { failedRunId: props.failedRunId } : {}),
                   error: {
                     message: threadError.slice(0, 8000),
                     ...(threadErrorClass ? { class: threadErrorClass } : {}),

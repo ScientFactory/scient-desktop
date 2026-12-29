@@ -146,6 +146,8 @@ export interface ThreadRuntimeSummary {
   readonly lastErrorCode?: string | null;
   /** The record `lastError` came from, with its change time so a repeated failure differs. */
   readonly lastErrorSource?: string | null;
+  // SCIENT-FORK: the root failure that supplied the displayed error, when known.
+  readonly lastErrorRunId?: RunId | null;
   readonly usageLimitResetAt?: string | null;
   readonly updatedAt: string;
 }
