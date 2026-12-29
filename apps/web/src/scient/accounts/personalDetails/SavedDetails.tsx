@@ -541,7 +541,7 @@ function Editor({
       </Button>
       {links && (
         <>
-          <p>{gt`Links only help you organize details. Sign-in and access stay separate.`}</p>
+          <p>{gt`Links help rank suggestions. They don’t grant access or sign you in.`}</p>
           <Input
             aria-label={gt`Filter links`}
             placeholder={gt`Search`}
@@ -574,7 +574,7 @@ function Editor({
       {hidden ? (
         <p className="flex items-center gap-2">
           <LockKeyholeIcon className="size-4" />
-          {gt`Always private. Agents cannot look this up.`}
+          {gt`Agents can’t look this up. Only you can approve an ID or signature on a form.`}
         </p>
       ) : (
         <>

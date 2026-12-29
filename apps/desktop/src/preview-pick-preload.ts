@@ -32,3 +32,15 @@ installLoginFormDetection(
 import { PINCH_ZOOM_CHANNEL, reportPinchWheel } from "./scient/browser/pinchZoom.ts";
 reportPinchWheel(window, (deltaY) => ipcRenderer.send(PINCH_ZOOM_CHANNEL, deltaY));
 // SCIENT-FORK:END
+
+// SCIENT-FORK:START — Only field descriptions leave the page. Suggestions stay in the host.
+import { installDetailFields } from "./scient/accounts/detailFields.ts";
+import { DETAIL_FOCUS, INSERT_DETAIL, DETAIL_RESULT } from "./scient/accounts/protocol.ts";
+if (window.top === window) {
+  const insert = installDetailFields((message) => ipcRenderer.send(DETAIL_FOCUS, message));
+  ipcRenderer.on(INSERT_DETAIL, (_event, token: string, value: string) => {
+    const done = (status: string) => ipcRenderer.send(DETAIL_RESULT, token, status);
+    void insert(token, value).then(done, () => done("unknown"));
+  });
+}
+// SCIENT-FORK:END
