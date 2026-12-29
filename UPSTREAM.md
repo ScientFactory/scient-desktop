@@ -2957,9 +2957,36 @@ every other paste and all typing alone. Drop the seam if upstream fixes this in 
 
 Scient attributes a download to the last person or agent to act in that tab. An agent's
 navigation or press can start a slow export. Reading a page does not claim its downloads.
+The main-frame preload cannot see a press inside an embedded viewer. The browser host also
+listens for native mouse presses, touch starts and activation keys. The same guard filters out
+the agent's own input.
 Only the person's downloads go to ~/Downloads. Keep the guest's input reports asynchronous
 and test the native PDF viewer separately, since the guest preload does not run inside its
 out-of-process frame.
+
+The person's downloads are listed in the browser toolbar ([Help](docs/user/browser-downloads.md)).
+T3 shows each one in Finder instead. `apps/desktop/src/scient/browser/downloadList.ts` owns the
+rows, the saving and the history; marked blocks in upstream files connect it:
+
+- **A person's file never arrives in Playwright's folder.** Playwright deletes that folder when the
+  tab's connection ends, while Chromium keeps downloading and still reports success, so the file
+  was lost without a word. `DesktopBrowserHost.placeDownload` takes a `stagedPath` in the desktop's
+  own state folder and then hands Playwright a link or copy, for an agent waiting on the same file.
+  An agent's own download still goes straight to Playwright's folder.
+- `Manager.ts` passes each partition to `BrowserDownloads.follow`. A row belongs to its partition,
+  so a cleared profile starts an empty list and undoing that brings the old one back.
+- `DownloadCopy.ts` shortens names a disk would refuse and creates a missing Downloads folder.
+- `PreviewChromeRow.tsx` and `PreviewView.tsx` place the arrow and the **Downloads** item in More.
+- `BrowserDownloads.tsx` asks for a verified local path only on an explicit preview. `PreviewView`
+  opens a kept file tab for the local environment. A remote project never receives a local path.
+  Files and Downloads share the native app lookup and launcher in `packages/shared/src/hostOpenWith.ts`.
+- `downloadOpenPolicy.ts` uses the viewer's `filePreviewKind` for dedicated previews. It excludes
+  active content and restricts the generic text fallback to known text and data formats. The list
+  of types that can launch another app stays separate, even when Scient adds a viewer.
+  Electron 44 sets no quarantine mark on macOS, so a downloaded program would run without
+  Gatekeeper asking.
+
+`apps/desktop/scripts/browser-download-smoke.mjs` runs this in real Electron on all three systems.
 
 Two marked focus seams keep the caret where the person is typing:
 

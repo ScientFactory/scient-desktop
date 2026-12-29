@@ -7,6 +7,9 @@ import { installUnreadAnswerBadge } from "../scient/answerAttention/ipc.ts";
 // SCIENT-FORK:START — spelling dictionaries follow the language being written.
 import { noteSpellingSample } from "../scient/spelling/ipc.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { installBrowserDownloadsIpc } from "../scient/browser/downloadsIpc.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {
   openNewWindow,
@@ -337,6 +340,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(VoiceIpc.requestMicrophoneAccess);
   // SCIENT-FORK:START — Scient Accounts: install handlers beside the voice bridge.
   yield* installAccountsIpc();
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient Browser: the downloads list.
+  yield* installBrowserDownloadsIpc();
   // SCIENT-FORK:END
 
   for (const previewMethod of PreviewIpc.methods) {

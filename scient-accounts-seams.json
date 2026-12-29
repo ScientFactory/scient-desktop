@@ -675,6 +675,11 @@
       "purpose": "Show a university's Moodle on the empty tab from the addresses a profile signs in with."
     },
     {
+      "path": "apps/web/src/scient/browser/browserDownloadsState.ts",
+      "anchor": "~/scient/accounts/profileGenerations",
+      "purpose": "Show the downloads of a profile's current data, so a cleared profile starts a new list."
+    },
+    {
       "path": "apps/web/src/scient/browser/browserShortcuts.ts",
       "anchor": "~/scient/accounts/sessionDetection",
       "purpose": "Keep identity providers out of suggested shortcuts, and take the Gmail link from accounts."

@@ -585,6 +585,9 @@ jobs:
       - name: Show a password's eye in Electron's browser
         if: ${{ !cancelled() && matrix.part == 6 }}
         run: xvfb-run --auto-servernum node apps/desktop/scripts/password-reveal-smoke.mjs
+      - name: Save a download in Electron's browser
+        if: ${{ !cancelled() && matrix.part == 6 }}
+        run: xvfb-run --auto-servernum node apps/desktop/scripts/browser-download-smoke.mjs
       # SCIENT-FORK:END
 
       # `@t3tools/client-runtime#test` is remotely cached, so run the wire benchmark
@@ -1296,6 +1299,10 @@ jobs:
       - name: Show a password's eye in Electron's browser on Windows
         working-directory: apps/desktop
         run: node scripts/password-reveal-smoke.mjs
+      # A person's download reaches a temporary Downloads folder; a cancelled one leaves nothing.
+      - name: Save a download in Electron's browser on Windows
+        working-directory: apps/desktop
+        run: node scripts/browser-download-smoke.mjs
       # Managed references.bib: hard link, move aside, exchange, exclusive-copy fallback.
       - name: Sources project file publication tests on Windows
         working-directory: packages/scient-sources
@@ -1370,6 +1377,10 @@ jobs:
       - name: Show a password's eye in Electron's browser on macOS
         working-directory: apps/desktop
         run: node scripts/password-reveal-smoke.mjs
+      # A person's download reaches a temporary Downloads folder; a cancelled one leaves nothing.
+      - name: Save a download in Electron's browser on macOS
+        working-directory: apps/desktop
+        run: node scripts/browser-download-smoke.mjs
   # SCIENT-FORK:END
 
   # SCIENT-FORK:START — a reused main push skips the jobs that save main's dependency store,

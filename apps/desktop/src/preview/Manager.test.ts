@@ -4,6 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeFSP from "node:fs/promises";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the product joins download paths with node:path.
 import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
 // SCIENT-FORK:END
 
 import { it as effectIt } from "@effect/vitest";
@@ -38,6 +39,8 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+// SCIENT-FORK
+import * as BrowserDownloads from "../scient/browser/BrowserDownloads.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -163,11 +166,15 @@ const layerBrowserSession = Layer.succeed(
   }),
 );
 
+// SCIENT-FORK: a person's downloads arrive in a real folder here.
+const scientStateDir = NodePath.join(NodeOS.tmpdir(), `scient-manager-test-${process.pid}`);
 const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
   Layer.succeed(
     DesktopEnvironment.DesktopEnvironment,
     DesktopEnvironment.DesktopEnvironment.of({
       browserArtifactsDir,
+      // SCIENT-FORK
+      stateDir: scientStateDir,
       dirname: "/tmp/t3/desktop",
       path: {
         join: (...parts: ReadonlyArray<string>) => parts.join("/"),
@@ -210,6 +217,8 @@ const managerLayer = (
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
+    // SCIENT-FORK
+    Layer.provideMerge(BrowserDownloads.layer),
     Layer.provideMerge(layerBrowserSession),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({
@@ -3176,6 +3185,9 @@ describe("PreviewManager", () => {
           const item = {
             setSavePath: vi.fn(),
             once: vi.fn(),
+            // SCIENT-FORK
+            on: vi.fn(),
+            getTotalBytes: vi.fn(() => 0),
             getSavePath: vi.fn(() => `/srv/downloads/${guid}`),
             getFilename: vi.fn(() => "report.pdf"),
             // SCIENT-FORK
@@ -3199,8 +3211,9 @@ describe("PreviewManager", () => {
         // Chrome's PDF viewer saves from a frame the guest preload never sees,
         // so a download with no recent agent input must count as the person's.
         const personal = download("person-report");
+        // Playwright deletes its folder with the tab, so a person's file arrives in Scient's own.
         expect(personal.setSavePath).toHaveBeenCalledWith(
-          NodePath.join("/srv/downloads", "person-report"),
+          expect.stringContaining(NodePath.join(scientStateDir, "browser-downloads")),
         );
         expect(personal.once).toHaveBeenCalledWith("done", expect.any(Function));
 
