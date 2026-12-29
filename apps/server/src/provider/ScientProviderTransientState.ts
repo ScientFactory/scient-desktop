@@ -224,8 +224,20 @@ export const makeScientProviderTransientState = Effect.fnUntraced(function* () {
             const current = previous.get(input.instanceId);
             next.set(
               input.instanceId,
-              input.preserveOperation && current?.operation
-                ? { ...input.runtime, operation: current.operation }
+              input.preserveOperation && current
+                ? {
+                    ...input.runtime,
+                    // A successful replacement supersedes a failure on the old copy.
+                    operation:
+                      current.operation?.status === "failed" &&
+                      (current.source !== input.runtime.source ||
+                        current.managedVersion !== input.runtime.managedVersion)
+                        ? null
+                        : current.operation,
+                    ...(current.pendingRecovery !== undefined
+                      ? { pendingRecovery: current.pendingRecovery }
+                      : {}),
+                  }
                 : input.runtime,
             );
           }

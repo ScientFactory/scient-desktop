@@ -115,6 +115,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "mcp.turn.summary",
   "extension.broke",
   "provider.sign_in.diagnostic",
+  "provider.sign_in.progress",
   "extension.restored",
   "extension.inventory_truncated",
   "credential.broke",
@@ -2055,11 +2056,69 @@ function boundedInteger(
     : {};
 }
 
+function signInFields(input: Readonly<Record<string, unknown>>) {
+  const attemptRef = property(input, "attemptRef");
+  const version = property(input, "runtimeVersion");
+  return {
+    ...(typeof attemptRef === "string" && /^[0-9a-f]{16}$/u.test(attemptRef) ? { attemptRef } : {}),
+    ...(typeof version === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,5}$/u.test(version)
+      ? { runtimeVersion: version }
+      : {}),
+    ...optionalClosed(input, "stage", [
+      "preparation",
+      "link",
+      "code",
+      "callback",
+      "exchange",
+      "session",
+      "browser",
+      "recovery",
+    ]),
+  };
+}
+
+function signInProgressProperties(input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  return {
+    provider: closedCategory(property(input, "provider"), ["antigravity"]),
+    ...signInFields(input),
+    ...optionalClosed(input, "outcome", [
+      "advanced",
+      "completed",
+      "cancelled",
+      "failed",
+      "opened",
+      "blocked",
+      "unavailable",
+      "recovered",
+    ]),
+    ...optionalClosed(input, "runtimeSource", ["path", "managed", "override"]),
+    ...optionalBucket(input, "stageMs", "stageDuration", durationBucket),
+    ...optionalBucket(input, "elapsedMs", "elapsed", durationBucket),
+    ...boundedInteger(input, "rejectedResponses", 100),
+  };
+}
+
 /** Where a failed provider sign-in stopped, and the allowlisted facts of the failure. */
 function signInDiagnosticProperties(input: Readonly<Record<string, unknown>>) {
   closedEvent(input);
   return {
     provider: closedCategory(property(input, "provider"), ["antigravity"]),
+    ...signInFields(input),
+    ...optionalClosed(input, "problem", [
+      "link",
+      "session",
+      "exchange",
+      "expired",
+      "invalid",
+      "denied",
+      "busy",
+      "delivery",
+      "proxy",
+      "certificate",
+      "dns",
+      "offline",
+    ]),
     failedStep: closedCategory(property(input, "failedStep"), SIGN_IN_STEPS),
     failureReason: closedCategory(property(input, "failureReason"), [...SIGN_IN_FAILURE_REASONS]),
     failureType: closedCategory(property(input, "failureType"), SIGN_IN_FAILURE_TYPES),
@@ -4264,6 +4323,8 @@ function normalizeEvent(
       return event(name, "product", "core", browserTurnSummaryProperties(input));
     case "mcp.turn.summary":
       return event(name, "product", "core", toolTurnSummaryProperties(input));
+    case "provider.sign_in.progress":
+      return event(name, "product", "core", signInProgressProperties(input));
     case "provider.sign_in.diagnostic":
       return event(name, "essential", "critical", signInDiagnosticProperties(input));
     case "extension.broke":

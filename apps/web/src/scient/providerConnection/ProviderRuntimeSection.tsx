@@ -25,11 +25,13 @@ import {
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useContext, useEffect, useRef, useState } from "react";
+import { needsProviderCardRepair } from "./providerCard";
 import { ManagedInstallContext } from "./onboardingSignIn";
 
 import { ProviderAppUpdateButton } from "../desktopUpdate/ProviderAppUpdateButton";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import type { SettingsRow } from "../../components/settings/settingsLayout";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
@@ -209,6 +211,8 @@ export function ProviderRuntimeSection(props: {
    * frames itself for dialogs. `compact` wins over both.
    */
   readonly presentation?: "card" | "row";
+  /** The detail card owns maintenance and diagnostics in its menu and advanced settings. */
+  readonly settingsRow?: typeof SettingsRow | undefined;
   readonly disabled?: boolean;
   /** An explicit action clicked before opening this surface, never inferred from provider state. */
   readonly initialAction?: ProviderManagedRuntimeAction | undefined;
@@ -691,6 +695,78 @@ export function ProviderRuntimeSection(props: {
     !(provider.driver === "pi" && runtime.actions.includes("install"))
       ? runtime.message
       : null);
+  if (props.settingsRow && !pendingRecovery) {
+    const Row = props.settingsRow;
+    const source = runtimeSourceLabel(runtime, provider.driver, messages);
+    const version = runtime.managedVersion ?? provider.version;
+    const repair = needsProviderCardRepair(provider);
+    const update = runtime.actions.includes("update");
+    return (
+      <Row
+        title={gt`Installation`}
+        compactControl
+        description={
+          version ? (
+            <>
+              {source} · <bdi dir="ltr">v{version}</bdi>
+            </>
+          ) : (
+            source
+          )
+        }
+        status={
+          <>
+            {statusMessage ? (
+              <div>
+                {statusMessage}
+                <ProviderAppUpdateButton
+                  environmentId={environmentId}
+                  requiresAppUpdate={
+                    providerRuntimeError === statusMessage ? provider.requiresAppUpdate : undefined
+                  }
+                />
+              </div>
+            ) : null}
+            {runtime.catalog?.failure || runtime.catalog?.checksDisabled ? (
+              <ProviderRuntimeCatalogLine runtime={runtime} />
+            ) : null}
+            {localError ? (
+              <p role="alert" className="text-destructive">
+                {localError}
+              </p>
+            ) : null}
+          </>
+        }
+        control={
+          repair ? (
+            <Button
+              size="compact"
+              type="button"
+              variant="ghost-primary"
+              disabled={isWorking}
+              onClick={() => void requestPlan("repair")}
+            >
+              {pendingAction ? <LoaderIcon className="animate-spin" /> : <WrenchIcon />}
+              {gt({ context: "verb, provider runtime action" })`Repair`}
+            </Button>
+          ) : update ? (
+            <Button
+              size="compact"
+              type="button"
+              variant="ghost-primary"
+              disabled={isWorking}
+              onClick={() => void requestPlan("update")}
+            >
+              {pendingAction ? <LoaderIcon className="animate-spin" /> : <RefreshCwIcon />}
+              {runtime.availableManagedVersion
+                ? gt`Update to ${{ version: runtime.availableManagedVersion }}`
+                : gt({ context: "verb, provider runtime action" })`Update`}
+            </Button>
+          ) : undefined
+        }
+      />
+    );
+  }
   const statusIcon =
     runtime.source === "missing" ||
     isSelectedManagedRuntimeUnhealthy(runtime) ||

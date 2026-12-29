@@ -354,6 +354,32 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
     ),
   );
 
+  // SCIENT-FORK:START
+  it.effect("keeps a failed operation until the runtime is replaced", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry } = yield* makeHarness();
+        const failed = { ...managedRuntimeOperation, status: "failed" as const };
+        yield* registry.setProviderManagedRuntimeSummary({
+          instanceId: INSTANCE_ID,
+          runtime: { ...managedRuntime, operation: failed },
+        });
+        for (const source of ["scient_managed", "system"] as const) {
+          const refreshed = yield* registry.setProviderManagedRuntimeSummary({
+            instanceId: INSTANCE_ID,
+            runtime: { ...managedRuntime, source, operation: null },
+            preserveOperation: true,
+          });
+          assert.deepStrictEqual(
+            refreshed[0]?.connection?.runtime?.operation,
+            source === "system" ? null : failed,
+          );
+        }
+      }),
+    ),
+  );
+  // SCIENT-FORK:END
+
   it.effect("preserves a concurrent runtime operation during catalog reconciliation", () =>
     Effect.scoped(
       Effect.gen(function* () {

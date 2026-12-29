@@ -27,6 +27,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -54,6 +55,10 @@ import {
   antigravityCatalogMatching,
   usesLegacyAntigravityBackend,
 } from "./AntigravityDriver.ts";
+import {
+  AntigravityBrowserRequested,
+  canOpenAntigravityBrowser,
+} from "../../scient/providerLifecycle/antigravitySignIn.ts";
 import { bundledAntigravityAcpAsset } from "../../scient/providerLifecycle/antigravityAcpCatalog.ts";
 
 const hostPlatform = HostProcess.Platform.defaultValue();
@@ -152,7 +157,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
   const directories = yield* resolveAntigravityInstanceDirectories(config.stateDir, instanceId);
   const profileDirectory = directories.profile;
   // Ends with the vendor CLI folder, so the driver appends nothing whatever the host PATH holds.
-  const instancePath = `${path.join(root, "instance-bin")}:${baseEnv.PATH ?? ""}:${baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory)}/.local/bin`;
+  const instancePath = [
+    path.join(root, "instance-bin"),
+    baseEnv.PATH ?? "",
+    path.join(baseEnv.HOME?.trim() || (yield* HostProcess.HomeDirectory), ".local", "bin"),
+  ].join(windowsHost ? ";" : ":");
 
   const makeExecutable = Effect.fn("AntigravityDriverTest.makeExecutable")(function* (
     name: string,
@@ -311,12 +320,37 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
       selectManaged: Effect.die("Installation must not change its runtime in driver tests"),
     }),
   );
+  // Run the native login fixtures as ordinary Node children on every OS. Only
+  // prepend the script argument so the real pipes, environment and teardown run.
+  const loginScript = path.join(root, "בדיקה login fixture.cjs");
+  const useLoginFixture = (source: string) =>
+    Effect.gen(function* () {
+      yield* fs.writeFileString(loginScript, source);
+      controls.selected = {
+        ...first,
+        executablePath: nodePath,
+        harnessPath: null,
+        version: "1.6.4",
+      };
+    });
   const observedSpawner = ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
       yield* controls.beforeSpawn;
-      const handle = yield* spawner.spawn(command);
+      const fixture =
+        controls.selected.executablePath !== nodePath
+          ? undefined
+          : command.args.includes("--login")
+            ? loginScript
+            : command.args[0] === "acp"
+              ? mockAgentPath
+              : undefined;
+      const handle = yield* spawner.spawn(
+        fixture
+          ? ChildProcess.make(nodePath, [fixture, ...command.args], command.options)
+          : command,
+      );
       const environment = command.options.env ?? {};
       const env = (name: string) => {
         const value = environment[name];
@@ -383,9 +417,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
     }
   });
   return {
+    instanceId,
     instance,
     refresh,
     makeExecutable,
+    useLoginFixture,
     fs,
     path,
     profileDirectory,
@@ -567,7 +603,156 @@ const testLayer = ProviderHostLive.layer.pipe(
   Layer.provideMerge(layerDeps),
 );
 
+const isolatedDesktop = {
+  SCIENT_DEV_ANTIGRAVITY_BROWSER: "1",
+  SCIENT_DEV_FRESH_USER: "1",
+  SCIENT_LOCAL_DEV_APP_MANAGED: "1",
+  SCIENT_NEXT_DEVELOPMENT_STATE: "true",
+  SCIENT_DEV_IDENTITY: "off",
+};
+
+it.each(["darwin", "win32"] as const)(
+  "limits automatic return on %s to a local isolated development sign-in",
+  (platform) => {
+    for (const version of ["1.6.4", "1.6.5"]) {
+      expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(
+        platform === "darwin" || version === "1.6.5",
+      );
+      for (const key of Object.keys(isolatedDesktop)) {
+        expect(
+          canOpenAntigravityBrowser(
+            platform,
+            { ...isolatedDesktop, [key]: undefined },
+            isolatedDesktop,
+            version,
+          ),
+        ).toBe(false);
+      }
+      expect(canOpenAntigravityBrowser("linux", isolatedDesktop, {}, version)).toBe(false);
+      for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) {
+        expect(
+          canOpenAntigravityBrowser(platform, isolatedDesktop, { [key]: "remote" }, version),
+        ).toBe(false);
+        expect(
+          canOpenAntigravityBrowser(platform, { ...isolatedDesktop, [key]: "remote" }, {}, version),
+        ).toBe(false);
+      }
+    }
+    for (const version of [null, "1.5.30", "1.6.6", "1.6.5-beta"])
+      expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(false);
+  },
+);
+
 it.layer(testLayer)("AntigravityDriver", (it) => {
+  it.effect("lets agy handle both browser paths, then verifies with a fresh normal runtime", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const ordinary = yield* resolveAntigravityInstanceDirectories(
+        (yield* ServerConfig.ServerConfig).stateDir,
+        h.instanceId,
+      ).pipe(Effect.provideService(HostProcess.Environment, {}));
+      expect(h.profileDirectory).not.toBe(ordinary.profile);
+      const { actions } = actionsFor(h);
+      h.controls.selected = {
+        ...h.first,
+        executablePath: yield* HostProcess.ExecutablePath,
+        version: "1.6.5",
+        harnessPath: null,
+      };
+      const attempt = yield* actions
+        .start("antigravity_google")
+        .pipe(
+          Effect.provideService(AntigravityBrowserRequested, true),
+          Effect.provideService(HostProcess.Environment, isolatedDesktop),
+        );
+      expect(attempt.initialStatus).toBe("waiting_for_browser");
+      expect(attempt.authorizationUrl).toBeUndefined();
+      expect(attempt.submitAuthorizationCode).toBeUndefined();
+      expect(attempt.responseExpiresAt).toBeDefined();
+      yield* attempt.waitForCompletion;
+      const sessions = h.launches.filter((launch) => launch.args[0] === "acp");
+      expect(sessions).toHaveLength(2);
+      const [interactive, verify] = sessions;
+      expect(interactive!.environment.SSH_CONNECTION).toBeUndefined();
+      expect(interactive!.environment.BROWSER).toBeUndefined();
+      expect(verify!.environment.SSH_CONNECTION).toBeTruthy();
+      for (const session of sessions) {
+        expect(session.forceFileStorage).toBe("1");
+        expect(session.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+        expect(session.profileDirectory).toBe(h.profileDirectory);
+        expect(session.args).not.toContain("--login");
+      }
+      yield* assertProcessesClosed(h, sessions);
+      const requests = yield* h.readRequests;
+      expect(requests.map((request) => request.method).slice(0, 5)).toEqual([
+        "initialize",
+        "auth/login",
+        "initialize",
+        "auth/login",
+        "session/new",
+      ]);
+      expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, windowsHost ? "win32" : "darwin"),
+      Effect.provideService(HostProcess.Environment, {
+        ...HostProcess.Environment.defaultValue(),
+        ...isolatedDesktop,
+      }),
+    ),
+  );
+
+  it.effect(
+    "keeps the network explanation when the CLI exits before input with stderr still open",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const { actions } = actionsFor(h);
+        // A descendant holds stderr briefly after the parent closes stdin.
+        yield* h.useLoginFixture(`
+          console.error("dial tcp: i/o timeout");
+          require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 300)"], {
+            stdio: ["ignore", "ignore", "inherit"],
+          }).unref();
+          process.exitCode = 1;
+        `);
+        const failure = yield* Effect.flip(actions.start("antigravity_google"));
+        expect(failure.message).toContain("network");
+        expect(failure.message).not.toContain("read the code");
+        yield* assertProcessesClosed(h);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "classifies a native CLI proxy failure after reading the code and closes the login process",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const { actions } = actionsFor(h);
+        yield* h.useLoginFixture(`
+          if (!process.argv.includes("--login")) process.exit(12);
+          console.log("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=synthetic-state");
+          const lines = require("node:readline").createInterface({ input: process.stdin });
+          lines.once("line", response => {
+            if (response !== "4/fixture") process.exit(9);
+            console.error("proxyconnect tcp: connection refused " + response);
+            process.exitCode = 1;
+            lines.close();
+          });
+        `);
+        const attempt = yield* actions.start("antigravity_google");
+        expect(attempt.authorizationResponseKind).toBe("code");
+        expect(attempt.responseExpiresAt).toBeDefined();
+        yield* attempt.submitAuthorizationCode!("4/fixture");
+        const failure = yield* Effect.flip(attempt.waitForCompletion);
+        expect(failure.message).toContain("proxy");
+        expect(failure.message).not.toContain("4/fixture");
+        expect(failure.afterSignIn).not.toBe(true);
+        expect(h.launches.filter((launch) => launch.args.includes("--login"))).toHaveLength(1);
+        yield* assertProcessesClosed(h);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.skipIf(windowsHost)(
     "advertises the host MCP channel and podcast writing before the ACP adapter loads",
     () =>
@@ -802,6 +987,9 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
           expect(Exit.isSuccess(credentialResult)).toBe(true);
           expect(h.acquisitions).toHaveLength(2);
           expect(nativeLaunches(h)).toHaveLength(1);
+          // Sign-in completes when the account is usable. Wait for the same disposable
+          // process to finish its model probes before asserting the complete request list.
+          yield* assertProcessesClosed(h, nativeLaunches(h));
           const requests = yield* h.readRequests;
           expect(requests.map((request) => request.method)).toEqual(
             operation === "sign-in"

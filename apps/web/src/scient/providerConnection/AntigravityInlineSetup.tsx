@@ -36,7 +36,6 @@ import {
   externalProviderUpdateProgress,
   providerUpdateIssue,
   providerUpdateOffer,
-  runProviderSetupAction,
   startReviewedProviderRuntimeAction,
 } from "./providerLifecycleActions";
 import {
@@ -52,10 +51,8 @@ import {
 } from "./providerConnectionPresentation";
 import { ProviderSignInStatusBody } from "./ProviderSignInReport";
 import { ProviderAccountManagementLink } from "./ProviderAccountManagementLink";
-import {
-  ProviderAuthorizationCodeDisclosure,
-  ProviderAuthorizationCodeForm,
-} from "./ProviderAuthorizationCodeForm";
+import { AntigravityProgress, AntigravityResponse } from "./AntigravityResponse";
+import { beginSignInMeasurement } from "./antigravitySignInAnalytics";
 import { DiagnosticsSettingsLink } from "./DiagnosticsSettingsLink";
 import { providerSignInPageState, useProviderSignInBrowser } from "./useProviderSignInBrowser";
 import type { ProviderLifecycleController } from "./useProviderLifecycleController";
@@ -68,7 +65,7 @@ type PendingAction =
   | "update"
   | "cancel-runtime"
   | "sign-in"
-  | "submit-code"
+  | "check-saved"
   | "cancel-sign-in"
   | null;
 
@@ -85,7 +82,7 @@ const ANTIGRAVITY_ACTION_FAILURES = {
   update: msg("Scient could not update Antigravity."),
   "cancel-runtime": msg("Scient could not cancel-runtime Antigravity."),
   "sign-in": msg("Scient could not sign-in Antigravity."),
-  "submit-code": msg("Scient could not submit-code Antigravity."),
+  "check-saved": msg("Scient could not check the saved account."),
   "cancel-sign-in": msg("Scient could not cancel-sign-in Antigravity."),
 } satisfies Record<Exclude<PendingAction, null>, string>;
 
@@ -136,8 +133,6 @@ export function AntigravityInlineSetup(props: {
   // Health checks only initialize, so this is when a started session last verified the sign-in.
   const lastVerifiedAt = useRelativeTimeState(props.provider.auth.lastVerifiedAt ?? null);
   const [copiedInstallCommand, setCopiedInstallCommand] = useState(false);
-  const [authorizationCode, setAuthorizationCode] = useState("");
-  const [authorizationResponseExpanded, setAuthorizationResponseExpanded] = useState(false);
   const actionInvocation = useRef<object | null>(null);
   const signInInvocation = useRef<SignInInvocation | null>(null);
   const currentProvider = useRef(props.provider);
@@ -162,8 +157,6 @@ export function AntigravityInlineSetup(props: {
     setPendingAction(null);
     setLocalError(null);
     setCopiedInstallCommand(false);
-    setAuthorizationCode("");
-    setAuthorizationResponseExpanded(false);
   }
 
   const invocationInstanceId = useRef(props.provider.instanceId);
@@ -242,15 +235,6 @@ export function AntigravityInlineSetup(props: {
   const browserOpening =
     activeConnectionOperation?.status === "waiting_for_browser" ? browser.opening : null;
 
-  const [previousAuthorizationOperationId, setPreviousAuthorizationOperationId] = useState(
-    activeConnectionOperation?.operationId,
-  );
-  if (previousAuthorizationOperationId !== activeConnectionOperation?.operationId) {
-    setPreviousAuthorizationOperationId(activeConnectionOperation?.operationId);
-    setAuthorizationCode("");
-    setAuthorizationResponseExpanded(false);
-  }
-
   const isAuthenticated = props.provider.auth.status === "authenticated";
   const hasModels = props.provider.models.length > 0;
   const isReady = props.provider.status === "ready" && hasModels && isAuthenticated;
@@ -294,7 +278,7 @@ export function AntigravityInlineSetup(props: {
     if (actionFailure) throw actionFailure.cause;
   };
 
-  const startSignIn = () => {
+  const startSignIn = (flow?: "code") => {
     const invocation: SignInInvocation = {
       instanceId: props.provider.instanceId,
       previousOperationId: connectionOperation?.operationId ?? null,
@@ -306,7 +290,10 @@ export function AntigravityInlineSetup(props: {
       "sign-in",
       async () => {
         // The controller opens the Google page itself, so it opens even if this view is gone.
-        const provider = await startAntigravitySignIn(props.controller, props.provider);
+        const provider =
+          flow === "code"
+            ? await props.controller.startConnection("antigravity_google", "connect", "code")
+            : await startAntigravitySignIn(props.controller, props.provider);
         if (!isCurrentSignIn(invocation) || provider.instanceId !== invocation.instanceId) return;
         const operation = provider.connection?.operation;
         if (!operation || !isActiveProviderConnectionOperation(operation)) return;
@@ -342,21 +329,56 @@ export function AntigravityInlineSetup(props: {
       : Promise.resolve();
   };
 
-  const submitCode = async () => {
-    if (!activeConnectionOperation || authorizationCode.trim().length === 0) return;
-    await runProviderSetupAction(
-      { setPending: setPendingAction, setError: setLocalError },
-      "submit-code",
-      gt`Scient could not return the sign-in response to Antigravity.`,
-      async () => {
-        await props.controller.submitAuthorizationCode(
-          activeConnectionOperation.operationId,
-          authorizationCode,
-        );
-        setAuthorizationCode("");
-      },
-    );
+  const switchToCode = (operationId: string) => {
+    signInInvocation.current = null;
+    return run("sign-in", async () => {
+      const cancelled = await props.controller.cancelConnection(operationId);
+      const operation = cancelled.connection?.operation;
+      if (
+        operation?.operationId !== operationId ||
+        operation.status !== "cancelled" ||
+        cancelled.auth.status === "authenticated" ||
+        currentProvider.current.instanceId !== cancelled.instanceId
+      )
+        return;
+      await props.controller.startConnection("antigravity_google", "connect", "code");
+    });
   };
+
+  const checkSaved = () =>
+    run("check-saved", async () => {
+      const report = connectionOperationId
+        ? beginSignInMeasurement(props.controller.signInKey, connectionOperationId, "recovery")
+        : undefined;
+      try {
+        const refreshed = await props.controller.refresh({ refreshModels: true });
+        if (refreshed.auth.status !== "authenticated" || refreshed.models.length === 0)
+          throw new Error();
+        report?.("recovered");
+      } catch {
+        report?.("failed");
+        throw new Error(
+          gt`Couldn’t start Antigravity with a saved account. Check your connection or sign in again.`,
+        );
+      }
+    });
+
+  const savedAction = (
+    <Button
+      disabled={pendingAction !== null}
+      onClick={() => void checkSaved()}
+      size="sm"
+      type="button"
+      variant="ghost-primary"
+    >
+      <RefreshCwIcon aria-hidden />
+      {pendingAction === "check-saved"
+        ? gt`Checking saved sign-in…`
+        : isAuthenticated
+          ? gt`Reload models`
+          : gt`Check saved sign-in`}
+    </Button>
+  );
 
   const runtimeDiagnostics = (
     <AssistedSetupDiagnostics
@@ -576,7 +598,7 @@ export function AntigravityInlineSetup(props: {
     );
   }
 
-  if (!isAuthenticated && (activeConnectionOperation || pendingAction === "sign-in")) {
+  if (activeConnectionOperation || (!isAuthenticated && pendingAction === "sign-in")) {
     const starting = !activeConnectionOperation || activeConnectionOperation.status === "starting";
     const verifying =
       !starting && (activeConnectionOperation?.status === "verifying" || usesCredentials);
@@ -589,14 +611,26 @@ export function AntigravityInlineSetup(props: {
       !verifying &&
       activeConnectionOperation?.authorizationUrlKind === "primary" &&
       (page.notOpenedHere || openingFailure !== null);
-    const waitingBody = blocked
-      ? gt`Open Google sign-in to continue.`
-      : (openingFailure ??
-        (page.opened
-          ? gt`Complete the official Antigravity sign-in in your browser.`
-          : page.notOpenedHere
-            ? gt`Open the Google sign-in page to continue.`
-            : gt`Opening Google sign-in in your browser…`));
+    const codeEntry = activeConnectionOperation?.authorizationResponseKind === "code";
+    const providerTab =
+      activeConnectionOperation?.method === "antigravity_google" &&
+      activeConnectionOperation.status === "waiting_for_browser" &&
+      !activeConnectionOperation.authorizationUrl &&
+      activeConnectionOperation.acceptsAuthorizationCode === false;
+    const waitingBody = providerTab
+      ? gt`Continue with Google in the Antigravity tab. If needed, choose “Trouble signing in?” there.`
+      : blocked
+        ? gt`Open Google sign-in to continue.`
+        : (openingFailure ??
+          (page.opened
+            ? codeEntry
+              ? gt`Paste the code from Antigravity here.`
+              : gt`Complete the official Antigravity sign-in in your browser.`
+            : page.notOpenedHere
+              ? codeEntry
+                ? gt`Open Google sign-in, then paste the code here.`
+                : gt`Open the Google sign-in page to continue.`
+              : gt`Opening Google sign-in in your browser…`));
     const waitingForAuthorizationCode =
       (activeConnectionOperation?.acceptsAuthorizationCode === true ||
         (activeConnectionOperation?.acceptsAuthorizationCode === undefined &&
@@ -610,13 +644,15 @@ export function AntigravityInlineSetup(props: {
             starting
               ? (props.provider.connection?.startingMessage ?? DEFAULT_PROVIDER_STARTING_MESSAGE)
               : verifying
-                ? gt`Finding the models available to your account…`
+                ? usesCredentials || activeConnectionOperation?.authorizationConfirmed
+                  ? gt`Starting Antigravity and checking available models…`
+                  : gt`Waiting for Google to confirm sign-in…`
                 : waitingBody
           }
           icon={
             openingFailure ? (
               <TriangleAlertIcon className="size-5 text-warning" />
-            ) : userMustOpen ? (
+            ) : userMustOpen || (codeEntry && page.opened && waitingForAuthorizationCode) ? (
               <ProviderSetupIcon displayName={props.displayName} driver={props.provider.driver} />
             ) : (
               <LoaderIcon className="size-5 animate-spin text-primary" />
@@ -629,49 +665,51 @@ export function AntigravityInlineSetup(props: {
               : starting
                 ? gt`Starting Google sign-in`
                 : verifying
-                  ? gt`Checking your Google account`
+                  ? activeConnectionOperation?.authorizationConfirmed
+                    ? gt`Signed in with Google`
+                    : gt`Checking your Google account`
                   : blocked
                     ? gt`Sign-in page blocked`
-                    : gt`Finish signing in`
+                    : codeEntry
+                      ? gt`Finish signing in with Google`
+                      : gt`Finish signing in`
           }
         />
-        {waitingForAuthorizationCode &&
-        activeConnectionOperation?.authorizationResponseKind === "callback_url" ? (
-          <ProviderAuthorizationCodeDisclosure
-            authorizationCode={authorizationCode}
-            disabled={pendingAction === "submit-code"}
-            expanded={authorizationResponseExpanded}
-            onAuthorizationCodeChange={setAuthorizationCode}
-            onExpandedChange={setAuthorizationResponseExpanded}
-            onSubmit={() => void submitCode()}
-            providerName={props.displayName}
-            responseKind="callback_url"
-            submitting={pendingAction === "submit-code"}
+        {waitingForAuthorizationCode && activeConnectionOperation ? (
+          <AntigravityResponse
+            key={activeConnectionOperation.operationId}
+            operation={activeConnectionOperation}
+            controller={props.controller}
+            name={props.displayName}
           />
-        ) : waitingForAuthorizationCode ? (
-          <div className="w-full space-y-2">
-            <p className="text-muted-foreground text-xs">
-              <T>Paste the code Google shows after sign in.</T>
-            </p>
-            <ProviderAuthorizationCodeForm
-              authorizationCode={authorizationCode}
-              disabled={pendingAction === "submit-code"}
-              onAuthorizationCodeChange={setAuthorizationCode}
-              onSubmit={() => void submitCode()}
-              providerName={props.displayName}
-              submitting={pendingAction === "submit-code"}
-            />
-          </div>
         ) : null}
+        {localError && pendingAction === null ? (
+          <p role="alert" className="text-xs text-destructive">
+            {localError}
+          </p>
+        ) : null}
+        <AntigravityProgress operation={activeConnectionOperation} />
         {activeConnectionOperation ? (
           <AssistedSetupActions>
-            {activeConnectionOperation?.authorizationUrl ? (
+            {providerTab ? (
+              <Button
+                disabled={pendingAction !== null}
+                onClick={() => void switchToCode(activeConnectionOperation.operationId)}
+                size="sm-multiline"
+                type="button"
+                variant="ghost-muted"
+              >
+                <T>Start over with a code</T>
+              </Button>
+            ) : null}
+            {!verifying && activeConnectionOperation?.authorizationUrl ? (
               <Button
                 disabled={
                   browserOpening?.status === "opening" || pendingAction === "cancel-sign-in"
                 }
                 onClick={() => void browser.reopen()}
-                size="sm"
+                className="max-w-full"
+                size="sm-multiline"
                 type="button"
                 variant={userMustOpen ? "ghost-primary" : "ghost-muted"}
               >
@@ -683,10 +721,25 @@ export function AntigravityInlineSetup(props: {
                     : gt`Reopen Google sign-in`}
               </Button>
             ) : null}
+            {openingFailure &&
+            window.desktopBridge &&
+            activeConnectionOperation.authorizationUrl ? (
+              <Button
+                onClick={() => void browser.reopen(browser.usingChrome ? "default" : "chrome")}
+                className="max-w-full"
+                size="sm-multiline"
+                type="button"
+                variant="ghost-muted"
+              >
+                {browser.usingChrome ? gt`Open in default browser` : gt`Open in Chrome`}
+              </Button>
+            ) : null}
             {activeConnectionOperation ? (
               <Button
                 aria-label={gt`Cancel Antigravity sign-in`}
-                disabled={pendingAction === "submit-code" || pendingAction === "cancel-sign-in"}
+                disabled={
+                  pendingAction === "cancel-sign-in" || (providerTab && pendingAction === "sign-in")
+                }
                 onClick={() => void cancelSignIn()}
                 size="sm"
                 type="button"
@@ -719,9 +772,7 @@ export function AntigravityInlineSetup(props: {
     const failedOperation = connectionOperation?.status === "failed" ? connectionOperation : null;
     const signInError = localError ?? failedOperation?.message ?? null;
     // The account sign-in finished; what failed was starting a session with it.
-    const failedAfterSignIn =
-      failedOperation?.failedAfterSignIn === true &&
-      (localError === null || localError === failedOperation.message);
+    const failedAfterSignIn = failedOperation?.failedAfterSignIn === true;
     const configurationWarning =
       usesCredentials || props.provider.message?.includes("Gemini API-key mode")
         ? props.provider.message
@@ -743,7 +794,7 @@ export function AntigravityInlineSetup(props: {
             )
           ) : undefined
         }
-        localError={failedAfterSignIn ? null : localError}
+        localError={localError === failedOperation?.message ? null : localError}
         provider={props.provider}
         reportsSignInFailure={props.reportsSignInFailure}
       >
@@ -790,7 +841,10 @@ export function AntigravityInlineSetup(props: {
                   ? gt`Try again to sign in to Antigravity`
                   : undefined
             }
-            onClick={() => void startSignIn()}
+            disabled={pendingAction !== null}
+            onClick={() =>
+              void (failedAfterSignIn && !usesCredentials ? checkSaved() : startSignIn())
+            }
             size="sm"
             type="button"
             variant="ghost-primary"
@@ -802,8 +856,46 @@ export function AntigravityInlineSetup(props: {
             ) : (
               <ExternalLinkIcon aria-hidden />
             )}{" "}
-            {signInError ? gt`Try again` : usesCredentials ? gt`Connect` : gt`Sign in with Google`}
+            {pendingAction === "check-saved"
+              ? gt`Checking saved sign-in…`
+              : failedAfterSignIn && !usesCredentials
+                ? gt`Retry setup`
+                : signInError
+                  ? gt`Try again`
+                  : usesCredentials
+                    ? gt`Connect`
+                    : gt`Sign in with Google`}
           </Button>
+          {!usesCredentials &&
+          !failedAfterSignIn &&
+          (failedOperation || props.provider.auth.status === "unknown")
+            ? savedAction
+            : null}
+          {!usesCredentials &&
+          failedOperation?.method === "antigravity_google" &&
+          !failedAfterSignIn &&
+          props.controller.canRequestAntigravityBrowser?.() ? (
+            <Button
+              disabled={pendingAction !== null}
+              onClick={() => void startSignIn("code")}
+              size="sm-multiline"
+              type="button"
+              variant="ghost-muted"
+            >
+              <T>Start over with a code</T>
+            </Button>
+          ) : null}
+          {!usesCredentials && failedAfterSignIn ? (
+            <Button
+              disabled={pendingAction !== null}
+              onClick={() => void startSignIn("code")}
+              size="sm"
+              type="button"
+              variant="ghost-muted"
+            >
+              <T>Sign in again</T>
+            </Button>
+          ) : null}
         </AssistedSetupActions>
         {signInError && !props.managedRuntimePresentedExternally ? (
           <AssistedSetupDiagnostics
@@ -831,7 +923,13 @@ export function AntigravityInlineSetup(props: {
         }
         title={gt`Antigravity needs attention`}
         warning
-        diagnostics={runtimeDiagnostics}
+        diagnostics={
+          <>
+            {localError && <p role="alert">{localError}</p>}
+            {savedAction}
+            {runtimeDiagnostics}
+          </>
+        }
       />
     );
   }

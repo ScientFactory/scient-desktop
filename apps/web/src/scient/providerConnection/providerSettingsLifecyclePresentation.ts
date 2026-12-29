@@ -217,7 +217,11 @@ export function providerSettingsLifecyclePresentation(
     };
   }
 
-  if (provider.connection?.runtime?.actions.includes("update")) {
+  if (
+    provider.connection?.runtime?.actions.includes("update") &&
+    !options.startingHere &&
+    !isActiveProviderConnectionOperation(provider.connection.operation)
+  ) {
     return {
       kind: "attention",
       statusLabel: r(msg({ context: "provider status" })`Update available`),

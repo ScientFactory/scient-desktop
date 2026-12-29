@@ -1,5 +1,6 @@
 // SCIENT-OWNED: the parts of the backend launch configuration that Scient adds.
 // DesktopBackendConfiguration.ts calls these from short marked lines.
+import type * as Path from "effect/Path";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -56,10 +57,13 @@ interface ScientBackendEnvInput {
   readonly isDevelopment: boolean;
 }
 
-// Only the managed macOS development launcher opts in. Keep provider discovery and
-// credential directories local without changing Electron's access to the user's browser.
+// Keep provider discovery and credential directories local without changing
+// Electron's access to the user's default browser.
 export function freshUserBackendEnv(
-  environment: ScientBackendEnvInput,
+  environment: ScientBackendEnvInput & {
+    readonly platform: NodeJS.Platform;
+    readonly path: Pick<Path.Path, "join" | "parse">;
+  },
   env: NodeJS.ProcessEnv = process.env,
 ) {
   if (
@@ -69,25 +73,60 @@ export function freshUserBackendEnv(
     env.SCIENT_DEV_IDENTITY !== "off"
   )
     return null;
-  const home = environment.baseDir + "/fresh-home";
+  const windows = environment.platform === "win32";
+  const { path } = environment;
+  const home = path.join(environment.baseDir, "fresh-home");
+  const homeDrive = path.parse(home).root.slice(0, -1);
+  const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? env.WINDIR ?? "C:\\Windows";
+  const system = path.join(systemRoot, "System32");
   return {
     HOME: home,
     USERPROFILE: home,
-    XDG_CONFIG_HOME: home + "/.config",
-    XDG_DATA_HOME: home + "/.local/share",
-    XDG_STATE_HOME: home + "/.local/state",
-    XDG_CACHE_HOME: home + "/.cache",
-    CLAUDE_CONFIG_DIR: home + "/.claude",
-    CODEX_HOME: home + "/.codex",
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    XDG_CONFIG_HOME: path.join(home, ".config"),
+    XDG_DATA_HOME: path.join(home, ".local/share"),
+    XDG_STATE_HOME: path.join(home, ".local/state"),
+    XDG_CACHE_HOME: path.join(home, ".cache"),
+    CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
+    CODEX_HOME: path.join(home, ".codex"),
+    ...(windows
+      ? {
+          // Leave the owner's discovery paths out while retaining Windows shell and URL handling.
+          SystemRoot: systemRoot,
+          WINDIR: systemRoot,
+          SystemDrive: path.parse(systemRoot).root.slice(0, 2),
+          // Windows can inherit these from the parent even with a replacement environment.
+          HOMEDRIVE: homeDrive,
+          HOMEPATH: home.slice(homeDrive.length),
+          ComSpec: path.join(system, "cmd.exe"),
+          PATH: [
+            system,
+            systemRoot,
+            path.join(system, "Wbem"),
+            path.join(system, "WindowsPowerShell", "v1.0"),
+          ].join(";"),
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          TEMP: env.TEMP ?? env.TMP,
+          TMP: env.TMP ?? env.TEMP,
+          USERNAME: env.USERNAME,
+          APPDATA: path.join(home, "AppData", "Roaming"),
+          LOCALAPPDATA: path.join(home, "AppData", "Local"),
+        }
+      : {
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          TMPDIR: env.TMPDIR,
+          USER: env.USER,
+          SHELL: "/bin/zsh",
+        }),
     LANG: env.LANG,
-    TMPDIR: env.TMPDIR,
-    USER: env.USER,
-    SHELL: "/bin/zsh",
     SCIENT_DEV_FRESH_USER: "1",
     SCIENT_DEV_IDENTITY: "off",
     SCIENT_LOCAL_DEV_APP_MANAGED: "1",
     SCIENT_DEV_SIGN_IN_AGENT: env.SCIENT_DEV_SIGN_IN_AGENT,
+    // The fresh environment drops SSH markers, so check them before filtering.
+    SCIENT_DEV_ANTIGRAVITY_BROWSER:
+      env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY
+        ? undefined
+        : env.SCIENT_DEV_ANTIGRAVITY_BROWSER,
   };
 }
 

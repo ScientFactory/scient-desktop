@@ -2375,6 +2375,17 @@ worth proposing to T3:
   session id. The seam sweeps SQLite sidecars without their database
   (`scient/providerLifecycle/antigravityConversationSidecars.ts`).
 
+Scient's native login also mounts stage deadlines, the saved-account handoff,
+and fixed CLI problem categories from `scient/providerLifecycle/antigravitySignIn.ts`.
+The renderer and server use the same response parser in
+`packages/shared/src/scientAntigravityLogin.ts` so pasting a stale return URL
+does not cost the one response the CLI accepts. The server rechecks every submission.
+The lifecycle bridge reports the response deadline and confirmation separately.
+A renderer can recover its own lost opening grant while the operation is current.
+The disposable session publishes the model list first, then probes additional
+thinking levels under the process owner. Keep Google's code flow on the native
+CLI and the browser callback on the paired harness.
+
 The fourth stays inside `AntigravityAuth.ts`'s existing marked failure block, which takes its
 post-authentication message from `scient/providerLifecycle/antigravityAuthDiagnostics.ts` so the
 lifecycle bridge can mark the failure `failedAfterSignIn`; the same module records the failed
@@ -2390,7 +2401,11 @@ are each one marked line beside the existing provider-connection entries. Those 
 provider-connection entries in the three files are earlier unmarked Scient additions, to be marked in a follow-up.
 The web defines its command in `scient/providerConnection/providerSignInCommands.ts`.
 `components/settings/ProviderInstanceDetail.tsx` uses Scient's lifecycle hook to show
-sign-in progress from the click and keep a failed setup visible after a healthy probe. See
+sign-in progress from the click and keep a failed setup visible after a healthy probe.
+Its provider card gives the installation and account rows a shared header action slot.
+The setup and authentication sections retain their own active prompts and cancellation.
+The installer refreshes the managed runtime summary after changes made outside the
+runtime manager so a catalog overlay cannot keep offering the installed update. See
 [provider lifecycle](docs/internals/provider-lifecycle.md#opening-sign-in-pages).
 
 One marked seam in `packages/provider-acp/src/server/AcpSessionRuntime.ts` keeps an agent that owns
@@ -2404,6 +2419,19 @@ The install check, model refresh (`AntigravityDriver.ts`) and sign-out (`Antigra
 allow 5 minutes instead of T3's 90 seconds, each in a marked line: the
 official Windows agent unpacks about 7,300 files (320 MiB) into a fresh folder on every start, which
 took about 35 s on a development machine and can exceed 90 s on slower disks.
+The disposable Antigravity runtime passes its five-minute allowance to the
+optional ACP `startupRequestTimeout` so the inner initialize and session RPCs
+can use that time. Chat runtimes and other drivers keep the upstream default.
+
+An isolated fresh-user dev app started with
+`SCIENT_DEV_ANTIGRAVITY_BROWSER=1` uses a separate Antigravity profile
+and can request the native sign-in page in agy 1.6.5 on Windows and macOS,
+plus 1.6.4 on macOS. Only the interactive ACP process omits the synthetic
+SSH marker and browser capture helper. The isolated Windows backend uses
+worktree-local app data and the Windows system path.
+The provider handles both Google return and code entry in its tab. No
+callback URL or code is expected in Scient. Session verification still
+starts a separate normal runtime. The release path remains unchanged.
 
 Antigravity reasoning presentation is a narrow client-side divergence. The shared
 `packages/client-runtime/src/antigravityModelPresentation.ts` groups recognized

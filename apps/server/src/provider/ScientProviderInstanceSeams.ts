@@ -273,6 +273,7 @@ export interface ProviderConnectionAttempt {
   readonly userCode?: string | undefined;
   /** What the provider asks the user to do or paste, shown as written. */
   readonly instructions?: string | undefined;
+  readonly responseExpiresAt?: string | undefined;
   readonly authorizationResponseKind?: "code" | "callback_url" | undefined;
   /**
    * Some official browser flows return a code or redirect URL that must be handed
@@ -346,6 +347,8 @@ export interface ProviderManagedRuntimeProgress {
 }
 
 export interface ProviderManagedRuntimeActions {
+  /** Recheck the configured executable when an external installer has changed it. */
+  readonly refreshConfiguredRuntime?: Effect.Effect<void> | undefined;
   readonly getSummary: Effect.Effect<ProviderRuntimeSummary, ProviderConnectionActionFailure>;
   readonly plan: (
     action: ProviderManagedRuntimeAction,

@@ -25,7 +25,8 @@ export function useProviderSignInBrowser(
 ): {
   readonly opening: ProviderSignInOpening | null;
   readonly startedHere: boolean;
-  readonly reopen: () => Promise<void>;
+  readonly reopen: (target?: "default" | "chrome") => Promise<void>;
+  readonly usingChrome: boolean;
 } {
   const onboarding = useContext(OnboardingSignInContext);
   const { environmentId, instanceId } = key;
@@ -44,18 +45,20 @@ export function useProviderSignInBrowser(
     readStartedHere,
     readStartedHere,
   );
-  const reopen = async () => {
+  const reopen = async (target?: "default" | "chrome") => {
     if (operationId === null || url === null) return;
     await openProviderSignInPageByHand({
       key: { environmentId, instanceId },
       operationId,
       signInRequestId: requestId,
-      chromeProfile: onboarding?.chromeProfile,
+      chromeProfile:
+        target === "default" ? undefined : target === "chrome" ? null : onboarding?.chromeProfile,
+      antigravity: operation?.method === "antigravity_google",
       url,
       providerName,
     });
   };
-  return { opening, startedHere, reopen };
+  return { opening, startedHere, reopen, usingChrome: onboarding?.chromeProfile !== undefined };
 }
 
 /**

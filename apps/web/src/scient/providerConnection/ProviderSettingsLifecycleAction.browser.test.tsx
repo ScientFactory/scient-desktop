@@ -398,6 +398,25 @@ describe("row sign-in", () => {
     expect(onManage).toHaveBeenCalledTimes(1);
   });
 
+  it("opens recovery from Retry instead of launching Google again after a saved sign-in", async () => {
+    setup();
+    const onManage = vi.fn();
+    const failed = signedOut(
+      "antigravity",
+      ["antigravity_google"],
+      waiting({
+        method: "antigravity_google",
+        status: "failed",
+        failedAfterSignIn: true,
+        message: "Sign-in was saved. Retry setup.",
+      }),
+    );
+    await using _screen = await render(row(failed, onManage), { router: false });
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    expect(onManage).toHaveBeenCalledTimes(1);
+    expect(commands.connect).not.toHaveBeenCalled();
+  });
+
   it("opens the setup view when the browser sign-in shows a code to paste back", async () => {
     setup();
 

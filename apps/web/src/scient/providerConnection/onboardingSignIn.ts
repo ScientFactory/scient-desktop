@@ -9,6 +9,7 @@ export interface OnboardingSignIn {
     field: "operation" | "accountOperation",
   ) => (operation: ProviderConnectionOperation | null | undefined) => void;
   readonly hasOtherLogin?: (instanceId: ProviderSignInKey["instanceId"]) => boolean;
+  readonly usesSystemBrowser?: boolean;
   readonly chromeProfile: string | null | undefined;
   readonly requested: (key: ProviderSignInKey, id: string, hasDesktopReturn?: boolean) => void;
   readonly installed: (key: ProviderSignInKey) => void;

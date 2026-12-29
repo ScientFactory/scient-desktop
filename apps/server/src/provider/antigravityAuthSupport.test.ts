@@ -47,6 +47,26 @@ describe("Antigravity process environment", () => {
     browserCommand: "managed-browser-helper",
   };
 
+  // SCIENT-FORK:START — a remote host can use a different proxy and CA from the browser.
+  it("keeps the host proxy, exclusions and custom CA when preparing sign-in", () => {
+    const baseEnv = {
+      HTTPS_PROXY: "http://proxy.example.invalid:8080",
+      http_proxy: "http://proxy.example.invalid:80",
+      NO_PROXY: "localhost,127.0.0.1,::1",
+      SSL_CERT_FILE: "/University CA/cert.pem",
+      SSL_CERT_DIR: "/University CA/certs",
+      NODE_EXTRA_CA_CERTS: "/University CA/node.pem",
+    };
+    const spawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+      profile: { ...profile, caBundlePath: "/etc/ssl/cert.pem" },
+      cwd: "/project",
+      baseEnv,
+    });
+    expect(spawn.env).toMatchObject(baseEnv);
+  });
+  // SCIENT-FORK:END
+
   it("runs `agy acp` with an isolated profile without changing the base environment", () => {
     const baseEnv = {
       HOME: "/home/developer",

@@ -28,6 +28,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+// SCIENT-FORK:START
+import { useContext } from "react";
+import { isActiveProviderRuntimeOperation } from "~/scient/providerConnection/providerConnectionPresentation";
+import { createPortal } from "react-dom";
+import { ProviderCardContext } from "~/scient/providerConnection/providerCard";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+// SCIENT-FORK:END
 import { SettingsRow } from "./settingsLayout";
 import {
   type SignInKeyChoice,
@@ -186,6 +193,14 @@ export function useProviderProgramActions(
   const [pending, setPending] = useState(false);
   const program = useProviderRuntime(props);
   if (program === null) return [];
+  // SCIENT-FORK:START — private runtime maintenance is already in the same menu.
+  if (
+    props.provider?.connection?.runtime?.source === "scient_managed" &&
+    props.provider.enabled &&
+    !props.provider.probePending
+  )
+    return [];
+  // SCIENT-FORK:END
 
   async function run<A, E>(request: () => Promise<AtomCommandResult<A, E>>, failed: string) {
     setPending(true);
@@ -265,22 +280,38 @@ function ProviderInstallationRow(
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const program = useProviderRuntime(props);
+  // SCIENT-FORK:START
+  const card = useContext(ProviderCardContext);
+  const [vendor, setVendor] = useState(false);
+  // SCIENT-FORK:END
+  const operation = card ? provider.connection?.runtime?.operation : null;
+  const managedRunning = isActiveProviderRuntimeOperation(operation);
   const installation = program?.installation;
   useFinishedToast(
     {
-      running: isProviderInstallActive(installation),
+      running: !managedRunning && isProviderInstallActive(installation),
       succeeded: installation?.phase === "succeeded",
     },
     gt`Installed ${{ name }}`,
   );
   if (program === null) return null;
   const { query: installQuery, runtime } = program;
-  const offer = program.offerIsOptional ? null : program.offer;
+  // SCIENT-FORK:START — the qualified runtime owns updates. Keep native progress, errors and cancellation.
+  // A managed download can use the native installer internally. Only its supervisor may cancel it.
+  const managed = card && provider.connection?.runtime?.source === "scient_managed";
+  if (
+    managedRunning ||
+    (managed && operation?.status === "failed" && runtime.failed && !runtime.running)
+  )
+    return null;
+  const offer = managed || program.offerIsOptional ? null : program.offer;
+  // SCIENT-FORK:END
   const failure = runtime.failed ? runtime.message : null;
   const problem = error ?? installQuery.error ?? failure;
   if (
     // The account row says when a check is still running.
-    (runtime.installed || !enabled || isProviderCheckPending(provider)) &&
+    !card?.managedInstall &&
+    (runtime.installed || !enabled || isProviderCheckPending(provider) || managed) &&
     runtime.running === null &&
     offer === null &&
     problem === null
@@ -305,7 +336,7 @@ function ProviderInstallationRow(
       : null;
   const hasControl =
     installQuery.error !== null || Boolean(runtime.running?.operationId) || offer !== null;
-  const disabled = pending !== null || program.locked;
+  const disabled = pending !== null || program.locked || Boolean(card?.busy);
 
   async function runCommand<A, E>(
     action: InstallAction,
@@ -339,6 +370,75 @@ function ProviderInstallationRow(
 
   const install = () => void runCommand("install", () => startInstall(target));
 
+  const retry = (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={installQuery.isPending}
+      onClick={installQuery.refresh}
+    >
+      {installQuery.isPending ? <Spinner aria-hidden /> : null}
+      <T>Retry</T>
+    </Button>
+  );
+  // SCIENT-FORK:START — both installers are real choices. Present only the chosen one.
+  if (card?.managedInstall && !runtime.running) {
+    const choose = Boolean(offer && installerNote && !installQuery.error);
+    const system = choose && vendor;
+    return (
+      <>
+        {card.header &&
+          createPortal(
+            system ? (
+              <Button
+                size="compact"
+                variant="ghost-primary"
+                disabled={disabled}
+                onClick={install}
+                aria-label={gt`Install ${{ provider: name }}`}
+              >{gt({ context: "verb, provider settings button" })`Install`}</Button>
+            ) : (
+              card.managedInstall
+            ),
+            card.header,
+          )}
+        <SettingsRow
+          title={gt`Installation`}
+          description={system ? note : choose ? undefined : gt`Managed by Scient`}
+          status={
+            problem ? (
+              <p role="alert" className="text-destructive">
+                {problem}
+              </p>
+            ) : undefined
+          }
+          control={
+            installQuery.error ? (
+              retry
+            ) : choose ? (
+              <Select
+                value={system ? "system" : "managed"}
+                disabled={disabled}
+                onValueChange={(next) => setVendor(next === "system")}
+              >
+                <SelectTrigger size="sm" aria-label={gt`Installation`}>
+                  <SelectValue>
+                    {system ? gt`System installation` : gt`Managed by Scient`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem value="managed">{gt`Managed by Scient`}</SelectItem>
+                  <SelectItem value="system">{gt`System installation`}</SelectItem>
+                </SelectPopup>
+              </Select>
+            ) : undefined
+          }
+        />
+      </>
+    );
+  }
+  // SCIENT-FORK:END
+
   return (
     <SettingsRow
       title={gt`Installation`}
@@ -370,15 +470,7 @@ function ProviderInstallationRow(
         hasControl ? (
           <>
             {installQuery.error ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={installQuery.isPending}
-                onClick={installQuery.refresh}
-              >
-                {installQuery.isPending ? <Spinner aria-hidden /> : null}
-                <T>Retry</T>
-              </Button>
+              retry
             ) : runtime.running?.operationId ? (
               <Button
                 size="sm"
@@ -399,7 +491,7 @@ function ProviderInstallationRow(
             ) : offer ? (
               <Button
                 size="sm"
-                variant={runtime.installed ? "outline" : "default"}
+                variant={runtime.installed ? "outline" : "ghost-primary"}
                 disabled={disabled}
                 onClick={install}
               >

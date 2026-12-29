@@ -533,11 +533,23 @@ describe("provider sign-in page opening", () => {
     expect(storage.getItem(STORAGE_KEY)).toBeNull();
   });
 
-  it("keeps the id after an unknown claim outcome and asks again on the next snapshot", async () => {
+  it("recovers a lost reply once without another snapshot and uses the same opening id", async () => {
     const id = await startWithLostReply();
     server.failNext(1);
     observe(operation({ signInRequestId: id }));
     await settle();
+    expect(server.claim).toHaveBeenCalledTimes(2);
+    const [first, second] = server.claim.mock.calls;
+    expect(first![1].openingId).toBeTruthy();
+    expect(first![1].openingId).toBe(second![1].openingId);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the id after an unknown claim outcome and asks again on the next snapshot", async () => {
+    const id = await startWithLostReply();
+    server.failNext(1);
+    observe(operation({ signInRequestId: id }));
+    await vi.advanceTimersByTimeAsync(100);
     expect(open).not.toHaveBeenCalled();
     expect(storage.getItem(STORAGE_KEY)).toContain(id);
 

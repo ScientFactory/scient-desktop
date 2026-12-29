@@ -8,6 +8,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";
+import { beginSignInMeasurement } from "./antigravitySignInAnalytics";
 import { onboardingForRequest } from "./onboardingSignIn";
 import {
   isChromeProfileUnavailable,
@@ -61,17 +62,23 @@ export async function openProviderSignInPage(input: {
   readonly signInRequestId?: string | undefined;
   readonly chromeProfile?: string | null | undefined;
   readonly providerName: string;
+  readonly antigravity?: boolean;
 }): Promise<void> {
+  const report = input.antigravity
+    ? beginSignInMeasurement(input.key, input.operationId, "browser")
+    : undefined;
   const id = openingKeyOf(input.key, input.operationId);
   setOpening(id, { status: "opening", error: null });
   try {
     if (input.chromeProfile !== undefined) await openPage(input.url, input.chromeProfile);
     else await openPage(input.url);
     setOpening(id, { status: "opened", error: null });
+    report?.("opened");
   } catch (error) {
     // The native error can name the link or local paths; users see fixed guidance.
     const m = await getMessages();
     const blocked = isSignInPageBlocked(error);
+    report?.(blocked ? "blocked" : isChromeProfileUnavailable(error) ? "unavailable" : "failed");
     setOpening(id, {
       status: "failed",
       error: m(blocked ? BLOCKED : OPEN_FAILURE),

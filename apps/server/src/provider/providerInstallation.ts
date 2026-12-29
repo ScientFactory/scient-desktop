@@ -31,6 +31,10 @@ import {
 
 import { rejectCodexSubscriptionSharing } from "../scient/providerLifecycle/codexSubscriptionSharingPolicy.ts";
 
+// SCIENT-FORK:START
+import { reconcileManagedRuntimeInstance } from "../scient/providerLifecycle/ManagedRuntimeCatalogReconciler.ts";
+// SCIENT-FORK:END
+
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
@@ -266,8 +270,16 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     "ProviderInstallation.checkManagedRuntimeInstances",
   )(function* () {
     const entries = deriveProviderInstanceConfigMap(yield* settings.getSettings);
-    for (const instance of yield* instances.listInstances) {
-      if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
+    // SCIENT-FORK:START — publish for every account before any slow model or sign-in checks.
+    const affected = (yield* instances.listInstances).filter(
+      (instance) => instance.driverKind === ANTIGRAVITY,
+    );
+    for (const instance of affected) {
+      yield* reconcileManagedRuntimeInstance(providers, instance.instanceId);
+    }
+    for (const instance of affected) {
+      // SCIENT-FORK:END
+      if (!instance.enabled || !instance.refreshModels) {
         continue;
       }
       const config = yield* decodeAntigravitySettings(
@@ -284,7 +296,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       const all = yield* instances.listInstances;
       yield* Effect.forEach(
         all.filter((instance) => instance.driverKind === driver),
-        (instance) => providers.refreshInstance(instance.instanceId),
+        (instance) =>
+          // SCIENT-FORK:START — vendor installs and removal can change the selected copy.
+          reconcileManagedRuntimeInstance(
+            providers,
+            instance.instanceId,
+            driver !== ANTIGRAVITY && instance.enabled ? "vendor-installed" : undefined,
+          ).pipe(Effect.andThen(providers.refreshInstance(instance.instanceId))),
+        // SCIENT-FORK:END
         { discard: true },
       );
     },

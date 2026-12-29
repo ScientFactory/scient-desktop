@@ -505,6 +505,14 @@ A failed sign-in (`action: sign-in`) carries `failureReason`, set where the fail
 provider's own account check is authoritative (Claude) finishes as soon as a fresh check, every
 15 seconds while it waits, finds the account connected, even when the provider's process has not
 ended; builds up to 0.6.30 reported such a sign-in as failed after 10 minutes.
+Antigravity's `provider.sign_in.progress` uses the sign-in's hashed `attemptRef`.
+It records the stage, outcome, duration buckets and, when available, a numeric
+three-part runtime version and source. `rejectedResponses` counts responses the
+server rejected before forwarding. It excludes invalid pastes caught locally. Browser opening
+measures the request to open a page. Google approval is a separate step.
+A failed attempt also carries the reference, stage and any recognized problem
+category. No response, URL, browser profile, raw CLI text or local path is sent.
+
 A failed Antigravity sign-in also sends `provider.sign_in.diagnostic`: `failedStep`
 (`stop_sessions`, `code_login`, `runtime_start`, `initialize`, `start`, `verify`), the same
 `failureReason`, `failureType` (`setup_error`, `spawn`, `process_exited`, `input_stream_ended`,

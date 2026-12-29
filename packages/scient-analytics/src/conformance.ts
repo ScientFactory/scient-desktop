@@ -1656,6 +1656,16 @@ export function buildAnalyticsConformanceFixture() {
       signInState: "signed in as fixture@example.invalid",
       outcome: "ok",
     }),
+    fixtureCase("exchange", "provider.sign_in.progress", {
+      provider: "antigravity",
+      stage: "exchange",
+      outcome: "advanced",
+      stageMs: 1200,
+      elapsedMs: 9000,
+      rejectedResponses: 1,
+      attemptRef: "abcdef0123456789",
+      runtimeVersion: "1.6.4",
+    }),
     fixtureCase("early-exit", "provider.sign_in.diagnostic", {
       provider: "antigravity",
       failedStep: "initialize",
