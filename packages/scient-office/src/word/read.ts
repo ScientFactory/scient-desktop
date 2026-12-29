@@ -271,8 +271,10 @@ function projectParagraph(node: WordElement) {
 export function readOffsetOf(node: WordNode | undefined) {
   if (!node || isText(node) || !isParagraph(node)) return;
   const { offsets, within } = projectParagraph(node);
+  // A field's displayed characters share its end offset. Skip them only when
+  // the caret has reached that end, so a quote can stop just before a field.
   return (position: number) =>
-    offsets.findIndex((offset, i) => offset >= position && !within.has(i));
+    offsets.findIndex((offset, i) => (within.has(i) ? offset > position : offset >= position));
 }
 
 /** Every paragraph as a reader sees it: tracked deletions left out, objects as one sign. */

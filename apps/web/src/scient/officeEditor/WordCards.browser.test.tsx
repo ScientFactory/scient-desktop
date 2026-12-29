@@ -1201,7 +1201,7 @@ async function quotableWord(body = BODY, answer: Parameters<typeof opened>[0] = 
   return { ...room, citeText, side, file, thread };
 }
 
-it("edits only the selected duplicate after hidden text, optional hyphens or a citation", async () => {
+it("maps the selected duplicate after hidden text or a citation and stops quotes before fields", async () => {
   const field =
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> CITATION Li </w:instrText></w:r>' +
     '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
@@ -1213,6 +1213,7 @@ it("edits only the selected duplicate after hidden text, optional hyphens or a c
     "<w:r><w:t>co</w:t><w:softHyphen/><w:t>op</w:t><w:softHyphen/><w:t>er</w:t><w:softHyphen/><w:t>ation</w:t><w:softHyphen/></w:r>" +
       run(" 118 118 end"),
     field + run(" 118/118 end"),
+    run("As reported") + `<w:fldSimple w:instr=" SEQ Table ">${run("12")}</w:fldSimple>`,
     run("Dose 50"),
   ];
   const { screen, panels } = await quotableWord(body);
@@ -1247,6 +1248,22 @@ it("edits only the selected duplicate after hidden text, optional hyphens or a c
       doc.destroy();
     }
   }
+  // A quote ending immediately before a field must not include the field's result.
+  const beforeField = editor.getParagraphs()[3]!.blockId;
+  const n = panels.length;
+  editor.exec({
+    type: "setSelection",
+    range: {
+      anchor: { blockId: beforeField, offset: 3 },
+      head: { blockId: beforeField, offset: 11 },
+    },
+  });
+  await vi.waitFor(() => expect(panels.length).toBeGreaterThan(n));
+  expect(panels.at(-1)?.selection).toMatchObject({
+    text: "reported",
+    from: { offset: 3 },
+    to: { offset: 11 },
+  });
 });
 
 it("quotes a Hebrew drag and a keyboard selection from Word into their chosen chats", async () => {
