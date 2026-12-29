@@ -154,6 +154,7 @@ function BlockedDraftReview({
   return (
     <FileNotice ref={review.notice} info label={gt`Earlier edits available`}>
       <FileVersionReview
+        reviewDocumentId={persistence.documentId}
         {...review.popover}
         draft={snapshot.draftSource}
         other={copy.source}
@@ -236,8 +237,7 @@ function PersistenceNotice({
           recoveryStatus !== null &&
             !persistence.hasBlockedDraft?.() &&
             snapshot.pending &&
-            !snapshot.restoredDraft &&
-            (snapshot.recoverySource === null || sourceConflict)
+            (sourceConflict || (!snapshot.restoredDraft && snapshot.recoverySource === null))
           ? "unprotected"
           : null;
   const failed = issue === "failure";

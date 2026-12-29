@@ -479,11 +479,13 @@ until the user chooses a version. `ScientLatexSurface` checks the compared
 external revision, local edit version and draft text again before applying
 a choice. The shared save notice handles `.bib` conflicts. Comparing versions
 preserves the Source caret. Choosing a version restores focus to the last
-editor used if it is still visible. Source must show the file under review,
+editor used if it is still visible. A pointer press, caret navigation or
+input identifies that editor. Automatic focus when a menu closes does
+not establish a caret. Source must show the file under review,
 including in Split. A manuscript conflict without a matching caret returns
 focus to the active LaTeX view button. Bibliography choices and discarding
-a blocked copy return focus to the Source caret when available, otherwise
-to the enclosing workspace area. Focus moves before the comparison closes
+a blocked copy return focus to the matching editor caret when available,
+otherwise to the enclosing workspace area. Focus moves before the comparison closes
 so that the next keys cannot change the title or another chapter.
 Typing while the disk check is pending preserves the new text and requires
 a fresh comparison. When disk
@@ -2291,7 +2293,9 @@ retires only that writer's copy. On reopen the
 file notice offers abandoned copies for comparison and download. These
 copies have no publication identity and cannot automatically write the file.
 They share the browser's storage quota and cannot protect typing before the
-first refusal or after a failed storage write. Each copy belongs to the
+first refusal or after a failed storage write. If a second conflict leaves
+new typing without a current copy, the warning appears alongside the
+comparison even when the draft was restored. Each copy belongs to the
 original environment, workspace and relative path. A file moved or deleted
 outside Scient can leave a copy in local storage that the new path cannot
 offer. These copies have no automatic expiry.

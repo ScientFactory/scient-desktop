@@ -58,6 +58,7 @@ const {
     },
   },
   visual: {
+    reviewCaret: { current: null as (() => boolean) | null },
     props: null as null | React.ComponentProps<typeof LatexProjectVisualEditor>,
     // Whether the editor draws its reader controls into the header row.
     hosts: false,
@@ -331,6 +332,7 @@ function surface(
 ) {
   return (
     <ScientLatexSurface
+      focusReviewCaret={visual.reviewCaret}
       onDownloadActions={() => {}}
       onRenameContext={() => {}}
       startBar={null}
@@ -1120,10 +1122,17 @@ describe("the LaTeX surface on a document session", () => {
     await using screen = await setup();
     vi.useRealTimers();
     await mount(screen, "visual");
-    const focus = vi.fn();
     const ref = visual.props!.focusProse!;
     if (typeof ref === "function") throw new Error("Expected a ref object");
+    // Closing the project picker can focus the first editable heading on its own.
+    const prose = screen.container.querySelector<HTMLElement>('[data-testid="visual-editor"]')!;
+    const focus = vi.fn(() => prose.focus());
     ref.current = focus;
+    prose.classList.add("ProseMirror");
+    prose.textContent = "Heading";
+    prose.tabIndex = -1;
+    prose.focus();
+    expect(document.activeElement).toBe(prose);
     await act(() => {
       lease.change(typed("Mine."), lease.getSnapshot().editVersion);
     });
@@ -1140,6 +1149,13 @@ describe("the LaTeX surface on a document session", () => {
         page.getByRole("group", { name: "Document view" }).getByRole("button", { name: "Visual" }),
       )
       .toHaveFocus();
+    // The panel's Discard action uses this same handle. A deliberate click
+    // now gives it a caret to return to.
+    expect(visual.reviewCaret.current?.()).toBe(false);
+    await userEvent.click(page.getByTestId("visual-editor"));
+    prose.blur();
+    expect(visual.reviewCaret.current?.()).toBe(true);
+    expect(document.activeElement).toBe(prose);
   });
 
   it.each(["source", "split"] as const)(
@@ -1159,6 +1175,12 @@ describe("the LaTeX surface on a document session", () => {
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
       await userEvent.keyboard("{End}");
       await userEvent.keyboard("%mine");
+      const review = document.createElement("button");
+      review.dataset.versionReview = lease.documentId;
+      screen.container.append(review);
+      review.focus();
+      expect(visual.reviewCaret.current?.()).toBe(true);
+      review.remove();
       const mine = BASE.replace("{article}", "{article}%mine");
       expect(lease.getSnapshot().draftSource).toBe(mine);
       for (const keep of [true, false]) {

@@ -318,12 +318,33 @@ it.each(["paper.tex", "refs.bib"])(
       expect(saved).toBe("Latest unsaved text");
       expect(await readBlockedDrafts(target)).toEqual([]);
       {
-        using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-          throw new DOMException("Full", "QuotaExceededError");
+        const setItem = Storage.prototype.setItem;
+        using _full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
+          this: Storage,
+          name,
+          value,
+        ) {
+          if (name === key) throw new DOMException("Full", "QuotaExceededError");
+          setItem.call(this, name, value);
         });
         lease.change("More typing", lease.getSnapshot().editVersion);
         expect(lease.hasBlockedDraft?.()).toBe(false);
         expect(localStorage.getItem(key)).toBe(saved);
+        // A restored draft can hit a second conflict. The old copy no longer
+        // covers what is on screen, even though the restore flag is still set.
+        const restored = {
+          ...lease.getSnapshot(),
+          restoredDraft: true,
+          error: null,
+          conflict: { externalSource: "Other changes", externalRevision: "outside" },
+        };
+        await using _warning = await render(
+          <ScientMarkdownPersistenceNotice
+            persistence={{ ...lease, getSnapshot: () => restored }}
+          />,
+          { router: false },
+        );
+        expect(_warning.container.textContent).toContain("Changes aren’t backed up");
       }
       taken = false;
       expect(await lease.flushNow()).toBe(true);
@@ -348,43 +369,68 @@ it.each(["paper.tex", "refs.bib"])(
       const controller = createWorkspaceFocusController(document);
       using _focus = { [Symbol.dispose]: () => controller.dispose() };
       const hasCaret = relativePath === "refs.bib";
+      let editor: FileEditor | null = null;
       await using _screen = await render(
-        <div data-workspace-area="panel" tabIndex={-1}>
+        <div
+          data-workspace-area="panel"
+          tabIndex={-1}
+          style={{ display: "flex", flexDirection: "column", width: 800, height: 500 }}
+        >
           <div contentEditable suppressContentEditableWarning>
             Title
           </div>
           <ScientMarkdownPersistenceNotice
             persistence={lease}
-            returnToSource={() => {
-              if (hasCaret) document.querySelector("textarea")!.focus();
-              return hasCaret;
-            }}
+            returnToSource={() => focusSourceCaret(editor)}
           />
-          <textarea aria-label="Source" />
+          <MarkdownSourceSurface
+            persistence={lease}
+            {...target}
+            composerDraftTarget={{
+              environmentId: target.environmentId,
+              threadId: ThreadId.make("contested-journal"),
+            }}
+            resolvedTheme="light"
+            revealRequestId={0}
+            wordWrap={false}
+            onEditorChange={(current) => {
+              editor = current;
+            }}
+            onPostRender={() => {}}
+          />
         </div>,
         { router: false },
       );
       await expect.element(page.getByText("Earlier edits available")).toBeVisible();
+      const source = page.getByRole("textbox");
+      await expect.element(source).toHaveAttribute("contenteditable", "true");
+      if (hasCaret) {
+        await userEvent.click(source, { position: { x: 300, y: 5 } });
+        await userEvent.keyboard("{End}{ArrowLeft}");
+      }
       await userEvent.click(page.getByRole("button", { name: "Review changes" }));
       await expect.element(page.getByText("Latest unsaved text")).toBeVisible();
-      await expect.element(page.getByText("Current text")).toBeVisible();
+      await expect
+        .element(page.getByLabelText("Review changes").getByText("Current text"))
+        .toBeVisible();
       using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
       using copied = vi.spyOn(URL, "createObjectURL");
       await userEvent.click(page.getByRole("button", { name: "Save a copy" }));
       expect(click).toHaveBeenCalledOnce();
       expect(await (copied.mock.calls[0]![0] as Blob).text()).toBe(saved);
       expect(localStorage.getItem(key)).toBe(saved);
+      expect(write).toHaveBeenCalledTimes(2);
       await userEvent.click(page.getByRole("button", { name: "Discard" }));
+      await userEvent.keyboard("XY");
       expect(keys()).toEqual([]);
       // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- workspace focus recovery runs on removal in the next frame.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      await userEvent.keyboard("ZZ");
       expect(document.querySelector("[contenteditable=true]")?.textContent).toBe("Title");
-      expect(document.querySelector("textarea")!.value).toBe(hasCaret ? "ZZ" : "");
       if (!hasCaret)
         expect(document.activeElement?.getAttribute("data-workspace-area")).toBe("panel");
-      expect(lease.getSnapshot().draftSource).toBe("Current text");
-      expect(write).toHaveBeenCalledTimes(2);
+      expect(lease.getSnapshot().draftSource).toBe(hasCaret ? "Current texXYt" : "Current text");
+      expect(await lease.flushNow()).toBe(true);
+      expect(disk.source).toBe(hasCaret ? "Current texXYt" : "Current text");
       // Without Web Locks another tab could discard even a live copy.
       if (relativePath === "refs.bib") {
         using _navigator = stubGlobal("navigator", {});

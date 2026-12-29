@@ -3052,6 +3052,8 @@ function FilePreviewPanelContent({
   };
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  // SCIENT-FORK: LaTeX owns its Source and Visual carets, including in Split.
+  const latexReviewCaret = useRef<(() => boolean) | null>(null);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
@@ -3910,7 +3912,10 @@ function FilePreviewPanelContent({
         <ScientMarkdownPersistenceNotice
           key={documentSurfaceKey}
           persistence={markdownLease}
-          returnToSource={() => !showsRenderedMarkdown && focusSourceCaret(fileEditorRef.current)}
+          returnToSource={() =>
+            latexReviewCaret.current?.() ??
+            (!showsRenderedMarkdown && focusSourceCaret(fileEditorRef.current))
+          }
           onOpenFile={onOpenFile}
           {...(!showsRenderedMarkdown
             ? {
@@ -4263,6 +4268,7 @@ function FilePreviewPanelContent({
                   // Theme is a presentation prop. Remounting here destroys the
                   // live caret, in-document navigation and pagination in flight.
                   key={documentSurfaceKey}
+                  focusReviewCaret={latexReviewCaret}
                   onDownloadActions={setLatexDownloads}
                   onRenameContext={setLatexRename}
                   onFileProtection={setLatexProtection}

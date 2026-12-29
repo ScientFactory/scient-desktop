@@ -46,12 +46,22 @@ import {
   type FilePostRender,
 } from "./StaticTextFileSurface";
 
+const sourceSurfaces = new WeakMap<object, HTMLElement>();
+
 /** A review choice can unmount its own button. Restore only an actual
  * caret, since focusing an empty selection can type at the file start. */
 export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, undefined> | null) {
   if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
+  const host = sourceSurfaces.get(editor)?.querySelector("diffs-container");
+  const input = host?.shadowRoot?.querySelector<HTMLElement>(
+    '[data-content][contenteditable="true"]',
+  );
+  if (!input?.isConnected) return false;
+  // Pierre places the selection now but can defer focus until the next frame.
+  // The review button disappears in this event, before the next key arrives.
   editor.focus({ preventScroll: true });
-  return true;
+  input.focus({ preventScroll: true });
+  return host?.shadowRoot?.activeElement === input;
 }
 
 // The disk version and the draft can change adjacent lines. One coarse
@@ -283,6 +293,16 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     mathEditable.current = !editingBlocked;
   });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind review focus to this editor's mounted input
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!editor || !surface || !externalPersistence || !viewActive || editingBlocked) return;
+    sourceSurfaces.set(editor, surface);
+    return () => {
+      sourceSurfaces.delete(editor);
+    };
+  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked]);
+
   const canEditMath = useStableCallback(() => mathEditable.current);
   const mathInput = (() => {
     const format = /\.tex$/iu.test(relativePath)
