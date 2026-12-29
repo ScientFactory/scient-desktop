@@ -12,7 +12,7 @@ const prompt = (
   threadId,
   threadCreatedAt,
   sentAt,
-  firstCharacter: text.slice(0, 1),
+  opening: text.slice(0, 300),
   textLength: text.length,
   imported,
 });

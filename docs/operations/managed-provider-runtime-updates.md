@@ -141,10 +141,10 @@ Grok, Pi, Oh My Pi, Scient Agent, and Muse. The release-family runs are intentio
    Droid uses Factory's native `factory-cli/LATEST` download channel, not the
    independently maintained changelog RSS. Pi uses the official `earendil-works/pi`
    stable GitHub release. Oh My Pi uses the `can1357/oh-my-pi` stable GitHub release
-   and refuses any release outside the supported major (`OMP_SUPPORTED_MAJOR` in
-   `@scientfactory/provider-runtime`): every client refuses it, and because publication
-   only accepts newer versions, a published next major would block later patches of the
-   supported one. Qualifying a new major is a code change.
+   and selects the newest supported release up to `OMP_SUPPORTED_MAJOR` in
+   `@scientfactory/provider-runtime`. Contract 2 accepts 18.2.8 through 19.x. Contract 1
+   clients keep their cached or bundled 18.x runtime. Qualifying a new major requires
+   a code change because publication only accepts newer versions.
    Scient Agent uses `ScientFactory/scient-agent` stable GitHub releases and their raw
    executables, one per target (`scient-agent-darwin-arm64`, `-darwin-x64`, `-linux-x64`,
    `-linux-arm64`, `-windows-x64.exe`, `-windows-arm64.exe`), each with its `.sha256`

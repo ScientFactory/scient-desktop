@@ -322,6 +322,10 @@ Merge cleanup requires a merged pull request whose commits are included in the r
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.
 
+Send another message in a cleaned-up thread to recreate its worktrees. Each checkout returns
+to its previous branch or commit. If the project uses a custom layout command, it rebuilds
+all checkouts on the thread’s branch.
+
 Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
 thread is deleted, including archived threads and worktrees left by earlier deletions. The
 server waits for sessions and terminals to stop and retries skipped worktrees after restart.

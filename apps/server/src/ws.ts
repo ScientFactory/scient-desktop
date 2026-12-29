@@ -225,6 +225,8 @@ import * as GuestShareService from "./guest/GuestShareService.ts";
 // SCIENT-FORK: thread rooms.
 import * as ThreadRoomService from "./scient/room/ThreadRoomService.ts";
 import { RoomInviteError } from "@t3tools/contracts/scient/threadRoom";
+// SCIENT-FORK: archived thread relationships.
+import { archiveShellOptions } from "./scient/orchestration/ArchivedThreadRelationships.ts";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
@@ -582,7 +584,7 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Stream.Stream<ReadonlyArray<ServerDirectEndpoint>>,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
@@ -637,7 +639,7 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((targets) => ({ type: "remoteOpenTargetsResolved" as const, targets })),
   );
 
-  const lateDirectEndpoints = Stream.fromEffect(directEndpoints.resolve()).pipe(
+  const lateDirectEndpoints = directEndpoints.pipe(
     Stream.catchCause(() => Stream.empty),
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
@@ -2688,6 +2690,7 @@ export const layerServerConfigWsRpc = (options: {
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
+          archivedThreadRelationships: true, // SCIENT-FORK
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
           threadSnapshotPagination: true,
@@ -3176,7 +3179,7 @@ export const layerServerConfigWsRpc = (options: {
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => directDiscovery.settled },
+                directDiscovery.updates,
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
                 // Only a server that stages updates in the background can refuse one.
@@ -4163,8 +4166,13 @@ export const layerWsRpc = (
           function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
             const { threads, projects, snapshotSequence } = yield* loadShellSnapshotParts({
               sql,
-              readThreads: threadManagement.readShellSnapshot({ location: "archive" }),
-              listProjects: projectStore.listShells(),
+              // SCIENT-FORK:START — find the relationship IDs inside the shell read transaction.
+              readThreads: archiveShellOptions(sql, input).pipe(
+                Effect.flatMap(threadManagement.readShellSnapshot),
+              ),
+              listProjects:
+                input.relationships === undefined ? projectStore.listShells() : Effect.succeed([]),
+              // SCIENT-FORK:END
               latestSequence: applicationEvents.latestApplicationSequence,
             });
             const enriched = yield* enrichProjectShells(projects);
@@ -4715,28 +4723,26 @@ export const layerWsRpc = (
           [WS_METHODS.workflowsAbout]: (input) =>
             workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsAnswer]: (input) =>
-            serverAuth.listClientSessions(currentSessionId).pipe(
-              Effect.map((sessions) =>
-                EnvironmentAuth.clientSessionLabel(
-                  sessions.find((session) => session.current)?.client,
+            workflows
+              .answer(
+                input.runId,
+                input.name,
+                {
+                  choice: input.choice,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                },
+                serverAuth.listClientSessions(currentSessionId).pipe(
+                  Effect.map((sessions) =>
+                    EnvironmentAuth.clientSessionLabel(
+                      sessions.find((session) => session.current)?.client,
+                    ),
+                  ),
+                  Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
+                  // The label names it to others; the session tells its own client the answer is its own.
+                  Effect.map((label) => ({ label, sessionId: currentSessionId })),
                 ),
-              ),
-              Effect.orElseSucceed(() => EnvironmentAuth.clientSessionLabel(undefined)),
-              // The label names it to others; the session tells its own client the answer is its own.
-              Effect.map((label) => ({ label, sessionId: currentSessionId })),
-              Effect.flatMap((answeredBy) =>
-                workflows.answer(
-                  input.runId,
-                  input.name,
-                  {
-                    choice: input.choice,
-                    ...(input.reason === undefined ? {} : { reason: input.reason }),
-                  },
-                  answeredBy,
-                ),
-              ),
-              Effect.mapError(toWorkflowRequestError),
-            ),
+              )
+              .pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>
@@ -6186,6 +6192,9 @@ export const layerWsRpc = (
               observeRpcEffect,
               observeRpcStream,
               check: accountUserRuns.check,
+              pinTask: accountUserRuns.pinTask,
+              saveTask: (input) =>
+                authorizeEffect(AuthOrchestrationOperateScope, accountUserRuns.saveTask(input)),
               tabShows: accountUserRuns.tabShows,
               paperForSource: accountUserRuns.paperForSource,
               papers: accountUserRuns.papers,

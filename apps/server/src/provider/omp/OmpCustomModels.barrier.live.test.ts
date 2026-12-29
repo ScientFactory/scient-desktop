@@ -71,7 +71,7 @@ afterEach(() => {
 });
 
 describe.runIf(binary)("real Oh My Pi custom-model refresh barrier", () => {
-  it.effect(
+  it.live(
     "R2-9: a newly added model is listed without an explicit refresh",
     () =>
       Effect.scoped(

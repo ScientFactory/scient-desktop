@@ -253,6 +253,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       isCaretAtStart: () => true,
       compactContext: noop,
       readSnapshot: () => ({ value: context.prompt, cursor: 0, expandedCursor: 0, contextIds: [] }),
+      clearPendingAnswer: vi.fn(),
       resetCursorState: vi.fn(),
       addTerminalContext: noop,
       // Like the composer, a compressing image does not block: the send waits for it.

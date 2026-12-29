@@ -1729,8 +1729,8 @@ export function EditableFileEditor({
   const loadedEnding =
     pierreForm(loadedSource) === loadedSource ? pierreLineEnding(loadedSource) : null;
   const handleEditChange = ({
-    file,
     changes,
+    file,
     editor: changedEditor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
@@ -1794,7 +1794,12 @@ export function EditableFileEditor({
       onContentsChange?.(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
-      const moved = remapFileCommentAnnotations(nextLineAnnotations);
+      const editedText = changedEditor.getEditState()?.document;
+      if (!editedText) return;
+      const moved =
+        nextLineAnnotations === lineAnnotations
+          ? lineAnnotations
+          : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
       // SCIENT-FORK:START — an outside version taken in place drops the comments whose code it
       // changed, as the reload above does. Undo would bring them back with their old lines.
       if (applyingExternal.current) {

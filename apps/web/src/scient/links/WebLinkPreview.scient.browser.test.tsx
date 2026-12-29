@@ -99,7 +99,7 @@ it("opens YouTube in preview only on an explicit play click", async () => {
     details: ["Creator"],
     image: false,
     thumbnail: "",
-    cacheMs: 1000,
+    cacheMs: 60000,
     doi: "",
   }));
   await using screen = await render(

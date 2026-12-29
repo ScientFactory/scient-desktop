@@ -54,6 +54,8 @@ import * as MacPermissions from "../permissions/MacPermissions.ts";
 import * as AppleSpeech from "../speech/AppleSpeech.ts";
 import * as BrowserImport from "../preview/BrowserImport/BrowserImport.ts";
 import * as PreviewManager from "../preview/Manager.ts";
+// SCIENT-FORK
+import * as BrowserDownloads from "../scient/browser/BrowserDownloads.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -255,6 +257,11 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         }),
       }),
       Layer.mock(DesktopLinuxUrlHandler.DesktopLinuxUrlHandler, { register: Effect.void }),
+      // SCIENT-FORK
+      Layer.succeed(BrowserDownloads.BrowserDownloads, {
+        follow: () => {},
+        list: { onChange: () => () => {} },
+      } as unknown as BrowserDownloads.BrowserDownloads["Service"]),
       Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
       Layer.mock(PreviewPasskeys.PreviewPasskeys, {
         bridgeEnabled: false,
@@ -269,6 +276,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.succeed(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
         linux: null,
         linuxPasswordStoreCommandLine: null,
+        completeForwardedLaunch: Effect.void,
       }),
       // Keep the app's complete typed context. An unexpected use of any service
       // captured by a mocked registrar fails loudly rather than being a no-op.

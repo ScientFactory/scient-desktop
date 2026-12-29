@@ -125,6 +125,8 @@ export const PullRequestCheck = Schema.Struct({
   // SCIENT-FORK:START — released clients require the shipped status literals.
   outcome: ForwardCompatibleOptional(Schema.Literal("warning")),
   // SCIENT-FORK:END
+  /** Stable across reads of the same failed attempt, distinct on retry. */
+  attemptId: Schema.optional(TrimmedNonEmptyString),
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),

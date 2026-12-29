@@ -92,6 +92,7 @@ import { withSpanAttributes } from "../observability.ts";
 import { isRelayHookPath, redactRelayHookUrl } from "../hooks/HookForwarder.ts";
 import * as RelayDb from "../db.ts";
 // SCIENT-FORK:START link-supersession
+import * as Clock from "effect/Clock";
 import * as LinkSupersession from "../environments/LinkSupersession.ts";
 // SCIENT-FORK:END link-supersession
 
@@ -277,7 +278,15 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
   });
   const respond = relayRequestDeadline(
-    httpEffect.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, request)),
+    httpEffect.pipe(
+      Effect.provideService(HttpServerRequest.HttpServerRequest, request),
+      // SCIENT-FORK:START link-supersession — bound post-commit work by the original deadline.
+      Effect.provideService(
+        LinkSupersession.RequestDeadline,
+        (yield* Clock.currentTimeMillis) + RELAY_REQUEST_DEADLINE_MS,
+      ),
+      // SCIENT-FORK:END link-supersession
+    ),
     isHook ? RELAY_HOOK_REQUEST_DEADLINE_MS : RELAY_REQUEST_DEADLINE_MS,
   );
   return yield* HttpMiddleware.tracer(
@@ -511,28 +520,28 @@ export const layerHealthApi = HttpApiBuilder.group(
   }),
 );
 
+/** The revoked link's tunnel, or false when that link is gone. */
 const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmentLinkRecord")(
   function* (input: {
     readonly userId: string;
     readonly environmentId: string;
     readonly environmentPublicKey: string;
+    readonly linkedAt: string;
   }) {
     const transactions = yield* RelayDb.RelayTransactions;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+    const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     return yield* transactions.withTransaction(
       Effect.gen(function* () {
-        const revoked = yield* links.revokeForUser({
-          userId: input.userId,
+        if (!(yield* links.revokeForUser(input))) return false;
+        yield* credentials.revokeForEnvironmentPublicKey({
           environmentId: input.environmentId,
+          environmentPublicKey: input.environmentPublicKey,
         });
-        if (revoked) {
-          yield* credentials.revokeForEnvironmentPublicKey({
-            environmentId: input.environmentId,
-            environmentPublicKey: input.environmentPublicKey,
-          });
-        }
-        return revoked;
+        // With the revocation, because a restarting host can renew the link with a new tunnel up
+        // to then. After it, a renewal removes its own.
+        return { tunnel: yield* managedEndpointProvider.prepareDeprovision(input) };
       }),
     );
   },
@@ -543,26 +552,22 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly userId: string;
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
-    readonly forceDisconnect?: boolean;
+    /** The link the user saw. One made since then stays. */
+    readonly linkedAt?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
-    const deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const link = yield* links.getForUser({
-      userId: input.userId,
-      environmentId: input.environmentId,
-    });
-    const unlinked =
-      link === null
-        ? false
-        : yield* revokeEnvironmentLinkRecord({
-            userId: input.userId,
-            environmentId: link.environmentId,
-            environmentPublicKey: link.environmentPublicKey,
-          });
+    const key = { userId: input.userId, environmentId: input.environmentId };
+    let deprovisionTarget = yield* managedEndpointProvider.prepareDeprovision(key);
+    const link = yield* links.getForUser(key);
+    // Also with no link: one being made right now already has its tunnel.
+    if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
+    if (link !== null) {
+      const revoked = yield* revokeEnvironmentLinkRecord({ ...link, userId: input.userId });
+      // Unlinked or linked again since it was read, by a request that owns its tunnel now.
+      if (revoked === false) return false;
+      deprovisionTarget = revoked.tunnel;
+    }
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
       deprovisionTarget && input.managedEndpointNamespace
@@ -583,25 +588,25 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       );
     }
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
+    // Forced: an online host keeps its connector up, and Cloudflare refuses to delete its tunnel.
     const deprovisioned = yield* managedEndpointProvider.deprovision({
-      userId: input.userId,
-      environmentId: input.environmentId,
+      ...key,
       target: deprovisionTarget,
-      forceDisconnect,
+      forceDisconnect: true,
     });
-    if (!deprovisioned) {
-      const key = { userId: input.userId, environmentId: input.environmentId };
+    const tunnelId = deprovisionTarget?.tunnelId;
+    if (!deprovisioned && tunnelId) {
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
-      if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
+      // A new tunnel belongs to a link being made right now, which is not saved yet.
+      if (retryTarget?.tunnelId === tunnelId && (yield* links.getForUser(key)) === null) {
         yield* managedEndpointProvider.deprovision({
           ...key,
           target: retryTarget,
-          forceDisconnect,
+          forceDisconnect: true,
         });
       }
     }
-    return unlinked;
+    return link !== null;
   },
 );
 
@@ -660,6 +665,35 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   return { dnsMissing: verified.dnsMissing === true };
 });
 
+// SCIENT-FORK:START link-supersession
+// A switch can skip the allocation while registration or recovery holds its lock.
+const cleanupUnusedRecoveryTunnel = Effect.fn("relay.api.server.cleanupUnusedRecoveryTunnel")(
+  function* (input: { readonly userId: string; readonly environmentId: string }, tunnelId: string) {
+    const owner = { userId: input.userId, environmentId: input.environmentId };
+    const provider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
+    const target = yield* provider.prepareDeprovision(owner);
+    if (target?.tunnelId !== tunnelId) return;
+
+    const links = yield* EnvironmentLinks.EnvironmentLinks;
+    const currentLink = yield* links.getForUser(owner);
+    if (currentLink?.endpoint.providerKind === "cloudflare_tunnel") return;
+    const forceDisconnect = currentLink === null;
+    if (forceDisconnect) {
+      const supersession = yield* LinkSupersession.LinkSupersession;
+      yield* supersession.clearUnusedInbox(target);
+    }
+    yield* provider.deprovision({ ...owner, target, forceDisconnect }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
+          ...owner,
+          cause,
+        }),
+      ),
+    );
+  },
+);
+// SCIENT-FORK:END link-supersession
+
 export const registerEnvironmentTunnelRecovery = Effect.fn(
   "relay.api.server.registerEnvironmentTunnelRecovery",
 )(function* (input: {
@@ -694,6 +728,16 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     return { status };
   }
   if (!(yield* allocations.enableRecovery(input))) {
+    // SCIENT-FORK:START link-supersession
+    yield* cleanupUnusedRecoveryTunnel(input, input.tunnelId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not check the retired tunnel after registration", {
+          environmentId: input.environmentId,
+          errorTag: error._tag,
+        }),
+      ),
+    );
+    // SCIENT-FORK:END link-supersession
     return yield* new HttpApiError.Unauthorized({});
   }
   return { status };
@@ -766,23 +810,9 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     origin: input.origin,
   });
   if (!enabled) {
-    const owner = { userId: input.userId, environmentId: input.environmentId };
-    const target = yield* managedEndpointProvider.prepareDeprovision(owner);
-    const currentLink = target === null ? null : yield* links.getForUser(input);
-    if (
-      target !== null &&
-      (currentLink === null || currentLink.endpoint.providerKind !== "cloudflare_tunnel")
-    ) {
-      yield* managedEndpointProvider.deprovision({ ...owner, target }).pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
-            userId: input.userId,
-            environmentId: input.environmentId,
-            cause,
-          }),
-        ),
-      );
-    }
+    // SCIENT-FORK:START link-supersession
+    yield* cleanupUnusedRecoveryTunnel(input, recoveredTunnelId);
+    // SCIENT-FORK:END link-supersession
     return yield* new HttpApiError.Unauthorized({});
   }
   return {
@@ -1103,9 +1133,6 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
-    // SCIENT-FORK:START link-supersession — optional so the API runs without the relay database.
-    const linkSupersession = yield* Effect.serviceOption(LinkSupersession.LinkSupersession);
-    // SCIENT-FORK:END link-supersession
     const hostRequests = yield* HostRequests.HostRequests;
     return handlers
       .handle(
@@ -1184,49 +1211,6 @@ export const layerClientApi = HttpApiBuilder.group(
             yield* appendRelayCredentialResponseHeaders;
             const { userId } = yield* RelayClientPrincipal;
             const result = yield* linker.link({ userId, request: payload });
-            // SCIENT-FORK:START link-supersession — this key now belongs to this account only.
-            if (Option.isSome(linkSupersession)) {
-              const own = yield* links.getForUser({ userId, environmentId: result.environmentId });
-              const others = own
-                ? yield* linkSupersession.value
-                    .otherAccountUserIds({
-                      userId,
-                      environmentId: result.environmentId,
-                      environmentPublicKey: own.environmentPublicKey,
-                    })
-                    .pipe(
-                      Effect.catchTags({
-                        LinkSupersessionPersistenceError: () =>
-                          relayInternalErrorResponse("internal_error"),
-                      }),
-                    )
-                : [];
-              yield* Effect.forEach(
-                others,
-                (otherUserId) =>
-                  unlinkEnvironmentRecord({
-                    userId: otherUserId,
-                    environmentId: result.environmentId,
-                    managedEndpointNamespace: config.managedEndpointNamespace,
-                  }).pipe(
-                    // Past loading, the grant is already revoked: a leftover tunnel serves no one
-                    // and its allocation stays for the managed-endpoint sweep.
-                    Effect.catchTags({
-                      ManagedEndpointDeprovisioningFailed: (error) =>
-                        error.stage === "load-allocation"
-                          ? relayInternalErrorResponse("internal_error")
-                          : Effect.logWarning("Could not remove a superseded account's tunnel", {
-                              environmentId: result.environmentId,
-                              stage: error.stage,
-                            }),
-                    }),
-                  ),
-                { discard: true },
-              ).pipe(
-                Effect.catchTags({ SqlError: () => relayInternalErrorResponse("internal_error") }),
-              );
-            }
-            // SCIENT-FORK:END link-supersession
             return {
               ok: true,
               cloudUserId: userId,
@@ -1266,12 +1250,13 @@ export const layerClientApi = HttpApiBuilder.group(
       .handle(
         "unlinkEnvironment",
         Effect.fn("relay.api.client.unlinkEnvironment")(function* (args) {
-          const { params } = args;
+          const { params, query } = args;
           const { userId } = yield* RelayClientPrincipal;
           const unlinked = yield* unlinkEnvironmentRecord({
             userId,
             environmentId: params.environmentId,
             managedEndpointNamespace: config.managedEndpointNamespace,
+            linkedAt: query.linkedAt,
           }).pipe(
             Effect.catchTags({
               SqlError: () => relayInternalErrorResponse("internal_error"),

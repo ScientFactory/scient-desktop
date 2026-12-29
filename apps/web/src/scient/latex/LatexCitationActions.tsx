@@ -72,7 +72,7 @@ export function LatexCitationActions({
     if (!isFileCitation(citation)) return null;
     const range = selection.element.ownerDocument.createRange();
     range.selectNodeContents(selection.element);
-    const anchor: AssistantCitationSourceAnchor = {
+    const anchor: AssistantCitationSourceAnchor & { range: Range } = {
       source: selection.element,
       viewport,
       range,

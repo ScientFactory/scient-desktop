@@ -48,6 +48,33 @@ failure that left the target as before is reported as `"unchanged"`, with the sy
 error code. Every mutation advances the workspace mutation epoch, so build fences and
 PDF exports captured earlier refuse.
 
+An epoch token comes in one of two scopes, and keeps it wherever it is checked:
+
+- **The default follows every save in the app.** HTML, Markdown and Word exports use it.
+  They don't name every file they read, and a folder inside a workspace can have a second
+  path outside it (a bind mount) that no check on the root would show.
+- **`scope: "declared"` follows only changes that can reach what was read**, so editing a file
+  in one project leaves a build in another alone. A caller must pass every file read, inside
+  the workspace too, to `watchOutsideReads`, or `null` when it can't know. Only LaTeX does.
+
+A declared epoch advances with a change in the workspace, or directly in a folder a build
+read from, each matched by path and by folder identity. If an input folder has no
+stable identity, the build counts every save. If a save cannot identify one of its
+folders, it counts for every workspace. The epoch also advances with a write
+through a file with other hard links, since those names can be anywhere, and, once a build
+has declared its reads, with every file Scient's save service adds, moves or deletes in any
+project, since a program can depend on a file it looked for and did not find.
+
+A write made with `expectedMutationEpoch` checks it again right before the file may change,
+and is refused with the file untouched if anything else moved it. A change that lands after
+that can't stop the write. The `publicationEpoch` it answers with then stays at the last
+count its own changes led to, which is already stale, so binding evidence or a second file
+to it is safe. Never replace it with a freshly read epoch, which would cover the other change.
+
+"Every" here means changes made through this service in this server process. Changes by
+other programs and by the Files panel's own move, folder and trash actions don't advance
+any epoch.
+
 Mutations, settled reads, epoch reads and publication fences own their workspace root
 in this process: work on overlapping roots runs one at a time, and a request cancelled
 while it waits never runs. A read refuses to answer for a folder replaced while it ran.

@@ -36,6 +36,7 @@ import {
   validatePackagedDesktopRuntimeResources,
   resolveServerRuntimeDependencies,
   resolveDesktopUpdateChannel,
+  stageWindowsServerDist,
   stageWslRuntimeArchive,
   validateDesktopBuildPackageVersions,
   validateWindowsPackagedPayload,
@@ -318,6 +319,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
     assert.equal(resolveDesktopUpdateChannel("0.0.17-nightly.20260413.42"), "nightly");
     assert.equal(resolveDesktopUpdateChannel("0.0.17"), "latest");
   });
+
+  it.effect("keeps every standalone server entry at its original path on Windows", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(root, "dist");
+        const stage = path.join(root, "stage");
+        yield* fs.makeDirectory(source);
+        const entries = [
+          "bin.mjs",
+          "server.mjs",
+          "claude-history-worker.mjs",
+          "analytics-worker.mjs",
+          "overleaf-packaging-probe.mjs",
+          "pdf-validation-worker.mjs",
+          "pdf.worker.mjs",
+          "service-launcher.mjs",
+          "sign-in-codes-worker.mjs",
+          "speech-packaging-probe.mjs",
+          "tool-discovery-worker.mjs",
+        ];
+        yield* fs.writeFileString(path.join(source, "shared.mjs"), "export const value = 42;");
+        for (const name of entries) {
+          yield* fs.writeFileString(
+            path.join(source, name),
+            'export { value } from "./shared.mjs";',
+          );
+        }
+        yield* stageWindowsServerDist(source, stage, path.join(root, "server.asar"));
+        for (const name of entries) {
+          assert.isTrue(yield* fs.exists(path.join(stage, name)), name);
+        }
+      }),
+    ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
 
   it.effect("packages real Beta with the isolated feed and the existing app identity", () =>
     Effect.gen(function* () {

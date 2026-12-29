@@ -2,7 +2,7 @@ import type { StoreApi } from "zustand";
 
 import { layoutStorage } from "./windowPreferences";
 import { createJSONStorage } from "zustand/middleware";
-import { createTabMergedStorage } from "../../lib/storage";
+import { createTabMergedStorage, type SavedFields } from "../../lib/storage";
 import type { ThreadRightPanelState } from "../../rightPanelStore";
 import { onStorageKey, readStoredState, stableJson } from "./crossWindowMerge";
 
@@ -106,7 +106,7 @@ export function createRightPanelWindowSync(options: {
   // Desktop windows have independent strips. Web clients share the tabs, keeping their own view.
   if (typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined) {
     return {
-      storage: createJSONStorage<Record<string, Record<string, unknown>>>(layoutStorage),
+      storage: createJSONStorage<SavedFields>(layoutStorage),
       attach: () => {},
       forget: () => {},
     };
@@ -121,7 +121,7 @@ export function createRightPanelWindowSync(options: {
   });
 
   return {
-    forget: storage.forget,
+    forget: storage.claim,
     storage,
     attach: <S extends RightPanelMemory>(store: PersistedStore<S>): void => {
       onStorageKey(options.key, () => {

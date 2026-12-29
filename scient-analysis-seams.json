@@ -376,6 +376,11 @@
       "purpose": "Pass Scient's file-surface props (citations, presentation, renames, source links) to the file preview panel."
     },
     {
+      "path": "apps/web/src/browserHistoryStore.ts",
+      "anchor": "return followPreviewThreads(",
+      "purpose": "Record settled browser titles only while the thread has previews. Share the observer lifetime with the preview service so closing the last tab releases both subscriptions."
+    },
+    {
       "path": "apps/web/src/components/preview/agentOpenedPreviews.ts",
       "anchor": "applyScientBrowserHideRequests",
       "purpose": "The sole app-lifetime browser service applies Scient hide requests and routes forced reveals through the active-file departure owner; its device snapshot reads tagged mini-player content so scientific figures are never treated as devices. Service and departure tests cover these policies."

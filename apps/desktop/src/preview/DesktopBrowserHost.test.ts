@@ -1105,6 +1105,25 @@ describe("DesktopBrowserHost", () => {
       // SCIENT-FORK:START — The press counts once it reaches the page.
       yield* settle;
       expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
+      const guest = debuggee.tab.webContents;
+      debuggee.releaseFirst(); // DOM.getDocument
+      debuggee.releaseFirst(); // Input.dispatchMouseEvent
+      yield* settle;
+      // The agent's own press also reached Electron. Its echo cannot claim a download.
+      guest.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+      guest.emit("input-event", {}, { type: "touchStart" });
+      expect(host.humanStartedDownload(guest, linkDownload)).toBe(false);
+      yield* TestClock.adjust("1 second");
+      guest.emit("before-mouse-event", {}, { type: "mouseMove", button: "left" });
+      guest.emit("input-event", {}, { type: "gestureTap" });
+      expect(host.humanStartedDownload(guest, linkDownload)).toBe(false);
+      // The person can activate a focused link without any main-frame preload message.
+      guest.emit("before-input-event", {}, { type: "keyDown", key: "Enter" });
+      expect(host.humanStartedDownload(guest, linkDownload)).toBe(true);
+      host.detach(key);
+      expect(guest.listenerCount("before-input-event")).toBe(0);
+      expect(guest.listenerCount("before-mouse-event")).toBe(0);
+      expect(guest.listenerCount("input-event")).toBe(0);
       // SCIENT-FORK:END
     }),
   );
@@ -1147,8 +1166,8 @@ describe("DesktopBrowserHost", () => {
         // regression: a file the page made late, after the agent's press, went to Downloads.
         expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(false);
 
-        // The person presses in the page: what follows is theirs, even the agent's export.
-        host.personInput(debuggee.tab.webContents);
+        // A tap in an embedded viewer claims the next download even without a preload report.
+        debuggee.tab.webContents.emit("input-event", {}, { type: "touchStart" });
         expect(host.humanStartedDownload(debuggee.tab.webContents, linkDownload)).toBe(true);
         // regression: the agent's navigation still claimed the person's later export.
         expect(host.humanStartedDownload(debuggee.tab.webContents, exportDownload)).toBe(true);

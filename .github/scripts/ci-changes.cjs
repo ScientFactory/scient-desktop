@@ -133,6 +133,7 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/source-control-gitlab",
   "@t3tools/source-control-tanstack-source",
   "@t3tools/ssh",
+  "@t3tools/status",
   "@t3tools/tailscale",
   "@t3tools/task-cache",
   "effect-acp",

@@ -324,6 +324,8 @@ describe("dragging a tab out of the window", () => {
         button: 0,
         isPrimary: true,
         pointerId: 1,
+        pointerType: "mouse",
+        buttons: type === "pointerup" ? 0 : 1,
         bubbles: true,
         cancelable: true,
       }),
@@ -333,7 +335,9 @@ describe("dragging a tab out of the window", () => {
     const rect = tab.getBoundingClientRect();
     const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     await act(() => pointer(tab, "pointerdown", from.x, from.y));
+    // The tab sensor ignores a single stray move in macOS fullscreen.
     await act(() => pointer(document, "pointermove", from.x - 10, from.y));
+    await act(() => pointer(document, "pointermove", from.x - 15, from.y));
     await act(() => pointer(document, "pointermove", to.x, to.y));
     await act(() => pointer(document, "pointerup", to.x, to.y));
   }

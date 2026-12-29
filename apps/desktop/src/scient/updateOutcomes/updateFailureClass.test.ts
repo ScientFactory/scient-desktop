@@ -71,6 +71,17 @@ describe("classifyUpdateFailure", () => {
       [new Error("net::ERR_CERT_AUTHORITY_INVALID"), "certificate"],
       [nodeError("ETIMEDOUT", "connect ETIMEDOUT 140.82.112.3:443"), "timeout"],
       [new CancellationError(), "cancelled"],
+      [new Error("net::ERR_ABORTED"), "cancelled"],
+      [new DOMException("The operation was aborted", "AbortError"), "cancelled"],
+      [newError("net::ERR_ABORTED", "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"), "cancelled"],
+      [nodeError("net::ERR_ABORTED", "abort"), "cancelled"],
+      [nodeError("net::ERR_ACCESS_DENIED", "file"), "permission"],
+      [nodeError("net::ERR_FILE_NO_SPACE", "file"), "disk_full"],
+      [new Error("net::ERR_NETWORK_ACCESS_DENIED"), "network"],
+      [nodeError("ABORT_ERR", "The operation was aborted"), "cancelled"],
+      [new Error("net::ERR_CONNECTION_ABORTED"), "network"],
+      [new Error("net::ERR_ACCESS_DENIED"), "permission"],
+      [new Error("net::ERR_FILE_NO_SPACE"), "disk_full"],
       [new Error("something else entirely"), "unknown"],
     ];
     for (const [error, expected] of cases) {

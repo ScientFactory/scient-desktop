@@ -151,13 +151,21 @@ from the other home.
 
 ## Connect a ChatGPT account
 
-Scient can also run its own Codex runtime on a ChatGPT account connection. Open **Settings > Providers > Add provider > Codex** and choose **Connect a ChatGPT account instead**. Connections you made earlier keep working as before.
+For a ChatGPT subscription, the Codex CLI gives you speed options, image generation,
+audio on supported models, Codex subagents and usage limits in Scient. A direct ChatGPT
+connection keeps working without those features.
 
-- **Usage limits**: Scient cannot show 5-hour and weekly limits for this connection. **Manage usage** opens shared usage and credits in ChatGPT. Use a Codex CLI subscription sign-in to see limits in Scient.
-- **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
-- **Speed options**: Fast and Ultrafast speeds are not available on this connection. Use the Codex CLI sign-in for them.
-- **Use existing CLI** on the connection's settings switches it to the Codex CLI.
-- Disconnecting stops running threads while preserving history.
+To switch, finish running work and open the connection in **Settings → Providers**.
+Choose **Switch** under **Switch to Codex CLI**. Running threads stop. Scient keeps their
+history and starts each new session from a summary. Check the account before you send a
+message. The main provider uses the CLI sign-in on that machine, which may be a different
+account or an API key. Other connections keep their own account folders. You can install
+the CLI, sign in or choose **Switch back** on the same page.
+
+To add a direct connection, open **Settings → Providers → Add provider → Codex** and choose
+**Connect a ChatGPT account instead**. On mobile, choose **ChatGPT**. If remote sign-in
+doesn't return automatically, paste the full `localhost` redirect URL into the sign-in
+panel. **Manage usage** opens ChatGPT. Disconnecting stops running threads and keeps their history.
 
 ## Switch accounts in an existing thread
 

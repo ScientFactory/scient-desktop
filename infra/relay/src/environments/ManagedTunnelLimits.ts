@@ -21,6 +21,9 @@ import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
 // Reserve-to-tunnel takes two Cloudflare calls capped at 8 seconds each; a reservation older than this was abandoned.
 const MANAGED_TUNNEL_PENDING_WINDOW_MINUTES = 15;
+// SCIENT-FORK:START link-supersession — use the same reservation lifetime when retrying cleanup.
+export { MANAGED_TUNNEL_PENDING_WINDOW_MINUTES };
+// SCIENT-FORK:END link-supersession
 
 // SCIENT-FORK:START — the default cap is relay configuration (RELAY_DEFAULT_TUNNEL_LIMIT).
 export const ManagedTunnelDefaultLimit = Context.Reference<number>(

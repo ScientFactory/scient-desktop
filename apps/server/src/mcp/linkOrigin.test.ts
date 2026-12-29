@@ -426,7 +426,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // SCIENT-FORK:START — Scient names itself in the sender note.
       assert.equal(
         withMessageSenderNote(first!, first!.text),
-        '[Scient: the agent in Scient thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user.]\n\nDo the work.',
+        '[Scient: the agent in Scient thread "thread:laptop-parent" on linked environment "environment-laptop" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nDo the work.',
       );
       // SCIENT-FORK:END
     }),

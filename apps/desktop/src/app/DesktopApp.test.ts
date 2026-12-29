@@ -89,6 +89,8 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import { ElectronPowerMonitor } from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
+// SCIENT-FORK
+import * as BrowserDownloads from "../scient/browser/BrowserDownloads.ts";
 import * as LoopbackTunnel from "../preview/LoopbackTunnel.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 // SCIENT-FORK:START — services Scient's desktop program adds.
@@ -150,6 +152,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
           linux: null,
           linuxPasswordStoreCommandLine: "basic",
+          completeForwardedLaunch: Effect.void,
         }),
         Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
           installIntoProcess: Effect.succeed(true),
@@ -281,6 +284,11 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopBackgroundFacts.DesktopBackgroundFacts, {}),
           // SCIENT-FORK:END
           Layer.mock(AppleSpeech.AppleSpeech, {}),
+          // SCIENT-FORK
+          Layer.succeed(BrowserDownloads.BrowserDownloads, {
+            follow: () => {},
+            list: { onChange: () => () => {} },
+          } as unknown as BrowserDownloads.BrowserDownloads["Service"]),
           Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
           Layer.mock(PreviewManager.PreviewManager, {
             isBrowserPartition: () => {

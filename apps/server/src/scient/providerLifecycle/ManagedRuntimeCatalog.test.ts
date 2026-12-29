@@ -559,6 +559,31 @@ describe("managed runtime catalog resolution", () => {
     assert.isUndefined(repair(1024 * 1024 * 1024 + 1));
   });
 
+  it("keeps OMP 19 off clients that only launch 18.x", () => {
+    const omp = BUNDLED_MANAGED_RUNTIME_CATALOG.providers.omp!;
+    const version = "19.8.16";
+    const feed: ManagedRuntimeCatalogData = {
+      schemaVersion: 1,
+      providers: {
+        omp: {
+          ...omp,
+          version,
+          artifacts: Object.fromEntries(
+            Object.entries(omp.artifacts).map(([key, artifact]) => [
+              key,
+              { ...artifact, url: artifact.url.replace(omp.version, version) },
+            ]),
+          ),
+        },
+      },
+    };
+    const policy = resolveReviewedOmpArtifact({ platform: "darwin", arch: "arm64" })!;
+    const resolve = (contractRevision: number) =>
+      resolveManagedRuntimeCatalogArtifact({ catalog: feed, policy, contractRevision });
+    assert.isUndefined(resolve(1));
+    assert.strictEqual(resolve(MANAGED_RUNTIME_POLICY.omp.revision)?.version, version);
+  });
+
   it("protects revision 1 through 4 clients while accepting the new Codex contract", () => {
     const bundled = BUNDLED_MANAGED_RUNTIME_CATALOG;
     const codex = bundled.providers.codex!;

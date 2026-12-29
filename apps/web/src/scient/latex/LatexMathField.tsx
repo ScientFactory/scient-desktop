@@ -106,6 +106,7 @@ import {
   type MathSelectionPoint,
 } from "./mathLiveSelection";
 import { msg } from "gt-react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/scient/bidi/englishInterfaceMessages";
 
 // Vite packages fonts alongside the renderer; no CDN or network math service.
@@ -242,7 +243,7 @@ export const LatexMathField = forwardRef<
   const dirty = useRef(false);
   /** What the inputs since the last publication kept; null before the first one. */
   const edits = useRef<MathFieldKept | null>(null);
-  const fieldSource = (math: MathfieldElement, from = 0, to?: number) =>
+  const fieldSource = useStableCallback((math: MathfieldElement, from: number = 0, to?: number) =>
     mathTextFormattingSource(
       from === 0 && to === undefined && mathFieldTopIsDisplay(math)
         ? math.getValue("latex-without-placeholders")
@@ -250,7 +251,8 @@ export const LatexMathField = forwardRef<
       initialMacros.current,
       completionContext.current.source,
       currentConfiguration.current.value,
-    );
+    ),
+  );
   const journalKey = useRef(draftKey);
   // An in-place rename moves where drafts are kept. A field with unsaved input
   // keeps its key until that input is published (a rename waits for it anyway).
@@ -1714,7 +1716,7 @@ export const LatexMathField = forwardRef<
       container.removeEventListener("pointerdown", pointer, true);
       dispose?.();
     };
-  }, [draftId, reportDraft]);
+  }, [draftId, reportDraft, fieldSource]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the math field into its DOM host when editing begins
   useEffect(() => {
     if (editing) mountField.current();
@@ -1804,7 +1806,7 @@ export const LatexMathField = forwardRef<
       baseline.current = fieldSource(field.current);
     lastAcknowledged.current = value;
     refreshMathFieldAccessibleLabel(field.current);
-  }, [disabled, value, reportDraft, draftId]);
+  }, [disabled, value, reportDraft, draftId, fieldSource]);
   return (
     <span ref={host} className="scient-latex-mathfield" contentEditable={false}>
       <span ref={preview} className="scient-latex-math-preview" aria-label={value} />

@@ -651,5 +651,19 @@
     "rules": ["inherited-brand", "bare-t3"],
     "kind": "fixture",
     "reason": "T3's fake Codex app server reports a recorded user agent to adapter tests; never a product surface."
+  },
+  {
+    "path": "packages/client-runtime/src/connection/registry.ts",
+    "line": "Effect.logWarning(\"Could not drop a machine T3 Connect no longer lists.\", {",
+    "rules": ["t3-connect"],
+    "kind": "internal",
+    "reason": "Upstream connection registry diagnostic for developers."
+  },
+  {
+    "path": "packages/client-runtime/stories/Authorization.story.ts",
+    "line": "\"drops the T3 Connect routes of a machine the account no longer lists, and no data\",",
+    "rules": ["t3-connect"],
+    "kind": "fixture",
+    "reason": "Upstream authorization story title for the relay removal case."
   }
 ]

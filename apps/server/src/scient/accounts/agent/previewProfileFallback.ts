@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { wrongPinnedAccount } from "./pinnedPage.ts";
 import { pageIdentityContradicts, pageIdentityMatches } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
@@ -136,6 +137,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       operation: options.operation,
       reason,
     }).pipe(Effect.as(status));
+  const mismatch = wrongPinnedAccount();
   const startedAt = yield* Clock.currentTimeMillis;
   return yield* Effect.gen(function* () {
     const invocation = scientInvocationForMcp(yield* requireThreadMcpCapability("preview"));
@@ -176,11 +178,13 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     const selectedNote = unverifiedLogin(selected?.pinned);
     if (
       selected &&
-      result !== "sign-in" &&
+      (selected.pinned || result !== "sign-in") &&
       anySiteMatches(selected.details.sites, page.finalUrl) &&
       pageIdentityContradicts(selected.details.username, page.identity)
-    )
+    ) {
+      if (selected.pinned) return yield* mismatch;
       return note(selectedNote);
+    }
     if (result === "opens" && page.signOutLink && profileId !== undefined)
       yield* pageSignedIn(profileId, page).pipe(Effect.ignore, Effect.forkDetach);
     // On a computer that received this profile's sign-ins: a refused copy needs the user here.
@@ -438,7 +442,7 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           : `Opened in ${best.name}${best.email ? ` (${best.email})` : ""}: ${profileName} showed ${decision.problem}.`,
     };
   }).pipe(
-    Effect.catch((error) => skipped(error._tag)),
+    Effect.catch((error) => (error === mismatch ? Effect.fail(mismatch) : skipped(error._tag))),
     Effect.catchDefect(() => skipped("defect")),
   );
 });

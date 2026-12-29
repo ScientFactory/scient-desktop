@@ -712,14 +712,14 @@ Native todo phases project to the shared read-only todo list. Select dialogs acc
 labels, editor dialogs retain their initial text, and the existing dialog text shows timeouts;
 the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No only.
 
-- The executable is `omp` 18.2.8 or newer and below major 19; a newer major is refused until it is
-  qualified. Launch arguments are `--mode rpc-ui` (the only mode with the agent's `ask` tool) and
+- The executable is `omp` 18.2.8 through 19.x. Each new major needs qualification.
+  Launch arguments are `--mode rpc-ui` (the only mode with the agent's `ask` tool) and
   `--approval-mode yolo`. Scient does not call `login` during discovery. The desktop app can
   install the qualified private binary on every approved target (below); otherwise Scient uses an
   executable the user installed.
   Scient never runs `omp update`: it cannot pin a version, follows npm `latest` across majors,
   and has no rollback. The maintenance capabilities are manual-only for every channel. The
-  advisory compares the running version with the latest stable release in the supported major,
+  advisory compares the running version with the latest stable release in a supported major,
   read from the channel that installed the executable (`OmpMaintenance.ts`): npm `latest` for
   bun, npm and standalone installs, the `can1357/tap` formula for Homebrew (the formulae API does
   not publish third-party taps), and GitHub `releases/latest` for mise and as the fallback. Only
@@ -743,14 +743,19 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   sufficient because Scient never runs `omp update`. Long-lived one-shot workers, such as podcast
   narration's, watch `activationRequested` and close after their current passage, so an update
   proceeds between passages instead of failing the 30-second drain.
+- Discovery and text generation load the custom model bridge with tool use disabled. Stock
+  OMP 19.2 and later reject `--no-tools` with explicit extensions. For that combination only,
+  use an empty tool list, disable LSP and Auto QA, and have the bridge block tool calls.
+  Clear active tools before the turn because OMP can connect profile MCP servers after session
+  startup. Scient Agent and the extension-free installer probe keep `--no-tools`.
 - The child environment (`OmpEnvironment.ts`) is the agent environment shared with Droid
   (`agentProcessEnvironment.ts`): the server's login environment minus Scient's internals
   (`T3CODE_*`, `T3_*`, `SCIENT_*`, `VITE_*`, `ELECTRON_RUN_AS_NODE`, `ELECTRON_RENDERER_PORT`,
   `PORT`, case-insensitive), then the instance environment as configured (the filter applies only
   to what the server inherited), with `NO_PROXY` and `no_proxy` both receiving the union of their
   entries plus loopback (one case-insensitive variable on Windows). OMP then removes
-  `PI_CODING_AGENT_SESSION_DIR`. Scient adds nothing back: its bridge secrets travel in extension
-  bootstrap files. No OMP spawn merges the server's own environment into it (`extendEnv: false`).
+  `PI_CODING_AGENT_SESSION_DIR`. Scient passes the non-secret connector load mode to runtimes that use it.
+  Bridge secrets travel in extension bootstrap files. No OMP spawn merges the server's own environment into it (`extendEnv: false`).
   Drivers other than Droid and OMP keep their existing policies. An instance home removes inherited
   `OMP_PROFILE`/`PI_PROFILE`, an instance profile removes inherited `PI_PROFILE`/
   `PI_CODING_AGENT_DIR`, and a defined `OMP_PROFILE` drops `PI_PROFILE`, matching OMP's precedence
@@ -832,7 +837,9 @@ the agent's cancellation closes expired dialogs. Plain confirms offer Yes/No onl
   `open-url` activity keeps only the URL's origin and path; the web links through OMP's loopback
   `launchUrl` when present.
 - Resume cursors (v4) must match the provider instance, workspace, effective OMP home/profile,
-  protocol, launch policy and OMP major version, and must stay inside Scient's session directory.
+  protocol and launch policy. They must stay inside Scient's session directory. Stock OMP resumes
+  within a major and from 18.x to 19.x. Check that upgrade with `OMP_QUALIFY_PREVIOUS_BINARY`
+  pointing to 18.x and `OMP_QUALIFY_BINARY` to 19.x in the full-turn smoke test.
   The executable is not part of the identity, because the transcript lives in Scient's explicit
   `--session-dir`; a system-to-managed switch or a package-manager upgrade resumes, which #374's
   idle-aware managed activation relies on. v3 cursors, whose scope hash bound an executable
@@ -933,14 +940,13 @@ Scient Agent.
   is test-run before it is activated, so the version numbers carry no compatibility rule. A release
   that omits v2 and offers a later protocol is refused with "needs a newer version of Scient".
   Its status carries `requiresAppUpdate`. The desktop app offers its updater when the provider
-  belongs to its primary environment. The stock Oh My Pi provider keeps its supported major.
+  belongs to its primary environment. The stock Oh My Pi provider retains a major version ceiling.
   An `omp` executable fails that probe, and a `scient-agent` executable fails Oh My Pi's. The probe
   runs with stdin closed and is force-killed, so an executable that is neither cannot hold it open.
 - Two versions. A process reports `version` (the product's, shown to the user) and
   `runtimeVersion` (the Oh My Pi release it runs). Resume cursors and protocol switches follow
-  `runtimeVersion`. For Oh My Pi the two are equal. A cursor resumes on the major that wrote it.
-  Scient Agent's also resumes forward onto any later Oh My Pi major
-  (`resumesEarlierUpstreamSessions`), never back: each Scient Agent release is checked to resume
+  `runtimeVersion`. For Oh My Pi the two are equal. Scient Agent can also resume on any later
+  Oh My Pi major (`resumesEarlierUpstreamSessions`), never back: each Scient Agent release is checked to resume
   the sessions earlier releases wrote.
 - State. The driver assigns `SCIENT_AGENT_ROOT=<stateDir>/scient-agent/instances/<instanceId>`
   and passes no other `SCIENT_AGENT_*` variable, inherited or set on the instance. The agent
@@ -1116,9 +1122,9 @@ upstream's `0.0.x` version and match as newer than every release. Upstream polic
 version space (`>=0.0.42`) and describe `main`'s code, so a release build applies a fetched policy
 only when its range names a Scient release (`0.6.0` or later); otherwise its bundled policy stays in
 effect. To change what shipped builds see, for example to flag a newly broken provider version,
-write a Scient-scoped range such as `>=0.6.18 <0.7.0`. Oh My Pi has no upstream policy: its only
-entry is Scient-scoped from its first release (`>=0.6.18`), supports `>=18.2.8 <19.0.0`, and marks
-19 and later unsupported, matching the client's own major cap (`OMP_SUPPORTED_MAJOR`).
+write a Scient-scoped range such as `>=0.6.18 <0.7.0`. Oh My Pi has no upstream policy.
+Scient 0.6.18 through 0.6.45 accepts `>=18.2.8 <19.0.0`. Starting with 0.6.46 the range is `>=18.2.8 <20.0.0`, matching the
+client's major cap (`OMP_SUPPORTED_MAJOR`).
 
 Releases up to 0.6.17 predate that rule and apply every fetched policy. The
 `pre-release-scoping-compatibility.json` test fixture pins what they resolve; the Codex policies

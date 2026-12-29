@@ -182,24 +182,24 @@ describe("Oh My Pi latest release lookup", () => {
 describe("Oh My Pi version advisory", () => {
   const standalone = installation("/usr/local/bin/omp");
 
-  it("proposes only a newer stable release inside the supported major", () => {
+  it("offers a manual upgrade across supported majors only", () => {
     const advisory = shapeOmpVersionAdvisory({
       currentVersion: "18.2.8",
-      latestVersion: "18.3.0",
+      latestVersion: "19.8.16",
       installation: standalone,
       managedAvailable: false,
       checkedAt: null,
     });
     expect(advisory).toMatchObject({
       status: "behind_latest",
-      latestVersion: "18.3.0",
+      latestVersion: "19.8.16",
       canUpdate: false,
       updateCommand: "/usr/local/bin/omp update",
     });
     expect(advisory.message).toContain("/usr/local/bin/omp update");
     expect(advisory.message).not.toContain("Scient-managed");
     for (const [currentVersion, latestVersion] of [
-      ["18.2.8", "19.0.0"],
+      ["19.8.16", "20.0.0"],
       ["18.2.8", "18.4.0-beta.1"],
       ["18.3.0-beta.1", "18.3.0"],
       ["17.9.0", "18.3.0"],
