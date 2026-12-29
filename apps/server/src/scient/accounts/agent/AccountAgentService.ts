@@ -246,7 +246,13 @@ export const accountAgentOperations = {
           const kind = classifyDetail(hint);
           if (!kind) return { count: 0, matches: [], reason: "unsupported" };
           if (kind === "id" || kind === "signature")
-            return { count: 0, matches: [], reason: "manual" };
+            return {
+              count: 0,
+              matches: [],
+              reason: "manual",
+              guidance:
+                "IDs and signatures cannot be shared with projects or retrieved by agents. Ask the owner to focus the field in Scient, select a saved item if available, review the destination and approve Fill once or Attach once. Never request a value in chat. Do not submit.",
+            };
           let origin = "",
             profileId: string = input.profileId ?? "";
           if (input.tabId) {

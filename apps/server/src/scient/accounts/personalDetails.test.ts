@@ -165,7 +165,14 @@ it.effect(
         );
       expect((yield* call({ field: "Email" })).matches[0]?.value).toBeUndefined();
       for (const field of ["Passport number", "Signature"])
-        expect(yield* call({ field })).toEqual({ count: 0, matches: [], reason: "manual" });
+        expect(yield* call({ field })).toEqual({
+          count: 0,
+          matches: [],
+          reason: "manual",
+          guidance: expect.stringMatching(
+            /cannot be shared with projects.*Fill once or Attach once/,
+          ),
+        });
       expect((yield* call({ field: "Supervisor email" })).reason).toBe("purpose_mismatch");
       expect((yield* call({ field: "Email" }, ProjectId.make("other"))).reason).toBe(
         "none_shared_here",

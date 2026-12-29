@@ -68,7 +68,7 @@ const personalDetails = metadata(
   Tool.make("scient_personal_details", {
     ...common,
     description:
-      "Shared details only. Browse by type or informationProfile (cards, empty for unassigned). Use purpose and links as context. For forms pass field, task and tabId. Ask on ties or mismatches. Owner approves ID or signature in Scient. Never infer permission to submit.",
+      "Project-shared details. Browse by type or informationProfile (empty for unassigned). Use purpose and links. Forms need field, task, tabId. Ask on ties or mismatches. IDs and signatures cannot be shared. Owner fills in Scient. Never infer permission to submit.",
     parameters: Schema.Struct({
       type: Schema.optional(Schema.Literals(["name", "email", "address", "phone", "text"])),
       informationProfile: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
@@ -83,6 +83,7 @@ const personalDetails = metadata(
     }),
     success: Schema.Struct({
       reason: Schema.optional(Schema.String),
+      guidance: Schema.optional(Schema.String),
       count: Schema.Int,
       matches: Schema.Array(
         Schema.Struct({
