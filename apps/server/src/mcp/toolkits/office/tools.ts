@@ -11,7 +11,9 @@ import * as AgentInvocationContext from "../../../scient/operations/AgentInvocat
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 
-const NonEmpty = Schema.String.check(isTrimmedUnadvertised(), Schema.isNonEmpty());
+// Exact document substrings may include whitespace on either side.
+const LiteralText = Schema.String.check(Schema.isNonEmpty());
+const NonEmpty = LiteralText.check(isTrimmedUnadvertised());
 const DocxPath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4_096)).annotate({
   description: "Project-relative DOCX.",
 });
@@ -127,8 +129,7 @@ const Done = {
 };
 
 const ScientWordContextTool = Tool.make("scient_word_context", {
-  description:
-    "Identify this conversation's open DOCX files and selection. Recheck pending or selectionStale before use.",
+  description: "Open DOCX files and selection here. Recheck pending or selectionStale.",
   parameters: Schema.Struct({ path: Schema.optionalKey(DocxPath) }),
   success: WordContextResult,
   failure: ScientOfficeToolError,
@@ -143,7 +144,7 @@ const ScientWordContextTool = Tool.make("scient_word_context", {
 
 const ScientWordViewTool = Tool.make("scient_word_view", {
   description:
-    "Inspect DOCX pages in Scient desktop when requested or after layout edits. Pass read/edit version and a paragraph ID (around) or 1-based pages (default 1). Check images and notices.",
+    "Inspect DOCX layout in Scient desktop. Pass version and around (paragraph ID) or pages (1-based). Check images and notices.",
   parameters: Schema.Struct({
     path: DocxPath,
     version: Schema.optionalKey(NonEmpty),
@@ -180,7 +181,7 @@ const ScientWordViewTool = Tool.make("scient_word_view", {
 
 const ScientWordReadTool = Tool.make("scient_word_read", {
   description:
-    "Read live DOCX text and paragraph IDs, including unsaved edits. Text shows proposed wording (￼ = object). Check every target before editing.",
+    "Live DOCX paragraph IDs and proposed text, including unsaved edits (￼ = object). Check targets.",
   parameters: Schema.Struct({
     path: DocxPath,
     view: Schema.optionalKey(Schema.Literals(["text", "outline", "tables", "comments", "changes"])),
@@ -193,8 +194,8 @@ const ScientWordReadTool = Tool.make("scient_word_read", {
     ),
     query: Schema.optionalKey(
       Schema.Union([
-        NonEmpty,
-        Schema.Array(NonEmpty).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+        LiteralText,
+        Schema.Array(LiteralText).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
       ]).annotate({
         description: "Literal text or comment search. Any phrase, ignoring case.",
       }),
@@ -254,7 +255,7 @@ const Edit = Schema.Union([
       .annotate({
         description: "One match per distinct ID, up to 100 edits total.",
       }),
-    old: NonEmpty,
+    old: LiteralText,
     new: Schema.String,
     occurrence: Occurrence,
   }),
@@ -308,7 +309,7 @@ const Edit = Schema.Union([
     op: Schema.Literal("replace"),
     occurrence: Occurrence,
     paragraph: NonEmpty,
-    old: NonEmpty,
+    old: LiteralText,
     new: Schema.String,
   }),
   Schema.Struct({ op: Schema.Literal("delete"), paragraph: NonEmpty }),
@@ -316,7 +317,7 @@ const Edit = Schema.Union([
     op: Schema.Literal("format"),
     occurrence: Occurrence,
     paragraph: NonEmpty,
-    text: NonEmpty,
+    text: LiteralText,
     bold: Schema.optionalKey(Schema.Boolean),
     italic: Schema.optionalKey(Schema.Boolean),
     underline: Schema.optionalKey(Schema.Boolean),
@@ -325,17 +326,24 @@ const Edit = Schema.Union([
     op: Schema.Literal("comment"),
     occurrence: Occurrence,
     paragraph: NonEmpty,
-    text: NonEmpty,
+    text: LiteralText,
     comment: NonEmpty,
   }),
 ]);
 
 const ScientWordEditTool = Tool.make("scient_word_edit", {
   description:
-    "Edit live DOCX atomically. Read paragraph IDs first, including anchors. Reread stale targets. Retry lost replies identically. Check saved. Never script an open file. Use paragraph except for replaceAcross (paragraphs) or insert (before or after ID + text array). insertBlocks needs paragraph, at, blocks. Replace exact old with new. Target format/comment by text, reply/resolve by root commentId. Only on request, suggest changes or send one review alone without suggest. Preserve others' suggestions.",
+    "Live DOCX. Replace exact text with paragraph ID, old, new OR send atomic edits. Read IDs first. Include source paragraph IDs in dependsOn to guard claims. Reread stale sources and targets. Retry lost replies identically. Check saved. Never script open drafts. Only on request, suggest or send one review alone without suggest.",
   parameters: Schema.Struct({
     path: DocxPath,
-    edits: Schema.Array(Edit).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+    paragraph: Schema.optionalKey(NonEmpty),
+    old: Schema.optionalKey(LiteralText),
+    new: Schema.optionalKey(Schema.String),
+    occurrence: Occurrence,
+    edits: Schema.optionalKey(
+      Schema.Array(Edit).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
+    ),
+    dependsOn: Schema.optionalKey(Schema.Array(NonEmpty).check(Schema.isMinLength(1))),
     suggest: Schema.optionalKey(Schema.Boolean),
   }),
   success: Schema.Struct({

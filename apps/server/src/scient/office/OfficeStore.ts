@@ -14,6 +14,7 @@ import {
   type MergeConflict,
   type OfficeActor,
   type OfficeAgentEdit,
+  type OfficeAgentEditOptions,
   OfficeDocument,
   type OfficeLogEntry,
   type OfficeNews,
@@ -805,7 +806,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     address: OfficeAddress,
     actor: OfficeActor,
     edits: ReadonlyArray<OfficeAgentEdit>,
-    options: { readonly author: string; readonly suggest?: boolean },
+    options: OfficeAgentEditOptions,
   ) => asking(address, () => deskOf(address, actor).edit(edits, options));
   /** `edit`: the name of the edit to take back. */
   const undo = (address: OfficeAddress, actor: OfficeActor, edit: string) =>

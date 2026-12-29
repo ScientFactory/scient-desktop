@@ -1,4 +1,8 @@
-import { applyAgentEdits, type OfficeAgentEdit } from "./agentEdits.ts";
+import {
+  applyAgentEdits,
+  type OfficeAgentEdit,
+  type OfficeAgentEditOptions,
+} from "./agentEdits.ts";
 import type { OfficeActor, OfficeDocument } from "./officeDocument.ts";
 import { type ParagraphMarks, marksBetween } from "./word/marks.ts";
 import { textAndReview, type WordParagraph } from "./word/read.ts";
@@ -77,19 +81,17 @@ export class AgentDesk {
   }
 
   /** What they had read when they asked counts, however long it waits for its turn. */
-  edit(
-    edits: ReadonlyArray<OfficeAgentEdit>,
-    options: { readonly author: string; readonly suggest?: boolean },
-  ): AgentCall {
+  edit(edits: ReadonlyArray<OfficeAgentEdit>, options: OfficeAgentEditOptions): AgentCall {
     const had = new Map(this.#seen);
+    const dependsOn = [...new Set(options.dependsOn)].sort();
     return this.#call(
-      JSON.stringify([edits, options.suggest === true]),
+      JSON.stringify([edits, options.suggest === true, dependsOn]),
       (document, documentId, signal) =>
         document.command(
           this.#actor,
           (editor) => {
             const before = document.pkg;
-            const result = applyAgentEdits(editor, edits, options, had);
+            const result = applyAgentEdits(editor, edits, { ...options, dependsOn }, had);
             return this.#did(document, documentId, before, result);
           },
           signal,

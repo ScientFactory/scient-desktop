@@ -144,7 +144,29 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     // Expand before the native request is keyed. Retries, suggested edits, stale
     // checks and undo then follow exactly the ordinary single-batch path.
     const edits: OfficeAgentEdit[] = [];
-    for (const item of input.edits) {
+    const { paragraph, old, new: replacement, occurrence } = input;
+    if (input.edits === undefined) {
+      if (paragraph === undefined || old === undefined || replacement === undefined)
+        return yield* new ScientOfficeToolError({
+          message: "Supply paragraph, old and new for one replacement, or an edits array.",
+        });
+      edits.push({
+        op: "replace",
+        paragraph,
+        old,
+        new: replacement,
+        ...(occurrence !== undefined && { occurrence }),
+      });
+    } else if (
+      paragraph !== undefined ||
+      old !== undefined ||
+      replacement !== undefined ||
+      occurrence !== undefined
+    )
+      return yield* new ScientOfficeToolError({
+        message: "Use either a single replacement or edits. Put all batch fields inside edits.",
+      });
+    for (const item of input.edits ?? []) {
       if (item.op === "insert") {
         const { before, after, ...insert } = item;
         if (before !== undefined && after === undefined) edits.push({ ...insert, before });
@@ -176,6 +198,7 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     const done = yield* store
       .edit({ cwd, path: input.path }, actor, edits, {
         author: "Scient agent",
+        ...(input.dependsOn !== undefined && { dependsOn: input.dependsOn }),
         ...(input.suggest === undefined ? {} : { suggest: input.suggest }),
       })
       .pipe(failed);

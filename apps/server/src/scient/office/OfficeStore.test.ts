@@ -168,10 +168,18 @@ const read =
       store.read(at(on), actor, (all) => all),
       ({ paragraphs, ...rest }) => ({ ...rest, paragraphs, text: textOf(paragraphs) }),
     );
-const journalOf = (on: Fixture) => {
+const journalOf = (on: Fixture, path?: string) => {
+  // Different documents can have identical event sequences in the same project.
+  const key =
+    path === undefined
+      ? undefined
+      : hashOf(Buffer.from(NodeFS.realpathSync(NodePath.join(on.cwd, path)))).slice(0, 32);
   const found = NodeFS.readdirSync(on.base, { recursive: true, encoding: "utf8" }).find(
     (name) =>
-      name.includes("scient-word") && name.endsWith("log.ndjson") && !name.includes(".damaged-"),
+      name.includes("scient-word") &&
+      name.endsWith("log.ndjson") &&
+      !name.includes(".damaged-") &&
+      (key === undefined || NodePath.basename(NodePath.dirname(name)) === key),
   );
   return NodePath.dirname(NodePath.join(on.base, found!));
 };
@@ -216,7 +224,9 @@ const windowOn = Effect.fn("windowOn")(function* (
         if (event._tag === "opened") authors.push(event.author);
         // Nobody hears an answer that the disk does not have.
         if ("seq" in event)
-          expect(readJournal(journalOf(on))!.record.log.length).toBeGreaterThanOrEqual(event.seq);
+          expect(readJournal(journalOf(on, path))!.record.log.length).toBeGreaterThanOrEqual(
+            event.seq,
+          );
         if (!hears.nothing) editor.client.hear(event);
       }),
     ),
@@ -1820,6 +1830,22 @@ describe("Word tool batches", () => {
               [d, "שלום | **pending**"],
             ],
           });
+          const one = { path, paragraph: d!, old: " | ", new: "" };
+          const refuseSingle = (args: Schema.Json) =>
+            Effect.flip(Effect.asVoid(call("scient_word_edit", args)));
+          expect(yield* refuseSingle({ ...one, edits: [batch([a!])] })).toMatchObject({
+            message: expect.stringContaining("either"),
+          });
+          expect(yield* refuseSingle({ path, paragraph: d!, old: " | " })).toMatchObject({
+            message: expect.stringContaining("paragraph, old and new"),
+          });
+          expect(yield* refuseSingle({ ...one, dependsOn: [c!] })).toMatchObject({
+            message: expect.stringContaining("not read"),
+          });
+          expect(yield* readRows({ query: " | " })).toMatchObject({
+            paragraphs: [[d, "שלום | **pending**"]],
+          });
+          expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(file);
           const insertion = { op: "insert", text: ["Extra"] };
           for (const anchors of [{}, { before: a!, after: b! }]) {
             expect(yield* refusal({ ...insertion, ...anchors })).toMatchObject({
@@ -1837,6 +1863,16 @@ describe("Word tool batches", () => {
             yield* refusal(batch(Array.from({ length: 100 }, (_, n) => String(n))), batch(pair)),
           ).toMatchObject({ message: expect.stringContaining("100 edits") });
           expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(file);
+          const single = { ...one, dependsOn: [a!] };
+          const receipt = yield* decodeEditReceipt(yield* call("scient_word_edit", single));
+          expect(textIn(on.file)).toBe("A pending|B pending|C pending|שלום**pending**");
+          expect(yield* call("scient_word_edit", single)).toMatchObject({
+            saved: true,
+            edit: receipt.edit,
+            repeated: true,
+          });
+          yield* call("scient_word_undo", { path, edit: receipt.edit });
+          yield* readRows({ ids: pair });
           const anchors = [
             { ...insertion, before: a! },
             { ...insertion, after: b! },
