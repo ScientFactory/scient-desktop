@@ -502,7 +502,7 @@ export const makeAccountsRpcHandlers = ({
           ),
       ),
     [WS_METHODS.accountsGoogleSessionsSeen]: (input) =>
-      observeEmpty(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
+      observe(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
     [WS_METHODS.accountsSessionsSeen]: (input) =>
       observe(WS_METHODS.accountsSessionsSeen, accounts.sessionsSeen(input)),
     [WS_METHODS.accountsKeepTyped]: (input) =>

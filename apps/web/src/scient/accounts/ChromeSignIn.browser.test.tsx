@@ -31,7 +31,7 @@ const work = { id: "profile-work", name: "Work" };
 const main = { id: DEFAULT_BROWSER_PROFILE_ID, name: "Main" };
 
 function Harness(props: {
-  profile: typeof work;
+  profile: typeof work & { expectedGoogle?: readonly string[] };
   url?: string;
   purpose?: "google" | "site";
   onCopied?: () => void;
@@ -51,7 +51,7 @@ function Harness(props: {
   );
 }
 
-function setup() {
+function setup(googleSessions = vi.fn()) {
   state.toast.mockReset();
   state.recorded.mockReset();
   state.noted.mockReset();
@@ -65,6 +65,7 @@ function setup() {
     getLocalEnvironmentBootstraps: () => [],
     getClientPlatform: () => "win32",
     accounts: {
+      googleSessions,
       chromeSignIn,
       chromeSignInBrowser,
       endChromeSignIn,
@@ -270,4 +271,57 @@ it("records only the host on cancellation and never signals a copy", async () =>
       site,
     });
   }
+});
+
+it.each([true, false])(
+  "does not report the wrong Google address as recovered (acceptance reported: %s)",
+  async (accepted) => {
+    const read = vi.fn().mockResolvedValue([{ email: "different@example.org", valid: true }]);
+    using f = setup(read);
+    await using _screen = await render(
+      <Harness profile={{ ...work, expectedGoogle: ["work@example.org"] }} />,
+    );
+    await page.getByRole("button", { name: "Start" }).click();
+    await finish(f, {
+      outcome: "copied",
+      browser: "Edge",
+      sites: ["google.com"],
+      ...(accepted ? { google: "accepted" as const } : {}),
+    });
+    await vi.waitFor(() =>
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "info", description: "work@example.org" }),
+      ),
+    );
+    expect(read).toHaveBeenCalledExactlyOnceWith(work.id, environmentId);
+  },
+);
+
+it("reports other conflicts and finishes the copy when Google cannot be confirmed", async () => {
+  const copied = vi.fn();
+  using f = setup(vi.fn().mockResolvedValue([]));
+  await using _screen = await render(
+    <Harness onCopied={copied} profile={{ ...main, expectedGoogle: ["work@example.org"] }} />,
+  );
+  await page.getByRole("button", { name: "Start" }).click();
+  await finish(f, {
+    outcome: "copied",
+    browser: "Edge",
+    sites: ["google.com", "overleaf.com"],
+    main: {
+      units: [
+        { sites: ["google.com"], outcome: "copied" },
+        { sites: ["overleaf.com"], outcome: "conflict" },
+      ],
+      unsupported: 0,
+    },
+    google: "accepted",
+  });
+  await vi.waitFor(() => expect(copied).toHaveBeenCalledOnce());
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({ title: expect.stringContaining("overleaf.com") }),
+  );
+  expect(state.toast).toHaveBeenCalledWith(
+    expect.objectContaining({ description: "work@example.org" }),
+  );
 });

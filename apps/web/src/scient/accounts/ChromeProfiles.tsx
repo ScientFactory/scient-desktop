@@ -192,6 +192,7 @@ interface ChromeProfilesProps {
   environmentId: EnvironmentId;
   disabled: boolean;
   records?: readonly BrowserProfileRecord[];
+  setup?: readonly [boolean, (open: boolean) => void];
 }
 
 function LocalChromeProfiles({
@@ -200,11 +201,13 @@ function LocalChromeProfiles({
   environmentId,
   disabled,
   records,
+  setup,
 }: ChromeProfilesProps & {
   list: ListProfiles;
   manage: NonNullable<DesktopAccountsBridge["openChromeSettings"]>;
 }) {
-  const [showDialog, setShowDialog] = useState(false);
+  const localSetup = useState(false);
+  const [showDialog, setShowDialog] = setup ?? localSetup;
   const gt = useGT();
   const [profiles, setProfiles] = useState<Awaited<ReturnType<ListProfiles>>>();
   const [error, setError] = useState(false);
@@ -360,8 +363,17 @@ function LocalChromeProfiles({
   );
 }
 
+export function useCanConnectChrome(environmentId: EnvironmentId) {
+  const local = useAtomValue(sameHostEnvironmentIdsAtom).has(environmentId);
+  return (
+    local &&
+    !!window.desktopBridge?.accounts?.chromeProfiles &&
+    !!window.desktopBridge.accounts.openChromeSettings
+  );
+}
+
 export function ChromeProfiles(props: ChromeProfilesProps) {
-  const local = useAtomValue(sameHostEnvironmentIdsAtom).has(props.environmentId);
+  const local = useCanConnectChrome(props.environmentId);
   const { chromeProfiles: list, openChromeSettings: manage } = window.desktopBridge?.accounts ?? {};
   if (!local || !list || !manage) return null;
   return <LocalChromeProfiles key={props.environmentId} {...props} list={list} manage={manage} />;

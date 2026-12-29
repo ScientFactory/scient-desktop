@@ -1,3 +1,4 @@
+import { UNKNOWN_RUN } from "../taskPinRules.ts";
 import { checkPinnedPage, pinnedPageUrl } from "./pinnedPage.ts";
 import { expect, it } from "@effect/vitest";
 import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
@@ -45,7 +46,13 @@ function browser(
     title: "",
     loading: false,
     profiles,
-    tabs: [{ tabId: "tab-work", url: urls.get("tab-work") ?? null, profileId: tabProfile }],
+    tabs: [
+      {
+        tabId,
+        url: urls.get(tabId) ?? null,
+        profileId: tabId === "tab-work" ? tabProfile : tabId.slice(4).replace(/-fresh$/u, ""),
+      },
+    ],
   });
   const invoke = <A>(request: { operation: string; input: unknown; tabId?: string }) =>
     Effect.sync(() => {
@@ -53,7 +60,8 @@ function browser(
       const tabId = request.tabId ?? "tab-work";
       calls.push({ operation: request.operation, input, tabId });
       if (request.operation === "open") {
-        const opened = `tab-${String(input.profileId)}`;
+        const opened =
+          input.profileId === "work" ? "tab-work-fresh" : `tab-${String(input.profileId)}`;
         urls.set(opened, String(input.url));
         return status(opened) as A;
       }
@@ -498,6 +506,16 @@ it.effect("never looks at or signs in on a page in the person's Chrome", () =>
       );
       expect(result).toEqual(status);
     }
+    const named = yield* previewProfileFallback(scope, status, {
+      operation: "open",
+      requestedUrl: url + "?authuser=lab@example.com",
+      targetsExistingTab: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(named.accountsNote).toContain("unverified");
     expect(fake.calls).toEqual([]);
   }).pipe(Effect.scoped),
 );
@@ -883,5 +901,256 @@ it.effect("never waits for a person in an unattended run", () =>
     const result = yield* openAsAgent(service, fake, true);
     expect(fake.revealed()).toBe(false);
     expect(result.accountsNote).toContain("No signed-in browser profile can open this page");
+  }).pipe(Effect.scoped),
+);
+
+const addressed = docsUrl + "?authuser=lab%40example.com";
+const labSession = (service: Accounts) =>
+  service.googleSessionsSeen({
+    profileId: BrowserProfileId.make("home"),
+    sessions: [{ email: "lab@example.com", valid: true }],
+  });
+
+it.effect.each(["work", "home"])("honors a deliberate Google sign-out in %s", (id) =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* labSession(service);
+    const fake = browser((_, tab) => tab === "tab-home", { identity: "lab@example.com" });
+    const result = yield* openThrough(
+      {
+        ...service,
+        signedOut: Effect.succeed([{ profileId: BrowserProfileId.make(id), site: "google.com" }]),
+      },
+      fake,
+      addressed,
+    );
+    expect(result.tabId).toBe("tab-work");
+    expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["sign-in", "denied", "wrong", "unknown"])(
+  "recovers a named Google account after %s without changing defaults",
+  (initial) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* labSession(service);
+      let lookingAt = "";
+      const fake = browser(
+        (_, tab) => {
+          lookingAt = tab;
+          return tab === "tab-home" || initial === "wrong" || initial === "unknown";
+        },
+        {
+          get identity() {
+            return lookingAt === "tab-home"
+              ? "lab@example.com"
+              : initial === "wrong"
+                ? "other@example.com"
+                : undefined;
+          },
+        },
+        "work",
+        () => initial === "denied",
+      );
+      const result = yield* openThrough(service, fake, addressed);
+      expect(result.tabId).toBe("tab-home");
+      expect(result.accountsNote).toContain("Opened as lab@example.com in Home");
+      expect(
+        fake.calls.filter(({ operation }) => operation === "open").map(({ input }) => input.url),
+      ).toEqual([addressed, addressed]);
+      expect(
+        fake.calls.filter(({ operation }) => operation === "close").map(({ tabId }) => tabId),
+      ).toEqual(["tab-home", "tab-work"]);
+      expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["other@example.com", undefined])(
+  "keeps the original when the reopened Google page shows %s",
+  (identity) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* labSession(service);
+      let looks = 0;
+      const fake = browser((_, tab) => tab === "tab-home", {
+        get identity() {
+          return ++looks === 1 ? "lab@example.com" : identity;
+        },
+      });
+      const result = yield* openThrough(service, fake, addressed, true);
+      expect(looks).toBe(2);
+      expect(result.tabId).toBe("tab-work");
+      expect(result.accountsNote).toContain("lab@example.com");
+      expect(result.accountsNote).toContain("Chrome");
+      expect(
+        fake.calls.filter(({ operation }) => operation === "close").map(({ tabId }) => tabId),
+      ).toEqual(["tab-home", "tab-home"]);
+      expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+    }).pipe(Effect.scoped),
+);
+
+it.effect("does not replay an action or one-use link, with or without an address", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* labSession(service);
+    for (const url of [
+      addressed + "&code=synthetic",
+      addressed + "#access_token=synthetic",
+      docsUrl.replace("/edit", "/copy"),
+      "https://accounts.google.com/o/oauth2/auth?authuser=lab@example.com",
+    ]) {
+      const fake = browser(() => false);
+      const result = yield* openThrough(service, fake, url);
+      expect(result.tabId).toBe("tab-work");
+      expect(fake.calls.map(({ operation }) => operation)).toEqual([
+        "accountWaitForLoad",
+        "evaluate",
+      ]);
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.effect("honors a selected login, an explicit profile, an existing tab and a navigation", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* labSession(service);
+    const { accountId } = yield* saveWebsite(service, "Selected", "google.com", "work");
+    for (const choice of ["login", "profile", "existing", "navigate", "human"]) {
+      const fake = browser((_, tab) => tab === "tab-home", { identity: "lab@example.com" });
+      const accounts =
+        choice === "login"
+          ? {
+              ...service,
+              filledTab: () =>
+                Effect.succeed({ accountId, url: "https://accounts.google.com/signin" }),
+            }
+          : service;
+      const status =
+        choice === "human"
+          ? {
+              ...fake.status(),
+              control: { owner: "human" as const, ownedByCaller: false, generation: 1 },
+            }
+          : fake.status();
+      const result = yield* previewProfileFallback(scope, status, {
+        operation: choice === "navigate" ? "navigate" : "open",
+        requestedUrl: addressed,
+        targetsExistingTab: choice === "existing",
+        input: choice === "profile" ? { profileId: "work" } : {},
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, accounts)),
+        ),
+      );
+      expect(result.tabId).toBe("tab-work");
+      expect(
+        fake.calls.some(({ operation }) => ["open", "navigate", "close"].includes(operation)),
+      ).toBe(false);
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["discovery", "reopen", "selection"])(
+  "stops when permission changes during %s",
+  (stage) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* labSession(service);
+      const accountId = (yield* service.snapshot).accounts[0]!.accountId;
+      const fake = browser((_, tab) => tab === "tab-home", { identity: "lab@example.com" });
+      let looks = 0;
+      let selected = false;
+      const layer = Layer.mock(PreviewAutomationBroker)({
+        invoke: <A>(
+          request: Parameters<typeof fake.invoke>[0] & {
+            deferTabSelection?: (effect: Effect.Effect<void>) => void;
+          },
+        ) =>
+          fake.invoke<A>(request).pipe(
+            Effect.tap(() =>
+              request.deferTabSelection
+                ? Effect.sync(() =>
+                    request.deferTabSelection?.(
+                      Effect.sync(() => {
+                        selected = true;
+                      }),
+                    ),
+                  )
+                : Effect.void,
+            ),
+            Effect.tap(() =>
+              request.tabId === "tab-home" &&
+              (stage === "selection"
+                ? !!request.deferTabSelection
+                : request.operation === "evaluate" && ++looks === (stage === "discovery" ? 1 : 2))
+                ? service
+                    .setControls({ target: { type: "account", accountId }, access: "off" })
+                    .pipe(Effect.orDie)
+                : Effect.void,
+            ),
+          ),
+      });
+      const result = yield* openThrough(service, { ...fake, layer }, addressed);
+      expect(selected).toBe(false);
+      if (stage === "selection")
+        expect(
+          fake.calls.filter((c) => c.operation === "close" && c.tabId === "tab-home"),
+        ).toHaveLength(2);
+      expect(result.tabId).toBe("tab-work");
+      expect(result.accountsNote).toContain("couldn't verify");
+      expect(fake.calls.filter(({ operation }) => operation === "open")).toHaveLength(
+        stage === "discovery" ? 1 : 2,
+      );
+      expect(
+        fake.calls.some(({ operation, tabId }) => operation === "close" && tabId === "tab-work"),
+      ).toBe(false);
+      expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+    }).pipe(Effect.scoped),
+);
+
+it.effect("can remove a conflicting account number in a fresh tab of the same profile", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("work"),
+      sessions: [{ email: "lab@example.com", valid: true }],
+    });
+    const fake = browser((url) => url === addressed, { identity: "lab@example.com" });
+    const result = yield* openThrough(service, fake, addressed.replace("/d/", "/u/2/d/"));
+    expect(result.tabId).toBe("tab-work-fresh");
+    expect(
+      fake.calls.filter(({ operation }) => operation === "open").map(({ input }) => input.url),
+    ).toEqual([addressed, addressed]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks for the requested sign-in when only other sessions are available", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("home"),
+      sessions: [{ email: "other@example.com", valid: true }],
+    });
+    const fake = browser(() => true, { identity: "other@example.com" });
+    const result = yield* openThrough(service, fake, addressed);
+    expect(result.tabId).toBe("tab-work");
+    expect(result.accountsNote).toContain("lab@example.com");
+    expect(result.accountsNote).toContain("Chrome");
+    expect(result.accountsNote).not.toContain("other@example.com");
+    expect(
+      fake.calls.some(({ operation }) => ["open", "navigate", "close"].includes(operation)),
+    ).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("never tries another addressed session for an unresolved scheduled run", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* labSession(service);
+    const fake = browser((_, tab) => tab === "tab-home", { identity: "lab@example.com" });
+    const result = yield* openThrough(service, fake, addressed, true, UNKNOWN_RUN);
+    expect(result.tabId).toBe("tab-work");
+    expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
   }).pipe(Effect.scoped),
 );

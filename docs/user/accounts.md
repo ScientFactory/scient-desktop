@@ -218,8 +218,10 @@ the profile for new tabs. The profile menu says why. If an agent reaches a
 sign-in page, Scient can use a matching saved login. On a new Scient tab
 without a chosen account or profile, it can also try up to eight other
 Allowed profiles. When you choose a profile, the agent stays there.
-On Google pages it tries each profile's Google accounts by address, not by
-account number, and tells the agent which account opened the page. If only you
+For supported Google pages, a link can specify the exact address to use.
+On a new tab with no profile selected, Scient can look for that address in
+other allowed Scient profiles. It checks which account the page shows again
+when it opens. A successful retry leaves your default profile alone. If only you
 can get past a sign-in or "Verify it's you", Scient shows the tab in the browser
 panel and the agent waits for you to finish there.
 
@@ -583,16 +585,22 @@ passkey, a phone or a security key), cancel it and choose **Try another way** on
 Google then offers your password or another way it knows, such as a phone prompt. You don't need
 an authenticator app for this.
 
-A Google sign-in copied into Scient, from the window or from a browser import, is a copy: Google
-may stop accepting it, sooner where Google ties sign-ins to the browser that made them, which
-Chrome does on Windows. After the window copies a Google sign-in, Scient asks Google right away
-and says whether Google accepted it; after a browser import, the profile's row shows it at the
-next check. When it stops working, the profile's row says so and offers **Refresh from Chrome**
-or the window again. For Google you use all day, your own browser is the reliable place.
+A Google sign-in copied into Scient can stop working while Chrome is still signed in.
+Scient checks with Google at startup, when you return to the app, after a sign-in and
+when you check your accounts. If Google does not answer, Scient marks the check as inconclusive.
+When an address first appears to be signed out, Scient checks that profile again
+after a minute before reporting the sign-out.
 
-Scient asks Google itself whether each profile's Google sign-in still works: at startup, when you
-come back to the app, when you check, and soon after a Google page you use shows you signed in.
-An answer it couldn't get, or one that contradicts the profile, changes nothing.
+If an address stops working, go to **Settings → Accounts & secrets → Browser profiles**
+and choose **Check Google sign-in**. Scient shows which addresses still work in that profile.
+If Google doesn’t answer, choose **Check again**. If another Google account is still active,
+choose **New profile** if available to keep that account signed in.
+
+- To use the original Chrome session, choose **Connect Chrome** if available. Share the profile
+  you want and ask your agent to use that profile. You can also use a profile you already shared.
+- To restore a copy in Scient, choose **New Google sign-in** or refresh from the source browser
+  when offered. Refresh from this dialog includes the profile’s other sign-ins and leaves saved
+  passwords alone. Google can decline a copy even when the refresh finishes.
 
 ## Other computers
 

@@ -2224,15 +2224,13 @@ function AccountsContent({
           />
         ) : null}
         {!query && canWrite && !universities.length && (
-          <SettingsRow
-            className="accounts-inline"
+          <ListRow
+            icon={<GraduationCapIcon />}
             title={gt`University access`}
-            control={
-              <Button size="xs" variant="ghost-muted" onClick={() => setDialog("university")}>
-                <GraduationCapIcon />
-                {gt`Connect university`}
-              </Button>
-            }
+            openLabel={gt`Connect university`}
+            detail={gt`Connect university`}
+            longDetail
+            onOpen={() => setDialog("university")}
           />
         )}
         {listedAccounts.map((account) => {
