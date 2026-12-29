@@ -11,7 +11,9 @@ import {
   type PersonalDetailsInput,
 } from "@t3tools/contracts/scient/accounts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
+import { mergeProfiles } from "../accountsView";
+import { AddExisting, DetailFilters, ProfileFields } from "./DetailProfiles";
+import { type Browse, inView, inProfile, profilePaths } from "./profileMembership";
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useProjects } from "~/state/entities";
@@ -49,7 +51,7 @@ export default function SavedDetails({ onBack }: { onBack: () => void }) {
   );
 }
 
-function useKinds() {
+export function useKinds() {
   const gt = useGT();
   return {
     name: gt`Name`,
@@ -62,7 +64,13 @@ function useKinds() {
     signature: gt`Signature image`,
   } satisfies Record<DetailKind, string>;
 }
-function Collection({ environmentId }: { environmentId: EnvironmentId }) {
+export function Collection({
+  environmentId,
+  onlyId,
+}: {
+  environmentId: EnvironmentId;
+  onlyId?: string;
+}) {
   const gt = useGT();
   const kinds = useKinds();
   const { data, canWrite } = useAccounts(environmentId);
@@ -73,15 +81,22 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [card, setCard] = useState("");
+  const [view, setView] = useState<Browse>({ by: "type" });
+  const projects = useProjects().filter((p) => p.environmentId === environmentId && !p.isScratch);
+  const unavailable = gt`Unavailable`;
+  const projectTitles = new Map(projects.map((project) => [project.id, project.title]));
   const [editing, setEditing] = useState<DetailSummary | DetailKind>();
-  const profiles = resolveBrowserProfiles(useClientSettings((s) => s.browserProfiles));
+  const profiles = mergeProfiles(
+    useClientSettings((s) => s.browserProfiles),
+    data?.profiles ?? [],
+  );
   const [current, setCurrent] = useState("");
   const [shown, setShown] = useState<{ id: string; value: string }>();
+  const [managing, setManaging] = useState(false);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState("");
   const load = useEffectEvent(() => {
-    if (!editing) void change({ action: "list" });
+    if (!editing && !managing) void change({ action: "list" });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read from the local vault only after this window obtains Accounts access.
   useEffect(() => {
@@ -100,6 +115,7 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
     }
     const { value, ...next } = result.value;
     setBook(next);
+    setManaging(false);
     if (edit && value) {
       setEditing(edit);
       setCurrent(Redacted.value(value));
@@ -115,25 +131,46 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
     }
     if (input.action === "save") {
       setQuery("");
-      setCard("");
+      if (!inView(input.fields, view)) setView({ by: "type", kind: input.fields.kind });
+    }
+    if (input.action === "renameCard") {
+      setQuery("");
+      setView({ by: "profile", path: input.to || null });
     }
   }
-  const cards = [...new Set(book?.items.flatMap((item) => item.cards))].sort();
-  const active = cards.includes(card) ? card : "";
+  const paths = profilePaths(book?.items ?? []);
+  const active =
+    view.by === "profile" && view.path && paths.some((path) => inProfile([path], view.path))
+      ? view.path
+      : "";
+  const currentView =
+    view.by === "profile" && view.path && !active ? ({ by: "profile", path: null } as const) : view;
+  const profilesById = new Map(profiles.map((profile) => [profile.id, profile.name]));
+  const accountsById = new Map(data?.accounts.map((account) => [account.accountId, account.name]));
   const items =
-    book?.items.filter(
-      (item) =>
-        (!active || item.cards.includes(active)) &&
-        [item.label, item.purpose, kinds[item.kind], ...item.cards]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
+    book?.items.filter((item) =>
+      onlyId
+        ? item.id === onlyId
+        : inView(item, currentView) &&
+          [
+            item.label,
+            item.purpose,
+            kinds[item.kind],
+            ...item.cards,
+            ...item.accounts.map((id) => accountsById.get(id)),
+            ...item.profiles.map((id) => profilesById.get(id)),
+            ...item.projects.map((id) => projectTitles.get(id)),
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.trim().toLowerCase()),
     ) ?? [];
   const editor = (item: DetailSummary | DetailKind) => (
     <Editor
       key={typeof item === "string" ? item : item.id}
       item={item}
       initialCard={active}
+      paths={paths}
       environmentId={environmentId}
       initialValue={current}
       busy={busy || !allowed}
@@ -145,14 +182,16 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
       save={(input) => void change({ ...input, action: "save", revision: book?.revision ?? "" })}
     />
   );
-  if (!allowed && !editing) return <p>{gt`Waiting for access to Accounts on this computer.`}</p>;
+  if (!allowed) return <p>{gt`Waiting for access to Accounts on this computer.`}</p>;
   return (
     <>
-      <p className="text-sm text-muted-foreground">{gt`Keep a detail once and group it on several cards. Everything starts private on this computer.`}</p>
+      {!onlyId && (
+        <p className="text-sm text-muted-foreground">{gt`Save a detail once. Use it on its own or in several profiles. It starts private on this computer.`}</p>
+      )}
       {error && (
         <div role="alert" className="flex flex-wrap gap-2 text-sm">
           {error}
-          {editing ? (
+          {editing || managing ? (
             <p>{gt`Your draft is still here. Copy any changes you need before cancelling and reloading.`}</p>
           ) : (
             <Button
@@ -166,70 +205,101 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
       )}
       {book && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1">
-              <Input
-                aria-label={gt`Find a detail`}
-                placeholder={gt`Search labels, cards and uses`}
-                value={query}
-                disabled={!!editing}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </div>
-            <Button
-              size="sm"
-              disabled={busy || !!editing}
-              aria-expanded={adding}
-              onClick={() => {
-                setAdding(!adding);
-                setShown(undefined);
-                setRemoving("");
-              }}
-            >
-              <PlusIcon />
-              {gt`Add detail`}
-            </Button>
-          </div>
-          {!!cards.length && (
-            <div className="flex flex-wrap gap-1">
-              {["", ...cards].map((c) => (
+          {!onlyId && (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    aria-label={gt`Find a detail`}
+                    placeholder={gt`Search details, profiles and connections`}
+                    value={query}
+                    disabled={!!editing}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                </div>
                 <Button
-                  key={c}
                   size="sm"
-                  variant={active === c ? "outline" : "ghost"}
-                  disabled={!!editing}
-                  aria-pressed={active === c}
-                  onClick={() => setCard(c)}
+                  disabled={busy || !!editing || managing}
+                  aria-expanded={adding}
+                  onClick={() => {
+                    if (view.by === "type" && view.kind) setEditing(view.kind);
+                    else setAdding(!adding);
+                    setShown(undefined);
+                    setRemoving("");
+                  }}
                 >
-                  <span className="truncate">{c || gt`All cards`}</span>
+                  {!adding && <PlusIcon />}
+                  {adding ? gt`Cancel` : gt`Add detail`}
                 </Button>
-              ))}
-            </div>
+              </div>
+              <DetailFilters
+                key={book.revision}
+                items={book.items}
+                kinds={kinds}
+                paths={paths}
+                view={currentView}
+                disabled={busy || !!editing || adding}
+                managing={managing}
+                setManaging={(open) => {
+                  setShown(undefined);
+                  setManaging(open);
+                }}
+                select={(next) => {
+                  setShown(undefined);
+                  setAdding(false);
+                  setView(next);
+                  setQuery("");
+                }}
+                rename={(from, to) =>
+                  void change({ action: "renameCard", from, to, revision: book.revision })
+                }
+              />
+            </>
           )}
           {adding && (
-            <SettingsSection title={gt`What would you like to save?`}>
-              <SettingsRow
-                title={gt`Choose a type`}
-                description={gt`For a website password, use Accounts and link the login to a detail.`}
-              >
-                <div className="flex flex-wrap gap-2 py-2">
-                  {(Object.keys(kinds) as DetailKind[]).map((kind) => (
-                    <Button
-                      key={kind}
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setEditing(kind);
-                        setAdding(false);
-                      }}
-                    >
-                      {privateDetail(kind) && <LockKeyholeIcon />}
-                      {kinds[kind]}
-                    </Button>
-                  ))}
-                </div>
-              </SettingsRow>
-            </SettingsSection>
+            <>
+              <SettingsSection title={gt`What would you like to save?`}>
+                <SettingsRow
+                  title={gt`Choose a type`}
+                  description={gt`For a website password, use Accounts and link the login to a detail.`}
+                >
+                  <div className="flex flex-wrap gap-2 py-2">
+                    {(Object.keys(kinds) as DetailKind[]).map((kind) => (
+                      <Button
+                        key={kind}
+                        disabled={busy}
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditing(kind);
+                          setAdding(false);
+                        }}
+                      >
+                        {privateDetail(kind) && <LockKeyholeIcon />}
+                        {kinds[kind]}
+                      </Button>
+                    ))}
+                  </div>
+                </SettingsRow>
+              </SettingsSection>
+              {active && (
+                <AddExisting
+                  items={book.items}
+                  profile={active}
+                  kinds={kinds}
+                  busy={busy}
+                  add={({ id, version, ...fields }) =>
+                    void change({
+                      action: "save",
+                      id,
+                      version,
+                      revision: book.revision,
+                      fields: { ...fields, cards: [...fields.cards, active] },
+                    })
+                  }
+                />
+              )}
+            </>
           )}
           {typeof editing === "string" && (
             <SettingsSection title={kinds[editing]}>
@@ -239,9 +309,15 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
           {!items.length && !adding && !editing && (
             <SettingsSection title={gt`Saved details`} hideTitle>
               <SettingsRow
-                title={book.items.length ? gt`No matching details` : gt`No details yet`}
+                title={
+                  onlyId
+                    ? gt`This detail is unavailable.`
+                    : book.items.length
+                      ? gt`No matching details`
+                      : gt`No details yet`
+                }
                 description={
-                  book.items.length
+                  book.items.length || onlyId
                     ? undefined
                     : gt`Start with an email address. Give it a label and describe when to use it.`
                 }
@@ -256,11 +332,10 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
                 {group.map((item) => {
                   const open = shown?.id === item.id;
                   const profileNames = item.profiles.map(
-                    (id) => profiles.find((p) => p.id === id)?.name ?? gt`Unavailable`,
+                    (id) => profilesById.get(id) ?? gt`Browser profile unavailable`,
                   );
                   const linked = item.accounts.map(
-                    (id) =>
-                      data?.accounts.find((a) => a.accountId === id)?.name ?? gt`Unavailable login`,
+                    (id) => accountsById.get(id) ?? gt`Account unavailable`,
                   );
                   return (
                     <SettingsRow
@@ -268,9 +343,17 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
                       title={<span className="wrap-anywhere">{item.label}</span>}
                       description={
                         <span className="wrap-anywhere">
-                          {[...item.cards, ...linked, ...profileNames, item.purpose]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          {[...item.cards, item.purpose].filter(Boolean).join(" · ")}
+                          {(linked.length > 0 || profileNames.length > 0) && (
+                            <span className="block">
+                              {gt`Linked to ${{ names: [...linked, ...profileNames].join(", ") }}`}
+                            </span>
+                          )}
+                          {!!item.projects.length && (
+                            <span className="block">
+                              {gt`Projects · ${{ names: item.projects.map((id) => projectTitles.get(id) ?? unavailable).join(", ") }}`}
+                            </span>
+                          )}
                         </span>
                       }
                       status={
@@ -286,10 +369,24 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
                       }
                       control={
                         <div className="flex flex-wrap gap-1">
+                          {book.remembered?.includes(item.id) && (
+                            <Button
+                              variant="ghost"
+                              size="compact"
+                              disabled={busy || !!editing || managing}
+                              onClick={() =>
+                                void change({
+                                  action: "forget",
+                                  id: item.id,
+                                  revision: book.revision,
+                                })
+                              }
+                            >{gt`Forget remembered fields`}</Button>
+                          )}
                           <Button
                             variant="outline"
                             size="compact"
-                            disabled={busy || !!editing}
+                            disabled={busy || !!editing || managing}
                             onClick={() =>
                               open
                                 ? setShown(undefined)
@@ -305,7 +402,7 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
                           <Button
                             variant="ghost"
                             size="compact"
-                            disabled={busy || !!editing}
+                            disabled={busy || !!editing || managing}
                             onClick={() => {
                               if (!privateDetail(item.kind)) {
                                 void change(
@@ -351,7 +448,7 @@ function Collection({ environmentId }: { environmentId: EnvironmentId }) {
                           {editor(item)}
                           {removing === item.id ? (
                             <div className="flex flex-wrap gap-2 text-sm">
-                              {gt`Remove this detail from every card?`}
+                              {gt`Remove this detail from all profiles and stop sharing it with projects?`}
                               <Button
                                 variant="destructive"
                                 size="sm"
@@ -397,6 +494,7 @@ function Editor({
   initialValue,
   item,
   initialCard,
+  paths,
   environmentId,
   busy,
   cancel,
@@ -405,6 +503,7 @@ function Editor({
   item: DetailSummary | DetailKind;
   initialValue: string;
   initialCard: string;
+  paths: readonly string[];
   environmentId: EnvironmentId;
   busy: boolean;
   cancel: () => void;
@@ -413,12 +512,18 @@ function Editor({
   const gt = useGT();
   const { data } = useAccounts(environmentId);
   const projects = useProjects().filter((p) => p.environmentId === environmentId && !p.isScratch);
-  const profiles = resolveBrowserProfiles(useClientSettings((s) => s.browserProfiles));
+  const profiles = mergeProfiles(
+    useClientSettings((s) => s.browserProfiles),
+    data?.profiles ?? [],
+  );
   const prior = typeof item === "string" ? undefined : item;
   const kind = typeof item === "string" ? item : item.kind;
   const [label, setLabel] = useState(prior?.label ?? "");
   const [value, setValue] = useState(initialValue);
-  const [cards, setCards] = useState(prior?.cards.join(", ") ?? initialCard);
+  const [groups, setGroups] = useState<readonly string[]>(
+    prior?.cards ?? (initialCard ? [initialCard] : []),
+  );
+  const [draft, onDraft] = useState<{ name: string; role: string } | null>(null);
   const [purpose, setPurpose] = useState(prior?.purpose ?? "");
   const [linked, setLinked] = useState({
     accounts: prior?.accounts ?? [],
@@ -431,18 +536,11 @@ function Editor({
   const [reading, setReading] = useState(false);
   const [filter, setFilter] = useState("");
   const hidden = privateDetail(kind);
-  const groups = [
-    ...new Set(
-      cards
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean),
-    ),
-  ];
   const single = ["name", "email", "phone"].includes(kind);
   const canSave =
     !!label.trim() &&
     (!!value.trim() || (!!prior && hidden)) &&
+    !(draft?.name.trim() || draft?.role.trim()) &&
     groups.length <= 32 &&
     groups.every((c) => c.length <= 100) &&
     !reading &&
@@ -518,17 +616,18 @@ function Editor({
           )}
         </label>
       )}
+      <ProfileFields
+        selected={groups}
+        paths={paths}
+        update={setGroups}
+        draft={draft}
+        onDraft={onDraft}
+      />
+      {prior && prior.cards.length > 1 && (
+        <p className="text-xs text-muted-foreground">{gt`Editing the value changes it in every linked profile.`}</p>
+      )}
       <label>
-        {gt`Cards (separate with commas)`}
-        <Input
-          autoComplete="off"
-          value={cards}
-          placeholder={gt`University, Research`}
-          onChange={(e) => setCards(e.target.value)}
-        />
-      </label>
-      <label>
-        {gt`When to use this`}
+        {gt`When to use this (optional)`}
         <Input
           maxLength={320}
           autoComplete="off"
@@ -586,9 +685,14 @@ function Editor({
           >
             {gt`Agent access`} · {linked.projects.length ? gt`Selected projects` : gt`Private`}
           </Button>
+          {linked.projects.length > 0 && !sharing && (
+            <p className="text-xs text-muted-foreground">
+              {gt`Shared details include profile names, roles, notes and permitted links.`}
+            </p>
+          )}
           {sharing && (
             <>
-              <p>{gt`Agents and scheduled tasks in selected projects can read this value, label, cards and uses. These may appear in chat history. Never share a password here.`}</p>
+              <p>{gt`Agents and scheduled tasks in selected projects can read this value, its label, profiles, roles, note and links they can access. This may appear in chat history. Never share a password here.`}</p>
               {projects.length === 0 && <p>{gt`No projects available`}</p>}
               <div className="max-h-52 space-y-2 overflow-y-auto">
                 <Options

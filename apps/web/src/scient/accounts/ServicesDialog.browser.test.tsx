@@ -302,11 +302,25 @@ it("opens Personal details from the ordinary Accounts list and returns to it", a
   await button("Email").click();
   await page.getByRole("textbox", { name: "Label", exact: true }).fill("Campus");
   await page.getByRole("textbox", { name: "Value", exact: true }).fill("contact@campus.example");
-  await page.getByRole("textbox", { name: /Cards .*commas/ }).fill("University, Work");
+  for (const profile of ["University", "Work"]) {
+    await button("Add to profile").click();
+    await page.getByRole("textbox", { name: "Profile name", exact: true }).fill(profile);
+    if (profile === "University")
+      await page.getByRole("textbox", { name: "Role (optional)" }).fill("Teaching");
+    await button("Add profile").click();
+  }
   await button("Save").click();
+  await button("By profile").click();
+  await button("Unassigned").click();
+  await expect.element(page.getByText("No matching details")).toBeVisible();
   await button("Work").click();
   await expect.element(page.getByText("Campus", { exact: true })).toBeVisible();
   await button("University").click();
+  await button("Teaching").click();
+  await button("By type").click();
+  await button("Filter by ID number").click();
+  await expect.element(page.getByText("No matching details")).toBeVisible();
+  await button("Filter by Email").click();
   await button("Show").click();
   await expect.element(page.getByText("contact@campus.example", { exact: true })).toBeVisible();
   await button("Edit").click();
@@ -317,4 +331,81 @@ it("opens Personal details from the ordinary Accounts list and returns to it", a
   await expect
     .element(page.getByRole("button", { name: "Personal details", exact: true }))
     .toBeVisible();
+});
+
+it("shows account dependencies without revealing values and edits through the owner", async () => {
+  const journal = site("Journal", "ada", "journal.example.com");
+  using _server = accountsServer([journal], [pin(journal.accountId, true)]);
+  const reads: string[] = [];
+  using _details = answerRpc(WS_METHODS.accountsDetails, (input: PersonalDetailsInput) =>
+    Effect.sync(() => {
+      reads.push(input.action);
+      return {
+        revision: "rev",
+        items: [
+          {
+            kind: "email",
+            id: "author",
+            version: "1",
+            label: "Author correspondence",
+            cards: ["Campus / Research"],
+            profiles: [],
+            accounts: [journal.accountId],
+            projects: [],
+            purpose: "Submissions",
+          },
+        ],
+      };
+    }),
+  );
+  await using _app = await openApp("/settings/accounts");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Used by").click();
+  const panel = page.getByRole("dialog", { name: "Used by" });
+  await expect.element(panel.getByRole("link", { name: "Weekly digest" })).toBeVisible();
+  const search = panel.getByRole("searchbox", { name: "Search connections" });
+  await search.fill("Journal");
+  await expect.element(panel.getByText("Author correspondence")).toBeVisible();
+  await search.fill("Research");
+  await expect.element(panel.getByRole("link", { name: "Weekly digest" })).not.toBeInTheDocument();
+  await panel.getByRole("button", { name: "Manage" }).click();
+  await expect.element(button("Show")).toBeVisible();
+  await button("Back to connections").click();
+  await expect.element(panel.getByText("Author correspondence")).toBeVisible();
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every((action) => action === "list")).toBe(true);
+});
+
+it("adds an existing ID to a role without reading the value or changing access", async () => {
+  using _server = accountsServer([]);
+  const metadata = { profiles: [], accounts: [], projects: [], purpose: "", version: "1" };
+  const role = "University / Research";
+  const research = { ...metadata, id: "study", kind: "name", label: "Researcher", cards: [role] };
+  const governmentId = { ...metadata, id: "gov", kind: "id", label: "National ID", cards: [] };
+  const calls: PersonalDetailsInput[] = [];
+  using _details = answerRpc(WS_METHODS.accountsDetails, (input: PersonalDetailsInput) =>
+    Effect.sync(() => {
+      calls.push(input);
+      return {
+        revision: "sample",
+        items: [
+          research,
+          input.action === "save" ? { ...governmentId, ...input.fields } : governmentId,
+        ],
+      };
+    }),
+  );
+  await using _app = await openApp("/settings/accounts");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Personal details").click();
+  await button("By profile").click();
+  await button("University").click();
+  await button("Research").click();
+  await button("Add detail").click();
+  await button("Add National ID to University / Research").click();
+  await expect.element(page.getByText("National ID", { exact: true })).toBeVisible();
+  const { id, version, ...fields } = governmentId;
+  expect(calls.filter((item) => item.action !== "list")).toEqual([
+    { action: "save", id, version, revision: "sample", fields: { ...fields, cards: [role] } },
+  ]);
 });
