@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeOwnedProcessTree } from "@t3tools/shared/scientOwnedProcessTree";
@@ -570,9 +571,23 @@ export const makeOmpRpcProcess = Effect.fn("makeOmpRpcProcess")(function* (
     if (supportsScientClaudePlugins(version))
       env.SCIENT_AGENT_ENABLE_SOURCES = "claude-plugins,codex-plugins";
   }
+  // Stock OMP 19.2+ rejects --no-tools with an explicit extension. Keep the
+  // model bridge, request an empty tool list and turn off the automatic report_issue tool.
+  let extraArgs = options.extraArgs;
+  if (
+    target.driverKind === "omp" &&
+    compareSemverVersions(runtimeVersion, "19.2.0") >= 0 &&
+    extraArgs?.includes("--no-tools") &&
+    extraArgs.includes("--extension")
+  ) {
+    extraArgs = extraArgs.flatMap((arg) =>
+      arg === "--no-tools" ? ["--tools=", "--no-lsp"] : [arg],
+    );
+    env.PI_AUTO_QA = "0";
+  }
   const command = yield* resolveSpawnCommand(
     resolvedBinary,
-    ompRpcArgs(options.sessionDir, options.extraArgs),
+    ompRpcArgs(options.sessionDir, extraArgs),
     { env, extendEnv: false },
   ).pipe(
     Effect.mapError(

@@ -170,8 +170,8 @@ holding the selected model opens with the picker, and searching lists every matc
   `/Users/alice/notes.md` path, is sent as ordinary text, exactly as OMP would treat it. When
   command discovery itself fails, every slash invocation stays blocked so an unreported command is
   never forwarded. Scient does not import those commands or skills into its own skill library.
-  The settings list is a conservative built-in list from a probe that adds `--no-session
-  --no-tools --no-extensions --no-skills --no-rules`; a running conversation validates against its
+  The settings list comes from a temporary probe with tools, extension discovery, skills and
+  rules disabled. A running conversation validates against its
   live profile-specific catalog without publishing that catalog globally.
 - Rely on a fixed event set. With Oh My Pi 18.3.1 or newer, Scient pins the session's events to the
   kinds it understands (`set_event_filter`) at startup, so a new Oh My Pi event cannot break or
@@ -239,9 +239,9 @@ project or to your Oh My Pi home.
 
 A resumed conversation reopens only the session file recorded for that provider instance and
 identity. Scient stores that file under a hashed directory, not the raw thread id. The resume
-identity is the provider instance, the effective Oh My Pi home and profile, the workspace, the RPC
-protocol, and the Oh My Pi major version. The executable is not part of it: the transcript lives in
-Scient's own per-conversation session directory, so switching between a system installation and
+identity is the provider instance, the effective Oh My Pi home and profile, the workspace, and the
+RPC protocol. An 18.x conversation can resume on 19.x. The reverse is unsupported. Scient keeps
+the transcript in its own per-conversation directory, so switching between a system installation and
 Scient-managed Oh My Pi, or a package-manager upgrade that moves the executable, resumes the same
 conversation. The cursor also records the launch policy and the last Oh My Pi request id when one
 exists. Scient does not use that id to skip a prompt, so sending the same prompt again can run the
@@ -257,9 +257,11 @@ message.
 
 ## Qualification
 
-The evidence covers macOS Apple silicon only:
+Checks on macOS with Apple silicon used temporary profiles or recorded data.
 
-- opt-in suites run against a real system `omp` 18.3.1, each in a temporary home with synthetic
+- Stock 19.8.16 completed a full local Qwen3 4B turn and reopened an 18.22.2 conversation.
+  The model repeated its earlier reply from that conversation after the upgrade.
+- Opt-in suites run against a real system `omp` 18.3.1, each in a temporary home with synthetic
   keys and local stub or Ollama models: discovery, session start and stop, a full model turn and
   resume, custom models and their refresh, inline and `read`-tool images, Scient tools and
   awareness, and background jobs: a continuation, Stop, and a message sent while a job runs;
@@ -271,11 +273,10 @@ The evidence covers macOS Apple silicon only:
   unknown-model errors, retries, output-limit stop) replayed through the client and adapter.
 
 The Scient-managed runtime pipeline has also been run natively on macOS arm64 and x64, Linux glibc
-arm64 and x64, and Windows x64 and ARM64 hosted runners with Oh My Pi 18.4.3: download, checksum,
-smoke test, the RPC handshake and state request after install and after repair, and removal (five
-times on each Windows runner). The bundled 18.2.8 binaries for targets other than macOS arm64 have
-not been run natively; a qualified newer release from the catalog supersedes them when update
-checks are on.
+arm64 and x64, and Windows x64 and ARM64 hosted runners with Oh My Pi 18.4.3 and 19.8.16.
+Checks covered download, checksum, startup, the RPC handshake and state request after install
+and repair, and removal (five times on each Windows runner). The bundled catalog includes 18.22.2. Newer qualified versions
+are offered through the managed catalog when update checks are on.
 
 Conversations on Windows and Linux (process-tree cleanup during a turn, full model turns) and
 hosted-account flows are not claimed by this evidence.

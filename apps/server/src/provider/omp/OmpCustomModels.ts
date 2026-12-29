@@ -182,6 +182,11 @@ const scientModelsBridge = (bootstrap) => {
     }
   };
   const attach = async (pi) => {
+    // Stock OMP can add tools from the profile even with an empty CLI tool list.
+    if (bootstrap.isolated) {
+      pi.on("tool_call", () => ({ block: true, reason: "Tools are disabled for this request." }));
+      pi.on("session_start", async () => { await pi.setActiveTools([]); });
+    }
     if (owner === undefined) {
       owner = pi;
       pi.registerCommand("scient-models-refresh", {
@@ -933,6 +938,7 @@ export const makeOmpCustomModelsClientFactory = Effect.fn("OmpCustomModels.makeC
             url: `http://127.0.0.1:${address.port}/models`,
             token,
             keys: initialPayload.keys,
+            isolated: target.driverKind === "omp" && options.extraArgs?.includes("--no-tools"),
           },
         }).pipe(
           Effect.mapError((cause) => new OmpRpcProtocolError({ detail: cause.detail, cause })),

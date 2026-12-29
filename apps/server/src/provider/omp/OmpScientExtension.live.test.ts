@@ -29,6 +29,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import { makeOmpTextGeneration } from "../../textGeneration/OmpTextGeneration.ts";
 import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
 import {
   SCIENT_CONNECTOR_LOAD_MODE_ENV,
@@ -184,6 +185,7 @@ const makeStubModel = () => {
  */
 const makeScriptedStubModel = (
   steps: ReadonlyArray<{ readonly name: string; readonly arguments: unknown }>,
+  answer = "SCIENT_LIVE_OK",
 ) => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
@@ -225,7 +227,7 @@ const makeScriptedStubModel = (
         );
         response.write(chunk({}, "tool_calls"));
       } else {
-        response.write(chunk({ content: "SCIENT_LIVE_OK" }));
+        response.write(chunk({ content: answer }));
         response.write(chunk({}, "stop"));
       }
       response.end("data: [DONE]\n\n");
@@ -449,6 +451,34 @@ const toolNames = (state: unknown): ReadonlyArray<string> => {
 };
 
 describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
+  it.live(
+    "generates a title through the custom model bridge without offering tools",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* scopedRoot("isolated-title");
+          const stub = makeScriptedStubModel([], '{"title":"Bridge test","needsRefinement":false}');
+          const port = yield* listen(stub.server);
+          const instanceId = ProviderInstanceId.make("omp-title-live");
+          const service = yield* makeOmpTextGeneration(
+            ompQualifyTarget,
+            { binaryPath: binary! },
+            yield* isolatedEnvironment(root),
+            yield* makeStubModelFactory(root, `http://127.0.0.1:${port}/v1`, instanceId),
+          );
+          const result = yield* service.generateThreadTitle({
+            cwd: root,
+            message: "Name this thread",
+            modelSelection: createModelSelection(instanceId, "scient_stub/stub-model"),
+          });
+          expect(result.title).toBe("Bridge test");
+          expect(stub.requests.length).toBeGreaterThan(0);
+          for (const request of stub.requests) expect(request.tools ?? []).toEqual([]);
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, OmpExecutableGate.layer))),
+    60_000,
+  );
+
   it.live(
     "loads the Scient extension beside custom models, lists its tools as essential, and appends awareness",
     () =>
@@ -1102,7 +1132,8 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           // Only the exact mode for this executable is allowed in either environment.
           const { version, runtimeVersion } = client!;
           const mode = scientConnectorLoadMode(ompQualifyTarget, { version, runtimeVersion });
-          const modeLine = `${SCIENT_CONNECTOR_LOAD_MODE_ENV}=${mode}`;
+          const modeLine =
+            mode === "essential" ? undefined : `${SCIENT_CONNECTOR_LOAD_MODE_ENV}=${mode}`;
           for (const environment of [shellEnvironment, parentEnvironment]) {
             const internal = environment.split("\n").filter((line) => line !== modeLine);
             expect(internal.join("\n")).not.toMatch(scientInternalAssignment);
