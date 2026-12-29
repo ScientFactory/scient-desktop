@@ -2,7 +2,7 @@ import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
-import { checkGoogle, GoogleCheckFinished } from "./googleRecovery";
+import { observeGoogleSession, GoogleCheckFinished } from "./googleRecovery";
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";
 import {
@@ -35,7 +35,11 @@ export function watchGoogleSessions(
   let disposed = false;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const due = new Set<string>();
-  const inFlight = new Set<string>();
+  const inFlight = new Map<string, () => void>();
+  const forget = (id: string) => {
+    inFlight.get(id)?.();
+    inFlight.delete(id);
+  };
   const schedule = (profileId: string, delay?: number) => {
     clearTimeout(timers.get(profileId));
     timers.delete(profileId);
@@ -75,12 +79,14 @@ export function watchGoogleSessions(
           if (kind === "incognito" || (targeted && !requested.has(id))) continue;
           schedule(id);
           const generation = googleCopyGeneration(environmentId, id);
-          inFlight.add(id);
-          const sessions = await checkGoogle(id, environmentId);
+          const observation = observeGoogleSession(id, environmentId);
+          inFlight.set(id, observation.forget);
+          const sessions = await observation.read;
           if (!inFlight.delete(id)) continue;
           if (disposed) return;
           if (generation !== googleCopyGeneration(environmentId, id)) continue;
           if (generation) observeGoogleCopy(environmentId, id, generation, sessions);
+          if (observation.manual()) continue;
           const result = await runQuietly(
             registry,
             accountsState.googleSessionsSeen,
@@ -107,11 +113,15 @@ export function watchGoogleSessions(
   const onFocus = () => {
     if (Date.now() - lastCheck >= FOCUS_CHECK_GAP_MS) void check();
   };
-  const onChange = () => void check();
+  const onChange = () => {
+    // A sign-in or import may replace a session before its old read returns.
+    for (const id of inFlight.keys()) forget(id);
+    void check();
+  };
   const onManual = (event: Event) => {
     if (event instanceof GoogleCheckFinished && event.environmentId === environmentId) {
       // A manual answer takes precedence over any older background read.
-      inFlight.delete(event.profileId);
+      forget(event.profileId);
       schedule(event.profileId, event.delay);
     }
   };
@@ -124,6 +134,7 @@ export function watchGoogleSessions(
   window.addEventListener("scient-accounts-session-changed", onChange);
   return () => {
     disposed = true;
+    for (const id of inFlight.keys()) forget(id);
     offActivity?.();
     clearTimeout(first);
     window.removeEventListener("scient-google-check-finished", onManual);

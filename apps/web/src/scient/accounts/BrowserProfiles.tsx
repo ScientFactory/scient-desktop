@@ -83,6 +83,7 @@ import { useProfileOperations } from "./profileOperations";
 import { recordImportedSessions } from "./importedSessions";
 import { protectedNotice } from "./importSummary";
 import { copySignInIntoMain } from "./mainFill";
+import { browserProfileTarget } from "./accountContinuity";
 import { GoogleProfileRecovery } from "./GoogleProfileRecovery";
 import {
   GoogleCheckFinished,
@@ -1339,7 +1340,7 @@ export function BrowserProfiles({
         ) : null}
         {previewBridge && window.desktopBridge?.accounts?.googleSessions ? (
           <GoogleProfileRecovery
-            key={environmentId}
+            key={browserProfileTarget(environmentId, profile.id)}
             environmentId={environmentId}
             profileId={profile.id}
             name={profile.name}
@@ -1547,6 +1548,7 @@ export function BrowserProfiles({
       {profiles.map((profile) => (
         <SettingsRow
           key={profile.id}
+          id={browserProfileTarget(environmentId, profile.id)}
           {...clickableAccountRow(() => setViewingSites(profile.id))}
           aria-label={gt`Signed-in sites for ${{ name: profile.name }}`}
           title={
