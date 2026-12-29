@@ -443,6 +443,7 @@
   "src/scient/latex/latexEmptiedParagraphs.test.ts",
   "src/scient/latex/latexEnvironmentContainers.test.ts",
   "src/scient/latex/latexEnvironmentDeclarations.test.ts",
+  "src/scient/latex/latexEquationReferences.test.ts",
   "src/scient/latex/latexExamLists.test.ts",
   "src/scient/latex/latexExamSettingsOrder.test.ts",
   "src/scient/latex/latexFieldNavigation.test.ts",

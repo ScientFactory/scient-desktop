@@ -47,9 +47,7 @@ export function LatexContextTools(props: {
       }
       if (
         toolbar?.getAttribute("data-context-presentation") !== "inline" &&
-        toolbar?.querySelector(
-          ".scient-latex-math-source-popover, .scient-latex-symbol-palette-panel",
-        )
+        toolbar?.querySelector(".scient-latex-symbol-palette-panel")
       )
         setOpen(true);
     };

@@ -184,8 +184,10 @@ positions and manual contents entries retain conservative recounting.
 
 Offscreen measurement and formula warming wait for an input pause and the end of
 composition or dragging. Visible layout and explicit math editing stay immediate.
-Paragraph remeasurement retains flow-unit identities when line dimensions and
-break constraints are unchanged. If their mapped source ranges and placements
+A remeasured paragraph can reuse line measurements when its markup, layout,
+preceding context, word spacing and line count match. Each reused line must
+also match its earlier hyphenation, dimensions and break constraints.
+If the mapped source ranges and placements
 also agree, paging keeps its current decorations without publishing another
 presentation transaction. Wrapping and structural changes still run the planner;
 font, width and document-style changes invalidate the measurements. Column
@@ -219,9 +221,11 @@ synchronous snapshot fallback. Visual allows 16 MiB per document for the
 source and authored blocks, counting two bytes per code unit. Other editors
 keep the 4 MiB limit. The database allows 32 owners across all editors.
 
-Only startup import and the synchronous fallback pack large snapshots.
-Below 2,097,152 characters they keep plain JSON. Above that threshold they
-use DEFLATE when it saves space and the UTF-8 input fits within 32 MiB.
+The live journal stores blocks separately. Startup import and the synchronous
+fallback can pack a whole snapshot. A live snapshot becomes eligible at
+2,097,152 UTF-16 code units and a parked copy at 8,192. The writer keeps
+plain JSON unless the UTF-8 input fits within 32 MiB and the DEFLATE byte
+count plus 64 is smaller than the original string length in code units.
 The reader checks the decoded size and SHA-256 before parsing. Older builds
 can read plain JSON only. If the synchronous store is full or unavailable,
 a failed import leaves the pending journal intact. Visual opens read-only

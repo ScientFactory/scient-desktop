@@ -289,7 +289,7 @@ describe("an edit in the mounted math field", () => {
 
   it.each<[string, string, string, string?]>([
     // A label's own line goes with it: the blank line would not build.
-    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}"],
+    ["\n  \\label{eq:a}\n  c = d\n", "\n  c = d\n", "\\hyperref[eq:uno]{see it}% keep\n"],
     ["a \\in\\label{eq:a}t", "a \\in t", "\\crefrange{eq:x}{eq:uno}"],
     // A first label goes into the equation as written.
     [

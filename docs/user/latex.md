@@ -149,14 +149,19 @@ In Visual's main text, press Ctrl+Home or Ctrl+End to move to the first or
 last editable text. On a Mac, use Command+Up or Command+Down. Hold Shift to
 select to that point. Inside a table cell, the keys stay within the cell.
 
-Visual tries to reopen at your reading position during the current session. The
-initial screen loads first, and the rest of the document loads around it in steps. Typing,
-pasting or entering a field before then loads the rest at once, so nothing you type is lost;
-in a long document that first key can take a moment. The writing toolbar becomes available
-once the whole document is loaded. Large or complex documents can take longer; loading speed
-is not guaranteed by a particular page count. Formulas render in the background,
-visible ones first; a formula that cannot render shows its LaTeX. Visual adjusts scrolling to
-retain the reading line as formulas, images and edited content change size.
+Visual tries to reopen where you left off during the current session. For a
+paper with several files, Scient first finds and reads the included chapters.
+It shows the text around your reading position once the formulas on that
+screen are drawn. The rest of the paper loads in steps and stays open as you
+scroll. Two papers with the same page count can take different amounts of
+time to open, depending on their files, formulas and layout.
+
+If you type, paste or enter a field during loading, Visual loads the remaining
+text first. That first keystroke can take a moment in a long paper. The
+writing toolbar becomes available once the whole document has loaded.
+Formulas render in the background, with visible ones first. If a formula
+cannot render, Visual shows its LaTeX. Visual adjusts scrolling to keep your
+reading line in view as formulas, images and edited content change size.
 On a single-column page, Visual tries to hold the line you're typing on when
 the spacing above it changes. If you can still see the previous page, Visual
 keeps that page steady. Complex layouts and delayed restoration can still move the view.

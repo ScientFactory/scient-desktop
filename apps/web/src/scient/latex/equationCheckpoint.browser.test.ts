@@ -59,6 +59,15 @@ it("waits for a later edit to be confirmed even if the file goes missing", async
   } as unknown as MarkdownPersistenceLease;
   expect(await writer.accepted(owner, "27")).toBe(true);
   expect((await heldKeys(key))[0]?.accepted).toEqual({ path: "chapter.tex", source: "27" });
+  // The original page closed after accepting the key, before the file saved.
+  notify = () => {};
+  const reopened = { ...owner, getSnapshot: () => state } as unknown as MarkdownPersistenceLease;
+  const subscribed = vi.spyOn(reopened, "subscribe");
+  await restoreHeldKeys(key, [reopened]);
+  await restoreHeldKeys(key, [reopened]);
+  expect(subscribed).toHaveBeenCalledOnce();
+  expect(await heldKeys(key)).toEqual([writer.current()]);
+  expect(readStoredRecovery(key)).toBeNull();
   state = { ...state, editVersion: 2, draftSource: "278" };
   notify();
   state = { ...state, baselineRevision: "b", baselineSource: "27" };
@@ -78,6 +87,26 @@ it("waits for a later edit to be confirmed even if the file goes missing", async
   expect(await heldKeys(key)).toEqual([]);
   await restoreHeldKeys(key);
   expect(readStoredRecovery(key)).toBeNull();
+
+  // On the next opening, adopting the file instead must still offer the key.
+  const other = recordGesture(key, "another", vi.fn());
+  other.record("9");
+  state = { ...state, editVersion: 3, draftSource: "2789", pending: true };
+  await other.accepted(owner, state.draftSource);
+  notify = () => {};
+  await restoreHeldKeys(key, [reopened]);
+  expect(readStoredRecovery(key)).toBeNull();
+  state = {
+    ...state,
+    editVersion: 4,
+    baselineRevision: "d",
+    draftSource: "other",
+    baselineSource: "other",
+    pending: false,
+  };
+  notify();
+  expect(readStoredRecovery(key)?.text).toBe("9");
+  expect(await discardHeldKey(key, readStoredRecovery(key)!)).toBe(true);
 });
 
 it("submits the first key immediately and refuses duplicate gesture IDs across editors", async () => {

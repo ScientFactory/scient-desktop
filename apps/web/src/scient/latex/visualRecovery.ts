@@ -1,4 +1,4 @@
-import { heldKeys, retireHeldKey, type HeldKey } from "./equationCheckpoint";
+import { heldKeys, recordGesture, retireHeldKey, type HeldKey } from "./equationCheckpoint";
 import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
@@ -753,6 +753,15 @@ export function heldIdentity(key: string, offer: LatexVisualRecovery): HeldKey |
   }
 }
 
+// A disk choice or rename separates the gesture from the working text.
+// Keep it available to copy even if the original editor has closed.
+export function offerDetachedInput(row: HeldKey) {
+  const held = parkUnappliedInput(row.key, row.text, row.id, null, row.sequence);
+  window.dispatchEvent(
+    new CustomEvent("scient-latex-held-input", { detail: { key: row.key, held } }),
+  );
+}
+
 export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPersistenceLease[]) {
   if (typeof indexedDB === "undefined") return;
   for (const row of await heldKeys(key)) {
@@ -761,6 +770,13 @@ export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPer
       ({ entry, identity }) => heldIdentity(key, offered(entry, identity, true))?.id === row.id,
     );
     const previous = prior && offered(prior.entry, prior.identity, true);
+    const old = previous && heldIdentity(key, previous);
+    // A different window can park a newer version while the database read is pending.
+    if (
+      old &&
+      (old.sequence > row.sequence || (old.sequence === row.sequence && old.text !== row.text))
+    )
+      continue;
     const owner = accepted && leases?.find((lease) => lease.target.relativePath === accepted.path);
     const state = owner?.getSnapshot();
     if (
@@ -774,10 +790,23 @@ export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPer
       if (!(await retireHeldKey(row))) throw new Error("Equation checkpoint changed");
       continue;
     }
-    if (previous) {
-      const old = heldIdentity(key, previous);
-      if (old && old.sequence >= row.sequence) continue;
+    // A restored working copy can contain the edit before it reaches disk.
+    // Resume its existing sequence, never offer a second copy or retire early.
+    if (accepted && owner && state && state.draftSource === accepted.source) {
+      if (previous && !removeRecovery(key, previous)) throw new Error("Held input changed");
+      const writer = recordGesture(
+        key,
+        row,
+        (failed) => {
+          if (failed)
+            window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+        },
+        offerDetachedInput,
+      );
+      void writer.accepted(owner, accepted.source);
+      continue;
     }
+    if (old?.sequence === row.sequence) continue;
     const held = parkUnappliedInput(key, row.text, row.id, previous ?? null, row.sequence);
     if (!held.parked) throw new Error("Equation checkpoint could not be shown");
   }

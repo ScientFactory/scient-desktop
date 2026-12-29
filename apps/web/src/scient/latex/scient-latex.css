@@ -1917,45 +1917,6 @@ body #mathlive-suggestion-popover .ML__popover__command {
 body #mathlive-suggestion-popover .ML__popover__keybinding {
   display: none;
 }
-.scient-latex-math-source-popover {
-  position: absolute;
-  z-index: 3;
-  bottom: calc(100% + 6px);
-  left: 0;
-  width: min(480px, calc(100cqw - 24px));
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--popover);
-  box-shadow: 0 6px 22px #00000026;
-  color: var(--popover-foreground);
-  text-align: left;
-  font: 11px/1.4 var(--font-sans);
-}
-.scient-latex-math-source-popover textarea {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  max-height: min(240px, calc(100dvh - 180px));
-  resize: vertical;
-  border: 0;
-  border-radius: 3px;
-  padding: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font: 12px/1.5 var(--font-mono);
-  white-space: pre;
-  tab-size: 2;
-}
-.scient-latex-math-source-popover textarea:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.scient-latex-math-source-error {
-  margin-top: 6px;
-  color: var(--destructive);
-  font-size: 11px;
-}
 .scient-latex-math-bar-error {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -5190,22 +5151,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .ProseMirror-selectednode.scient-latex-source-piece > [data-source-piece-chip] {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
-}
-.scient-latex-source-piece > [data-source-piece-chip][data-dirty] {
-  border-style: dashed;
-}
-.scient-latex-source-piece-field {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: calc(3em + 16px);
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 6px);
-  background: transparent;
-  color: inherit;
-  font: 12px/1.5 var(--font-mono);
 }
 /* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
 /* A letter's opening, closing and notes, laid out as the letter class prints them. */

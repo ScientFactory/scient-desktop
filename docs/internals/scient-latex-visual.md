@@ -273,9 +273,9 @@ source. That covers:
 - A file with inline code that cannot be read exactly.
 - A cycle.
 - Every include of a file opened with no root (option `fragment`).
-- A file past one of the limits: depth (32), include occurrences (4096), files
-  asked for in one assembly (1024, requested 64 at a time), or source size
-  (4,000,000 characters, with the parent's remaining text reserved). Text read for
+- A file beyond the assembly limits of 32 stack entries, 4,096 include occurrences,
+  1,024 distinct requested paths in batches of up to 64, or 4,000,000 UTF-16
+  code units of source, reserving space for the parent's remaining text. Text read for
   includes counts toward the same size whether it is shown or not; once it is
   reached, or once a file did not fit, no more files are asked for.
 
@@ -2117,7 +2117,9 @@ A measurement copy unwraps pagination spans around text and rejoins adjacent
 text only when its document offsets are contiguous. Formula and command
 elements keep their own boxes. The copy uses the block's untransformed width
 on Chromium's 1/64 px grid. Measurement, placement and reading anchors use
-the same fractional paper width for zoom, including A4. In two columns and
+the same fractional paper width for zoom, including A4. The page number
+uses the same inset as a page jump, allowing one CSS pixel for scroll rounding.
+This keeps the preceding sheet out of the count after a jump. In two columns and
 on mirrored pages, consecutive lines with the same shift share a span so a
 line boundary inside a word does not change its hyphenation.
 
@@ -2220,6 +2222,12 @@ Viewport state never enters source/history. Formula struts retain natural height
 and guide space rather than imposing a fixed field height.
 
 ### Opening and reading continuity
+
+For stable opening, `latexOpeningReady.ts` reveals the first screen once the
+pane has width and the visible formula previews are drawn. It does not wait
+for distant formulas. The separate settled signal waits for full loading, a
+settled page plan, fonts, formula and image previews, and stable layout across
+two more paints. Images still pending after five seconds get a retry placeholder.
 
 The entire document remains mounted after progressive loading; reading does not
 swap blocks for placeholder models. `latexProgressiveLoading.ts` begins around a
@@ -2583,7 +2591,10 @@ budgets remain in [performance](scient-latex-visual-performance.md).
   queue drops or interim composition. `equationCheckpoint` records text for
   the gesture. If placement fails, Visual offers the held text for copying.
   After placement, the checkpoint follows local edits until the file confirms
-  the draft or Undo returns it to the saved text. Choosing the disk version
+  the draft or Undo returns it to the saved text. Reopening the same file with
+  the exact accepted draft resumes tracking the saved gesture sequence.
+  The editor does not offer the key again merely because disk is behind.
+  Choosing the disk version
   advances both the edit and confirmation versions together. Even if the file
   reverted to the same bytes, that choice leaves the held input recoverable.
   Exercise placement in `mathReadingNodeView.browser.test.tsx` and both disk

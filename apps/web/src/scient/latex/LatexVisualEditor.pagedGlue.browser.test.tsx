@@ -1,6 +1,7 @@
 // The workspace's display:contents wrapper must pass its flex constraint
 // through to the scroll pane, just as in the file panel.
 import "../../index.css";
+import { userEvent } from "vite-plus/test/browser";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import type { ReactNode } from "react";
@@ -13,7 +14,8 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { mountVisual, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
-import { latexPagedKey, pagedLayoutSettled, pageScale } from "./latexPagedGeometry";
+import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { paperZoom } from "./latexNaturalMeasurement";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 
 const mount = (source: string, width = 1200) =>
@@ -515,6 +517,19 @@ it("matches full reflow through spill, split, join and late invalidation", async
   document.fonts.dispatchEvent(new Event("loadingdone"));
   await compareFresh(editor);
   expect(root.querySelector("[data-latex-equation-row]")?.textContent).toBe("(1)");
+  // Let the scroll observer report the sheet after a page jump.
+  const page = visual.container.querySelector<HTMLInputElement>('input[aria-label="Page number"]')!;
+  const scroller = root.closest(".scient-latex-visual-scroll")!;
+  await userEvent.click(page);
+  await userEvent.clear(page);
+  await userEvent.keyboard("2{Enter}");
+  await expect.poll(() => scroller.scrollTop).toBeGreaterThan(300);
+  // Return by scrolling alone so the field cannot echo the submitted value.
+  const destination = scroller.scrollTop;
+  scroller.scrollTop = 0;
+  await expect.poll(() => page.value).toBe("1");
+  scroller.scrollTop = destination;
+  await expect.poll(() => page.value).toBe("2");
 });
 
 it("converts deep page coordinates without rounding the sheet width", () => {
@@ -522,11 +537,8 @@ it("converts deep page coordinates without rounding the sheet width", () => {
   document.body.append(box);
   try {
     box.style.cssText = "box-sizing:border-box;width:654.875px;transform:scale(.7528125)";
-    box.dataset.stableOpening = "";
-    const zoom = pageScale(box, box.getBoundingClientRect().width);
+    const zoom = paperZoom({ dom: box });
     expect(Math.abs(26112 * zoom - 26112 * 0.7528125)).toBeLessThan(0.03);
-    delete box.dataset.stableOpening;
-    expect(pageScale(box, 655)).toBe(1);
   } finally {
     box.remove();
   }

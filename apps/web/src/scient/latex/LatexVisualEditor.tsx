@@ -365,7 +365,12 @@ import { LatexInputPriority } from "./latexInputPriority";
 import { LatexFocusNow } from "./latexFocusNow";
 import { warmMathReadingPreview } from "./mathReadingPreview";
 import { recordGesture, retainEquationDatabase } from "./equationCheckpoint";
-import { heldIdentity, discardHeldKey, restoreHeldKeys } from "./visualRecovery";
+import {
+  heldIdentity,
+  discardHeldKey,
+  restoreHeldKeys,
+  offerDetachedInput,
+} from "./visualRecovery";
 import {
   createVisualTypingJournal,
   prepareVisualTypingRecovery,
@@ -605,6 +610,7 @@ import "katex/dist/katex-swap.min.css";
 import { ScientTooltip } from "~/scient/presentation/ScientTooltip";
 import { latexGraphicsOptions, latexGraphicsLength, latexGraphicsPaths } from "./latexGraphics";
 import { latexDocumentLinkColors } from "./latexDocumentLinks";
+import { paperZoom } from "./latexNaturalMeasurement";
 import { pagedSheetAt, pagedSheetTop } from "./latexPagedSheets";
 import { readLatexGraphicsPhysicalSize } from "./latexGraphicsImage";
 import { useAssetUrlState } from "~/assets/assetUrls";
@@ -5397,12 +5403,7 @@ function stopMathControlEvent({ event }: { event: Event }): boolean {
   // misses it. Let it own symbol selection, clipboard and keyboard interaction.
   return event
     .composedPath()
-    .some(
-      (target) =>
-        target instanceof Element &&
-        (target.tagName === "MATH-FIELD" ||
-          target.classList.contains("scient-latex-math-source-popover")),
-    );
+    .some((target) => target instanceof Element && target.tagName === "MATH-FIELD");
 }
 
 function mathNodeView(
@@ -8050,8 +8051,17 @@ function LatexVisualEditorReady(
         setNotice(m(msg("Recovery copy unavailable. Keep this document open until it saves.")));
       }
     };
+    const detached = (event: Event) => {
+      const { key, held } = (event as CustomEvent<{ key: string; held: LatexVisualRecovery }>)
+        .detail;
+      if (key === props.draftKey) setRecovery((shown) => shown ?? held);
+    };
     window.addEventListener("scient-latex-recovery-error", failed);
-    return () => window.removeEventListener("scient-latex-recovery-error", failed);
+    window.addEventListener("scient-latex-held-input", detached);
+    return () => {
+      window.removeEventListener("scient-latex-recovery-error", failed);
+      window.removeEventListener("scient-latex-held-input", detached);
+    };
   }, [props.draftKey]);
   const [insertOpen, setInsertOpen] = useState(false);
   const [writingRowVisible, setWritingRowVisible] = useFormattingRowVisible();
@@ -9153,12 +9163,7 @@ function LatexVisualEditorReady(
       (failed) => {
         if (key === draftKeyRef.current) setGestureFailure(id, failed);
       },
-      (row) => {
-        // The file was replaced or renamed. Offer a copy without replaying
-        // the keys or claiming that the original edit failed.
-        const held = parkUnappliedInput(key, row.text, row.id, null, row.sequence);
-        if (key === draftKeyRef.current) setRecovery((shown) => shown ?? held);
-      },
+      offerDetachedInput,
     );
     const hold = () => {
       const record = writer.current();
@@ -12533,8 +12538,10 @@ function LatexVisualEditorReady(
             left: paper.left + paper.width / 2,
             top: Math.max(box.top, paper.top) + 8,
           });
-      const scale = paper.width / editor.view.dom.offsetWidth;
-      const top = box.top - paper.top;
+      const scale = paperZoom(editor.view, paper);
+      // Read at the same inset used by goToPage. The scroll position can
+      // round down by a fraction of a CSS pixel.
+      const top = box.top - paper.top + PAGE_JUMP_INSET + 1;
       const pages = planned
         ? [Math.max(1, Math.min(planned.pages, pagedSheetAt(planned, top / scale) + 1))]
         : hit
@@ -13746,9 +13753,10 @@ function LatexVisualEditorReady(
     const requestedPage = clampPdfPage(requested, pageCount);
     const planned = latexPagedKey.getState(editor.state)?.plan;
     if (planned) {
-      const scale = editor.view.dom.getBoundingClientRect().width / editor.view.dom.offsetWidth;
+      const paper = editor.view.dom.getBoundingClientRect();
+      const scale = paperZoom(editor.view, paper);
       scroll.scrollTop +=
-        editor.view.dom.getBoundingClientRect().top -
+        paper.top -
         scroll.getBoundingClientRect().top +
         pagedSheetTop(planned, requestedPage - 1) * scale -
         PAGE_JUMP_INSET;

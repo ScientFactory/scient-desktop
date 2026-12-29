@@ -126,17 +126,22 @@ export type EquationReceiver = {
   delivered: (status?: "reverted") => void;
 };
 
+// Leases for the same open file share a coordinator. A second mount must
+// not start a competing sequence of writes for an already tracked gesture.
+const following = new WeakMap<MarkdownPersistenceLease["getSnapshot"], Set<string>>();
+
 export function recordGesture(
   key: string,
-  id: string,
+  gesture: string | HeldKey,
   storageFailure: (failed: boolean) => void,
   onDetached?: (row: HeldKey) => void,
 ) {
   let failed = false;
-  let sequence = 0;
-  let confirmed = 0;
+  const id = typeof gesture === "string" ? gesture : gesture.id;
+  let latest = typeof gesture === "string" ? undefined : gesture;
+  let sequence = latest?.sequence ?? 0;
+  let confirmed = sequence;
   let tail: Promise<boolean> | undefined;
-  let latest: HeldKey | undefined;
   const queue = (row: HeldKey, remove = false) => {
     const write = async () => {
       if (remove && !confirmed) return true;
@@ -185,9 +190,14 @@ export function recordGesture(
       if (!lease) return queue(latest, true);
       if (source === undefined || lease.getSnapshot().draftSource !== source) return;
       const path = lease.target.relativePath;
-      let row = { ...latest, sequence: ++sequence, accepted: { path, source } };
+      const tracked = following.get(lease.getSnapshot) ?? new Set<string>();
+      if (tracked.has(id)) return Promise.resolve(true);
+      tracked.add(id);
+      following.set(lease.getSnapshot, tracked);
+      const resume = latest.accepted?.path === path && latest.accepted.source === source;
+      let row = { ...latest, sequence: resume ? sequence : ++sequence, accepted: { path, source } };
       latest = row;
-      const receipt = queue(row);
+      const receipt = resume ? Promise.resolve(true) : queue(row);
       let prior = lease.getSnapshot();
       const check = () => {
         const state = lease.getSnapshot();
@@ -231,7 +241,11 @@ export function recordGesture(
           void queue(row, true);
         }
       };
-      const unsubscribe = lease.subscribe(check);
+      const stop = lease.subscribe(check);
+      const unsubscribe = () => {
+        tracked.delete(id);
+        stop();
+      };
       check();
       return receipt;
     },

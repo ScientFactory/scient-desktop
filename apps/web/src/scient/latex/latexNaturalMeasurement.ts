@@ -173,7 +173,7 @@ function layoutWidth(style: CSSStyleDeclaration) {
 }
 
 /** The paper's transform scale. Paper widths such as A4 are fractional; offsetWidth rounds them. */
-export function paperZoom(view: EditorView, paper = view.dom.getBoundingClientRect()) {
+export function paperZoom(view: Pick<EditorView, "dom">, paper = view.dom.getBoundingClientRect()) {
   return paper.width / (layoutWidth(getComputedStyle(view.dom)) || view.dom.offsetWidth || 1);
 }
 

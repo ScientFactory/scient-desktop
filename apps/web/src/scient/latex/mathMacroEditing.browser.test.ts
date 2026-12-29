@@ -18,43 +18,46 @@ const { macros } = latexDocumentMathSetup(String.raw`\newcommand{\ratio}[2][1]{\
 \newcommand{\atpoint}[2][\right]{\ifx#1\right\left.#2\right\rvert\else#2#1\rvert\fi}
 \begin{document}`);
 
-it.each([
-  ["\\ratio{x}", "1", "\\ratio[17]{x}"],
-  ["\\ratio[3]{x}", "x", "\\ratio[3]{x7}"],
-  ["\\ratio[1]{x}", "x", "\\ratio[1]{x7}"],
-  ["\\eval[2]{x}", "x", "\\eval[2]{x7}"],
-  ["\\outer{n}{x}", "x", "\\outer{n}{x7}"],
-  ["\\ratio{\\eval{x}}", "x", "\\ratio{\\eval{x7}}"],
-  ["\\normalized[3]{x}", "x", "\\normalized[3]{x7}"],
-  ["\\ratio{x}\\agt y", "x", "\\ratio{x7}\\agt y"],
-  ["\\roots{x}{y}", "y", "\\roots{x}{y7}"],
-  ["\\atpoint[2]{x}", "x", "\\atpoint[2]{x7}"],
-  ["\\SI{1.38e-23}{\\joule\\per\\kelvin}", "8", "\\SI{1.387e-23}{\\joule\\per\\kelvin}"],
-  ["\\qty{e4}{\\meter\\cubed}", "4", "\\qty{e47}{\\meter\\cubed}"],
-  ["x,\\allowbreak y", "y", "x,\\allowbreak y7"],
-  ["\\pair{i}{j}", "i", "\\pair{i7}{j}"],
-  ["\\pair{i}{j}", "j", "\\pair{i}{j7}"],
-  ["\\choice{x}{y}", "y", "\\choice{x}{y7}"],
-  ["\\vect{x}", "x", "\\vect{x7}"],
-])("keeps the macro spelling when editing %s at %s", (value, glyph, expected) => {
+it("keeps the macro spelling when editing an argument", () => {
+  const cases = [
+    ["\\ratio{x}", "1", "\\ratio[17]{x}"],
+    ["\\ratio[3]{x}", "x", "\\ratio[3]{x7}"],
+    ["\\ratio[1]{x}", "x", "\\ratio[1]{x7}"],
+    ["\\eval[2]{x}", "x", "\\eval[2]{x7}"],
+    ["\\outer{n}{x}", "x", "\\outer{n}{x7}"],
+    ["\\ratio{\\eval{x}}", "x", "\\ratio{\\eval{x7}}"],
+    ["\\normalized[3]{x}", "x", "\\normalized[3]{x7}"],
+    ["\\ratio{x}\\agt y", "x", "\\ratio{x7}\\agt y"],
+    ["\\roots{x}{y}", "y", "\\roots{x}{y7}"],
+    ["\\atpoint[2]{x}", "x", "\\atpoint[2]{x7}"],
+    ["\\SI{1.38e-23}{\\joule\\per\\kelvin}", "8", "\\SI{1.387e-23}{\\joule\\per\\kelvin}"],
+    ["\\qty{e4}{\\meter\\cubed}", "4", "\\qty{e47}{\\meter\\cubed}"],
+    ["x,\\allowbreak y", "y", "x,\\allowbreak y7"],
+    ["\\pair{i}{j}", "i", "\\pair{i7}{j}"],
+    ["\\pair{i}{j}", "j", "\\pair{i}{j7}"],
+    ["\\choice{x}{y}", "y", "\\choice{x}{y7}"],
+    ["\\vect{x}", "x", "\\vect{x7}"],
+  ] as const;
   const math = new MathfieldElement();
   document.body.append(math);
   const editing = installMathMacroEditing(math);
   try {
     math.macros = { ...math.macros, ...editableMathMacros(macros) };
-    math.value = mathTextFormattingInput(value, macros);
-    editing.refresh();
-    expect(math.value).toBe(value);
-    const { model } = (
-      math as unknown as {
-        _mathfield: { model: { atoms: { command?: string }[] } };
-      }
-    )._mathfield;
-    const slot = model.atoms.findIndex((atom) => atom.command === glyph);
-    expect(slot).toBeGreaterThan(0);
-    math.position = slot;
-    math.insert("7");
-    expect(math.value).toBe(expected);
+    for (const [value, glyph, expected] of cases) {
+      math.value = mathTextFormattingInput(value, macros);
+      editing.refresh();
+      expect(math.value).toBe(value);
+      const { model } = (
+        math as unknown as {
+          _mathfield: { model: { atoms: { command?: string }[] } };
+        }
+      )._mathfield;
+      const slot = model.atoms.findIndex((atom) => atom.command === glyph);
+      expect(slot).toBeGreaterThan(0);
+      math.position = slot;
+      math.insert("7");
+      expect(math.value, value).toBe(expected);
+    }
   } finally {
     editing.dispose();
     math.remove();

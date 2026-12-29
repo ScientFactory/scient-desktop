@@ -1297,6 +1297,8 @@ describe("the LaTeX surface on a document session", () => {
         await reveal("chapter.tex", "A chapter.");
         await expect.element(textbox).toHaveAttribute("contenteditable", "true");
         await userEvent.click(textbox, { position: { x: 72, y: 5 } });
+        // A conflict on the root cannot return typing to its chapter.
+        expect(visual.reviewCaret.current?.()).toBe(false);
       } else await mount(screen, "visual");
       await act(() => visual.props!.liveHistory!(replay));
       expect(visual.props!.sourceSession!.ownsHistory).toBe(false);
