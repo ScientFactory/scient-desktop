@@ -1,6 +1,7 @@
 import type { WorkbookPackage } from "./package.ts";
-import { type CellBox, type CellPoint, inBox, parseBox } from "./refs.ts";
-import { children, rootElement } from "./xml.ts";
+import { type CellBox, type CellPoint, inBox, lastRow, parseBox } from "./refs.ts";
+import { placedRows } from "./sheetCells.ts";
+import { children, rootElement, type XmlElement } from "./xml.ts";
 
 /** The cells of a sheet the file does not let anyone write to. */
 export interface SheetLocks {
@@ -10,6 +11,8 @@ export interface SheetLocks {
   readonly merges: readonly CellBox[];
   readonly arrays: readonly CellBox[];
   readonly headings: readonly CellBox[];
+  /** Whether the file hides the cell's row or column. */
+  readonly hidden: (at: CellPoint) => boolean;
 }
 
 /** `arrays` are the cells of each formula that fills several. One that fills its own can be replaced like any other. */
@@ -21,24 +24,48 @@ export function readLocks(
   const sheet = source.text(part);
   const root = rootElement(sheet);
   const merges: CellBox[] = [];
+  const columns: CellBox[] = [];
   let guarded = false;
+  let shownRows = true;
   const add = (to: CellBox[], reference: string | undefined) => {
     const box = reference === undefined ? undefined : parseBox(reference);
     if (box) to.push(box);
   };
   for (const element of children(sheet, root.contentStart, root.contentEnd))
-    if (element.name === "sheetProtection")
-      guarded = ["1", "true"].includes(element.attributes.get("sheet") ?? "");
+    if (element.name === "sheetProtection") guarded = on(element, "sheet");
     else if (element.name === "mergeCells")
       for (const merge of children(sheet, element.contentStart, element.contentEnd))
         add(merges, merge.attributes.get("ref"));
+    else if (element.name === "sheetFormatPr") shownRows = !on(element, "zeroHeight");
+    else if (element.name === "cols")
+      for (const col of children(sheet, element.contentStart, element.contentEnd)) {
+        const [min, max] = ["min", "max"].map((name) => Number(col.attributes.get(name)) - 1);
+        if (on(col, "hidden") || Number(col.attributes.get("width") ?? 1) === 0)
+          columns.push({ top: 0, bottom: lastRow, left: min ?? 0, right: max ?? 0 });
+      }
+  const rows = rowsUnlike(sheet, shownRows);
   return {
     worksheet: root.name === "worksheet",
     guarded,
     merges,
     arrays,
     headings: tableHeadings(source, part),
+    hidden: (at) => rows.has(at.row) === shownRows || columns.some((box) => inBox(at, box)),
   };
+}
+
+const on = ({ attributes }: XmlElement, name: string) =>
+  ["1", "true"].includes(attributes.get(name) ?? "");
+
+/** The hidden rows of a sheet, or the shown ones where rows are hidden unless the file says otherwise. */
+function rowsUnlike(sheet: string, shown: boolean): ReadonlySet<number> {
+  if (shown && !/<(?:\w+:)?row\s[^>]*\b(?:hidden|ht)\s*=\s*["'](?:1|true|0|0\.0+)["']/.test(sheet))
+    return new Set();
+  const hides = (row: XmlElement) =>
+    on(row, "hidden") || Number(row.attributes.get("ht") ?? 1) === 0;
+  return new Set(
+    placedRows(sheet).rows.flatMap(({ row, element }) => (hides(element) === shown ? [row] : [])),
+  );
 }
 
 function tableHeadings(source: WorkbookPackage, part: string): CellBox[] {

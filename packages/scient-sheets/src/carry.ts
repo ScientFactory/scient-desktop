@@ -83,8 +83,9 @@ export function carry(
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
     const title = before.sheets[from]?.name ?? "";
-    const lose = (cells: readonly CellPoint[]) =>
-      lost.push(...cells.map((at) => `${title}!${cellName(at)}`));
+    const lose = (cells: readonly CellPoint[]) => {
+      for (const at of cells) lost.push(`${title}!${cellName(at)}`);
+    };
     const columns = marks.get(from) ?? new Set<number>();
     const { edits, stuck } = editsOf(before, after, from, columns);
     if (edits.length === 0 && stuck.length === 0 && columns.size === 0) continue;
@@ -112,7 +113,7 @@ export function carry(
       ...headings.filter(({ col }) => !compare.sameHeading(from, to, col)),
       ...edits.flatMap(({ at, is }) => (compare.formulaHolds(is, from, to) ? [] : [at])),
     ]);
-    clashes.push(...changed.map((at) => `${now.sheets[to]?.name ?? ""}!${cellName(at)}`));
+    for (const at of changed) clashes.push(`${now.sheets[to]?.name ?? ""}!${cellName(at)}`);
     const there = now.states(
       to,
       edits.map((edit) => edit.at),

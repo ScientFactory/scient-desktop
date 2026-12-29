@@ -53,9 +53,15 @@ const computed = /\bOFFSET\s*\(|(?<!\bROWS?\s*\(\s*)\bINDIRECT\s*\(/i;
 const reference =
   /(?:(?:'((?:[^']|'')+)'|((?:\[\d+\])?[\p{L}\p{N}_.]+))!)?(?<![\p{L}\p{N}_.$])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.!])/giu;
 
+/** The same cells of several sheets, as in Jan:Mar!A1. */
+const run =
+  /(?<![\p{L}\p{N}_.$!])(?:'((?:[^':]|'')+):((?:[^':]|'')+)'|([\p{L}\p{N}_.]+):([\p{L}\p{N}_.]+))!(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.!])/giu;
+
 export interface UsedCells {
   /** The sheet named in the formula, or nothing for the formula's own. */
   readonly sheet: string | undefined;
+  /** The last of a run of sheets that starts with that one. The engine does not work these out again. */
+  readonly last?: string | undefined;
   readonly box: CellBox;
 }
 
@@ -82,13 +88,22 @@ export function formulaUses(
   names: NameLookup = () => undefined,
   depth = 0,
 ): FormulaUses {
-  const code = formula.replace(/"(?:[^"]|"")*"/g, '""');
   const cells: UsedCells[] = [];
+  const code = formula
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(run, (all, a?: string, b?: string, first?: string, last?: string, range = "") => {
+      const box = parseBox(shiftRange(range, moved));
+      if (!box) return all;
+      const [sheet, end] = [a ?? first, b ?? last].map((name) => name?.replaceAll("''", "'"));
+      cells.push({ sheet, last: end, box });
+      return " ";
+    });
   for (const [, quoted, bare, range = ""] of code.matchAll(reference)) {
     const box = parseBox(shiftRange(range, moved));
     if (box) cells.push({ sheet: quoted?.replaceAll("''", "'") ?? bare, box });
   }
-  let unknown = computed.test(code);
+  // Of Sheet1!A1:Sheet1!B9 only the ends are seen.
+  let unknown = computed.test(code) || /:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!/u.test(code);
   let changes = timed.test(code);
   const rest = code
     .replace(reference, " ")
@@ -109,6 +124,9 @@ export function formulaUses(
     );
   return { cells, unknown: unknown || /[\p{L}_[]/u.test(rest), timed: changes };
 }
+
+export const spansSheets = ({ cells }: FormulaUses): boolean =>
+  cells.some(({ last }) => last !== undefined);
 
 /** A shared formula's text as it reads in another of its cells. */
 export function shiftFormula(formula: string, moved: Shift): string {

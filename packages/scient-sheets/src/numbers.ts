@@ -58,12 +58,16 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     const read = readNumber(amount, { ...context, format: general, identifiers: false });
     const [first] = read?.choices ?? [];
     if (!read || read.stay || first?.value.kind !== "number") return undefined;
+    const { doubt } = read;
     const places = parseAny(amount, context)?.fraction.length ?? 0;
     const digits = `#,##0${places ? `.${"0".repeat(places)}` : ""}`;
     const pattern = currency
       ? `"${currency[2]}"${digits}`
       : `${digits}${currencyAfter?.[2] ? " " : ""}"${currencyAfter?.[3]}"`;
-    return { choices: [{ ...first, format: custom(pattern), label: typed }] };
+    return {
+      choices: [{ ...first, format: custom(pattern), label: typed }],
+      ...(doubt === undefined ? {} : { doubt }),
+    };
   }
 
   const percent = /^(.*\d)\s?%$/.exec(typed);
@@ -83,6 +87,7 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
           label: typed,
         },
       ],
+      doubt: inexact(parsed),
     };
   }
 
@@ -102,7 +107,7 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     if (!parsed) return undefined;
     if (/^0\d/.test(parsed.whole)) return { stay: true, choices: [] };
     if (!fits(parsed)) return { stay: true, choices: [] };
-    return { choices: [scientific(typed, parsed.value)] };
+    return { choices: [scientific(typed, parsed.value)], doubt: inexact(parsed) };
   }
 
   const regional = parseNumber(typed, region.decimal, region);
@@ -129,7 +134,7 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     });
     // The column's own data settled which sign is the decimal one, so there is nothing to ask.
     return parsed
-      ? { choices: numberChoices(parsed, typed, context) }
+      ? { choices: numberChoices(parsed, typed, context), doubt: inexact(parsed) }
       : { stay: true, choices: distinct({ regional, other }, typed, context) };
   }
   // 12.5 where people write 12,5: it may be a number, a date or a code, so it stays as typed.
@@ -163,6 +168,7 @@ function plainChoices(typed: string, context: ReadingContext): readonly ReadingC
       value: { kind: "number", value: parsed.value },
       format: general,
       label: plain(parsed.value),
+      loses: /^\+|^0\d/.test(typed) || inexact(parsed),
     },
   ];
 }

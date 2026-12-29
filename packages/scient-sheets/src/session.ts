@@ -383,8 +383,11 @@ export class SheetSession {
 
   /** Whether what is entered below this column's values stays text. */
   isMarked(sheet: number, col: number): boolean {
-    const row = Math.min((this.usedBox(sheet)?.bottom ?? -1) + 1, lastRow);
-    return formatKind(this.styleAt(sheet, { row, col }).format) === "text";
+    const bottom = this.usedBox(sheet)?.bottom ?? -1;
+    const text = (row: number) =>
+      row >= 0 && formatKind(this.styleAt(sheet, { row, col }).format) === "text";
+    // The cells a mark was put on ahead of the values count as used.
+    return text(Math.min(bottom + 1, lastRow)) || (text(bottom) && text(bottom - 1));
   }
 
   /** The sheets of the file, in the order of their numbers in commands. */
@@ -673,7 +676,7 @@ export class SheetSession {
   }
 
   private paste(sheet: number, at: CellPoint, rows: readonly (readonly string[])[]): SheetResult {
-    const width = Math.max(0, ...rows.map((row) => row.length));
+    const width = widthOf(rows);
     if (rows.length === 0 || width === 0) return { ok: true, sheet, box: undefined, notes: [] };
     const box = blockBox(at, rows.length, width);
     if (!box) return outside(at);
@@ -686,8 +689,7 @@ export class SheetSession {
     }
     const formats = this.stylesIn(sheet, box);
     const pending = rows.flatMap((row, down) =>
-      Array.from({ length: width }, (_, across): Pending => {
-        const input = row[across] ?? "";
+      row.map((input, across): Pending => {
         const cell = { row: at.row + down, col: at.col + across };
         const context = contexts.get(cell.col) ?? { region: this.region };
         const own = this.unmade(formats(cell)).format;
@@ -695,13 +697,13 @@ export class SheetSession {
         return { at: cell, input, reading: readTyped(input, { ...context, format }) };
       }),
     );
-    return this.write(sheet, box, pending, contexts);
+    return this.writeAll(sheet, box, pending, contexts);
   }
 
   private set(sheet: number, at: CellPoint, rows: readonly (readonly SetValue[])[]): SheetResult {
     if (rows.every((row) => row.every((value) => typeof value === "string")))
       return this.paste(sheet, at, rows as readonly (readonly string[])[]);
-    const width = Math.max(0, ...rows.map((row) => row.length));
+    const width = widthOf(rows);
     const box = blockBox(at, rows.length, width);
     if (!box) return outside(at);
     const contexts = new Map<number, ReadingContext>();
@@ -731,7 +733,7 @@ export class SheetSession {
       }),
     );
     if (refused.length > 0) return refusal(refused);
-    return this.write(sheet, box, pending, contexts);
+    return this.writeAll(sheet, box, pending, contexts);
   }
 
   private fill(sheet: number, from: CellBox, to: CellBox, how: FillHow): SheetResult {
@@ -743,6 +745,7 @@ export class SheetSession {
       return refusal([{ cell: boxName(to), reason: "Fill goes to the cells beside the source" }]);
     const source = this.read(sheet, from);
     const styles = this.stylesIn(sheet, from);
+    const like = this.lookingLike(styles, sheet, to);
     const pending: Pending[] = [];
     const moves: Move[] = [];
     const lines = down ? from.right - from.left + 1 : from.bottom - from.top + 1;
@@ -766,7 +769,7 @@ export class SheetSession {
         const value = one.kind === "next" ? one.value : origin.value;
         if (value.kind === "formula")
           moves.push({ from: origin.at, to: at, formula: value.formula });
-        pending.push({ at, reading: settled(value), style: styles(origin.at).index });
+        pending.push({ at, reading: settled(value), ...like(origin.at, at) });
       }
     }
     return this.writeMoved(sheet, to, pending, moves);
@@ -790,6 +793,7 @@ export class SheetSession {
     if (!box) return outside({ row: to.top, col: to.left });
     const source = this.read(from.sheet, from.box);
     const styles = this.stylesIn(from.sheet, from.box);
+    const like = this.lookingLike(styles, sheet, box);
     const pending: Pending[] = [];
     const moves: Move[] = [];
     for (let row = box.top; row <= box.bottom; row++)
@@ -800,9 +804,24 @@ export class SheetSession {
         const origin = { row: from.box.top + down, col: from.box.left + across };
         const value = valueOf(source[down]?.[across]);
         if (value.kind === "formula") moves.push({ from: origin, to: at, formula: value.formula });
-        pending.push({ at, reading: settled(value), style: styles(origin).index });
+        pending.push({ at, reading: settled(value), ...like(origin, at) });
       }
     return this.writeMoved(sheet, box, pending, moves);
+  }
+
+  /** The looks of copied cells. Where a sheet is protected, they do not lock the cells that take input. */
+  private lookingLike(
+    styles: (at: CellPoint) => CellStyle,
+    sheet: number,
+    to: CellBox,
+  ): (from: CellPoint, at: CellPoint) => Pick<Pending, "style" | "look"> {
+    const own = this.locksOf(sheet)?.guarded ? this.stylesIn(sheet, to) : undefined;
+    return (from, at) => {
+      const { index, captured } = styles(from);
+      const protection = own?.(at).captured.protection;
+      const locks = protection?.locked === false && captured.protection?.locked !== false;
+      return locks ? { look: { whole: { ...captured, protection } } } : { style: index };
+    };
   }
 
   /** Writes copied cells, with the references in their formulas moved as far as the formulas were. */
@@ -825,7 +844,7 @@ export class SheetSession {
       return one;
     });
     if (refused.length > 0) return refusal(refused);
-    return this.write(sheet, box, translated, new Map());
+    return this.writeAll(sheet, box, translated, new Map());
   }
 
   private clear(sheet: number, box: CellBox): SheetResult {
@@ -836,7 +855,7 @@ export class SheetSession {
         ? []
         : [{ at, reading: settled({ kind: "empty" }) }],
     );
-    return this.write(sheet, used, pending, new Map());
+    return this.writeAll(sheet, box, pending, new Map());
   }
 
   private replace(command: Extract<SheetCommand, { kind: "replace" }>): SheetResult {
@@ -891,7 +910,7 @@ export class SheetSession {
       contexts.set(at.col, context);
       return [{ at, input, reading: readTyped(input, { ...context, format: styles(at).format }) }];
     });
-    return this.write(sheet, box, pending, contexts);
+    return this.writeAll(sheet, box, pending, contexts);
   }
 
   private markText(sheet: number, col: number): SheetResult {
@@ -1011,6 +1030,22 @@ export class SheetSession {
     this.undone.length = 0;
   }
 
+  /** Writes what goes over several cells at once. None of them may be out of sight. */
+  private writeAll(
+    sheet: number,
+    box: CellBox,
+    pending: readonly Pending[],
+    contexts: ReadonlyMap<number, ReadingContext>,
+  ): SheetResult {
+    const locks = this.locksOf(sheet);
+    const hidden = boxCells(box) > 1 ? pending.filter(({ at }) => locks?.hidden(at)) : [];
+    if (hidden.length > 0)
+      return refusal(
+        hidden.map(({ at }) => ({ cell: cellName(at), reason: "This cell is hidden" })),
+      );
+    return this.write(sheet, box, pending, contexts);
+  }
+
   /** Checks everything first, then writes it as one step to undo. Any refusal means nothing is written. */
   private write(
     sheet: number,
@@ -1020,7 +1055,7 @@ export class SheetSession {
   ): SheetResult {
     if (pending.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
     const rules = this.rulesOf(sheet);
-    const read = this.reader(sheet);
+    const read = this.reader(sheet, pending);
     const refused: Refusal[] = [];
     const unchecked: { at: CellPoint; reading: Reading; reason: string }[] = [];
     const cells = pending.map((one): Pending => {
@@ -1063,11 +1098,12 @@ export class SheetSession {
     const readings = new Map<string, { at: CellPoint; reading: Reading }>();
     const fresh = new Map<string, FreshStyle>();
     const placed = cells.map(({ at, reading, style: given, put, look }) => {
-      const wanted = put
-        ? this.styleWith(styles(at), look)
-        : given === undefined
-          ? this.styleFor(styles(at), reading)
-          : given;
+      const wanted =
+        put || look
+          ? this.styleWith(styles(at), look)
+          : given === undefined
+            ? this.styleFor(styles(at), reading)
+            : given;
       if (reading.others.length > 0) readings.set(cellName(at), { at, reading });
       if (typeof wanted !== "object" || wanted === null) return { at, reading, style: wanted };
       const known = fresh.get(wanted.key);
@@ -1250,7 +1286,10 @@ export class SheetSession {
     const isText = (row: number) =>
       row >= top && formatKind(styles({ row, col: at.col }).format) === "text";
     // A column marked as text goes on below the cells that carry the mark, as it does in Excel.
-    const marked = formatKind(own) === "general" && isText(at.row - 1) && isText(at.row - 2);
+    const marked =
+      formatKind(own) === "general" &&
+      ((isText(at.row - 1) && isText(at.row - 2)) ||
+        (at.row > (this.usedBox(sheet)?.bottom ?? 0) && this.isMarked(sheet, at.col)));
     return {
       region: this.region,
       date1904: this.source.date1904,
@@ -1381,16 +1420,21 @@ export class SheetSession {
     return locks;
   }
 
-  /** Reads the cells a rule names. Relative references move with the cell in Excel, so only fixed ones are read. */
-  private reader(sheet: number) {
+  /** Reads the cells a rule names, with what is about to be written in them. Relative references move with the cell in Excel, so only fixed ones are read. */
+  private reader(sheet: number, pending: readonly Pending[] = []) {
     const known = new Map<string, readonly ListedValue[] | undefined>();
     return (reference: string): readonly ListedValue[] | undefined => {
-      if (!known.has(reference)) known.set(reference, this.listed(sheet, reference));
+      if (!known.has(reference)) known.set(reference, this.listed(sheet, reference, pending));
       return known.get(reference);
     };
   }
 
-  private listed(sheet: number, reference: string, depth = 0): readonly ListedValue[] | undefined {
+  private listed(
+    sheet: number,
+    reference: string,
+    pending: readonly Pending[],
+    depth = 0,
+  ): readonly ListedValue[] | undefined {
     const match =
       /^(?:(?:'((?:[^']|'')+)'|([^'!:()\s]+))!)?(\$[A-Z]+\$\d+(?::\$[A-Z]+\$\d+)?)$/i.exec(
         reference.replace(/^=/, ""),
@@ -1402,7 +1446,7 @@ export class SheetSession {
         .items.filter((one) => one.name.toLowerCase() === reference.toLowerCase());
       const name =
         names.find((one) => one.scope === sheet) ?? names.find((one) => one.scope === null);
-      return name && this.listed(sheet, name.refersTo, 1);
+      return name && this.listed(sheet, name.refersTo, pending, 1);
     }
     const title = match[1]?.replaceAll("''", "'") ?? match[2];
     const names = this.workbook.sheetInfo().sheetNames;
@@ -1412,14 +1456,27 @@ export class SheetSession {
         : names.findIndex((name) => name.toLowerCase() === title.toLowerCase());
     const box = parseBox(match[3] ?? "");
     if (from < 0 || !box) return undefined;
-    const used = this.within(from, box);
-    if (!used) return [];
-    const styles = this.stylesIn(from, used);
-    return this.points(from, used).map(({ at, cell }) => ({
-      value: cell.formula === null ? valueOf(cell) : resultOf(cell),
-      shown: cell.displayText,
-      format: styles(at).format,
+    const coming = from === sheet ? pending.filter(({ at }) => inBox(at, box)) : [];
+    // What a new formula comes to is not known yet.
+    if (coming.some(({ reading }) => reading.value.kind === "formula")) return undefined;
+    const next = coming.map(({ input, reading: { value, format, label } }) => ({
+      value,
+      shown: value.kind === "text" ? value.value : (input ?? label).trim(),
+      ...(format ? { format } : {}),
     }));
+    const used = this.within(from, box);
+    if (!used) return next;
+    const over = new Set(coming.map(({ at }) => pointKey(at)));
+    const styles = this.stylesIn(from, used);
+    const there = this.points(from, used).filter(({ at }) => !over.has(pointKey(at)));
+    return [
+      ...there.map(({ at, cell }) => ({
+        value: cell.formula === null ? valueOf(cell) : resultOf(cell),
+        shown: cell.displayText,
+        format: styles(at).format,
+      })),
+      ...next,
+    ];
   }
 }
 
@@ -1456,6 +1513,9 @@ function blockBox(at: CellPoint, rows: number, columns: number): CellBox | undef
     ? undefined
     : { top: at.row, left: at.col, bottom, right };
 }
+
+const widthOf = (rows: readonly (readonly unknown[])[]): number =>
+  rows.reduce((most, row) => Math.max(most, row.length), 0);
 
 function outside(at: CellPoint): SheetResult {
   return refusal([{ cell: cellName(at), reason: "The sheet ends before the data does" }]);

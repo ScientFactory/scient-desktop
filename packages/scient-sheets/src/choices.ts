@@ -30,6 +30,8 @@ export interface ReadingChoice {
   readonly format?: NumberFormat;
   /** Text Excel would turn into something else if it were entered again, so the file must say it is text. */
   readonly protect?: boolean;
+  /** The number does not hold all that was typed: 00123 becomes 123. */
+  readonly loses?: boolean;
   /** What to call this reading on screen: "4 Mar 2026", "1.234", "00123". */
   readonly label: string;
 }

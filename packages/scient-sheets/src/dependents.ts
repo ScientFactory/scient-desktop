@@ -40,9 +40,12 @@ export class Dependents {
     const sheets = new Map(sheetNames.map((name, index) => [name.toLowerCase(), index]));
     for (const node of nodes) {
       if (node.uses.unknown) this.unknown.push(node);
-      for (const { sheet: name, box } of node.uses.cells) {
-        const sheet = name === undefined ? node.sheet : sheets.get(name.toLowerCase());
-        if (sheet !== undefined) this.add(sheet, box, node);
+      for (const { sheet: name, last, box } of node.uses.cells) {
+        const from = name === undefined ? node.sheet : sheets.get(name.toLowerCase());
+        const to = last === undefined ? from : sheets.get(last.toLowerCase());
+        if (from === undefined || to === undefined) continue;
+        for (let sheet = Math.min(from, to); sheet <= Math.max(from, to); sheet++)
+          this.add(sheet, box, node);
       }
     }
   }

@@ -3,7 +3,7 @@ import { strToU8, zipSync } from "fflate";
 
 import type { CellValue } from "./choices.ts";
 import { Dependents, type FormulaNode, nodeKey } from "./dependents.ts";
-import { formulaUses, shiftFormula } from "./formulas.ts";
+import { formulaUses, shiftFormula, spansSheets } from "./formulas.ts";
 import { workbookNames } from "./names.ts";
 import type { WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, cellName, inBox, parseBox } from "./refs.ts";
@@ -92,7 +92,7 @@ export function openEngineCopy(
       ),
     );
     const wrong = [...nodes.values()].filter(
-      (node) => !node.kept && differs(node, sheets, results, timed),
+      (node) => !node.kept && (spansSheets(node.uses) || differs(node, sheets, results, timed)),
     );
     if (wrong.length === 0 || attempt === 3)
       return {

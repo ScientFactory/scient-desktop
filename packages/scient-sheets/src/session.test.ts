@@ -240,6 +240,46 @@ describe("rules in the file", () => {
   });
 });
 
+describe("numbers a cell cannot hold as typed", () => {
+  it("are refused where a rule takes only numbers", () => {
+    const limited = makeWorkbook({
+      S: `<sheetData><row r="1">${textCell("A1", "Count")}</row></sheetData><dataValidations count="1"><dataValidation type="whole" operator="greaterThan" showErrorMessage="1" sqref="A2:A9"><formula1>0</formula1></dataValidation></dataValidations>`,
+    });
+    const book = open(limited);
+    for (const typed of ["9007199254740993", "00123", "+97231234567"]) {
+      expect(reasons(book.type("A2", typed))[0], typed).toContain(typed);
+      expect(book.value("A2")).toBeNull();
+    }
+    expect(book.type("A2", "123").ok).toBe(true);
+  });
+
+  it("can stay as typed, whichever way they are written", () => {
+    const book = open();
+    for (const typed of [
+      "1.234567890123456789%",
+      "1.234567890123456789e-5",
+      "$1.234567890123456789",
+    ]) {
+      const result = book.type("M5", typed);
+      const [note] = result.ok ? result.notes : [];
+      expect(
+        note?.others.map((one) => one.as),
+        typed,
+      ).toContain("text");
+    }
+    const pasted = book.paste("N1", [["1.5"], ["1.234567890123456789"]]);
+    expect(
+      pasted.ok && pasted.notes.flatMap((note) => note.others.map((one) => one.label)),
+    ).toEqual(["1.234567890123456789"]);
+  });
+
+  it("keeps marks of direction inside the text of a formula", () => {
+    const book = open();
+    book.type("M5", '\u200f="a\u200fb"&"\u200e"\u200f');
+    expect(book.formula("M5")).toBe('"a\u200fb"&"\u200e"');
+  });
+});
+
 describe("cells the file keeps from being written", () => {
   it("takes input only in the unlocked cells of a protected sheet", () => {
     const book = open(
@@ -364,6 +404,58 @@ describe("pasting", () => {
   });
 });
 
+describe("cells out of sight", () => {
+  const hidden = makeWorkbook({
+    S: `<cols><col min="5" max="5" hidden="1" width="9"/></cols><sheetData><row r="1">${textCell("A1", "a")}</row><row r="2" hidden="1">${textCell("A2", "b")}</row><row r="3">${textCell("A3", "c")}${numberCell("E3", 5)}</row></sheetData>`,
+  });
+  const whole = { top: 0, left: 0, bottom: 2, right: 0 };
+
+  it("are not written over by what goes over several cells", () => {
+    const book = open(hidden);
+    expect(reasons(book.paste("A1", [["x"], ["y"], ["z"]]))[0]).toContain("A2");
+    expect(reasons(book.paste("D3", [["1", "2"]]))[0]).toContain("E3");
+    const { session } = book;
+    expect(reasons(session.run({ kind: "clear", sheet: 0, box: whole }))[0]).toContain("A2");
+    const from = { sheet: 0, box: { top: 0, left: 0, bottom: 0, right: 0 } };
+    expect(reasons(session.run({ kind: "copy", from, sheet: 0, to: whole }))[0]).toContain("A2");
+    expect(book.column("A1", 3)).toEqual(["a", "b", "c"]);
+    expect(book.paste("A3", [["x"], ["y"]]).ok).toBe(true);
+  });
+});
+
+describe("a paste", () => {
+  it("leaves alone what its shorter rows do not reach", () => {
+    const book = open();
+    book.set("M1", [
+      ["a", "b", "c"],
+      ["d", "e", "f"],
+    ]);
+    book.paste("M1", [["1"], ["2", ""], ["3", "4", "5"]]);
+    expect([book.column("M1", 3), book.column("N1", 3), book.column("O1", 3)]).toEqual([
+      [1, 2, 3],
+      ["b", null, 4],
+      ["c", "f", 5],
+    ]);
+  });
+
+  it("is held against the lists and limits it brings along", () => {
+    const rules = makeWorkbook({
+      S: `<sheetData><row r="1">${textCell("A1", "old")}${numberCell("B1", 10)}</row></sheetData><dataValidations count="2"><dataValidation type="list" showErrorMessage="1" sqref="C1:C9"><formula1>$A$1:$A$2</formula1></dataValidation><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="D1:D9"><formula1>$B$1</formula1></dataValidation></dataValidations>`,
+    });
+    const book = open(rules);
+    expect(reasons(book.paste("A1", [["new", "10", "old"]]))[0]).toContain("C1");
+    expect(reasons(book.paste("A1", [["new", "3", "new", "5"]]))[0]).toContain("D1");
+    expect(book.paste("A1", [["new", "30", "new", "25"]]).ok).toBe(true);
+  });
+
+  it("of very many rows is read", () => {
+    const book = open();
+    const rows = Array.from({ length: 200_000 }, (_, row) => [String(row)]);
+    expect(book.paste("M1", rows).ok).toBe(true);
+    expect(book.value("M200000")).toBe(199_999);
+  });
+});
+
 describe("what agents say outright", () => {
   it("is not read again", () => {
     const book = open();
@@ -440,6 +532,19 @@ describe("filling", () => {
 });
 
 describe("copying cells", () => {
+  it("leaves the unlocked cells of a protected sheet unlocked", () => {
+    const guarded = makeWorkbook({
+      S: `<sheetData><row r="1">${numberCell("A1", 1.5, 3)}${numberCell("B1", 2, 6)}</row></sheetData><sheetProtection sheet="1"/>`,
+    });
+    const book = open(guarded);
+    const from = { sheet: 0, box: { top: 0, left: 0, bottom: 0, right: 0 } };
+    const to = { top: 0, left: 1, bottom: 0, right: 1 };
+    expect(book.session.run({ kind: "copy", from, sheet: 0, to }).ok).toBe(true);
+    expect([book.value("B1"), book.shown("B1")]).toEqual([1.5, "1.50"]);
+    expect(book.type("B1", "7").ok).toBe(true);
+    expect(book.saved("B1").style).toContain('locked="0"');
+  });
+
   const box = (top: number, left: number, bottom: number, right: number) => ({
     top,
     left,
@@ -528,12 +633,14 @@ describe("a column marked as text", () => {
     const book = open();
     book.paste("M1", [["ID"], ["5"], ["6"]]);
     book.session.run({ kind: "markText", sheet: 0, col: 12 });
+    expect(book.session.isMarked(0, 12)).toBe(true);
     expect(book.column("M1", 3)).toEqual(["ID", 5, 6]);
     book.type("M4", "123");
     book.type("M900", "4/3/2026");
     book.type("M1500", "77");
     expect(book.value("M4")).toBe("123");
     expect(book.value("M900")).toBe("4/3/2026");
+    expect(book.value("M1500")).toBe("77");
     expect(book.saved("M4").style).toContain('numFmtId="49"');
   });
 });
@@ -617,5 +724,36 @@ describe("cells a formula fills", () => {
       expect(book.saved("B1").xml).toContain("{1,2}</f>");
       expect(book.saved("C1").xml).toContain("<v>2</v>");
     }
+  });
+});
+
+describe("a formula over a run of sheets", () => {
+  const months = makeWorkbook({
+    Sum: `<sheetData><row r="1"><c r="A1"><f>SUM(Jan:Mar!A1)</f><v>6</v></c><c r="B1"><f>A1*2</f><v>12</v></c></row></sheetData>`,
+    ...Object.fromEntries(
+      ["Jan", "Feb", "Mar"].map((name, index) => [
+        name,
+        `<sheetData><row r="1">${numberCell("A1", index + 1)}</row></sheetData>`,
+      ]),
+    ),
+  });
+
+  it("is left to Excel once one of them changes, with what follows from it", () => {
+    const { session, ...book } = open(months);
+    expect([book.value("A1"), book.value("B1")]).toEqual([6, 12]);
+    const result = session.run({ kind: "enter", sheet: 2, at: { row: 0, col: 0 }, text: "20" });
+    expect(result.ok && result.notes.map((note) => [note.kind, note.cells])).toEqual([
+      ["waiting", 2],
+    ]);
+    expect([book.value("A1"), book.value("B1")]).toEqual([null, null]);
+    expect(book.saved("A1").xml).toContain("SUM(Jan:Mar!A1)");
+    session.run({ kind: "undo" });
+    expect([book.value("A1"), book.value("B1")]).toEqual([6, 12]);
+  });
+
+  it("is refused when it is typed, as the engine cannot read it", () => {
+    expect(reasons(open(months).type("C1", "=SUM(Jan:Mar!A1)"))).toEqual([
+      "C1: This formula cannot be read",
+    ]);
   });
 });

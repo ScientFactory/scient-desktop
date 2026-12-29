@@ -166,6 +166,8 @@ export function checkRule(
   };
   if (allowed(reading)) return ok;
   const other = reading.others.find(allowed);
+  if (other?.loses && rule.enforced)
+    return { kind: "refused", reason: `${shown(reading)} would become ${other.label} here` };
   if (other && rule.enforced)
     return {
       kind: "ok",

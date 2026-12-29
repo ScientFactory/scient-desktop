@@ -4,6 +4,7 @@ import { readNumber } from "./numbers.ts";
 import { readDate, readTime } from "./times.ts";
 
 const ignorable = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const quotedOrIgnorable = new RegExp(`("[^"]*"|'[^']*')|${ignorable.source}`, "g");
 const errors = new Set(["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"]);
 
 /** Decides what typed or pasted characters mean. Never guesses silently: every doubt is in `others`. */
@@ -17,8 +18,12 @@ export function readTyped(input: string, context: ReadingContext): Reading {
 
   const typed = input.replace(ignorable, "").trim();
   if (/^=[^=\s]/.test(typed)) {
-    const formula = typed.slice(1);
-    return { as: "formula", value: { kind: "formula", formula }, label: typed, others: [] };
+    // The text and names inside quotes are the formula's own, marks of direction and all.
+    const formula = input
+      .replace(quotedOrIgnorable, (_, quoted: string | undefined) => quoted ?? "")
+      .trim()
+      .slice(1);
+    return { as: "formula", value: { kind: "formula", formula }, label: `=${formula}`, others: [] };
   }
   if (/^(true|false)$/i.test(typed)) {
     const value = typed.toLowerCase() === "true";
