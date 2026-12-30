@@ -106,7 +106,7 @@ describe("edits kept from an earlier window", () => {
     const [seven] = recorded([enter("B3", "7")]);
     const none: KeptCommand = {
       ...enter("B4", "8"),
-      refused: { cell: "B4", reason: "Too much" },
+      refused: { cell: "B4", reason: "Too much", why: "invalid" },
     };
     const nothing: SheetCommand = { kind: "clear", sheet: 0, box: parseBox("B4:B4")! };
     const wide = { kind: "size", sheet: 0, axis: "column", index: 0 } as const;

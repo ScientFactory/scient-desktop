@@ -9,6 +9,7 @@ import {
   lastCol,
   lastRow,
   type Refusal,
+  type RefusalWhy,
   type SaveProblem,
   type SetValue,
   type KeptCommand,
@@ -35,6 +36,7 @@ import {
   sheetDrafts,
 } from "./sheetDrafts";
 import { allOfIt, savedNotes } from "./savedNotes";
+import type { SheetAnalytics } from "./sheetAnalytics";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { Clip } from "./sheetClipboard";
 import type { SheetGridHandle } from "./sheetGrid";
@@ -61,7 +63,13 @@ export interface CopiedCells {
     | { readonly rows: readonly (readonly SetValue[])[] };
   readonly cut: Cut;
 }
-export const stillCopying: Refusal = { cell: "", reason: "Still copying. Paste again" };
+export const stillCopying: Refusal = {
+  cell: "",
+  reason: "Still copying. Paste again",
+  why: "copied-cells",
+};
+
+const notSaid: Refusal = { cell: "", reason: "", why: "engine" };
 
 /** What else the worker has to know of an edit. */
 type EditHow = Omit<SheetMethods["edit"]["input"], "command">;
@@ -94,6 +102,7 @@ export type SheetMessage =
     }
   | {
       readonly kind: "refused";
+      readonly why?: RefusalWhy;
       readonly cell: string;
       readonly reason: string;
       readonly more: number;
@@ -322,13 +331,14 @@ export class SheetDocument {
 
   private navigate: ((sheet: number, box: CellBox) => void) | undefined;
 
-  private readonly original: ArrayBuffer;
+  readonly original: ArrayBuffer;
   private readonly file: SheetFile;
   private readonly resolve: Resolve;
 
   private readonly store: typeof saveOfficeFile;
 
   private readonly newId: () => string;
+  private readonly analytics: SheetAnalytics | undefined;
   /** Tells the drafts of this session from those of any other. */
   private readonly owner: string;
 
@@ -338,7 +348,9 @@ export class SheetDocument {
     resolve: Resolve,
     store: typeof saveOfficeFile,
     newId: () => string,
+    analytics?: SheetAnalytics,
   ) {
+    this.analytics = analytics;
     this.store = store;
     this.newId = newId;
     this.owner = newId();
@@ -533,6 +545,7 @@ export class SheetDocument {
         const { cells, changed } = carried;
         const message = { kind: "unplaced", cells, changed, refused } as const;
         this.update({ mode: "editing", message });
+        this.analytics?.notMerged("changed");
         return value;
       }
       const { clashes, titles } = carried;
@@ -571,6 +584,7 @@ export class SheetDocument {
               },
         ),
       });
+      if (refused) this.analytics?.notMerged(refused.why);
       return opened(value, layout);
     }
     if (this.commands.length === 0) {
@@ -616,8 +630,13 @@ export class SheetDocument {
         refused ? { kind: "refused", ...refused } : (this.state.message ?? this.told),
       ),
     });
+    if (refused || this.fromBefore) this.analytics?.restored(refused?.why);
+    this.fromBefore = false;
     return opened(value, again.layout);
   }
+
+  /** Whether the edits were kept by an earlier session, and are not in the workbook yet. */
+  private fromBefore = false;
 
   /** Whether this session can go on after a close. What the store was told then must not hold any longer. */
   private resumed(): Promise<boolean> {
@@ -700,8 +719,10 @@ export class SheetDocument {
           // Not to be read now, but what was let go of is known by its name.
           this.before = [asked];
           await this.drop();
-        } else if (!stored) this.update({ message: { kind: "unread" } });
-        else savedNotes.clear(this.key);
+        } else if (!stored) {
+          this.update({ message: { kind: "unread" } });
+          this.analytics?.unread();
+        } else savedNotes.clear(this.key);
         if (typed) this.takeTyped(typed, revision, stored !== undefined);
         return;
       }
@@ -740,8 +761,10 @@ export class SheetDocument {
           found.commands.flatMap((one) => (one.refused ? withText(one.refused, one) : [])),
         );
         if (this.leftover) this.update({ message: { kind: "leftover" } });
-        else if (never && resolve !== "discard")
+        else if (never && resolve !== "discard") {
           this.update({ message: { kind: "refused", ...never } });
+          this.analytics?.restored(never.why);
+        }
         if (this.filled) return;
         // Let go of with the edits it came after.
         if (resolve === "discard") typed = undefined;
@@ -782,11 +805,14 @@ export class SheetDocument {
     const { entries, revision } = note;
     const [first] = entries;
     if (revision === now || !read) this.recovered = note;
-    if (revision === now) this.commands = [...entries];
-    else if (first && read) {
+    if (revision === now) {
+      this.commands = [...entries];
+      this.fromBefore = true;
+    } else if (first && read) {
       const cell = `${cellName(first.at)} ${first.text}`;
       const reason = "The file changed since it was typed";
       this.update({ message: { kind: "refused", cell, reason, more: entries.length - 1 } });
+      this.analytics?.restored("changed");
       this.outran = true;
     }
   }
@@ -825,6 +851,7 @@ export class SheetDocument {
     if (!changed && !state.behind) {
       this.base = base;
       this.commands = [...commands];
+      this.fromBefore = true;
       this.kept = !live;
       // A name of its own: what is added now is not what another session may have added.
       const was = [...(state.was ?? []), { by: state.by, count: commands.length }];
@@ -862,9 +889,11 @@ export class SheetDocument {
       const outcome = await this.engine.call("mine", this.undecided);
       const refused = firstOf(outcome.refused);
       if (outcome.ok && refused) this.update({ message: { kind: "refused", ...refused } });
+      this.analytics?.tookMine(outcome.ok ? undefined : "check-failed");
       if (outcome.ok) return outcome.bytes;
       this.stopped(outcome.problems);
     } catch (cause) {
+      this.analytics?.tookMine("engine");
       this.update({ message: { kind: "failed", text: textOf(cause) } });
     }
     return undefined;
@@ -965,7 +994,7 @@ export class SheetDocument {
     const result = await ran.catch(() => undefined);
     const { comingBack: back } = this;
     // With no reason of its own, it was only left out after something else that was refused.
-    const [why = { cell: "", reason: "" }] = result?.ok === false ? result.refused : [];
+    const [why = notSaid] = result?.ok === false ? result.refused : [];
     const no = (result ? !result.ok : !this.closed) ? why : undefined;
     const refused = no && [no.cell, no.reason].filter(Boolean).join(": ");
     if (back?.moved) {
@@ -1060,8 +1089,11 @@ export class SheetDocument {
       failure = textOf(cause);
     });
     if (!reply) {
-      if (!this.closed)
-        return { ok: false, refused: [{ cell: "", reason: failure ?? "" }], count: 1 };
+      if (!this.closed) {
+        this.analytics?.ran(command, undefined);
+        const refused = { ...notSaid, reason: failure ?? "" };
+        return { ok: false, refused: [refused], count: 1 };
+      }
       // The file was left with something still being typed: it is there when the file is opened again.
       await Promise.allSettled(before);
       if (how.afterEntry && this.accepted === false) return undefined;
@@ -1082,6 +1114,7 @@ export class SheetDocument {
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
     this.accepted = result.ok;
+    this.analytics?.ran(command, result);
     if (!result.ok) {
       // Nobody is there to be told, until the file is opened again.
       const [refused] = result.refused;
@@ -1112,7 +1145,7 @@ export class SheetDocument {
   async enterLeft(command: SheetCommand & { readonly kind: "enter" }): Promise<boolean> {
     const result = await this.run(command);
     if (!result || result.ok) return true;
-    const { cell, reason } = withText(result.refused[0] ?? { cell: "", reason: "" }, command);
+    const { cell, reason } = withText(result.refused[0] ?? notSaid, command);
     this.update({
       message: { kind: "refused", cell, reason, more: 0 },
     });
@@ -1143,6 +1176,7 @@ export class SheetDocument {
       await Promise.allSettled(before);
       this.keep({ kind: "size", sheet, axis, index }, turn);
     }
+    if (reply?.command || !this.closed) this.analytics?.sized(reply && reply.command !== undefined);
     if (!this.closed && reply?.command) this.update({ canUndo: true, canRedo: false });
   }
 
@@ -1196,7 +1230,29 @@ export class SheetDocument {
         if (this.reading === reading) this.reading = undefined;
       });
     this.reading = reading;
+    void this.toldOfCopy(whole);
     return { mark: JSON.stringify({ mark, cut }), whole };
+  }
+
+  copiesTooMany() {
+    this.analytics?.notCopied("copy", "too-many");
+  }
+  /** Whether the cells in sight could be drawn. */
+  drew(isDrawn: boolean) {
+    this.analytics?.drew(isDrawn);
+  }
+  /** Whoever pastes was told why it goes nowhere. */
+  pasteRefused(refused: Refusal) {
+    this.analytics?.pasteRefused(refused.why);
+  }
+  private async toldOfCopy(whole: Promise<unknown>) {
+    // Cut cells are marked as such right after they were copied.
+    await Promise.resolve();
+    const as = this.state.cutting ? "cut" : "copy";
+    await whole.then(
+      () => this.analytics?.copied(as),
+      () => this.analytics?.notCopied(as, "engine"),
+    );
   }
 
   /** The cells just copied go where they are pasted, unless something else is done first. */
@@ -1214,7 +1270,10 @@ export class SheetDocument {
     command: (text: string, copied: CopiedCells | undefined) => SheetCommand,
   ): Promise<SheetResult | undefined> {
     const { text, mark } = clip;
-    const refuse = (refused: Refusal) => ({ ok: false, refused: [refused], count: 1 }) as const;
+    const refuse = (refused: Refusal) => {
+      this.pasteRefused(refused);
+      return { ok: false, refused: [refused], count: 1 } as const;
+    };
     if (mark === "") {
       if (clip.coming) return refuse(stillCopying);
       return text === "" ? undefined : this.run(command(text, undefined));
@@ -1250,7 +1309,8 @@ export class SheetDocument {
     // The text of marked cells is never taken in their place, for it is rounded.
     if (known && "rows" in known)
       return this.run(command(text, { cells: { rows: known.rows }, cut: known.cut }));
-    return refuse((known && "refused" in known && known.refused) || copyAgain);
+    const inTheirWay = known && "refused" in known ? known.refused : undefined;
+    return refuse(inTheirWay ? { ...inTheirWay, why: "copied-cells" } : copyAgain);
   }
 
   /** Until the edits and the copy that were asked for are done, if there are any. The worker is needed for them. */
@@ -1525,8 +1585,11 @@ export class SheetDocument {
     // Scient quits, or did not after all. The edits stay as unsaved ones if the note cannot be taken back.
     if (this.ended && !this.noteEnd(false)) {
       this.update({ message: { kind: "failed", text: "" } });
+      this.analytics?.notSaved("not-written");
       return;
     }
+    const startedAt = performance.now();
+    this.analytics?.saving();
     const before = saving.get(this.key);
     const { promise: over, resolve: done } = Promise.withResolvers<void>();
     saving.set(this.key, over);
@@ -1538,16 +1601,21 @@ export class SheetDocument {
         if (signal.aborted || !this.state.editable || this.state.changed) return;
         this.update({ message: undefined });
       }
-      if (this.attempt && !(await this.send())) return;
+      if (this.attempt) {
+        if (!(await this.send())) return;
+        this.analytics?.saved();
+      }
       if (!unsaved()) return;
       if (unresolved(this.draft.sends, this.draft.saved)) {
         // It may have reached the file, and that be put back since. A new request would replace that for good.
         this.update({ changed: true, unsure: true });
+        this.analytics?.notSaved("unconfirmed");
         return;
       }
       const outcome = await made;
       if (!outcome.ok) {
         this.stopped(outcome.problems);
+        this.analytics?.notSaved("check-failed");
         return;
       }
       const { bytes } = outcome;
@@ -1556,12 +1624,14 @@ export class SheetDocument {
       signal.throwIfAborted();
       const sends = this.draft.sends;
       this.attempt = { bytes, revision, mutationId: this.newId(), count, before: sends };
-      await this.send();
+      if (await this.send()) this.analytics?.saved(performance.now() - startedAt);
     } catch (cause) {
       const attempt = this.attempt && unanswered(this.attempt);
       this.attempt = attempt;
       const kind = attempt ? "unconfirmed" : "failed";
       this.update({ message: { kind, text: textOf(cause) } });
+      // Stopped because the file was left, it did not fail.
+      if (attempt || !signal.aborted) this.analytics?.notSaved(attempt ? "unconfirmed" : "engine");
       if (attempt) this.tell(attempt.revision, { how: "unknown", attempt });
     } finally {
       // Until the view that has the file now knows, this counts as under way.
@@ -1662,6 +1732,7 @@ export class SheetDocument {
         this.attempt = undefined;
         await this.setDraft({ ...this.draft, sends: earlier });
         this.update({ changed: true });
+        this.analytics?.notSaved("changed");
         this.tell(revision, { how: "changed", before: attempt.before });
         return false;
       }
@@ -1678,6 +1749,17 @@ export class SheetDocument {
       const lost = attempt.before?.some((one) => one.revision === revision && !one.decided);
       const kind =
         failure === "recovery_required" ? "recovery" : untouched ? "failed" : "unconfirmed";
+      this.analytics?.notSaved(
+        conflict
+          ? "changed"
+          : failure === "read_only_in_files"
+            ? "read-only"
+            : failure === "recovery_required"
+              ? "needs-review"
+              : untouched
+                ? "not-written"
+                : "unconfirmed",
+      );
       // The same request finds out what became of an earlier one. Not for ever: these bytes may be what is wrong.
       if (!conflict && (!untouched || lost) && !attempt.again) {
         this.attempt = { ...unanswered(attempt), again: true };
@@ -1774,6 +1856,7 @@ export class SheetDocument {
     if (sent) {
       // A save that arrived, though its answer did not, or not yet.
       if (this.attempt?.revision === revision) this.attempt = undefined;
+      this.analytics?.saved();
       void this.landed(revision, sent.count).then(() => this.update({ dirty: this.unsaved }));
       return false;
     }
@@ -1935,9 +2018,9 @@ function opened(value: Opened, layout: Opened["layout"]): Opened {
   return { ...value, layout: { ...layout, info } };
 }
 
-function withText({ cell, reason }: { cell: string; reason: string }, command: SheetCommand) {
+function withText({ cell, reason, why }: Refusal, command: SheetCommand): Refusal {
   const text = command.kind === "enter" ? command.text : "";
-  return { cell: `${cell} ${text}`.trim(), reason };
+  return { cell: `${cell} ${text}`.trim(), reason, why };
 }
 
 function textOf(cause: unknown): string {

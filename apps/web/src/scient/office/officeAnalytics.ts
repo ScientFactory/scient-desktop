@@ -385,7 +385,8 @@ export class OfficeSession {
       const stretch = this.#stretch ?? this.#begin();
       if (stretch === undefined) return;
       const at = now();
-      if (action === "type") {
+      // In a sheet each cell is a step of its own.
+      if (action === "type" && this.#app !== "excel") {
         const goesOn = at - stretch.typedAt < TYPING_RUN_MS;
         stretch.typedAt = at;
         // What was put right is, also in the middle of a run.
@@ -642,6 +643,10 @@ export class OfficeEditing {
   #again() {
     if (!this.#hasFailed) return;
     this.open();
+    this.#opening?.waits();
+  }
+  /** It waits for a password. */
+  waits() {
     this.#opening?.waits();
   }
   get isReady() {

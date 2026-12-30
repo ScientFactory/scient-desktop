@@ -9,10 +9,13 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { useShelfHidden } from "../documentShelf/ScientDocumentShelf";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
+import { OfficeEditing } from "../office/officeAnalytics";
 import { OfficeModeButton } from "../office/OfficeModeButton";
 import { officeRevision } from "../office/officeRevision";
 import { saveOfficeFile } from "../office/saveOfficeFile";
-import { settledFile, SheetDocument } from "./sheetDocument";
+import { readingReason } from "../office/useOfficeReading";
+import { SheetAnalytics } from "./sheetAnalytics";
+import { type Resolve, settledFile, SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
 import { SheetEditor } from "./SheetEditor";
 import { SheetToolbar } from "./SheetToolbar";
@@ -45,10 +48,16 @@ export function ScientSheetSurface(props: {
   const document = useRef<SheetDocument | null>(null);
   const [shown, setShown] = useState<SheetDocument | null>(null);
   const { opened, reopen, setLoaded } = useOpenedAddress(url, reloadKey);
+  // How opening and editing go, for usage reports. It goes on when the file is opened anew.
+  const [office] = useState(() => new OfficeEditing("excel", environmentId, cwd, relativePath));
+  const [analytics] = useState(() => new SheetAnalytics(office));
+  const unfollow = useRef<() => void>(undefined);
   const [view] = useState(randomUUID);
   const hidden = useShelfHidden();
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
+    unfollow.current?.();
+    unfollow.current = next ? analytics.follow(next, next.original) : undefined;
     document.current = next;
     setShown(next);
     setLoaded(next !== null);
@@ -57,12 +66,37 @@ export function ScientSheetSurface(props: {
   const host = {
     file,
     open: (original: ArrayBuffer) =>
-      new SheetDocument(original, file, opened?.resolve ?? "ask", saveOfficeFile, randomUUID),
+      new SheetDocument(
+        original,
+        file,
+        opened?.resolve ?? "ask",
+        saveOfficeFile,
+        randomUUID,
+        analytics,
+      ),
     Editor: SheetEditor,
     Toolbar: SheetToolbar,
-    reload: reopen,
+    reload: (resolve: Resolve) => {
+      if (resolve === "discard") analytics.discarded();
+      reopen(resolve);
+    },
     onDocument,
+    onFailed: (cause: unknown) => office.failed(readingReason(cause)),
+    onPassword: () => office.waits(),
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one opening and one session for as long as this view of the file is there
+  useEffect(() => {
+    office.open();
+    return () => office.close();
+  }, [office]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only time in sight counts
+  useEffect(() => office.show(!hidden), [office, hidden]);
+  const isUnavailable = asset._tag === "Failure";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- without an address the file is never asked for, so nothing else can tell
+  useEffect(() => {
+    if (isUnavailable) office.failed("unavailable");
+  }, [office, isUnavailable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the file again when the project reports that it changed, to tell someone else's change from this window's own save
   useEffect(() => {
@@ -99,6 +133,7 @@ export function ScientSheetSurface(props: {
   const [left, setLeft] = useState(false);
   if (left && !hidden) setLeft(false);
   const leave = useStableCallback((chosen: boolean) => {
+    if (chosen) office.toReader();
     setLeft(true);
     props.onLeave(chosen);
   });

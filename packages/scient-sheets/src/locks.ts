@@ -1,5 +1,6 @@
 import type { WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, inBox, lastRow, parseBox } from "./refs.ts";
+import type { Refusal } from "./session.ts";
 import { placedRows } from "./sheetCells.ts";
 import { children, rootElement, type XmlElement } from "./xml.ts";
 
@@ -82,15 +83,16 @@ export function lockReason(
   locks: SheetLocks,
   at: CellPoint,
   unlocked: boolean,
-): string | undefined {
-  if (locks.guarded && !unlocked) return "The file protects this cell";
+): Omit<Refusal, "cell"> | undefined {
+  if (locks.guarded && !unlocked) return { reason: "The file protects this cell", why: "locked" };
   const follows = locks.merges.some(
     (box) => inBox(at, box) && (at.row !== box.top || at.col !== box.left),
   );
-  if (follows) return "Part of a merged cell";
+  if (follows) return { reason: "Part of a merged cell", why: "merged-cells" };
   if (locks.arrays.some((box) => inBox(at, box)))
-    return "Part of a formula that fills several cells";
+    return { reason: "Part of a formula that fills several cells", why: "array-formula" };
   // Excel calls a file damaged when a heading and its table disagree, and the engine does not rename the table's.
-  if (locks.headings.some((box) => inBox(at, box))) return "Table headings cannot be changed yet";
+  if (locks.headings.some((box) => inBox(at, box)))
+    return { reason: "Table headings cannot be changed yet", why: "table" };
   return undefined;
 }

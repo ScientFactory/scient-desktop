@@ -599,6 +599,7 @@ function SpreadsheetGrid(props: {
               return;
             }
             received = order;
+            editing?.drew(reply !== undefined); // SCIENT-FORK
             if (!reply) {
               if (requested === key) requested = "";
               setNotice(
@@ -632,6 +633,7 @@ function SpreadsheetGrid(props: {
           .catch((cause: unknown) => {
             if (!isSupersededError(cause) && !controller.signal.aborted) {
               if (requested === key) requested = "";
+              editing?.drew(false); // SCIENT-FORK
               setNotice(readMessages()(msg("These cells could not be drawn.")));
             }
           });
@@ -984,6 +986,7 @@ function SpreadsheetGrid(props: {
       if (editing && !cut.columns) clipped.right = selected.right;
       // SCIENT-FORK:END
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
+        editing?.copiesTooMany(); // SCIENT-FORK
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return false; // SCIENT-FORK: cells are only cut once they are copied
       }

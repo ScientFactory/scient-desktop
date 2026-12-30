@@ -1257,8 +1257,9 @@ parts and a few fixed XML marks; only the closed names come back.
 **What the numbers mean**
 
 - `readyMs` is from the request until the document is laid out and its pages are known (`reader`,
-  just before the first page is painted), it takes edits (`editor`, Word) or the first slide is
-  painted (`editor`, PowerPoint). It is not sent when the window was hidden meanwhile, or for a try
+  just before the first page is painted, or for a project workbook when its first rows are read), it
+  takes edits (`editor`, Word) or the first slide or cells are painted (`editor`, PowerPoint and
+  Excel). It is not sent when the window was hidden meanwhile, or for a try
   after a failure that nobody saw begin. `kept` marks a document still in memory from a moment
   before: leave those out of speed. `limited` says that the reader was already known to leave
   something out; pages left out later are not reported.
@@ -1291,9 +1292,35 @@ parts and a few fixed XML marks; only the closed names come back.
   `saveP50Ms` is how long the server took to write it. In PowerPoint and Excel the action `save`
   counts presses and `saveOk` the saves that were confirmed, also when that came later.
 - `copyOk` means that the download was started. Whether it was kept is not known.
-- `draw` counts slides and sheets painted after the first, which belongs to the opening.
+- `draw` counts slides and areas of a sheet painted after the first, which belongs to the opening.
 - Word's shortcuts reach the document without a command, so a change right after one is counted as
   that shortcut's action, and as `other` when the shortcut is not listed in `wordAnalytics.ts`.
+
+**Excel** ([`sheetAnalytics.ts`](../../apps/web/src/scient/sheets/sheetAnalytics.ts)) is told by the
+open workbook of each command and what came of it.
+
+- Every cell that is entered is one `type`, or one `formula` when it starts with `=`; there are no
+  runs of typing. A cell chosen from its list is `choose-item`. Whether a text starts with `=` is
+  all that is looked at, and it stays in the window. Which functions are used is not recorded.
+- An edit that changes nothing, such as entering what is already there, counts as neither. One that
+  is left out because the one before it was refused is not a second problem.
+- The reason of a refusal is `why`, a closed code beside its text (`RefusalWhy` in
+  [`session.ts`](../../packages/scient-sheets/src/session.ts)). The text can quote the file, as a
+  rule's own message does, and is never sent. A refusal added later must name its code to compile.
+  `conditional-format` also stands for a validation rule that cannot be moved, and `chart` for a
+  picture.
+- A workbook that can only be read, or that another window has open, shows in the editor all the
+  same. For editing it did not open: `failed` with `unsupported` or `other-window`.
+- A file that changed outside is a `merge` problem once, when the person is asked, and `mergeOk`
+  when their edits went into it. Discarding them is no `mergeOk`. A second one, `refused`, says that
+  not all of them had a place there. Opening the file anew for this is no new `office.opened`, and
+  the session goes on.
+- `draftOk` is an opening that brought back edits from before, or edits that could be stored on the
+  computer after all.
+- `copy` and `cut` can fail (`engine`, `too-many`) though a copy is no edit: those problems are in
+  `editProblems`.
+- The reader of a project workbook gets rows from the server, not the file, so it reports no _file_.
+- The cell being typed in when the file is closed is kept, but not counted.
 
 **Agents** edit Word through `scient_word_edit` and `scient_word_undo`. Both are in
 `SCIENT_ACTION_TOOLS`, so each call is one `mcp.tool.invoked` with the reason of a refusal in

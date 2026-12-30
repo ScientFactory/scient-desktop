@@ -62,7 +62,7 @@ export function replay(book: SheetBook, commands: readonly KeptCommand[], saved 
       left.push(index);
       if (never) refused.push(refusalOf(asked, never));
       else if (asked.kind === "enter")
-        refused.push({ cell: placeOf(asked), reason: `(${asked.text})` });
+        refused.push({ cell: placeOf(asked), reason: `(${asked.text})`, why: "changed" });
       accepted = false;
       continue;
     }
@@ -94,7 +94,11 @@ export function replay(book: SheetBook, commands: readonly KeptCommand[], saved 
       if (!same) {
         if (here) book.takeBack();
         here = false;
-        refused.push({ cell: placeOf(asked), reason: "It would not be the same edit now" });
+        refused.push({
+          cell: placeOf(asked),
+          reason: "It would not be the same edit now",
+          why: "changed",
+        });
       }
     } else if (here) ran.push(asked);
     if (!here) left.push(index);
@@ -118,7 +122,8 @@ export function replay(book: SheetBook, commands: readonly KeptCommand[], saved 
 function refusalOf(command: SheetCommand, first: Refusal | undefined): Refusal {
   const cell = placeOf(command);
   const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
-  return { cell, reason: reason.filter(Boolean).join(": ") };
+  // One kept by an earlier version of Scient has no `why`.
+  return { cell, reason: reason.filter(Boolean).join(": "), why: first?.why ?? "changed" };
 }
 
 /** The cells a command is about, as they are called on their sheet. */
