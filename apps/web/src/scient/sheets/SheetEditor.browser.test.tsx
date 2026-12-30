@@ -143,6 +143,158 @@ it("shows what the cell holds in the formula bar, where it can be typed as well"
   expect(document.activeElement).toBe(inCell);
 });
 
+it("puts the cells that are pointed at in a formula, where they can stand", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const field = root.querySelector("textarea")!;
+  const mouse = (type: string, row: number, col: number, more: PointerEventInit = {}) => {
+    const at = grid.rect({ top: row, left: col, bottom: row, right: col })!;
+    const { left, top } = root.getBoundingClientRect();
+    const clientX = left + at.left + at.width / 2;
+    const clientY = top + at.top + at.height / 2;
+    const how = { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX, clientY };
+    root.dispatchEvent(new PointerEvent(type, { ...how, ...more }));
+  };
+  const click = (row: number, col: number, more?: PointerEventInit) => {
+    mouse("pointerdown", row, col, more);
+    mouse("pointerup", row, col, more);
+  };
+  root.setPointerCapture = () => undefined;
+  root.focus();
+  grid.select({ row: 4, col: 1 });
+  await userEvent.keyboard("=");
+  click(2, 1);
+  await until(() => expect(field.value).toBe("=B3"));
+  // Another cell takes its place until something else is typed.
+  click(0, 0);
+  await until(() => expect(field.value).toBe("=A1"));
+  await userEvent.keyboard("+SUM(");
+  mouse("pointerdown", 0, 1);
+  mouse("pointermove", 2, 2);
+  mouse("pointerup", 2, 2);
+  await until(() => expect(field.value).toBe("=A1+SUM(B1:C3"));
+  expect(JSON.parse(localStorage.getItem(typing()[0]!)!)).toMatchObject({
+    entries: [{ at: { row: 4, col: 1 }, text: "=A1+SUM(B1:C3" }],
+  });
+  await userEvent.keyboard(")+{ArrowUp}{Shift>}{ArrowUp}{/Shift}");
+  await until(() => expect(field.value).toBe("=A1+SUM(B1:C3)+B3:B4"));
+  await userEvent.keyboard("{ArrowRight}");
+  await until(() => expect(field.value).toBe("=A1+SUM(B1:C3)+C3"));
+  await userEvent.keyboard("{Enter}");
+  await until(() => expect(cell("B5")?.textContent).toBe(`${101 + 1215 + 303}`));
+  expect(grid.active()).toEqual({ row: 5, col: 1 });
+  // After a whole reference a click enters the formula, as it did.
+  await userEvent.keyboard("=A1");
+  click(8, 3);
+  await until(() => expect(cell("B6")?.textContent).toBe("101"));
+  expect(grid.active()).toEqual({ row: 8, col: 3 });
+});
+
+it("points at cells of another sheet, and goes back to enter the formula", async () => {
+  await using sheet = await openSheet();
+  const { root, grid, panel } = sheet;
+  const tab = (name: string) =>
+    [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (one) => one.textContent === name,
+    )!;
+  const shows = (index: string) =>
+    until(() => {
+      const now = panel.querySelector<HTMLElement>('[role="grid"]')!;
+      expect(now.dataset.sheet).toBe(index);
+      expect(document.activeElement).toBe(now.querySelector("textarea"));
+    });
+  const b5 = () => panel.querySelector('[role="gridcell"][aria-label="B5"]')?.textContent;
+  root.focus();
+  grid.select({ row: 4, col: 1 });
+  await userEvent.keyboard("={ArrowUp}");
+  tab("Mia's mice").click();
+  await shows("1");
+  await userEvent.keyboard("{Escape}");
+  await shows("0");
+  expect(panel.querySelector('[aria-label="Undo"]')!.ariaDisabled).toBe("true");
+  await userEvent.keyboard("=A1+");
+  tab("Mia's mice").click();
+  await shows("1");
+  const text = () =>
+    panel.querySelector<HTMLTextAreaElement>("[data-sheet-toolbar] textarea")!.value;
+  expect(text()).toBe("=A1+");
+  expect(typing()).toHaveLength(1);
+  await userEvent.keyboard("{ArrowRight}");
+  await until(() => expect(text()).toBe("=A1+'Mia''s mice'!B1"));
+  await userEvent.keyboard("{Enter}");
+  await shows("0");
+  await until(() => expect(b5()).toBe("109"));
+  expect(typing()).toEqual([]);
+  // After a click on a tab the keys go to the cells. Arrow keys on the tabs stay there.
+  await userEvent.click(tab("Mia's mice"));
+  await shows("1");
+  tab("Mia's mice").focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await until(() =>
+    expect(panel.querySelector<HTMLElement>('[role="grid"]')!.dataset.sheet).toBe("0"),
+  );
+  expect(document.activeElement).toBe(tab("Measurements"));
+});
+
+it("keeps what is typed right after a formula out of the sheet it took cells from", async () => {
+  await using sheet = await openSheet();
+  const { root, grid, panel } = sheet;
+  const tab = (name: string) =>
+    [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+      (one) => one.textContent === name,
+    )!;
+  const cell = (name: string) =>
+    panel.querySelector(`[role="gridcell"][aria-label="${name}"]`)?.textContent;
+  const shows = (index: string) =>
+    until(() =>
+      expect(panel.querySelector<HTMLElement>('[role="grid"]')!.dataset.sheet).toBe(index),
+    );
+  // All in the same moment, before the grid paints or another sheet can be on show.
+  const press = (keys: readonly string[]) => {
+    const field = panel.querySelector<HTMLTextAreaElement>('[role="grid"] textarea')!;
+    for (const key of keys) {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      if (key.length > 1 || event.defaultPrevented) continue;
+      field.setRangeText(key, field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, data: key }));
+    }
+  };
+  const bar = () => panel.querySelector<HTMLTextAreaElement>("[data-sheet-toolbar] textarea")!;
+  root.focus();
+  grid.select({ row: 4, col: 1 });
+  await userEvent.keyboard("=");
+  tab("Mia's mice").click();
+  await shows("1");
+  await userEvent.keyboard("{ArrowRight}");
+  press(["Enter", "9", "9", "Enter", "7"]);
+  await shows("0");
+  await until(() => expect(cell("B6")).toBe("99"));
+  expect(cell("B5")).toBe("8");
+  await userEvent.keyboard("{Enter}");
+  await until(() => expect(cell("B7")).toBe("7"));
+
+  // The last arrow counts, also when Enter comes before the grid paints.
+  sheet.shown().select({ row: 7, col: 1 });
+  press(["=", "ArrowUp"]);
+  await until(() => expect(bar().value).toBe("=B7"));
+  press(["ArrowUp", "Enter"]);
+  await until(() => expect(cell("B8")).toBe("99"));
+
+  // What was selected in the bar is replaced from the other sheet, though nothing was typed yet.
+  sheet.shown().select({ row: 4, col: 1 });
+  await until(() => expect(bar().value).toBe("='Mia''s mice'!B1"));
+  await userEvent.click(bar());
+  await until(() => expect(bar().readOnly).toBe(false));
+  bar().setSelectionRange(1, bar().value.length);
+  tab("Mia's mice").click();
+  await shows("1");
+  expect(cell("B1")).toBe("8");
+  press(["ArrowRight"]);
+  await until(() => expect(bar().value).toMatch(/^='Mia''s mice'![A-C]1$/));
+});
+
 it("goes on in the formula bar with what was begun in the cell, and types nothing before the cell has answered", async () => {
   await using sheet = await openSheet();
   const { root, grid, panel } = sheet;

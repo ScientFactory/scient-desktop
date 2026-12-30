@@ -185,8 +185,15 @@ export default function Spreadsheet(props: {
       else engine.close();
     };
   }, [source, view, onDetails, onError, resume, editing]);
-  // SCIENT-FORK: `selection` replaces the target's own cell, as a quote's range does.
-  const show = (sheet: number, target?: CellAddr, selection?: Selection) => {
+  // SCIENT-FORK:START — `selection` replaces the target's own cell, as a quote's range does. After a
+  // click on its tab the keys go to the cells of a sheet that can be edited, as in Excel.
+  const show = (
+    sheet: number,
+    target?: CellAddr,
+    selection?: Selection,
+    clicked?: HTMLElement | undefined,
+  ) => {
+    // SCIENT-FORK:END
     if (!preview) return;
     const { opened } = preview;
     picking.current?.abort();
@@ -200,6 +207,7 @@ export default function Spreadsheet(props: {
     if (sheet === opened.layout.info.activeSheet) {
       // SCIENT-FORK: a quote on the sheet shown selects its cells there.
       if (selection) setPreview({ opened: { ...opened, target, selection } });
+      if (clicked) sheetView.current?.focus({ preventScroll: true }); // SCIENT-FORK
       return;
     }
     const controller = new AbortController();
@@ -211,7 +219,11 @@ export default function Spreadsheet(props: {
           const root = sheetView.current;
           const focusGrid =
             target !== undefined && root?.contains(root.ownerDocument.activeElement);
-          setPreview({ opened: { ...opened, layout, target, selection, focusGrid } }); // SCIENT-FORK
+          const tabFocused = clicked !== undefined && clicked === document.activeElement; // SCIENT-FORK
+          editing?.turning(); // SCIENT-FORK
+          setPreview({
+            opened: { ...opened, layout, target, selection, focusGrid: focusGrid || tabFocused },
+          }); // SCIENT-FORK
         }
       })
       .catch(() => {
@@ -326,7 +338,11 @@ export default function Spreadsheet(props: {
             role="tab"
             aria-selected={tab.index === opened.layout.info.activeSheet}
             tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
-            onClick={() => show(tab.index)}
+            // SCIENT-FORK: a click that comes from the keyboard has no count, and leaves the focus here.
+            onClick={(event) => {
+              const clicked = editing && event.detail > 0 ? event.currentTarget : undefined;
+              show(tab.index, undefined, undefined, clicked);
+            }}
             dir={textDirection(tab.name)}
             className="h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4"
           >
@@ -922,7 +938,7 @@ function SpreadsheetGrid(props: {
       // While editing, only a right-click asks: the next cells must stay free to type in.
       if (dragged && !editing) offer(event.clientX);
       // SCIENT-FORK:END
-      const start = pressed;
+      const start = editing?.snapshot().typing ? undefined : pressed; // SCIENT-FORK: pointing for a formula follows no link
       pressed = undefined;
       const found = hit(event);
       if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
@@ -1120,10 +1136,19 @@ function SpreadsheetGrid(props: {
     const detach = editing?.attach(
       {
         sheet,
+        name: info.sheetNames[sheet] ?? "",
         root,
         headers,
         active: origin,
         range,
+        picked: () => {
+          const { top, left, bottom, right } = range();
+          const merged = layout.merges.some(
+            (one) =>
+              one.top === top && one.left === left && one.bottom === bottom && one.right === right,
+          );
+          return merged ? { top, left, bottom: top, right: left } : { top, left, bottom, right };
+        },
         used: () => used,
         rect: (cells) => {
           const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));

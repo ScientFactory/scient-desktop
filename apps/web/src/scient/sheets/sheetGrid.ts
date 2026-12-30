@@ -12,12 +12,15 @@ export interface SheetRect {
 /** What the editor needs of the grid that shows a sheet. */
 export interface SheetGridHandle {
   readonly sheet: number;
+  readonly name: string;
   /** The scrolling element. It has the focus while the sheet does. */
   readonly root: HTMLDivElement;
   readonly headers: { readonly width: number; readonly height: number };
   /** The cell that typing goes to. */
   active(): CellAddr;
   range(): CellRange;
+  /** The selected cells as a formula names them: a merged cell by its first. */
+  picked(): CellRange;
   used(): CellRange | undefined;
   /** Where cells are now, which may be past the edges; undefined when they are far away. */
   rect(cells: CellRange): SheetRect | undefined;

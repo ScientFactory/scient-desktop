@@ -1,5 +1,6 @@
 import { makeWorkbook, numberCell } from "@scientfactory/scient-sheets/testing";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { StrictMode } from "react";
 import { expect, vi } from "vite-plus/test";
 
 import Spreadsheet from "~/components/files/office/Spreadsheet";
@@ -28,7 +29,10 @@ export async function openSheet(
       `<row r="${i + 1}">${Array.from("ABCDEFGHIJKLMNOPQRST", (col, j) => numberCell(col + (i + 1), (i + 1) * 100 + j + 1)).join("")}</row>`,
   );
   const bytes = new Uint8Array(
-    makeWorkbook({ Measurements: `<sheetData>${rows.join("")}</sheetData>` }),
+    makeWorkbook({
+      Measurements: `<sheetData>${rows.join("")}</sheetData>`,
+      "Mia's mice": `<sheetData><row r="1">${numberCell("A1", 7)}${numberCell("B1", 8)}</row></sheetData>`,
+    }),
   ).buffer;
   const panel = document.createElement("div");
   panel.style.cssText = "display:flex;width:720px;height:440px";
@@ -47,26 +51,29 @@ export async function openSheet(
   };
   cleanup.use(
     await render(
-      <SheetEditContext
-        value={{
-          file,
-          open: (original) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
-          Editor: SheetEditor,
-          Toolbar: SheetToolbar,
-          reload: vi.fn(),
-          onDocument: (opened) => {
-            sheet = opened;
-          },
-        }}
-      >
-        <Spreadsheet
-          bytes={bytes}
-          original={bytes}
-          view={{ digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } }}
-          onDetails={vi.fn()}
-          onError={onError}
-        />
-      </SheetEditContext>,
+      // As in the app: development builds mount everything twice.
+      <StrictMode>
+        <SheetEditContext
+          value={{
+            file,
+            open: (original) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
+            Editor: SheetEditor,
+            Toolbar: SheetToolbar,
+            reload: vi.fn(),
+            onDocument: (opened) => {
+              sheet = opened;
+            },
+          }}
+        >
+          <Spreadsheet
+            bytes={bytes}
+            original={bytes}
+            view={{ digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } }}
+            onDetails={vi.fn()}
+            onError={onError}
+          />
+        </SheetEditContext>
+      </StrictMode>,
       { container: panel },
     ),
   );
@@ -83,5 +90,7 @@ export async function openSheet(
     await until(() => expect(canvas.clientWidth).toBe(root.clientWidth));
   };
   const dispose = cleanup.move();
-  return { root, grid, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
+  /** The grid on show now, which is another one for each sheet. */
+  const shown = () => sheet!.snapshot().grid!;
+  return { root, grid, shown, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
 }

@@ -4,9 +4,12 @@ import {
   type CellBox,
   type CellPoint,
   parseDelimited,
+  referenceSpot,
+  referenceTo,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
+  type Span,
 } from "@scientfactory/scient-sheets";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { part, plural, useGT } from "gt-react";
@@ -28,6 +31,7 @@ import { registerShortcutClaim } from "~/scient/keyboard/ownership";
 
 import { type Clip, pasted } from "./sheetClipboard";
 import {
+  type ComingBack,
   type CopiedCells,
   type SheetDocument,
   type SheetState,
@@ -45,13 +49,17 @@ export function SheetEditor({ editing }: { readonly editing: SheetDocument }) {
 }
 
 interface Typing {
+  /** Another than the one on show while a formula takes cells from there. */
+  readonly sheet: number;
   readonly at: CellPoint;
   /** `over` replaces the cell, and arrows leave it. `into` changes what is there, and arrows move in it. */
   readonly how: "over" | "into";
   /** What the cell holds, when the text began as that. */
-  readonly was?: string;
+  readonly was?: string | undefined;
 }
 
+type Entering = Promise<SheetResult | undefined>;
+const still = { down: 0, across: 0 };
 const boxOf = ({ row, col }: CellPoint): CellBox => ({
   top: row,
   left: col,
@@ -106,7 +114,14 @@ function CellEditor(props: {
   const outline = useRef<HTMLDivElement>(null);
   const beside = useRef<HTMLDivElement>(null);
   const arrow = useRef<HTMLDivElement>(null);
-  const [typing, setTyping] = useState<Typing>();
+  const [typing, setTyping] = useState<Typing | undefined>(() => {
+    const { aside } = editing;
+    return aside && { ...aside.entry, how: aside.how, was: aside.was };
+  });
+  /** The field that was typed in last. */
+  const used = useRef<HTMLTextAreaElement>(null);
+  /** The part of the formula that the selected cells take, and what they were last called there. */
+  const pointing = useRef<Span & { readonly called: string }>(undefined);
   const [refused, setRefused] = useState<{ readonly at: CellPoint; readonly reason: string }>();
   const [active, setActive] = useState<CellPoint>(() => grid.active());
   const [found, setFound] = useState<{
@@ -123,6 +138,33 @@ function CellEditor(props: {
   const cell = found?.at.row === active.row && found.at.col === active.col ? found : undefined;
   const items = cell?.items ?? [];
 
+  const called = () =>
+    referenceTo(grid.picked(), typing && typing.sheet !== sheet ? grid.name : undefined);
+  /** Puts the selected cells in the formula. */
+  const point = ({ start, end }: Span) => {
+    const field = input.current;
+    if (!field || !typing) return;
+    const name = called();
+    const text = field.value.slice(0, start) + name + field.value.slice(end);
+    pointing.current = { start, end: start + name.length, called: name };
+    for (const one of [field, bar.current]) {
+      write(one, text);
+      one?.setSelectionRange(start + name.length, start + name.length);
+    }
+    editing.typed({ kind: "enter", sheet: typing.sheet, at: typing.at, text });
+  };
+  /** The formula follows the selection when the grid paints. Whatever takes its text before that calls this first. */
+  const follow = () => {
+    if (typing && pointing.current && called() !== pointing.current.called) point(pointing.current);
+  };
+  /** Where the next cell pointed at goes: in the place of the last one, or where a reference can stand. */
+  const spot = (): Span | undefined => {
+    const field = used.current ?? input.current;
+    if (!typing || !field) return undefined;
+    const { selectionStart: start, selectionEnd: end, value } = field;
+    const last = pointing.current;
+    return last && start === end && end === last.end ? last : referenceSpot(value, { start, end });
+  };
   const shownIn = ({ row, col }: CellPoint) =>
     found?.at.row === row && found.at.col === col ? found.text : "";
   const place = useEffectEvent(() => {
@@ -149,7 +191,8 @@ function CellEditor(props: {
     };
     const now = grid.active();
     if (now.row !== active.row || now.col !== active.col) setActive(now);
-    const cell = rect(boxOf(typing?.at ?? now));
+    follow();
+    const cell = typing && typing.sheet !== sheet ? undefined : rect(boxOf(typing?.at ?? now));
     if (!typing) write(bar.current, shownIn(now));
     field.style.left = `${cell?.left ?? 0}px`;
     field.style.top = `${cell?.top ?? 0}px`;
@@ -234,7 +277,10 @@ function CellEditor(props: {
   useLayoutEffect(() => place());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas needs the live edit even before the first keystroke in F2 mode
-  useLayoutEffect(() => typing && grid.keepEditing(boxOf(typing.at)), [grid, typing]);
+  useLayoutEffect(
+    () => (typing?.sheet === sheet ? grid.keepEditing(boxOf(typing.at)) : undefined),
+    [grid, sheet, typing],
+  );
 
   const begin = useEffectEvent((next: Typing, text?: string) => {
     const field = input.current;
@@ -245,6 +291,12 @@ function CellEditor(props: {
   const end = useEffectEvent(() => {
     if (document.activeElement === bar.current) input.current?.focus({ preventScroll: true });
     write(input.current, "");
+    pointing.current = undefined;
+    used.current = null;
+    // Pointing went to other cells.
+    const now = grid.active();
+    if (typing?.sheet === sheet && (typing.at.row !== now.row || typing.at.col !== now.col))
+      grid.select(typing.at);
     editing.typed(undefined);
     setTyping(undefined);
     setRefused(undefined);
@@ -265,9 +317,9 @@ function CellEditor(props: {
   const run = useEffectEvent((command: SheetCommand) =>
     told(editing.run(command), "at" in command ? command.at : undefined),
   );
-  const enter = useEffectEvent(async (at: CellPoint, text: string, item?: number) => {
-    const chosen = item === undefined ? {} : { item };
-    const result = await editing.run({ kind: "enter", sheet, at, text, ...chosen });
+  /** Gives what was refused back to its cell. */
+  const entered = useEffectEvent(async (at: CellPoint, text: string, ran: Entering) => {
+    const result = await ran;
     if (!result || result.ok) return true;
     const reason = result.refused[0]?.reason ?? "";
     // Someone already typing in another cell is not pulled back; what was refused is shown beside its cell.
@@ -276,20 +328,30 @@ function CellEditor(props: {
       return false;
     }
     grid.select(at);
-    begin({ at, how: "into" }, text);
+    begin({ sheet, at, how: "into" }, text);
     editing.typed({ kind: "enter", sheet, at, text });
     setRefused({ at, reason });
     return false;
   });
+  const enter = useEffectEvent(async (at: CellPoint, text: string, item?: number) => {
+    const chosen = item === undefined ? {} : { item };
+    return entered(at, text, editing.run({ kind: "enter", sheet, at, text, ...chosen }));
+  });
   /** Enters what is being typed. The field is free for the next cell at once. */
   const commit = useEffectEvent(async () => {
     if (!typing) return true;
+    follow();
     const text = input.current?.value ?? "";
     // First on its way to the workbook, and only then no longer typing: at no moment is it neither.
     const same = typing.how === "into" && text === typing.was;
-    const entered = same ? true : enter(typing.at, text);
+    const { sheet: on, at } = typing;
+    const took = same
+      ? true
+      : on === sheet
+        ? enter(at, text)
+        : editing.enterLeft({ kind: "enter", sheet: on, at, text });
     end();
-    return entered;
+    return took;
   });
   const change = useEffectEvent(async () => {
     const at = grid.active();
@@ -298,14 +360,17 @@ function CellEditor(props: {
     const now = grid.active();
     if (inBar !== (document.activeElement === bar.current)) return;
     if (!found || input.current?.value || now.row !== at.row || now.col !== at.col) return;
-    begin({ at, how: "into", was: found.text }, found.text);
+    begin({ sheet, at, how: "into", was: found.text }, found.text);
   });
   /** What was just typed in one of the two fields is in both. */
   const took = useEffectEvent((from: HTMLTextAreaElement) => {
     const at = typing?.at ?? grid.active();
-    if (!typing) begin({ at, how: "over" });
+    if (editing.comingBack) return;
+    if (!typing) begin({ sheet, at, how: "over" });
+    pointing.current = undefined;
+    used.current = from;
     for (const one of [input.current, bar.current]) write(one, from.value);
-    editing.typed({ kind: "enter", sheet, at, text: from.value });
+    editing.typed({ kind: "enter", sheet: typing?.sheet ?? sheet, at, text: from.value });
     if (refused) setRefused(undefined);
     // Otherwise it is placed with the next render, which is the first to know of the typing.
     if (typing) place();
@@ -317,6 +382,46 @@ function CellEditor(props: {
       home.current = undefined;
     }
     grid.step(down, across);
+  });
+  /** Ends a formula that is written on over another sheet than its own, and goes back there. */
+  const goBack = useEffectEvent(
+    ({ sheet, at }: Typing, step?: { down: number; across: number }) => {
+      follow();
+      const text = input.current?.value ?? "";
+      const ran = step && editing.run({ kind: "enter", sheet, at, text });
+      end();
+      const steps = step ? [step] : [];
+      editing.comeBack({ sheet, at, steps, ...(ran && { entered: { text, ran } }) });
+    },
+  );
+  /** Keys that come before the sheet is back are kept for the cells there. */
+  const ahead = useEffectEvent((event: KeyboardEvent, back: ComingBack) => {
+    const text = event.key.length === 1 && !(event.metaKey || event.ctrlKey);
+    const field = input.current;
+    event.stopImmediatePropagation();
+    if (text || !field) return;
+    event.preventDefault();
+    if (event.key === "Escape") field.value = "";
+    if (event.key !== "Enter" && event.key !== "Tab") return;
+    const by = event.shiftKey ? -1 : 1;
+    const [down, across] = event.key === "Enter" ? [by, 0] : [0, by];
+    const typed = field.value === "" ? {} : { text: field.value };
+    field.value = "";
+    editing.goingBack({ ...back, steps: [...back.steps, { ...typed, down, across }] });
+  });
+  /** Whether an arrow or a page key points at a cell now instead of moving the cursor or entering the text. */
+  const aimed = useEffectEvent((event: KeyboardEvent) => {
+    const arrow = event.key.startsWith("Arrow");
+    if (!typing || event.altKey || event.target === bar.current) return false;
+    if (!arrow && !["Home", "End", "PageUp", "PageDown"].includes(event.key)) return false;
+    const at = spot();
+    const goesOn = at !== undefined && at === pointing.current;
+    if (!at || !(goesOn || (arrow && typing.how === "over"))) return false;
+    if (!goesOn) {
+      if (typing.sheet === sheet) grid.select(typing.at);
+      pointing.current = { ...at, called: called() };
+    }
+    return true;
   });
   const choose = useEffectEvent((box: CellBox) =>
     grid.select({
@@ -356,6 +461,9 @@ function CellEditor(props: {
       event.preventDefault();
       event.stopImmediatePropagation();
     };
+    const { comingBack } = editing;
+    if (comingBack) return ahead(event, comingBack);
+    follow();
     if (pressed("s") && !event.shiftKey) {
       done();
       void editing.save();
@@ -379,12 +487,23 @@ function CellEditor(props: {
         if (field) took(field);
       } else if (event.key === "Enter" || event.key === "Tab") {
         done();
-        void commit();
         const by = event.shiftKey ? -1 : 1;
+        if (typing.sheet !== sheet) {
+          const enter = event.key === "Enter";
+          return goBack(typing, { down: enter ? by : 0, across: enter ? 0 : by });
+        }
+        void commit();
         step(event.key === "Enter" ? by : 0, event.key === "Tab" ? by : 0);
       } else if (event.key === "Escape") {
         done();
-        end();
+        if (typing.sheet !== sheet) goBack(typing);
+        else end();
+      } else if (event.key === "F2") {
+        done();
+        pointing.current = undefined;
+        setTyping({ ...typing, how: typing.how === "over" ? "into" : "over" });
+      } else if (aimed(event)) {
+        // The grid moves the selection, and the formula follows it.
       } else if (
         typing.how === "over" &&
         event.key.startsWith("Arrow") &&
@@ -438,6 +557,18 @@ function CellEditor(props: {
 
   const press = useEffectEvent((event: PointerEvent) => {
     if (event.target instanceof Node && layer.current?.contains(event.target)) return;
+    editing.goingBack(undefined);
+    follow();
+    const at = event.button === 0 ? spot() : undefined;
+    if (at) {
+      // The same cell can be pointed at again. A press on a scrollbar points at nothing.
+      const { left, top } = root.getBoundingClientRect();
+      const inside =
+        event.clientX < left + root.clientWidth && event.clientY < top + root.clientHeight;
+      pointing.current = { ...at, called: inside && grid.cellAt(event) ? "" : called() };
+      setRefused(undefined);
+      return;
+    }
     void commit();
     setRefused(undefined);
     home.current = undefined;
@@ -448,10 +579,50 @@ function CellEditor(props: {
   });
   const leave = useEffectEvent(() => {
     // The sheet or the file gives way while a cell is typed in: what is there is entered, not lost.
+    const { comingBack } = editing;
+    if (comingBack) {
+      const text = input.current?.value;
+      if (text)
+        editing.goingBack({ ...comingBack, steps: [...comingBack.steps, { ...still, text }] });
+      return;
+    }
+    if (editing.aside || !typing) return;
+    follow();
     const text = input.current?.value ?? "";
-    if (typing && text !== (typing.how === "over" ? "" : typing.was))
-      void editing.enterLeft({ kind: "enter", sheet, at: typing.at, text });
+    const entry = { kind: "enter", sheet: typing.sheet, at: typing.at, text } as const;
+    const at = spot();
+    if (at && editing.setAside({ entry, how: typing.how, was: typing.was, spot: at })) return;
+    if (text !== (typing.how === "over" ? "" : typing.was)) void editing.enterLeft(entry);
   });
+
+  const arrive = useEffectEvent(({ at, entered: first, steps }: ComingBack) => {
+    grid.select(at);
+    if (first) void entered(at, first.text, first.ran);
+    for (const { text, down, across } of steps) {
+      const here = grid.active();
+      if (down === 0 && across === 0 && text !== undefined) {
+        begin({ sheet, at: here, how: "over" }, text);
+        editing.typed({ kind: "enter", sheet, at: here, text });
+      } else if (text !== undefined) void enter(here, text);
+      grid.step(down, across);
+    }
+    input.current?.focus({ preventScroll: true });
+  });
+  const goOn = useEffectEvent(() => {
+    const { aside, comingBack } = editing;
+    editing.goingBack(undefined);
+    if (comingBack?.sheet === sheet) return arrive(comingBack);
+    if (!aside || !typing) return;
+    if (typing.sheet === sheet) grid.select(typing.at);
+    for (const one of [input.current, bar.current]) {
+      write(one, aside.entry.text);
+      one?.setSelectionRange(aside.spot.end, aside.spot.end);
+    }
+    pointing.current = { ...aside.spot, called: called() };
+    input.current?.focus({ preventScroll: true });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- goes on with the formula that was being written on another sheet
+  useEffect(() => goOn(), []);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the grid's own element, before the grid's native listeners, and places the editor each time the grid paints
   useEffect(() => {
@@ -545,6 +716,7 @@ function CellEditor(props: {
           aria-label={gt`Formula bar, cell ${{ cell: name }}`}
           className="absolute inset-x-0 top-0 z-20 h-7 w-full resize-none overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 font-sans text-sm leading-tight [text-align:var(--start)] whitespace-pre text-foreground outline-none select-text hover:border-border focus:field-sizing-content focus:h-auto focus:max-h-40 focus:min-h-7 focus:overflow-y-auto focus:border-ring focus:bg-popover focus:wrap-anywhere focus:whitespace-pre-wrap"
           onFocus={() => {
+            used.current = bar.current;
             if (typing) setTyping({ ...typing, how: "into" });
             else void change();
           }}
@@ -553,8 +725,9 @@ function CellEditor(props: {
           }}
           onBlur={(event) => {
             // Only looked at, it is no reason to keep the cell open.
-            const same = typing?.how === "into" && event.currentTarget.value === typing.was;
-            if (same && event.relatedTarget !== input.current) end();
+            const same = event.currentTarget.value === typing?.was && !pointing.current && !spot();
+            const to = event.relatedTarget;
+            if (same && !(to instanceof Node && root.contains(to))) end();
           }}
           onInput={(event) => took(event.currentTarget)}
           onPaste={(event) => {
@@ -597,7 +770,7 @@ function CellEditor(props: {
             refused && typing && "border-destructive",
           )}
           onCompositionStart={() => {
-            if (!typing) begin({ at: grid.active(), how: "over" });
+            if (!typing) begin({ sheet, at: grid.active(), how: "over" });
           }}
           onInput={(event) => {
             took(event.currentTarget);
