@@ -132,8 +132,11 @@ describe("edits kept from an earlier window", () => {
     // What was undone before an edit stays undone, also if that edit is left out or was a size without an answer.
     for (const later of [wide, { ...enter("B4", "999"), outcome: "then" }]) {
       const session = open(book(30));
-      replay(session, [seven!, undo, later]);
+      const { ran } = replay(session, [seven!, undo, later]);
       expect(session.canRedo).toBe(false);
+      const again = open(book(30));
+      replay(again, ran);
+      expect(again.canRedo).toBe(false);
     }
     // So many cells are only known until something is done to them. That was so for the worker, too.
     const many: KeptCommand = {

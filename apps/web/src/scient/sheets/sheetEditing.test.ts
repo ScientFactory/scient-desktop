@@ -83,6 +83,7 @@ function worker(): Engine {
         session = openForEditing(input.edit);
         return { editable: true, layout: layout() };
       }
+      if (method === "show") return layout();
       if (method === "copy") {
         const { top, left, bottom, right } = input.range;
         const read = session!.workbook.readCells({
@@ -3103,6 +3104,104 @@ describe("steps right after each other", () => {
       await document.save();
       await document.close();
       expect(values(1).slice(0, 3)).toEqual(["1", "102", "999"]);
+    },
+  );
+
+  it.each(["opened", "left again"])(
+    "does what is asked for while the edits are still coming back after them, with the file %s",
+    async (what) => {
+      disk = new Uint8Array(limited());
+      const document = await open();
+      await run(document, enter("A1", "7"));
+      await document.save();
+      await run(document, enter("B1", "42"));
+      void document.close();
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      const next = worker() as { call(...asked: readonly unknown[]): Promise<unknown> };
+      const calls: unknown[] = [];
+      const slow = {
+        call: async (...asked: readonly unknown[]) => {
+          calls.push(asked[0]);
+          if (asked[0] === "open") await held;
+          (asked[2] as { signal?: AbortSignal } | undefined)?.signal?.throwIfAborted();
+          return next.call(...asked);
+        },
+      } as unknown as Engine;
+      const leaving = new AbortController();
+      const input = { bytes: document["original"].slice(0) } as Parameters<
+        SheetDocument["open"]
+      >[1];
+      const opening = document.open(slow, input, leaving.signal);
+      // The first is asked for while the view before is still being closed.
+      const asked: Promise<unknown>[] = [document.run(enter("C1", "444"))];
+      await until(() => expect(calls).toContain("open"));
+      const { mark } = copy(document, "A1:B1");
+      asked.push(document.run(enter("A1", "8")), paste(document, coming(mark), "D1:D1"));
+      const again = what === "left again";
+      if (again) {
+        leaving.abort();
+        void document.close();
+        // It takes a while until the opening is over.
+        let looks = 0;
+        await until(() => expect(++looks).toBeGreaterThan(3));
+      } else asked.push(document.save());
+      release();
+      const [opened] = await Promise.allSettled([opening, ...asked]);
+      expect(opened.status).toBe(again ? "rejected" : "fulfilled");
+      const edits = calls.lastIndexOf("edit");
+      // What is shown then has the edits too.
+      if (!again)
+        expect([calls.indexOf("replay") < edits, calls.indexOf("show") > edits]).toEqual([
+          true,
+          true,
+        ]);
+      const last = again ? await open() : document;
+      expect(last.snapshot()).toMatchObject({ dirty: again, message: undefined });
+      await last.save();
+      await last.close();
+      expect(values(1)).toEqual(["8", "42", "444", "7", "42"]);
+    },
+  );
+
+  it("stays closed when it is left again before the view before was done, and keeps what was typed", async () => {
+    disk = new Uint8Array(limited());
+    const document = await open();
+    await run(document, enter("A1", "7"));
+    void document.close();
+    const input = { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1];
+    const opening = document.open(worker(), input, new AbortController().signal);
+    const asked = [opening, document.run(enter("C1", "444")), document.close()];
+    const [opened] = await Promise.allSettled(asked);
+    expect(opened).toMatchObject({ status: "rejected" });
+    const again = await open();
+    await again.save();
+    await again.close();
+    expect(values(1).slice(0, 3)).toEqual(["7", "102", "444"]);
+  });
+
+  it.each(["only to be read", "not at all"])(
+    "names what was typed while the file opened again, if it opens %s",
+    async (how) => {
+      disk = new Uint8Array(limited());
+      const document = await open();
+      void document.close();
+      const next = worker() as { call(...asked: readonly unknown[]): Promise<object> };
+      const other = {
+        call: async (method: string, ...asked: readonly unknown[]) => {
+          if (method === "open" && how === "not at all") throw new Error("gone");
+          const reply = await next.call(method, ...asked);
+          return method === "open" ? { ...reply, editable: false } : reply;
+        },
+      } as unknown as Engine;
+      const input = { bytes: document["original"].slice(0) } as Parameters<
+        SheetDocument["open"]
+      >[1];
+      const opening = document.open(other, input, new AbortController().signal);
+      const [, asked] = await Promise.allSettled([opening, document.run(enter("C1", "444"))]);
+      expect(asked).toMatchObject({ value: { ok: false } });
+      if (how === "only to be read")
+        expect(document.snapshot().message).toMatchObject({ kind: "refused", cell: "C1 444" });
+      await document.close();
     },
   );
 

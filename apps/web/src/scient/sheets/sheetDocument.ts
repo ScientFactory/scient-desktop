@@ -5,6 +5,7 @@ import {
   type CellPoint,
   cellName,
   copyAgain,
+  placeOf,
   type Refusal,
   type SaveProblem,
   type SetValue,
@@ -328,6 +329,44 @@ export class SheetDocument {
 
   /** Opens the workbook in a new worker, with the edits it should have. */
   async open(engine: Engine, input: OpenInput, signal: AbortSignal): Promise<OpenOutput> {
+    const { promise: opened, resolve } = Promise.withResolvers<void>();
+    this.opening = opened;
+    this.later ??= [];
+    try {
+      const value = await this.openAfter(engine, input, signal);
+      signal.throwIfAborted();
+      const waited = this.goOn();
+      if (!value || waited.length === 0) return value;
+      // What is shown then has these edits too.
+      await Promise.allSettled(waited);
+      const { info } = value.layout;
+      const layout = await engine.call("show", { sheet: info.activeSheet }, { signal });
+      return { ...value, layout: { ...layout, info } };
+    } catch (cause) {
+      // Nobody left the file, so they are refused with the reason.
+      if (!this.closed && this.opening === opened) this.goOn();
+      throw cause;
+    } finally {
+      if (this.opening === opened) this.opening = undefined;
+      resolve();
+    }
+  }
+
+  private async openAfter(
+    engine: Engine,
+    input: OpenInput,
+    signal: AbortSignal,
+  ): Promise<OpenOutput> {
+    const leaving = new AbortController();
+    this.leaving = leaving;
+    // The view this one replaces may still be putting its edits away, also with this same document.
+    await closing.get(this.key);
+    signal.throwIfAborted();
+    leaving.signal.throwIfAborted();
+    this.closed = false;
+    this.engine = engine;
+    this.turnsKept = [];
+    this.accepted = true;
     const value = await this.openWith(engine, input, signal);
     if (this.state.mode === "editing") {
       const { sheet, notes } = await engine.call("left", {}, { signal });
@@ -336,19 +375,36 @@ export class SheetDocument {
     return value;
   }
 
+  private opening: Promise<void> | undefined;
+  /** What was asked for while the workbook opens again, with the view before still on screen. */
+  private later: (() => void)[] | undefined;
+  /** Does it now, or in its order once the edits are back in the workbook. */
+  private async inOrder<T>(go: () => T | Promise<T>): Promise<T> {
+    const { later } = this;
+    if (!later) return go();
+    return new Promise((resolve, reject) =>
+      later.push(() => {
+        try {
+          resolve(go());
+        } catch (cause) {
+          reject(cause);
+        }
+      }),
+    );
+  }
+  /** Does what waited. Gives the edits that are under way then, if anything did. */
+  private goOn(): readonly Promise<unknown>[] {
+    const { later = [] } = this;
+    this.later = undefined;
+    for (const go of later) go();
+    return later.length > 0 ? [...this.running] : [];
+  }
+
   private async openWith(
     engine: Engine,
     input: OpenInput,
     signal: AbortSignal,
   ): Promise<OpenOutput> {
-    // The view this one replaces may still be putting its edits away, also with this same document.
-    await closing.get(this.key);
-    signal.throwIfAborted();
-    this.closed = false;
-    this.engine = engine;
-    this.leaving = new AbortController();
-    this.turnsKept = [];
-    this.accepted = true;
     const free = await this.lock(signal);
     signal.throwIfAborted();
     if (!free) {
@@ -771,15 +827,22 @@ export class SheetDocument {
 
   /** Runs a command from outside the cells, after what is being typed in one. */
   async press(command: SheetCommand): Promise<void> {
-    const { size } = this.running;
+    const { turns } = this;
     void this.enterTyping?.();
-    await this.run(command, { afterEntry: this.running.size > size });
+    await this.run(command, { afterEntry: this.turns > turns });
   }
 
   /** Sent to the worker in the same moment, which carries out everything in the order it was asked for. */
   run(command: SheetCommand, how: EditHow = {}): Promise<SheetResult | undefined> {
-    const run = this.runNow(command, how, ++this.turns);
-    this.running.add(run);
+    const turn = ++this.turns;
+    const waits = this.later !== undefined;
+    const { copied } = this;
+    const run = this.inOrder(() => {
+      if (waits && !this.closed && !this.state.editable) return this.tooLate(command);
+      const now = this.runNow(command, how, turn, copied);
+      this.running.add(now);
+      return now.finally(() => this.running.delete(now));
+    });
     if (command.kind === "enter") {
       this.entering.add(command);
       this.noteTyping();
@@ -791,7 +854,15 @@ export class SheetDocument {
       };
       void stored();
     }
-    return run.finally(() => this.running.delete(run));
+    return run;
+  }
+  /** Asked for while the workbook opened again, which then could not be edited any more. */
+  private tooLate(command: SheetCommand): SheetResult {
+    const cell =
+      command.kind === "enter" ? `${cellName(command.at)} ${command.text}` : placeOf(command);
+    const refused = { cell, reason: "The workbook cannot be edited now" };
+    if (cell) this.update({ message: { kind: "refused", ...refused, more: 0 } });
+    return { ok: false, refused: [refused], count: 1 };
   }
 
   /** Counts what was asked for, and tells of the commands kept since opening which of that they were. */
@@ -804,9 +875,9 @@ export class SheetDocument {
     command: SheetCommand,
     how: EditHow,
     turn: number,
+    copied: SheetDocument["copied"],
   ): Promise<SheetResult | undefined> {
     if (!this.state.editable) return undefined;
-    const { copied } = this;
     // An edit still under way can make the first step to undo.
     const known = this.running.size === 0;
     if (known && command.kind === "undo" && !this.state.canUndo) return undefined;
@@ -876,12 +947,15 @@ export class SheetDocument {
 
   /** Gives a row or column another size. That is a step like any other, also once the sheet or the file is left. */
   resize(to: SheetMethods["resize"]["input"]): Promise<SheetMethods["resize"]["output"]> {
-    if (!this.engine) return Promise.reject(new Error("The workbook is closed"));
-    const sized = this.engine.call("resize", to);
-    const run = this.sizing(to, sized, ++this.turns);
-    this.running.add(run);
-    void run.finally(() => this.running.delete(run));
-    return sized;
+    const turn = ++this.turns;
+    return this.inOrder(() => {
+      if (!this.engine) throw new Error("The workbook is closed");
+      const sized = this.engine.call("resize", to);
+      const run = this.sizing(to, sized, turn);
+      this.running.add(run);
+      void run.finally(() => this.running.delete(run));
+      return sized;
+    });
   }
   private async sizing(
     { sheet, axis, index }: SheetMethods["resize"]["input"],
@@ -902,9 +976,11 @@ export class SheetDocument {
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
   async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
-    const found = await this.engine
-      ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
-      .catch(() => undefined);
+    const found = await this.inOrder(() =>
+      this.engine
+        ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
+        .catch(() => undefined),
+    );
     if (found && found.marked !== this.state.marked) this.update({ marked: found.marked });
     return found;
   }
@@ -934,7 +1010,9 @@ export class SheetDocument {
   ): { readonly mark: string; readonly whole: Promise<Clip> } {
     const mark = this.newId();
     this.copied = { mark, sheet, box, cut, turn: this.turns };
-    const taken = this.engine?.call("take", { mark, sheet, box, cut }).catch(() => undefined);
+    const taken = this.inOrder(() =>
+      this.engine?.call("take", { mark, sheet, box, cut }).catch(() => undefined),
+    );
     const whole = Promise.all([read(), taken]).then(([text, values]) => {
       if (text === undefined) throw new Error("No cells");
       return { text, mark: JSON.stringify({ mark, cut, ...values }) };
@@ -1216,13 +1294,18 @@ export class SheetDocument {
     });
   }
 
-  async save(): Promise<void> {
+  save(): Promise<void> {
+    return this.inOrder(() => this.saveNow());
+  }
+
+  private async saveNow(): Promise<void> {
     // Once the file is known to have changed, only a decision may lead to writing it, even if it is back as it was.
     if (!this.engine || !this.state.editable || this.state.saving || this.state.changed) return;
     // The file can be left, and even be opened here again, while this waits. Then nobody asked to save what is there.
     const { signal } = this.leaving;
     // A refused entry is back in its cell, with the reason beside it: it must not look saved.
-    if (!(await this.settled()) || signal.aborted || this.state.saving) return;
+    if (!(await this.settled()) || signal.aborted) return;
+    if (!this.engine || !this.state.editable || this.state.saving || this.state.changed) return;
     if (!this.unsaved && !this.attempt) return;
     // Scient quits, or did not after all. The edits stay as unsaved ones if the note cannot be taken back.
     if (this.ended && !this.noteEnd(false)) {
@@ -1502,6 +1585,7 @@ export class SheetDocument {
   }
 
   private async leave(): Promise<void> {
+    const { opening } = this;
     this.closed = true;
     this.engine = undefined;
     this.copied = undefined;
@@ -1511,6 +1595,9 @@ export class SheetDocument {
     // What is still being typed is kept in the same moment, before the file is let go.
     await new Promise((resolve) => setTimeout(resolve));
     await this.loading?.catch(() => undefined);
+    await opening;
+    // Left again before that, so it is kept with the others. When it is being opened once more, it goes on waiting.
+    if (!this.opening) this.goOn();
     while (this.running.size > 0) await Promise.all(this.running);
     await this.keeping;
     if (this.commands.length > 0) await this.putAway();

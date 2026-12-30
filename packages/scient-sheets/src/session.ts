@@ -434,11 +434,6 @@ export class SheetSession {
   /** Undoes the last step as if it was never made. */
   takeBack(): void {
     this.step(this.done, this.undone);
-    this.forgetUndone();
-  }
-
-  /** What was undone cannot be done again, as after any edit. */
-  forgetUndone(): void {
     this.undone.length = 0;
   }
 

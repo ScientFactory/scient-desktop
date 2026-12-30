@@ -96,9 +96,15 @@ export function replay(
     if (asked.kind !== "size") accepted = result.ok;
     // Coming to nothing, it was no step then either.
     if (!here && index >= saved && unanswered(kept)) continue;
+    if (!here && undone.includes(true)) {
+      // A step that changes nothing takes its place. What was undone before it could be done again otherwise.
+      const empty = { kind: "size", sheet: 0, axis: "column", index: 0 } as const;
+      run(empty);
+      ran.push(empty);
+      here = true;
+    }
     done.push(here);
     undone = [];
-    if (!here) session.forgetUndone();
   }
   return { ran, left, refused };
 }
