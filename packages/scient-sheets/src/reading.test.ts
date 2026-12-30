@@ -176,6 +176,33 @@ describe("numbers", () => {
     expect(typed("1.234").others).toEqual([]);
   });
 
+  it.each([
+    ["1.234e-3", 0.001234, 1.234],
+    ["-1.234E+5", -123400, -123400000],
+    ["1.234%", 12.34, 0.01234],
+    ["$1.234", 1234, 1.234],
+    ["1.234 €", 1234, 1.234],
+  ])("never picks one reading of %s without offering the other", (input, first, second) => {
+    // With an exponent the decimal reading goes first, for that is how instruments write.
+    const both = { as: "number", value: { value: first }, others: [{ value: { value: second } }] };
+    expect(typed(input, { region: germany })).toMatchObject({
+      ...both,
+      others: [...both.others, { as: "text" }],
+    });
+    expect(typed(input.replace(".", ","))).toMatchObject({
+      ...both,
+      others: [...both.others, { as: "text" }],
+    });
+    expect(typed(input).others).toEqual([]);
+    expect(typed(input.replace(".", ","), { region: germany }).others).toEqual([]);
+  });
+
+  it("no thousands start with a zero", () => {
+    const read = (input: string) => typed(input, { region: germany });
+    expect(read("0.123")).toMatchObject({ as: "text", others: [{ value: { value: 0.123 } }] });
+    expect(read("0.123e-3")).toMatchObject({ value: { value: 0.000123 }, others: [] });
+  });
+
   it("says so when a decimal number has more digits than a cell can hold", () => {
     const reading = typed("0.1234567890123456789");
     expect(reading.as).toBe("number");
@@ -311,6 +338,16 @@ describe("a pasted column is read as a whole", () => {
     expect(stored(column(["1.234", "2.5", "0.87"], germany))).toEqual([1.234, 2.5, 0.87]);
     expect(stored(column(["1,234", "2,5"]))).toEqual([1.234, 2.5]);
     expect(stored(column(["1,234", "1,234.5"]))).toEqual([1234, 1234.5]);
+  });
+
+  it("the decimal sign of 1.234e-3 is certain, and settles the others", () => {
+    for (const region of [germany, us]) {
+      const readings = column(["1.234e-3", "5.678E+2", "1.234"], region);
+      expect(stored(readings)).toEqual([0.001234, 567.8, 1.234]);
+      expect(readings.flatMap(({ others }) => others)).toEqual([]);
+    }
+    expect(stored(column(["1,234e-3", "5,678"]))).toEqual([0.001234, 5.678]);
+    expect(stored(column(["1.234e-3", "2,5"], germany))).toEqual(["1.234e-3", "2,5"]);
   });
 
   it("both decimal signs in one column stay text", () => {

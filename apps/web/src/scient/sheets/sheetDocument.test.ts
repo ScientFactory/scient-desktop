@@ -86,6 +86,7 @@ async function open(resolve: Resolve = "ask") {
   const document = new SheetDocument(original, file, resolve, send, newId);
   const input = { bytes: original.slice(0) } as Parameters<SheetDocument["open"]>[1];
   await document.open(engine, input, new AbortController().signal);
+  document.attach({ root: { focus: () => undefined, ownerDocument: {} } } as never, engine);
   return document;
 }
 const type = (document: SheetDocument, text: string) =>

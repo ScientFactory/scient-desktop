@@ -1094,79 +1094,89 @@ function SpreadsheetGrid(props: {
     root.scrollTo({ left, top });
     if (initialCell) reveal();
     // SCIENT-FORK:START — the editor over the cells works through this.
-    const detach = editing?.attach({
-      sheet,
-      root,
-      headers,
-      active: () => selection.anchor,
-      range,
-      used: () => used,
-      rect: (cells) => {
-        const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));
-        return shown
-          ? {
-              left: headers.width + shown.x,
-              top: headers.height + shown.y,
-              width: shown.w,
-              height: shown.h,
-            }
-          : undefined;
+    const detach = editing?.attach(
+      {
+        sheet,
+        root,
+        headers,
+        active: () => selection.anchor,
+        range,
+        used: () => used,
+        rect: (cells) => {
+          const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));
+          return shown
+            ? {
+                left: headers.width + shown.x,
+                top: headers.height + shown.y,
+                width: shown.w,
+                height: shown.h,
+              }
+            : undefined;
+        },
+        cellAt: (event) => {
+          const found = hit(event);
+          return found && found.x >= 0 && found.y >= 0 ? found.cell : undefined;
+        },
+        select: (next) => {
+          select("anchor" in next ? next : at(next));
+          reveal();
+        },
+        step: (down, across) => {
+          const from = coverMerges(
+            {
+              top: selection.anchor.row,
+              left: selection.anchor.col,
+              bottom: selection.anchor.row,
+              right: selection.anchor.col,
+            },
+            layout.merges,
+          );
+          const past = (cell: number, by: number, first: number, end: number, last: number) => {
+            if (by === 0) return cell;
+            return Math.max(0, Math.min(last, by > 0 ? end + 1 : first - 1));
+          };
+          const skip = (
+            cell: number,
+            by: number,
+            spans: typeof layout.hidden.rows,
+            last: number,
+          ) => {
+            const span = by === 0 ? undefined : hiddenSpan(cell, spans);
+            return span
+              ? Math.max(0, Math.min(last, by > 0 ? span.end + 1 : span.start - 1))
+              : cell;
+          };
+          const row = past(selection.anchor.row, down, from.top, from.bottom, lastCell.row);
+          const col = past(selection.anchor.col, across, from.left, from.right, lastCell.col);
+          select(
+            at({
+              row: skip(row, down, layout.hidden.rows, lastCell.row),
+              col: skip(col, across, layout.hidden.columns, lastCell.col),
+            }),
+          );
+          reveal();
+        },
+        refresh: (next) => {
+          ({ info, used, chartWidth, chartHeight } = next);
+          stale = true;
+          requested = "";
+          end = undefined;
+          read();
+          schedule();
+        },
+        keepEditing: (cell) => {
+          editedCell = coverMerges(cell, layout.merges);
+          return () => {
+            editedCell = undefined;
+          };
+        },
+        watch: (drawn) => {
+          painting.add(drawn);
+          return () => painting.delete(drawn);
+        },
       },
-      cellAt: (event) => {
-        const found = hit(event);
-        return found && found.x >= 0 && found.y >= 0 ? found.cell : undefined;
-      },
-      select: (next) => {
-        select("anchor" in next ? next : at(next));
-        reveal();
-      },
-      step: (down, across) => {
-        const from = coverMerges(
-          {
-            top: selection.anchor.row,
-            left: selection.anchor.col,
-            bottom: selection.anchor.row,
-            right: selection.anchor.col,
-          },
-          layout.merges,
-        );
-        const past = (cell: number, by: number, first: number, end: number, last: number) => {
-          if (by === 0) return cell;
-          return Math.max(0, Math.min(last, by > 0 ? end + 1 : first - 1));
-        };
-        const skip = (cell: number, by: number, spans: typeof layout.hidden.rows, last: number) => {
-          const span = by === 0 ? undefined : hiddenSpan(cell, spans);
-          return span ? Math.max(0, Math.min(last, by > 0 ? span.end + 1 : span.start - 1)) : cell;
-        };
-        const row = past(selection.anchor.row, down, from.top, from.bottom, lastCell.row);
-        const col = past(selection.anchor.col, across, from.left, from.right, lastCell.col);
-        select(
-          at({
-            row: skip(row, down, layout.hidden.rows, lastCell.row),
-            col: skip(col, across, layout.hidden.columns, lastCell.col),
-          }),
-        );
-        reveal();
-      },
-      refresh: (next) => {
-        ({ info, used, chartWidth, chartHeight } = next);
-        stale = true;
-        requested = "";
-        end = undefined;
-        read();
-        schedule();
-      },
-      keepEditing: (cell) => {
-        editedCell = coverMerges(cell, layout.merges);
-        return () => {
-          editedCell = undefined;
-        };
-      },
-      watch: (drawn) => {
-        painting.add(drawn);
-        return () => painting.delete(drawn);
-      },
-    });
+      engine,
+    );
     // SCIENT-FORK:END
     if (initialFocus) root.focus({ preventScroll: true });
     read();

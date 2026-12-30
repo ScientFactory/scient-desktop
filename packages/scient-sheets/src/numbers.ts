@@ -30,7 +30,8 @@ export function parseNumber(
     if (separator === decimal || !region.groups.includes(separator)) return undefined;
     const [head = "", ...tail] = left.split(separator);
     const last = tail.pop() ?? "";
-    if (!/^\d{3}$/.test(last) || !/^\d{1,3}$/.test(head)) return undefined;
+    // No thousands start with a zero, so 0.123 is a decimal number everywhere.
+    if (!/^\d{3}$/.test(last) || !/^[1-9]\d{0,2}$/.test(head)) return undefined;
     if (head.length > region.groupSize) return undefined;
     if (!tail.every((part) => /^\d+$/.test(part) && part.length === region.groupSize))
       return undefined;
@@ -49,6 +50,8 @@ export function parseNumber(
   };
 }
 
+const oppositeOf = (decimal: Decimal): Decimal => (decimal === "." ? "," : ".");
+
 export function readNumber(typed: string, context: ReadingContext): Found | undefined {
   const { region } = context;
   const currency = /^([+\-\u2212]?)([$€£¥₪])\s?(\d.*)$/.exec(typed);
@@ -58,37 +61,51 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     const read = readNumber(amount, { ...context, format: general, identifiers: false });
     const [first] = read?.choices ?? [];
     if (!read || read.stay || first?.value.kind !== "number") return undefined;
-    const { doubt } = read;
-    const places = parseAny(amount, context)?.fraction.length ?? 0;
-    const digits = `#,##0${places ? `.${"0".repeat(places)}` : ""}`;
-    const pattern = currency
-      ? `"${currency[2]}"${digits}`
-      : `${digits}${currencyAfter?.[2] ? " " : ""}"${currencyAfter?.[3]}"`;
-    return {
-      choices: [{ ...first, format: custom(pattern), label: typed }],
-      ...(doubt === undefined ? {} : { doubt }),
+    const { choices, doubt } = read;
+    const money = (one: ReadingChoice): ReadingChoice => {
+      const decimal = one.way === "." || one.way === "," ? one.way : context.decimal;
+      const places = parseAny(amount, { ...context, ...(decimal && { decimal }) })?.fraction.length;
+      const digits = `#,##0${places ? `.${"0".repeat(places)}` : ""}`;
+      const pattern = currency
+        ? `"${currency[2]}"${digits}`
+        : `${digits}${currencyAfter?.[2] ? " " : ""}"${currencyAfter?.[3]}"`;
+      return { ...one, format: custom(pattern), label: choices.length > 1 ? one.label : typed };
     };
+    return { choices: choices.map(money), ...(doubt === undefined ? {} : { doubt }) };
   }
 
   const percent = /^(.*\d)\s?%$/.exec(typed);
   if (percent) {
-    const parsed = parseAny(percent[1] ?? "", context);
+    const amount = percent[1] ?? "";
+    const parsed = parseAny(amount, context);
     if (!parsed || parsed.exponent !== undefined) return undefined;
     if (/^0\d/.test(parsed.whole)) return undefined;
-    const places = parsed.fraction.length;
-    return {
-      choices: [
-        {
-          as: "number",
-          value: { kind: "number", value: shifted(parsed, -2) },
-          ...(formatKind(context.format ?? general) === "percent"
-            ? {}
-            : { format: custom(`0${places ? `.${"0".repeat(places)}` : ""}%`) }),
-          label: typed,
-        },
-      ],
-      doubt: inexact(parsed),
+    const choice = (one: Decimals): ReadingChoice => {
+      const places = one.fraction.length;
+      return {
+        as: "number",
+        value: { kind: "number", value: shifted(one, -2) },
+        ...(formatKind(context.format ?? general) === "percent"
+          ? {}
+          : { format: custom(`0${places ? `.${"0".repeat(places)}` : ""}%`) }),
+        label: typed,
+      };
     };
+    const way = oppositeOf(region.decimal);
+    const other =
+      parsed.grouped && context.decimal === undefined
+        ? parseNumber(amount, way, { groups: [], groupSize: 3 })
+        : undefined;
+    // 1.234% has the same two readings as 1.234.
+    if (other)
+      return {
+        doubt: true,
+        choices: [
+          { ...choice(parsed), way: region.decimal, label: `${plain(parsed.value)}%` },
+          { ...choice(other), way, label: `${plain(other.value)}%` },
+        ],
+      };
+    return { choices: [choice(parsed)], doubt: inexact(parsed) };
   }
 
   // Digits, an E and digits, with no point or sign, is a clone or sample ID far more often than a number.
@@ -101,18 +118,26 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
 
   // An exponent with a point or sign can only be a number, in any region.
   if (/e/i.test(typed)) {
-    const parsed =
-      parseNumber(typed, region.decimal, region) ??
-      parseNumber(typed, region.decimal === "." ? "," : ".", { groups: [], groupSize: 3 });
+    const grouped = parseNumber(typed, region.decimal, region);
+    // Its one point or comma is the decimal sign: hardly anyone means 1234e-3 by 1.234e-3.
+    const way = oppositeOf(region.decimal);
+    const other = parseNumber(typed, way, { groups: [], groupSize: 3 });
+    const parsed = other && /[.,]/.test(typed) ? other : grouped;
     if (!parsed) return undefined;
-    if (/^0\d/.test(parsed.whole)) return { stay: true, choices: [] };
-    if (!fits(parsed)) return { stay: true, choices: [] };
-    return { choices: [scientific(typed, parsed.value)], doubt: inexact(parsed) };
+    if (/^0\d/.test(parsed.whole) || !fits(parsed)) return { stay: true, choices: [] };
+    const choice = scientific(typed, parsed.value);
+    if (!grouped || grouped.value === parsed.value || context.decimal === way)
+      return { choices: [choice], doubt: inexact(parsed) };
+    const choices = [
+      { ...choice, way },
+      { ...scientific(typed, grouped.value), way: region.decimal },
+    ];
+    return context.decimal === "mixed" ? { stay: true, choices } : { doubt: true, choices };
   }
 
   const regional = parseNumber(typed, region.decimal, region);
-  const other = parseNumber(typed, region.decimal === "." ? "," : ".", {
-    groups: region.decimal === "." ? ["."] : [","],
+  const other = parseNumber(typed, oppositeOf(region.decimal), {
+    groups: [region.decimal],
     groupSize: 3,
   });
   if (!regional && !other) return undefined;
@@ -190,7 +215,7 @@ function distinct(
       : [];
   return [
     ...read(regional, decimal),
-    ...(other?.value === regional?.value ? [] : read(other, decimal === "." ? "," : ".")),
+    ...(other?.value === regional?.value ? [] : read(other, oppositeOf(decimal))),
   ];
 }
 

@@ -8,8 +8,8 @@ export interface TypingNote {
   readonly by: string;
   /** The version of the file it was typed in. */
   readonly revision: string;
-  /** Each with its name. If there is a stored edit of that name, it was stored. */
-  readonly entries: readonly (Entry & { readonly id: string })[];
+  /** Each with its name, if it was given one. If there is a stored edit of that name, it was stored. */
+  readonly entries: readonly (Entry & { readonly id?: string })[];
 }
 
 const itemOf = (key: string) => `scient:sheet-typing:${key}`;
@@ -25,10 +25,14 @@ export const typingNotes = {
   },
   write(key: string, note: TypingNote | undefined) {
     try {
-      if (note) localStorage.setItem(itemOf(key), JSON.stringify(note));
-      else localStorage.removeItem(itemOf(key));
+      if (note) return localStorage.setItem(itemOf(key), JSON.stringify(note));
     } catch {
-      // Then it is only in its cell until it is entered.
+      // Then it is only in its cell until it is entered. The note before it goes, or 4 would be taken for 42.
+    }
+    try {
+      localStorage.removeItem(itemOf(key));
+    } catch {
+      // Nothing can be written here at all.
     }
   },
 };

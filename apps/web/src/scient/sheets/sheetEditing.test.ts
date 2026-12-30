@@ -129,10 +129,17 @@ function make(
   };
   return new Document(new Uint8Array(disk).buffer, file, resolve, save, newId);
 }
+const attach = (document: SheetDocument, engine: Engine) =>
+  document.attach({ root: { focus: () => undefined, ownerDocument: {} } } as never, engine);
 /** Shows it in a new worker, as is also done with one that was closed. */
-async function show(document: SheetDocument, signal = new AbortController().signal) {
+async function show(
+  document: SheetDocument,
+  engine = worker(),
+  signal = new AbortController().signal,
+) {
   const input = { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1];
-  await document.open(worker(), input, signal);
+  await document.open(engine, input, signal);
+  attach(document, engine);
   return document;
 }
 const open = (...how: Parameters<typeof make>) => show(make(...how));
@@ -1666,6 +1673,7 @@ describe("keeping edits when the file changed", () => {
         holds = true;
         const saving = document.save();
         await reached.promise;
+        await until(() => expect(document.snapshot().saving).toBe(true));
         if (how === "closed") await document.close();
         else window.dispatchEvent(new Event(how));
         const works = outage();
@@ -1970,22 +1978,25 @@ describe("keeping edits when the file changed", () => {
           await run(next, enter("B14", "7"));
           const waiting = next.save();
           await until(() => expect(next.snapshot().saving).toBe(true));
-          // Typing goes on, and is saved with the rest.
+          // Typing goes on, and is not saved before that is asked for too.
           await run(next, enter("B14", "8"));
           expect(requests).toHaveLength(2);
           await ends();
           await waiting;
           expect(next.snapshot()).toMatchObject({
             saving: false,
-            dirty: how === "is put back",
+            dirty: true,
             changed: how === "is put back",
             message: undefined,
           });
-          await next.close();
           if (how === "is put back") {
+            await next.close();
             expect(disk).toBe(earlier);
             return protects("99");
           }
+          expect(cell("B14")).toContain("<v>7</v>");
+          await next.save();
+          await next.close();
           expect(cell("B14")).toContain("<v>8</v>");
           await quiet("99");
         },
@@ -3025,13 +3036,9 @@ describe("steps right after each other", () => {
     const { promise: never, reject: fail } = Promise.withResolvers<never>();
     let fails = false;
     const document = make("ask", save);
-    await document.open(
-      {
-        call: (...asked: readonly unknown[]) => (fails ? never : engine.call(...asked)),
-      } as unknown as Engine,
-      { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1],
-      new AbortController().signal,
-    );
+    await show(document, {
+      call: (...asked: readonly unknown[]) => (fails ? never : engine.call(...asked)),
+    } as unknown as Engine);
     const stops = () => {
       fails = true;
       setTimeout(() => fail(new Error("gone")));
@@ -3096,9 +3103,7 @@ describe("steps right after each other", () => {
       if (what === "fails") stops();
       const asked = document.run(enter("C1", "999"));
       void document.close();
-      const bytes = document["original"].slice(0);
-      const input = { bytes } as Parameters<SheetDocument["open"]>[1];
-      await document.open(worker() as Engine, input, new AbortController().signal);
+      await show(document);
       await asked;
       expect(document.snapshot().dirty).toBe(true);
       await document.save();
@@ -3134,10 +3139,7 @@ describe("steps right after each other", () => {
           return next.call(...asked);
         },
       } as unknown as Engine;
-      const input = { bytes: document["original"].slice(0) } as Parameters<
-        SheetDocument["open"]
-      >[1];
-      const opening = document.open(slow, input, new AbortController().signal);
+      const opening = show(document, slow);
       const ask = async () => {
         expect(document.snapshot().editable).toBe(false);
         const copied = copy(document, "A1:B1").whole;
@@ -3199,9 +3201,9 @@ describe("steps right after each other", () => {
     const document = await open();
     await run(document, enter("A1", "7"));
     void document.close();
-    const input = { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1];
-    const opening = document.open(worker(), input, new AbortController().signal);
-    const asked = [opening, document.run(enter("C1", "444")), document.close()];
+    // Only the cells still have something to give.
+    void document.run(undo);
+    const asked = [show(document), document.run(enter("C1", "444")), document.close()];
     const [opened] = await Promise.allSettled(asked);
     expect(opened).toMatchObject({ status: "rejected" });
     const again = await open();
@@ -3267,6 +3269,114 @@ describe("steps right after each other", () => {
     await again.close();
     expect(values(1).slice(0, 3)).toEqual(["1", "5", "33"]);
   });
+
+  it("takes nothing for a worker whose cells are not on show yet", async () => {
+    disk = new Uint8Array(limited());
+    const before = worker();
+    const document = await show(make(), before);
+    await document.close();
+    const after = worker();
+    const input = { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1];
+    await document.open(after, input, new AbortController().signal);
+    // The view before is still there, and draws its cells once more.
+    attach(document, before);
+    expect(document.snapshot()).toMatchObject({ mode: "editing", editable: false });
+    await expect(copy(document, "A1:B1").whole).rejects.toThrow("not open");
+    attach(document, after);
+    expect(document.snapshot().editable).toBe(true);
+    await document.close();
+  });
+
+  /** Scient stops while this is typed, after 7 was entered in A1. Tells what a later window finds. */
+  const stopsTyping = async (text: string) => {
+    const document = await open();
+    // Among those stored is one that is not an entry, so it has no name.
+    await run(document, { kind: "clear", sheet: 0, box: box("A1:A1") }, enter("A1", "7"));
+    await document["keeping"];
+    document.typed(enter("C1", text) as SheetCommand & { kind: "enter" });
+    document["unlock"]?.();
+    vi.stubGlobal("window", newWindow());
+  };
+
+  it.each(["with Keep", "in a new window", "in a window of a later build"])(
+    "still has what was typed last when the store did not take it on opening: %s",
+    async (where) => {
+      const rows = (last: number) => sheetOf([[numberCell("A1", 1)], [], [numberCell("A3", last)]]);
+      disk = new Uint8Array(makeWorkbook({ Data: rows(3) }));
+      await stopsTyping("42");
+      const note = `scient:sheet-typing:${JSON.stringify(["local", "/project", `${name}.xlsx`])}`;
+      if (where === "in a window of a later build") {
+        const entries = localStorage.getItem(note) ?? "";
+        localStorage.setItem(note, entries.replace(/,"id":"[^"]*"/g, ""));
+      } else {
+        if (where === "with Keep") disk = new Uint8Array(makeWorkbook({ Data: rows(4) }));
+        const full = () => Promise.reject(new Error("full"));
+        const append = vi.spyOn(sheetDrafts, "append").mockImplementation(full);
+        const begin = vi.spyOn(sheetDrafts, "begin").mockImplementation(full);
+        const first = await open();
+        expect(first.snapshot()).toMatchObject({ unkept: true });
+        append.mockRestore();
+        begin.mockRestore();
+        if (where === "with Keep") await first.close();
+        else first["unlock"]?.();
+      }
+      let last = make("keep");
+      if (where === "in a new window") {
+        // Only what is on the disk is left of the window before.
+        vi.resetModules();
+        const { SheetDocument: Another } = await import("./sheetDocument");
+        vi.stubGlobal("window", newWindow());
+        last = make("keep", store, Another as unknown as typeof SheetDocument);
+      }
+      await show(last);
+      await last.save();
+      await last.close();
+      expect(values(1).slice(0, 3)).toEqual(["7", "", "42"]);
+      expect(localStorage.getItem(note)).toBeNull();
+    },
+  );
+
+  it("never takes the beginning of a number for it when the rest could not be written down", async () => {
+    disk = new Uint8Array(limited());
+    const document = await open();
+    const typed = (text: string) =>
+      document.typed(enter("C1", text) as SheetCommand & { kind: "enter" });
+    typed("4");
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    typed("42");
+    full.mockRestore();
+    document["unlock"]?.();
+    vi.stubGlobal("window", newWindow());
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: false, message: undefined });
+    await again.close();
+  });
+
+  it.each(["answered", "lost"])(
+    "saves what there was when Save was pressed, and nothing entered since, with a save before it %s",
+    async (before) => {
+      disk = new Uint8Array(limited());
+      let lose = before === "lost";
+      const document = await open("ask", async (sent) => {
+        const saved = await store(sent);
+        if (lose) throw new Error("no answer");
+        return saved;
+      });
+      await run(document, enter("A1", "7"));
+      await document.save();
+      lose = false;
+      const asked = [document.run(enter("B1", "42")), document.save()];
+      const later = document.run(enter("C1", "999"));
+      await Promise.all([...asked, later]);
+      expect(values(1).slice(0, 3)).toEqual(["7", "42", ""]);
+      expect(document.snapshot()).toMatchObject({ dirty: true, saving: false });
+      await document.save();
+      await document.close();
+      expect(values(1).slice(0, 3)).toEqual(["7", "42", "999"]);
+    },
+  );
 
   it("does not undo another step when the entry before the undo was refused and the worker failed then", async () => {
     disk = new Uint8Array(limited());
@@ -3416,11 +3526,7 @@ describe("steps right after each other", () => {
       },
     } as unknown as Engine;
     const document = make();
-    await document.open(
-      slow,
-      { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1],
-      new AbortController().signal,
-    );
+    await show(document, slow);
     await run(document, enter("A1", "8"));
     const saving = document.save();
     await vi.waitFor(() => expect(document.snapshot().saving).toBe(true));

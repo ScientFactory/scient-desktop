@@ -115,11 +115,11 @@ function decimalSign(value: string, region: Region): Decimal | undefined {
   });
   const isPoint = asPoint !== undefined && /\./.test(number);
   const isComma = asComma !== undefined && /,/.test(number);
+  // An exponent goes with one decimal sign, not with thousands: 1.234e-3.
+  if (/e/i.test(number) && isPoint !== isComma) return isPoint ? "." : ",";
   // Two readings that both work, as in 1.234, settle nothing. 0.123 cannot be thousands.
   if (isPoint && !asComma) return ".";
   if (isComma && !asPoint) return ",";
-  if (isPoint && asPoint.whole === "0") return ".";
-  if (isComma && asComma.whole === "0") return ",";
   // 1,234,567 can only be thousands, which leaves the point for decimals.
   return undefined;
 }
