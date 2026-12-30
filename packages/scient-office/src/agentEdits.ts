@@ -23,6 +23,27 @@ export interface SelectedText {
   readonly model?: readonly [number, number];
 }
 
+/** Insertions occupy their visible ranges. A struck passage occupies only a
+ * point, even when somebody struck it inside an insertion. */
+function overlapsSuggestion(
+  p: WordParagraph,
+  from: number,
+  to: number,
+  operation: "selection" | "format",
+) {
+  return (
+    p.insertions.some(({ start, end }) => start < to && end > from) ||
+    p.revisions.some(
+      ({ kind, start, proposed }) =>
+        kind !== "format" &&
+        kind !== "insert" &&
+        (kind !== "paragraphMark" || operation === "selection") &&
+        start < to &&
+        (kind === "moveTo" ? start + proposed.length : start) > from,
+    )
+  );
+}
+
 /** A visible quote can include fields, pending suggestions or parts of a number. */
 export function canReplaceSelection(p: WordParagraph, { from, to, text, model }: SelectedText) {
   return (
@@ -42,10 +63,7 @@ export function canReplaceSelection(p: WordParagraph, { from, to, text, model }:
     ![...p.within.keys()].some((offset) => from.offset <= offset && offset <= to.offset) &&
     numberAcross(p.text, from.offset) === null &&
     numberAcross(p.text, to.offset) === null &&
-    !p.revisions.some(
-      ({ kind, start, proposed }) =>
-        kind !== "format" && start < to.offset && start + proposed.length > from.offset,
-    )
+    !overlapsSuggestion(p, from.offset, to.offset, "selection")
   );
 }
 
@@ -249,15 +267,7 @@ export function applyAgentEdits(
       case "format": {
         const { bold, italic, underline } = edit;
         const at = find(edit.paragraph, edit.text, edit.occurrence);
-        if (
-          paragraphOf(edit.paragraph).revisions.some(
-            ({ start, proposed, kind }) =>
-              kind !== "format" &&
-              kind !== "paragraphMark" &&
-              at.start < start + proposed.length &&
-              at.end > start,
-          )
-        )
+        if (overlapsSuggestion(paragraphOf(edit.paragraph), at.start, at.end, "format"))
           throw new Error(
             "Accept or reject the pending suggestion before formatting it, or comment on it.",
           );

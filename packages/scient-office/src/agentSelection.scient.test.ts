@@ -67,6 +67,39 @@ it("refuses an inexact range, partial value, field, pending suggestion or header
   document.destroy();
 });
 
+it("tracks an edit after an insertion even when another author struck part of it", async () => {
+  const imported =
+    '<w:ins w:id="5" w:author="Ben">' +
+    runXml("about ") +
+    '<w:del w:id="6" w:author="Ada"><w:r><w:delText>roughly</w:delText></w:r></w:del></w:ins>';
+  const { document, shared, everywhere } = together([
+    `<w:p>${runXml("Take ")}${imported}${runXml("10 mg daily")}</w:p>`,
+  ]);
+  const rows = document.read();
+  const p = rows[0]!;
+  const desk = new AgentDesk("agent:1");
+  desk.read(rows, rows);
+  const request = desk.edit([{ op: "replace", paragraph: p.id, old: "mg", new: "ml" }], {
+    author: "Scient",
+    suggest: true,
+  });
+  const answer = request.run(document, "d");
+  shared.go();
+  await answer;
+  request.leave();
+  // The two editors show all markup. The agent reads the proposed text.
+  const markup = "Take about roughly10 mgml daily";
+  expect(everywhere()).toEqual({ ...all("Take about 10 ml daily"), ada: markup, ben: markup });
+  const [next] = document.read();
+  expect(next!.revisions).toMatchObject([
+    ...p.revisions,
+    { author: "Scient", kind: "replace", original: "mg", proposed: "ml" },
+  ]);
+  expect(canReplaceSelection(p, select(p, p.text.indexOf("mg"), "mg"))).toBe(true);
+  expect(canReplaceSelection(p, select(p, p.text.indexOf("about"), "about"))).toBe(false);
+  document.destroy();
+});
+
 it("discards a proposed edit that would change the wrong duplicate before publication", async () => {
   const document = new OfficeDocument(smallFile(["118 and 118"]));
   const paragraph = document.read()[0]!.id;

@@ -627,14 +627,12 @@ export class OfficeDocument {
         return by;
       const pending = paragraphs
         .get(change.paragraph)
-        ?.revisions.find(
-          (r) =>
-            (r.kind === "insert" || r.kind === "replace") &&
-            r.start <= change.start &&
-            change.end <= r.start + r.proposed.length,
-        );
+        ?.insertions.find(({ start, end }) => start <= change.start && change.end <= end);
       if (!pending) return by;
-      if (pending.author !== by || !pending.wordIds.some((id) => own.has(id)))
+      if (
+        this.#insertions.get(pending.nodeId) !== actor ||
+        attributeOf(this.#room.tree.node(pending.nodeId), "author") !== by
+      )
         throw new Error(
           "This is part of someone else's suggestion. Accept or reject that first, or comment on it.",
         );

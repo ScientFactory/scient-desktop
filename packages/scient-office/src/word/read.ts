@@ -42,6 +42,13 @@ export interface WordParagraph {
   readonly cell?: Cell;
   readonly comments?: readonly ThreadEntry[];
   readonly revisions: ReadonlyArray<WordRevision>;
+  /** Actual insertion nodes in the visible text. A review card can group several
+   * insertions, and its proposed wording includes letters struck by someone else. */
+  readonly insertions: ReadonlyArray<{
+    readonly nodeId: string;
+    readonly start: number;
+    readonly end: number;
+  }>;
   readonly nodeId: string;
   /** Word's own id for it, the same in every copy. */
   readonly id: string;
@@ -245,12 +252,13 @@ function projectParagraph(node: WordElement) {
   let text = "";
   const offsets: number[] = [];
   const within = new Map<number, number>();
-  const marked = new Map<WordElement, { start: number; text: string }>();
+  const marked = new Map<WordElement, { start: number; end: number; text: string }>();
   for (const piece of piecesOf(node)) {
     if (piece.end === piece.start && !piece.text) continue;
     for (const wrap of piece.wraps) {
       if (wrap.localName !== "del" && wrap.localName !== "ins") continue;
-      const part = marked.get(wrap) ?? { start: text.length, text: "" };
+      const part = marked.get(wrap) ?? { start: text.length, end: text.length, text: "" };
+      if (!piece.struck) part.end += piece.value.length;
       part.text += piece.value;
       marked.set(wrap, part);
     }
@@ -366,6 +374,12 @@ export function paragraphsIn(pkg: WordPackage): WordParagraph[] {
       within,
       style,
       revisions,
+      insertions:
+        marked.size === 0
+          ? []
+          : Array.from(marked).flatMap(([mark, { start, end }]) =>
+              mark.localName === "ins" && end > start ? [{ nodeId: mark.id, start, end }] : [],
+            ),
       // Anchor the table to its first own paragraph, not an engine-local node ID.
       ...(cell && grid && { cell: { ...cell, table: (grid.first ??= id) } }),
       ...(headingLevel && { headingLevel }),
