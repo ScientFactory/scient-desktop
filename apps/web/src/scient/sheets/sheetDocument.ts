@@ -31,6 +31,7 @@ import {
 } from "./sheetDrafts";
 import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
+import type { Clip } from "./sheetClipboard";
 import type { SheetGridHandle } from "./sheetGrid";
 import { type Cut, readMark } from "./sheetMark";
 import { type Entry, type TypingNote, typingNotes } from "./typingNotes";
@@ -45,15 +46,18 @@ export interface SheetFile {
   readonly relativePath: string;
 }
 
-/** Cells to paste, or why they cannot be. */
-export type Copied =
-  | {
-      readonly cells:
-        | Pick<SheetCommand & { readonly kind: "copy" }, "from" | "was">
-        | { readonly rows: readonly (readonly SetValue[])[] };
-      readonly cut: Cut;
-    }
-  | { readonly refused: Refusal };
+/** Cells to paste. */
+export interface CopiedCells {
+  readonly cells:
+    | Pick<SheetCommand & { readonly kind: "copy" }, "from" | "was">
+    | { readonly rows: readonly (readonly SetValue[])[] };
+  readonly cut: Cut;
+}
+/** Why there are none. */
+interface Uncopied {
+  readonly refused: Refusal;
+}
+const copyAgain: Uncopied = { refused: { cell: "", reason: "Copy these cells again" } };
 
 /** What to do with kept edits when the file changed since. */
 export type Resolve = "ask" | "keep" | "discard";
@@ -750,8 +754,39 @@ export class SheetDocument {
     if (await this.settled()) await this.run(command);
   }
 
+  /** A paste that still waits for what was copied. What is done after it waits for it. */
+  private turn: Promise<unknown> | undefined;
+  private inTurn<T>(act: () => Promise<T>): Promise<T> {
+    return this.turn ? this.turn.then(act, act) : act();
+  }
+
+  /** Pastes what is on the clipboard, or on its way to it. Nothing is changed if it does not come. */
+  paste(
+    clip: Clip | Promise<Clip | undefined>,
+    command: (text: string, copied: CopiedCells | undefined) => SheetCommand,
+  ): Promise<SheetResult | undefined> {
+    const { copied } = this;
+    const before = [...this.running];
+    const paste = async () => {
+      const found = await clip;
+      await Promise.allSettled(before);
+      if (found?.text === "" && found.mark === "") return undefined;
+      const from = found ? await this.source(found.mark, copied) : copyAgain;
+      if (from && "refused" in from)
+        return { ok: false, refused: [from.refused], count: 1 } as const;
+      return this.runNow(command(found?.text ?? "", from));
+    };
+    const run = paste();
+    this.turn = run;
+    this.running.add(run);
+    return run.finally(() => {
+      this.running.delete(run);
+      if (this.turn === run) this.turn = undefined;
+    });
+  }
+
   run(command: SheetCommand): Promise<SheetResult | undefined> {
-    const run = this.runNow(command);
+    const run = this.inTurn(() => this.runNow(command));
     this.running.add(run);
     if (command.kind === "enter") {
       this.entering.add(command);
@@ -825,6 +860,7 @@ export class SheetDocument {
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
   async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
+    if (purpose === "edit" && this.turn) await this.turn.catch(() => undefined);
     const found = await this.engine
       ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
       .catch(() => undefined);
@@ -846,38 +882,39 @@ export class SheetDocument {
       }
     | undefined;
   /**
-   * Gives the mark that has to go on the clipboard with the cells' text. It has the values themselves, for other
-   * workbooks: the text is rounded as the cells show it.
+   * Gives the cells' text and the mark that has to go on the clipboard with it. The mark has the values themselves,
+   * for other workbooks: the text is rounded as the cells show it. All are asked for in one moment, so that no edit
+   * comes in between.
    */
-  async copying(sheet: number, box: CellBox, cut: Cut): Promise<string> {
+  async copying(sheet: number, box: CellBox, cut: Cut, read: () => Promise<string>): Promise<Clip> {
     const mark = this.newId();
-    const cells =
-      boxCells(box) > 20_000
-        ? undefined
-        : this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
+    const was = async () => this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
+    const now = async () => this.engine?.call("values", { sheet, box }).catch(() => undefined);
+    const cells = boxCells(box) > 20_000 ? undefined : this.inTurn(was);
     this.copied = { mark, sheet, box, cut, cells, changed: false };
-    const values = await this.engine?.call("values", { sheet, box }).catch(() => undefined);
-    return JSON.stringify({ mark, cut, ...values });
+    const [text, values] = await this.inTurn(() => Promise.all([read(), now()]));
+    return { text, mark: JSON.stringify({ mark, cut, ...values }) };
   }
   /**
    * What the clipboard's mark says was copied: cells of this workbook, with what they held if they were edited since,
    * or the values of another one. Undefined for text from anywhere else, which has no mark. The text of marked cells
    * is never taken in their place, for it is rounded.
    */
-  async source(marked: string): Promise<Copied | undefined> {
+  private async source(
+    marked: string,
+    copied: SheetDocument["copied"],
+  ): Promise<CopiedCells | Uncopied | undefined> {
     if (marked === "") return undefined;
     const mark = readMark(marked);
-    const { copied } = this;
     if (copied && copied.mark === mark?.mark) {
       const { cut } = copied;
-      while (this.running.size > 0) await Promise.all(this.running);
       const from = { sheet: copied.sheet, box: copied.box };
       if (!copied.changed) return { cells: { from }, cut };
       const was = await copied.cells;
       if (was) return { cells: { from, was }, cut };
     } else if (mark && "rows" in mark) return { cells: { rows: mark.rows }, cut: mark.cut };
     const refused = mark && "refused" in mark ? mark.refused : undefined;
-    return { refused: refused ?? { cell: "", reason: "Copy these cells again" } };
+    return refused ? { refused } : copyAgain;
   }
 
   dismiss(what: "message" | "notes") {

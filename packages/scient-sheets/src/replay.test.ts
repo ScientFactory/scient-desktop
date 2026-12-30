@@ -101,21 +101,18 @@ describe("edits kept from an earlier window", () => {
     expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
   });
 
-  it("are named by the cells that a copy goes to", () => {
+  it("are named by the cells they go to", () => {
     const from = { sheet: 0, box: parseBox("A2:B3")! };
     const place = (to: string) => placeOf({ kind: "copy", from, sheet: 0, to: parseBox(to)! });
     expect(["D2:D2", "D2:F4", "D2:E5"].map(place)).toEqual(["D2:E3", "D2:E3", "D2:E5"]);
+    // More rows than a function takes arguments.
+    const rows = Array.from({ length: 130_000 }, () => ["1"]);
+    expect(placeOf({ kind: "paste", sheet: 0, at: at("D2"), rows })).toBe("D2:D130001");
   });
 
   it("have to be known to be the same when the file has them", () => {
     const { outcome: _, ...edit } = recorded([enter("B3", "90")])[0]!;
     expect(replay(open(book(30)), [edit]).left).toEqual([]);
     expect(replay(open(book(30)), [edit], 1).left).toEqual([0]);
-  });
-
-  it("carry out a paste of very many rows", () => {
-    const rows = Array.from({ length: 130_000 }, () => ["1"]);
-    const commands: SheetCommand[] = [{ kind: "paste", sheet: 0, at: at("D1"), rows }];
-    expect(replay(open(book(30)), commands).left).toEqual([]);
   });
 });

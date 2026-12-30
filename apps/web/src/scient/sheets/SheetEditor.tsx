@@ -6,6 +6,7 @@ import {
   parseDelimited,
   type SheetCommand,
   type SheetNote,
+  type SheetResult,
 } from "@scientfactory/scient-sheets";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { part, plural, useGT } from "gt-react";
@@ -23,8 +24,8 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 
-import { copiedMark } from "./sheetClipboard";
-import type { SheetDocument, SheetState } from "./sheetDocument";
+import { type Clip, pasted } from "./sheetClipboard";
+import type { CopiedCells, SheetDocument, SheetState } from "./sheetDocument";
 import type { SheetGridHandle } from "./sheetGrid";
 
 /** Typing, pasting and filling, drawn over the cells of the sheet on show. */
@@ -58,6 +59,27 @@ function repeated<T>(rows: readonly (readonly T[])[], to: CellBox): readonly (re
 }
 /** More than this many cells are pasted once instead of over the whole selection. */
 const mostRepeated = 50_000;
+/** What pasting on a selection does: with cells copied from a workbook, or the text of any other program. */
+function pasting(
+  sheet: number,
+  range: CellBox,
+  text: string,
+  copied: CopiedCells | undefined,
+): SheetCommand {
+  const { cells, cut } = copied ?? {};
+  const once = boxCells(range) > mostRepeated;
+  // Of rows or columns that were cut short, a second copy would begin where blank cells belong.
+  const to = {
+    ...range,
+    ...(once || cut?.rows ? { bottom: range.top } : {}),
+    ...(once || cut?.columns ? { right: range.left } : {}),
+  };
+  const corner = { sheet, at: { row: to.top, col: to.left } };
+  if (!cells) return { kind: "paste", ...corner, rows: repeated(parseDelimited(text, "\t"), to) };
+  return "rows" in cells
+    ? { kind: "set", ...corner, rows: repeated(cells.rows, to) }
+    : { kind: "copy", ...cells, sheet, to };
+}
 
 function CellEditor(props: {
   readonly editing: SheetDocument;
@@ -211,18 +233,21 @@ function CellEditor(props: {
     setRefused(undefined);
   });
 
-  const run = useEffectEvent(async (command: SheetCommand) => {
-    const result = await editing.run(command);
+  /** Shows what was refused beside its cell. */
+  const told = useEffectEvent(async (ran: Promise<SheetResult | undefined>, cell?: CellPoint) => {
+    const result = await ran;
     if (result && !result.ok) {
       const [first] = result.refused;
-      const at = "at" in command ? command.at : grid.active();
       setRefused({
-        at,
+        at: cell ?? grid.active(),
         reason: first ? [first.cell, first.reason].filter(Boolean).join(": ") : "",
       });
     } else setRefused(undefined);
     return result;
   });
+  const run = useEffectEvent((command: SheetCommand) =>
+    told(editing.run(command), "at" in command ? command.at : undefined),
+  );
   const enter = useEffectEvent(async (at: CellPoint, text: string, item?: number) => {
     const chosen = item === undefined ? {} : { item };
     const result = await editing.run({ kind: "enter", sheet, at, text, ...chosen });
@@ -270,32 +295,13 @@ function CellEditor(props: {
       focus: { row: box.bottom, col: box.right },
     }),
   );
-  const paste = useEffectEvent(async (text: string, mark: string) => {
-    const at = grid.active();
+  const paste = useEffectEvent(async (clip: Clip | Promise<Clip | undefined>) => {
     const range = grid.range();
-    const copied = await editing.source(mark);
-    if (copied && "refused" in copied) {
-      const { cell, reason } = copied.refused;
-      setRefused({ at, reason: [cell, reason].filter(Boolean).join(": ") });
-      return;
-    }
-    const { cells, cut } = copied ?? {};
-    const once = boxCells(range) > mostRepeated;
-    // Of rows or columns that were cut short, a second copy would begin where blank cells belong.
-    const to = {
-      ...range,
-      ...(once || cut?.rows ? { bottom: range.top } : {}),
-      ...(once || cut?.columns ? { right: range.left } : {}),
-    };
-    const corner = { sheet, at: { row: to.top, col: to.left } };
-    const result = await run(
-      !cells
-        ? { kind: "paste", ...corner, rows: repeated(parseDelimited(text, "\t"), to) }
-        : "rows" in cells
-          ? { kind: "set", ...corner, rows: repeated(cells.rows, to) }
-          : { kind: "copy", ...cells, sheet, to },
-    );
-    if (result?.ok && result.box) choose(result.box);
+    const ran = editing.paste(clip, (text, copied) => pasting(sheet, range, text, copied));
+    const result = await told(ran, grid.active());
+    // Whoever went on to other cells meanwhile stays there.
+    const stayed = boxName(grid.range()) === boxName(range) && !input.current?.value;
+    if (result?.ok && result.box && stayed) choose(result.box);
   });
   const fillDown = useEffectEvent(() => {
     const range = grid.range();
@@ -512,9 +518,7 @@ function CellEditor(props: {
           onPaste={(event) => {
             if (typing) return;
             event.preventDefault();
-            const text = event.clipboardData.getData("text/plain");
-            const mark = copiedMark(event.clipboardData);
-            if (text !== "" || mark !== "") void paste(text, mark);
+            void paste(pasted(event.clipboardData));
           }}
         />
         {items.length > 0 && !typing ? (

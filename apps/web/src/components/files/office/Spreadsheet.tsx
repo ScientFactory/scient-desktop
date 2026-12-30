@@ -4,7 +4,6 @@ import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react"; // SCIENT-FORK
 import { textDirection } from "~/textDirection";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
   normalizeRange,
@@ -921,20 +920,22 @@ function SpreadsheetGrid(props: {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
-      // SCIENT-FORK: asked for in the same moment as the text, so that no edit comes in between.
-      const mark = editing?.copying(sheet, clipped, cut);
-      void engine
-        .call("copy", { sheet, range: clipped }, { signal: controller.signal })
-        .then<unknown>(async (text) => {
-          if (text === undefined) throw new Error("No cells");
-          // SCIENT-FORK: pasted into the same workbook, the cells keep their formulas and looks.
-          if (mark) return copyCells(root.ownerDocument, text, await mark);
-          return writeTextToClipboard(text);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted)
-            setNotice(readMessages()(msg("The selected cells could not be copied.")));
-        });
+      // SCIENT-FORK:START — while editing, going to another sheet does not stop a copy, and pasted into the same
+      // workbook the cells keep their formulas and looks.
+      const signal = editing ? undefined : controller.signal;
+      const read = async () => {
+        const text = await engine.call("copy", { sheet, range: clipped }, signal ? { signal } : {});
+        if (text === undefined) throw new Error("No cells");
+        return text;
+      };
+      const clip = editing
+        ? editing.copying(sheet, clipped, cut, read)
+        : read().then((text) => ({ text, mark: "" }));
+      void copyCells(root.ownerDocument, clip).catch(() => {
+        // SCIENT-FORK:END
+        if (!controller.signal.aborted)
+          setNotice(readMessages()(msg("The selected cells could not be copied.")));
+      });
     };
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
     const offer = (anchorLeft: number | null) => {

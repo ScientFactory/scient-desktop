@@ -16,7 +16,8 @@ import { Transfer } from "~/components/files/office/worker-rpc";
 
 import { officeRevision } from "../office/officeRevision";
 import type { saveOfficeFile } from "../office/saveOfficeFile";
-import { type Resolve, SheetDocument } from "./sheetDocument";
+import type { Clip } from "./sheetClipboard";
+import { type CopiedCells, type Resolve, SheetDocument } from "./sheetDocument";
 import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
 import { sheetMessage } from "./sheetMessages";
@@ -218,6 +219,21 @@ async function unplaced(
 
 /** Nothing was selected to the end of the sheet. */
 const cut = { rows: false, columns: false };
+const copy = (document: SheetDocument, cells: string) =>
+  document.copying(0, box(cells), cut, async () => "shown");
+/** Pastes at a place, and gives what the cells were taken from too. */
+async function paste(document: SheetDocument, clip: Clip | Promise<Clip | undefined>, to: string) {
+  const { top, left } = box(to);
+  let cells: CopiedCells["cells"] | undefined;
+  const result = await document.paste(clip, (text, copied) => {
+    cells = copied?.cells;
+    if (!cells) return { kind: "paste", sheet: 0, at: { row: top, col: left }, rows: [[text]] };
+    return "rows" in cells
+      ? { kind: "set", sheet: 0, at: { row: top, col: left }, rows: cells.rows }
+      : { kind: "copy", ...cells, sheet: 0, to: box(to) };
+  });
+  return { result, cells };
+}
 
 describe("a draft kept from an earlier window", () => {
   it("is not touched by the late answer to a save from before it", async () => {
@@ -2751,16 +2767,19 @@ describe("cells next to others", () => {
       }),
     );
     const document = await open();
-    const mark = await document.copying(0, box("C1:C1"), cut);
-    expect(await document.source("")).toBeUndefined();
-    expect(await document.source(mark)).toEqual({
-      cells: { from: { sheet: 0, box: box("C1:C1") } },
-      cut,
+    const clip = await copy(document, "C1:C1");
+    const { mark } = clip;
+    expect((await paste(document, { text: "7", mark: "" }, "D1:D1")).cells).toBeUndefined();
+    expect((await paste(document, clip, "E1:E1")).cells).toEqual({
+      from: { sheet: 0, box: box("C1:C1") },
     });
+    await document.save();
+    expect(cell("D1")).toContain("<v>7</v>");
+    expect(cell("E1")).toContain("<f>C1+1</f>");
     await document.close();
     // Another workbook, or this one opened again, takes the value it had.
     const again = await open();
-    expect(await again.source(mark)).toEqual({ cells: { rows: [[{ number: 2 }]] }, cut });
+    expect((await paste(again, clip, "F1:F1")).cells).toEqual({ rows: [[{ number: 2 }]] });
     for (const damaged of [
       "an older mark",
       mark.slice(0, -2),
@@ -2768,7 +2787,9 @@ describe("cells next to others", () => {
       mark.replace("]]", ']],"refused":{"cell":"F1","reason":"no"}'),
       mark.replace("}]]", ',"text":"2"}]]'),
     ])
-      expect(await again.source(damaged)).toMatchObject({ refused: {} });
+      expect((await paste(again, { text: "2", mark: damaged }, "G1:G1")).result).toMatchObject({
+        refused: [{}],
+      });
     await again.close();
   });
 });
@@ -2855,14 +2876,10 @@ describe("steps right after each other", () => {
       }),
     );
     const document = await open();
-    const from = { sheet: 0, box: box("A1:B1") };
-    const mark = await document.copying(0, from.box, cut);
-    expect(await document.source(mark)).toEqual({ cells: { from }, cut });
+    const clip = await copy(document, "A1:B1");
     await run(document, enter("B1", "=A1+1.23456"), enter("A1", "7"));
-    const copied = await document.source(mark);
-    const source = copied && "cells" in copied ? copied.cells : undefined;
+    const { cells: source } = await paste(document, clip, "A2:B2");
     if (!source || !("was" in source)) throw new Error("not as they were");
-    await run(document, { kind: "copy", ...source, sheet: 0, to: box("A2:B2") });
     await document.save();
     expect(cell("A2")).toContain("<v>1.23456</v>");
     expect(cell("B2")).toContain("<f>A2*2</f>");
@@ -2874,6 +2891,34 @@ describe("steps right after each other", () => {
     await again.save();
     await again.close();
     expect(cell("B3")).toContain("<f>A3*2</f>");
+  });
+
+  it("does what comes after a paste after it, though its cells are still being copied", async () => {
+    disk = new Uint8Array(
+      makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),
+    );
+    const document = await open();
+    const slow = Promise.withResolvers<Clip | undefined>();
+    const clip = copy(document, "A1:B1");
+    const pasting = paste(document, slow.promise, "A2:B2");
+    const typed = document.run(enter("A2", "5"));
+    const next = copy(document, "A2:B2");
+    const saved = document.save();
+    slow.resolve(await clip);
+    expect((await pasting).cells).toEqual({ from: { sheet: 0, box: box("A1:B1") } });
+    expect(await typed).toMatchObject({ ok: true });
+    await saved;
+    expect([cell("A2"), cell("B2")].map((xml) => /<v>(.*)<\/v>/.exec(xml)?.[1])).toEqual([
+      "5",
+      "2",
+    ]);
+    expect(JSON.parse((await next).mark)).toMatchObject({ rows: [[{ number: 5 }, { number: 2 }]] });
+    const failed = paste(document, Promise.resolve(undefined), "A2:B2");
+    const after = document.run(enter("A3", "6"));
+    expect((await failed).result).toMatchObject({ ok: false, refused: [{}] });
+    expect(await after).toMatchObject({ ok: true });
+    expect(document["commands"]).toHaveLength(3);
+    await document.close();
   });
 });
 
