@@ -64,6 +64,10 @@ const notConnected = new WhatsAppToolError({
   code: "not-connected",
   message: "Check the WhatsApp link.",
 });
+const CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
+/** Short enough to type by hand, and still far beyond guessing: about 850 billion codes. */
+const newCode = () =>
+  Array.from({ length: 8 }, () => CODE_LETTERS[NodeCrypto.randomInt(CODE_LETTERS.length)]).join("");
 /** How long Scient's own message may take to prove the number before the owner is asked to write. */
 const WRITTEN_MS = 30_000;
 /** How long a group's place is remembered while reading: joining and leaving are rare. */
@@ -579,7 +583,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       // Read from here once it is confirmed, so nothing written right after the proof is missed.
       from: [storeId, place],
       expected: use.account,
-      code: NodeCrypto.randomBytes(8).toString("hex"),
+      code: newCode(),
       ...(problem ? { problem, written: false as const } : {}),
     };
   });

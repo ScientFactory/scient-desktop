@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts/scient/whatsapp";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -21,10 +21,10 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../../components/ui/alert-dialog";
-import { MessageCopyButton } from "../../components/chat/MessageCopyButton";
 import { Button } from "../../components/ui/button";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 import { Spinner } from "../../components/ui/spinner";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { Switch } from "../../components/ui/switch";
 import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -128,22 +128,54 @@ function StepCard({
   );
 }
 
-/** The same message as in the code, to send by hand. */
-function HelloMessage({ account, link }: { readonly account: string; readonly link: string }) {
+/** The owner's first message to Scient's number: scan it, or copy it and send it by hand. */
+function HelloCard({ account, link }: { readonly account: string; readonly link: string }) {
+  const gt = useGT();
   const text = new URL(link).searchParams.get("text") ?? "";
+  const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500 });
   return (
-    <div className="grid w-full max-w-prose gap-1.5">
-      <p className="text-xs text-muted-foreground">
-        <T>
-          Or send this to <Var>{<bdi className="whitespace-nowrap">{account}</bdi>}</Var>
-        </T>
-      </p>
-      <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/50 py-1.5 ps-3 pe-1.5 text-sm">
-        <span className="min-w-0 break-words select-text" dir="ltr">
-          {text}
-        </span>
-        <MessageCopyButton text={text} size="icon-xs" variant="ghost" />
+    <div className="grid justify-items-center gap-5 rounded-xl border bg-card p-6 text-center">
+      <div className="grid gap-1">
+        <p className="text-base font-medium">
+          <T>Say hello to Scient</T>
+        </p>
+        <p className="text-sm text-muted-foreground">
+          <T>Send this from your own account so Scient knows you. It doesn't link your account.</T>
+        </p>
       </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-5">
+        <div className="grid w-64 justify-items-center gap-2">
+          <div className="overflow-hidden rounded-lg bg-white">
+            <QRCodeSvg value={link} size={144} marginSize={2} title={gt`Confirm the number`} />
+          </div>
+          <p className="text-xs text-muted-foreground">
+            <T>Scan with your phone's camera</T>
+          </p>
+        </div>
+        <span className="text-xs text-muted-foreground">
+          <T context="between two ways to do the same thing">or</T>
+        </span>
+        <div className="grid w-64 justify-items-center gap-3">
+          <p
+            className="w-full rounded-2xl rounded-ee-sm bg-muted px-4 py-3 text-sm select-text"
+            dir="ltr"
+          >
+            {text}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => copyToClipboard(text, undefined)}>
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+            {isCopied ? <T>Copied</T> : <T>Copy message</T>}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Send it to <Var>{<bdi className="whitespace-nowrap">{account}</bdi>}</Var>
+            </T>
+          </p>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        <T>After that, Scient answers only you, with full access to this computer.</T>
+      </p>
     </div>
   );
 }
@@ -637,29 +669,7 @@ function NumbersSection({
       {scients.card}
       {linked && number?.confirm ? (
         <>
-          <StepCard
-            title={<T>Say hello to Scient</T>}
-            text={
-              <>
-                <p>
-                  <T>
-                    Scan with your phone's camera and send the message from your own account, not
-                    Scient's. This doesn't link your account.
-                  </T>
-                </p>
-                <p>
-                  <T>
-                    Then just write to it. Scient works with full access on this computer, and only
-                    for you unless you let others ask.
-                  </T>
-                </p>
-              </>
-            }
-            code={number.confirm}
-            codeTitle={gt`Confirm the number`}
-          >
-            <HelloMessage account={number.account} link={number.confirm} />
-          </StepCard>
+          <HelloCard account={number.account} link={number.confirm} />
           {number.problem ? (
             <Alert variant="warning">
               <TriangleAlertIcon />
