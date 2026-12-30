@@ -49,6 +49,13 @@ const boxOf = ({ row, col }: CellPoint): CellBox => ({
   bottom: row,
   right: col,
 });
+/** One cell goes to the whole selection. */
+function repeated<T>(rows: readonly (readonly T[])[], to: CellBox): readonly (readonly T[])[] {
+  const [[only] = []] = rows;
+  if (rows.length !== 1 || rows[0]?.length !== 1 || only === undefined) return rows;
+  const row = Array.from({ length: to.right - to.left + 1 }, () => only);
+  return Array.from({ length: to.bottom - to.top + 1 }, () => row);
+}
 /** More than this many cells are pasted once instead of over the whole selection. */
 const mostRepeated = 50_000;
 
@@ -263,21 +270,22 @@ function CellEditor(props: {
     }),
   );
   const paste = useEffectEvent(async (text: string, mark: string) => {
+    const at = grid.active();
     const range = grid.range();
     const to = boxCells(range) > mostRepeated ? boxOf({ row: range.top, col: range.left }) : range;
-    const from = await editing.source(text, mark);
-    const rows = parseDelimited(text, "\t");
-    const [[only] = []] = rows;
-    const repeated =
-      rows.length === 1 && rows[0]?.length === 1 && only !== undefined
-        ? Array.from({ length: to.bottom - to.top + 1 }, () =>
-            Array.from({ length: to.right - to.left + 1 }, () => only),
-          )
-        : rows;
+    const copied = await editing.source(mark);
+    if (copied && "refused" in copied) {
+      const { cell, reason } = copied.refused;
+      setRefused({ at, reason: [cell, reason].filter(Boolean).join(": ") });
+      return;
+    }
+    const corner = { sheet, at: { row: to.top, col: to.left } };
     const result = await run(
-      from
-        ? { kind: "copy", ...from, sheet, to }
-        : { kind: "paste", sheet, at: { row: to.top, col: to.left }, rows: repeated },
+      !copied
+        ? { kind: "paste", ...corner, rows: repeated(parseDelimited(text, "\t"), to) }
+        : "rows" in copied
+          ? { kind: "set", ...corner, rows: repeated(copied.rows, to) }
+          : { kind: "copy", ...copied, sheet, to },
     );
     if (result?.ok && result.box) choose(result.box);
   });

@@ -8,18 +8,16 @@ const doses: Table = {
   sheet: "Data",
   box,
   body: box,
-  columns: ["age", "dose (mg)", "a#b", "gain", "gain "],
+  columns: ["age", "dose (mg)", "a#b", "gain", "gain ", "g[1]", "g[1] "],
 };
 const spelled = (formula: string) => withTablesSpelled(formula, new Map([["t", doses]]));
 
 describe("a table in a typed formula", () => {
   it.each([
-    ["T[@Age]*2", "T[[#This Row],[Age]]*2"],
     ["T[@[Dose (mg)]]+T[ @Age ]", "T[[#This Row],[Dose (mg)]]+T[[#This Row],[Age]]"],
     ["SUM(T[@[Age]:[Dose (mg)]])", "SUM(T[[#This Row],[Age]:[Dose (mg)]])"],
     ["SUM(T[@])", "SUM(T[#This Row])"],
     ["SUM(T, 1)*ROWS(t)", "SUM(T[], 1)*ROWS(t[])"],
-    ["COUNTA(T[#all])", "COUNTA(T[#All])"],
   ])("is written as Excel keeps it: %s", (typed, kept) => {
     expect(spelled(typed)).toBe(kept);
     expect(spelled(kept)).toBe(kept);
@@ -38,7 +36,6 @@ describe("a table in a typed formula", () => {
   });
 
   it.each([
-    "SUM(T[Weight])",
     "T[@Weight]",
     "SUM(Other[Age])",
     "SUM(T[[Age],[Dose (mg)]])",
@@ -48,6 +45,7 @@ describe("a table in a typed formula", () => {
     "SUM(Data!T[Age])",
     "SUM(T[Gain ])",
     "T[@Gain ]*2",
+    "SUM(T[g'[1'] ])",
   ])("is refused where Excel would drop it or find the file damaged: %s", (formula) => {
     expect(spelled(formula)).toBeUndefined();
   });

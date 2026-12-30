@@ -8,6 +8,7 @@ import {
   type CellState,
   type Refusal,
   type SaveProblem,
+  type SetValue,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -41,6 +42,12 @@ export interface SheetFile {
   readonly cwd: string;
   readonly relativePath: string;
 }
+
+/** Cells to paste, or why they cannot be. */
+export type Copied =
+  | Pick<SheetCommand & { readonly kind: "copy" }, "from" | "was">
+  | { readonly rows: readonly (readonly SetValue[])[] }
+  | { readonly refused: Refusal };
 
 /** What to do with kept edits when the file changed since. */
 export type Resolve = "ask" | "keep" | "discard";
@@ -797,35 +804,40 @@ export class SheetDocument {
         changed: boolean;
       }
     | undefined;
-  /** Gives the mark that has to go on the clipboard with the cells' text. */
-  copying(sheet: number, box: CellBox): string {
+  /**
+   * Gives the mark that has to go on the clipboard with the cells' text. It has the values themselves, for other
+   * workbooks: the text is rounded as the cells show it.
+   */
+  async copying(sheet: number, box: CellBox): Promise<string> {
     const mark = this.newId();
     const cells =
       boxCells(box) > 20_000
         ? undefined
         : this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
     this.copied = { mark, sheet, box, cells, changed: false };
-    return mark;
+    const values = await this.engine?.call("values", { sheet, box }).catch(() => undefined);
+    return JSON.stringify({ mark, ...values });
   }
   /**
-   * The cells that what is on the clipboard was copied from, with what they held if they were edited since. Only the
-   * mark tells: text from anywhere else can read the same as a cell here that holds a formula.
+   * What the clipboard's mark says was copied: cells of this workbook, with what they held if they were edited since,
+   * or the values of another one. Undefined for text from anywhere else, which has no mark. The text of marked cells
+   * is never taken in their place, for it is rounded.
    */
-  async source(text: string, mark: string) {
-    const { copied, engine } = this;
-    if (!copied || copied.mark !== mark || !engine || boxCells(copied.box) > 200_000)
-      return undefined;
-    while (this.running.size > 0) await Promise.all(this.running);
-    const from = { sheet: copied.sheet, box: copied.box };
-    if (copied.changed) {
+  async source(marked: string): Promise<Copied | undefined> {
+    if (marked === "") return undefined;
+    const { mark, rows, missing } = JSON.parse(marked) as { readonly mark: string } & Partial<
+      Record<"rows", readonly (readonly SetValue[])[]> & Record<"missing", string>
+    >;
+    const { copied } = this;
+    if (copied?.mark === mark) {
+      while (this.running.size > 0) await Promise.all(this.running);
+      const from = { sheet: copied.sheet, box: copied.box };
+      if (!copied.changed) return { from };
       const was = await copied.cells;
-      return was && { from, was };
-    }
-    const input = { sheet: copied.sheet, range: copied.box };
-    const now = await engine.call("copy", input).catch(() => undefined);
-    const plain = (value: string) => value.replaceAll("\r\n", "\n").replace(/\n$/, "");
-    if (now === undefined || plain(now) !== plain(text)) return undefined;
-    return { from };
+      if (was) return { from, was };
+    } else if (rows) return { rows };
+    else if (missing) return { refused: { cell: missing, reason: "Excel has to calculate it" } };
+    return { refused: { cell: "", reason: "These cells changed. Copy them again" } };
   }
 
   dismiss(what: "message" | "notes") {

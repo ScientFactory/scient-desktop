@@ -73,10 +73,12 @@ import {
 export type SetValue =
   | string
   | { readonly text: string }
-  | { readonly number: number }
+  /** With a format that shows a date, the days are counted as in most files, from 1900. */
+  | { readonly number: number; readonly format?: NumberFormat }
   /** An ISO date, 2026-03-04. */
   | { readonly date: string }
   | { readonly logical: boolean }
+  | { readonly error: string }
   | { readonly formula: string }
   | null;
 
@@ -283,6 +285,11 @@ export interface CellState {
   readonly value: CellValue;
   readonly look: Captured;
 }
+
+/** Settled values, row by row, or the first cell that has none. */
+export type SheetValues =
+  | { readonly rows: readonly (readonly SetValue[])[] }
+  | { readonly missing: string };
 
 /** What each cell of a sheet that is not empty holds, by row and by column. For comparing only. */
 export interface SheetContents {
@@ -492,6 +499,36 @@ export class SheetSession {
       value: valueOf(cell),
       look: styles(at).captured,
     }));
+  }
+
+  /** What cells came to, to be set in another workbook. With `missing`, that cell has no result here. */
+  values(sheet: number, box: CellBox): SheetValues {
+    const styles = this.stylesIn(sheet, box);
+    const rows: SetValue[][] = [];
+    const without = this.withoutResult(sheet);
+    for (const { at, cell } of this.points(sheet, box)) {
+      const value = resultOf(cell);
+      if (value.kind === "empty" && without.some((one) => inBox(at, one)))
+        return { missing: cellName(at) };
+      const { format } = styles(at);
+      const row = (rows[at.row - box.top] ??= []);
+      if (value.kind === "number") {
+        const number = value.value + (this.source.date1904 && showsDay(format) ? days1904 : 0);
+        row.push(formatKind(format) === "general" ? { number } : { number, format });
+      } else if (value.kind === "bool") row.push({ logical: value.value });
+      else if (value.kind === "error") row.push({ error: value.value });
+      else row.push(value.kind === "text" && value.value !== "" ? { text: value.value } : null);
+    }
+    return { rows };
+  }
+
+  /** The cells whose results are left to Excel. */
+  private withoutResult(sheet: number): CellBox[] {
+    return [...this.waiting.keys()].flatMap((key) => {
+      const [on, cell = ""] = key.split("!");
+      const box = this.engine.formulas.get(key)?.box ?? parseBox(cell);
+      return Number(on) === sheet && box ? [box] : [];
+    });
   }
 
   contents(sheet: number): SheetContents {
@@ -1451,8 +1488,11 @@ export class SheetSession {
     let stepped = this.apply(steps(waits.all));
     // Whether a result can be trusted shows only once it is there. If not, the step is made anew without it.
     for (;;) {
-      const unsure = this.withWritten(sheet, changed, () => this.workOut());
-      const more = this.doubtful(check);
+      // A formula replaced in this step has nothing more to do with the one the file has there.
+      const { unsure, more } = this.withWritten(sheet, changed, () => ({
+        unsure: this.workOut(),
+        more: this.doubtful(check),
+      }));
       for (const key of unsure) if (!waits.all.has(key)) more.add(key);
       if (more.size === 0) break;
       const doubts = new Set([...waits.doubted, ...more]);
@@ -1901,17 +1941,26 @@ function settled(value: CellValue): Reading {
   return { as, value, label, others: [], ...(protect ? { protect } : {}) };
 }
 
+/** Days between the two dates that files count from. */
+const days1904 = 1462;
+const showsDay = (format: NumberFormat) => /^date/.test(formatKind(format));
+
 /** Reads what an agent or a program said outright, or tells why it cannot be. */
 function settle(value: SetValue, context: ReadingContext, date1904: boolean): Reading | string {
   if (value === null) return settled({ kind: "empty" });
   if (typeof value === "string") return readTyped(value, context);
   if ("text" in value) return settled({ kind: "text", value: value.text });
   if ("logical" in value) return settled({ kind: "bool", value: value.logical });
+  if ("error" in value) return settled({ kind: "error", value: value.error });
   if ("formula" in value)
     return settled({ kind: "formula", formula: value.formula.replace(/^=/, "") });
   const kind = formatKind(context.format ?? general);
   if ("number" in value) {
     if (!Number.isFinite(value.number)) return "Not a number a cell can hold";
+    if (value.format) {
+      const number = value.number - (date1904 && showsDay(value.format) ? days1904 : 0);
+      return { ...settled({ kind: "number", value: number }), format: value.format };
+    }
     const shows = kind === "general" || kind === "number" || kind === "percent";
     return {
       ...settled({ kind: "number", value: value.number }),

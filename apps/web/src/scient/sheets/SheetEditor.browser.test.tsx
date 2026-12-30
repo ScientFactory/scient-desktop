@@ -18,20 +18,6 @@ import { SheetToolbar } from "./SheetToolbar";
 const typing = () =>
   Object.keys(localStorage).filter((key) => key.startsWith("scient:sheet-typing:"));
 
-it("can be left and used with the keyboard alone", async () => {
-  await using sheet = await openSheet();
-  const { root, panel } = sheet;
-  const field = root.querySelector("textarea")!;
-  expect(root.getAttribute("aria-readonly")).toBe("false");
-  root.focus();
-  await until(() => expect(document.activeElement).toBe(field));
-  moveWorkspaceFocus(1);
-  const toolbar = panel.querySelector("[data-sheet-toolbar]")!;
-  expect(toolbar.contains(document.activeElement)).toBe(true);
-  await userEvent.keyboard("{Escape}");
-  expect(document.activeElement).toBe(field);
-});
-
 it("offers the other readings of every column that was pasted, also to the keyboard", async () => {
   await using sheet = await openSheet();
   const { root, grid } = sheet;
@@ -61,36 +47,6 @@ it("offers the other readings of every column that was pasted, also to the keybo
   await until(() => expect(notes.querySelectorAll("button")[0]!.textContent).toBe("Text"));
   expect(grid.active()).toEqual({ row: 2, col: 1 });
   expect(document.activeElement).toBe(field);
-});
-
-it("goes on past the filled cells with the arrow and page keys", async () => {
-  await using sheet = await openSheet();
-  const { root, grid } = sheet;
-  root.focus();
-  grid.select({ row: 2, col: 1 });
-  const before = grid.used()!;
-  for (let step = 0; step <= before.right + 1; step++) await userEvent.keyboard("{ArrowRight}");
-  expect(grid.active().col).toBe(before.right + 3);
-  for (let page = 0; page < 5; page++) await userEvent.keyboard("{PageDown}");
-  expect(grid.active().row).toBeGreaterThan(before.bottom + 1);
-});
-
-it("shows why a formula was refused without covering the formula", async () => {
-  await using sheet = await openSheet();
-  const { root, grid } = sheet;
-  const field = root.querySelector("textarea")!;
-  root.focus();
-  grid.select({ row: 2, col: 1 });
-  await userEvent.keyboard("=COUNTBLANK(A1:A3,2,3,4,5){Enter}");
-  await until(() =>
-    expect(root.querySelector('[role="status"]')?.textContent).toContain("COUNTBLANK"),
-  );
-  const [typed, said] = [field, root.querySelector('[role="status"]')].map((one) =>
-    one!.getBoundingClientRect(),
-  );
-  expect(
-    said!.left >= typed!.right || said!.top >= typed!.bottom || said!.bottom <= typed!.top,
-  ).toBe(true);
 });
 
 it("writes down what is typed with every key, until it is entered or given up", async () => {

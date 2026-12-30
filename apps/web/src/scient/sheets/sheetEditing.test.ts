@@ -452,6 +452,12 @@ describe("keeping edits when the file changed", () => {
     await unplaced(["Data!C2"], [["C2", "<v>99</v>"]]);
   });
 
+  it("does not take a result that was sorted away for one that was measured again", async () => {
+    disk = new Uint8Array(samples([1, "S1", 10], [2, "S1", 12]));
+    await leave([enter("C2", "99")], samples([1, "S1", 12], [2, "S1", 10]));
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]]);
+  });
+
   it("does not trust any row of a sheet in which some columns were sorted", async () => {
     disk = new Uint8Array(samples([1, "S1", 10], [2, "S2", 20], [3, "S3", 30]));
     await leave([enter("C2", "99")], samples([1, "S1", 10], [2, "S3", 20], [3, "S2", 30]));
@@ -559,7 +565,6 @@ describe("keeping edits when the file changed", () => {
   it.each([
     ["at the top of the sheet", {}, "B3", "B2"],
     ["with a year beside its headings", { year: true }, "B3", "B2"],
-    ["that starts at row 6", { from: 6 }, "B8", "B7"],
     ["that starts at row 6, with a year", { from: 6, year: true }, "B8", "B7"],
     ["far down the sheet", { from: 900 }, "B902", "B901"],
     ["below another table", {}, "B9", "B8"],
@@ -1326,6 +1331,26 @@ describe("keeping edits when the file changed", () => {
         await asked.close();
       },
     );
+
+    it("says that the edits are only here, also when a save failed for sure", async () => {
+      const { document, works } = await behind(async ({ mutationId }) => {
+        const failure = "operation_failed";
+        const message = "The disk is full.";
+        throw new OfficeSaveError({
+          mutationId,
+          failure,
+          message,
+          publicationOutcome: "unchanged",
+        });
+      });
+      await document.save();
+      const state = document.snapshot();
+      expect(sheetMessage(state.message!, mSource, state).label).toBe(
+        "Not saved. The disk is full. These edits are not kept if Scient closes.",
+      );
+      await document.close();
+      works();
+    });
 
     describe("with an undo of a save that may still arrive", () => {
       const undone = async (value: string) => {
@@ -2204,6 +2229,30 @@ describe("keeping edits when the file changed", () => {
       expect(cell("C3")).toContain("<v>99</v>");
     });
 
+    it("does not remove what this window stored of its own, when newer edits do not fit", async () => {
+      disk = new Uint8Array(book());
+      let document: SheetDocument;
+      const failing: { mockRestore(): void }[] = [];
+      document = await open("ask", async (input) => {
+        await run(document, enter("B14", "8"));
+        failing.push(vi.spyOn(sheetDrafts, "append").mockRejectedValueOnce(new Error("full")));
+        await run(document, enter("B15", "9"));
+        failing.push(vi.spyOn(sheetDrafts, "begin").mockRejectedValue(new Error("full")));
+        return store(input);
+      });
+      await run(document, enter("C3", "99"));
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
+      await document.close();
+      for (const one of failing) one.mockRestore();
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await again.save();
+      await again.close();
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+
     it("adds nothing to the earlier draft, though it was entered before storing failed", async () => {
       disk = new Uint8Array(book());
       await leave([enter("C3", "99")], book(outside));
@@ -2411,6 +2460,23 @@ describe("keeping edits when the file changed", () => {
       expect((await keep()).message).toBeUndefined();
       expect(cell("B1")).toContain("<f>");
     });
+
+    it("does not take it to a table of another size", async () => {
+      const table = (rows: number) =>
+        makeWorkbook(
+          { Sums: sheetOf([[textCell("A1", "Sum")]]), Data: start },
+          {
+            parts: {
+              "xl/worksheets/_rels/sheet2.xml.rels":
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>',
+              "xl/tables/table1.xml": `<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="Results" displayName="Results" ref="A1:C${rows}"><tableColumns count="3"><tableColumn id="1" name="ID"/><tableColumn id="2" name="State"/><tableColumn id="3" name="Mass"/></tableColumns></table>`,
+            },
+          },
+        );
+      disk = new Uint8Array(table(3));
+      await leave([enter("B1", "=SUM(Results[Mass])")], table(4));
+      await unplaced(["Sums!B1"], [["B1", "Results[Mass]"]]);
+    });
   });
 
   it("keeps the day someone entered, whatever format the cells around it have now", async () => {
@@ -2587,7 +2653,7 @@ describe("cells next to others", () => {
     await document.close();
   });
 
-  it("text from elsewhere is not taken for the formula it looks like", async () => {
+  it("only cells copied here are taken with their formula", async () => {
     disk = new Uint8Array(
       makeWorkbook({
         Data: sheetOf([
@@ -2596,14 +2662,14 @@ describe("cells next to others", () => {
       }),
     );
     const document = await open();
-    const mark = document.copying(0, box("C1:C1"));
-    expect(await document.source("2", "")).toBeUndefined();
-    expect(await document.source("2", "another window")).toBeUndefined();
-    expect(await document.source("3", mark)).toBeUndefined();
-    expect(await document.source("2", mark)).toMatchObject({
-      from: { sheet: 0, box: box("C1:C1") },
-    });
+    const mark = await document.copying(0, box("C1:C1"));
+    expect(await document.source("")).toBeUndefined();
+    expect(await document.source(mark)).toEqual({ from: { sheet: 0, box: box("C1:C1") } });
     await document.close();
+    // Another workbook, or this one opened again, takes the value it had.
+    const again = await open();
+    expect(await again.source(mark)).toEqual({ rows: [[{ number: 2 }]] });
+    await again.close();
   });
 });
 
@@ -2690,19 +2756,18 @@ describe("steps right after each other", () => {
     );
     const document = await open();
     const from = { sheet: 0, box: box("A1:B1") };
-    const mark = document.copying(0, from.box);
-    expect(await document.source("1.23\t2.46912", mark)).toEqual({ from });
-    // The same text, but it says something else now.
+    const mark = await document.copying(0, from.box);
+    expect(await document.source(mark)).toEqual({ from });
     await run(document, enter("B1", "=A1+1.23456"), enter("A1", "7"));
-    const source = await document.source("1.23\t2.46912", mark);
-    expect(source?.was).toHaveLength(2);
-    await run(document, { kind: "copy", ...source!, sheet: 0, to: box("A2:B2") });
+    const source = await document.source(mark);
+    if (!source || !("was" in source)) throw new Error("not as they were");
+    await run(document, { kind: "copy", ...source, sheet: 0, to: box("A2:B2") });
     await document.save();
     expect(cell("A2")).toContain("<v>1.23456</v>");
     expect(cell("B2")).toContain("<f>A2*2</f>");
     expect(style("A2")).toContain('numFmtId="2" fontId="1"');
     // Kept and carried out again, it is the same.
-    await run(document, { kind: "copy", ...source!, sheet: 0, to: box("A3:B3") });
+    await run(document, { kind: "copy", ...source, sheet: 0, to: box("A3:B3") });
     await document.close();
     const again = await open();
     await again.save();

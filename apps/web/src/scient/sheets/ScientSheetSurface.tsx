@@ -7,6 +7,7 @@ import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { randomUUID } from "~/lib/utils";
+import { useShelfHidden } from "../documentShelf/ScientDocumentShelf";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 import { officeRevision } from "../office/officeRevision";
 import { saveOfficeFile } from "../office/saveOfficeFile";
@@ -35,6 +36,7 @@ export function ScientSheetSurface(props: {
   const document = useRef<SheetDocument | null>(null);
   const { opened, reopen, setLoaded } = useOpenedAddress(url, reloadKey);
   const [view] = useState(randomUUID);
+  const hidden = useShelfHidden();
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
     document.current = next;
@@ -53,7 +55,8 @@ export function ScientSheetSurface(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the file again when the project reports that it changed, to tell someone else's change from this window's own save
   useEffect(() => {
-    if (url === undefined || !document.current) return;
+    // Opened again while hidden, it would not count as one of the documents the shelf keeps.
+    if (hidden || url === undefined || !document.current) return;
     const controller = new AbortController();
     void fetch(url, { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
@@ -64,7 +67,7 @@ export function ScientSheetSurface(props: {
       .catch(() => undefined);
     return () => controller.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the address can stay the same when the file changes
-  }, [url, revision, reopen]);
+  }, [url, revision, reopen, hidden]);
 
   if (!opened) return <FileSurfaceLoading />;
   return (

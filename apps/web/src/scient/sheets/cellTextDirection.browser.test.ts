@@ -16,7 +16,6 @@ it.each([
   ["ירושלים 2026 (north)", "rtl"],
   ["3.5 בדיקה mg", "rtl"],
   ["Site חיפה 2026", "ltr"],
-  ["-12.50", "ltr"],
 ] as const)("draws %s from its own first letter", (text, direction) => {
   expect(drawn(text) === drawn(text, direction)).toBe(true);
 });

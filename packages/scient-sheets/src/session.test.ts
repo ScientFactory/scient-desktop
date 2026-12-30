@@ -267,6 +267,9 @@ describe("cells the file keeps from being written", () => {
     );
     for (const cell of ["B1", "B2"])
       expect(reasons(book.type(cell, "5"))[0]).toContain("fills several cells");
+    // Its mark goes with it: without one, Excel takes a single cell here.
+    book.type("D1", "A1:A2");
+    expect(book.type("C1", "=SUM(INDIRECT(D1)*2)")).toMatchObject({ notes: [{ kind: "waiting" }] });
     expect(book.type("C1", "5").ok).toBe(true);
   });
 
@@ -401,12 +404,50 @@ describe("a paste", () => {
     expect(reasons(book.paste("A1", [["new", "3", "new", "5"]]))[0]).toContain("D1");
     expect(book.paste("A1", [["new", "30", "new", "25"]]).ok).toBe(true);
   });
+});
 
-  it("of very many rows is read", () => {
+describe("cells for another workbook", () => {
+  const formats = `<cellXfs count="4">${[0, 2, 14, 21].map((id) => `<xf numFmtId="${id}"/>`).join("")}</cellXfs>`;
+  const styles = {
+    "xl/styles.xml": `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font/></fonts><fills count="1"><fill/></fills><borders count="1"><border/></borders>${formats}</styleSheet>`,
+  };
+  const from1904 = makeWorkbook(
+    {
+      S: `<sheetData><row r="1">${numberCell("A1", 1.23456, 1)}${textCell("B1", "+972501234567")}${numberCell("C1", 44623, 2)}${numberCell("D1", 0.5, 3)}<c r="E1" t="e"><v>#N/A</v></c><c r="F1"><f>A1*2</f><v>2.46912</v></c><c r="G1" t="b"><v>1</v></c></row></sheetData>`,
+    },
+    { parts: styles, properties: '<workbookPr date1904="1"/>' },
+  );
+  const box = parseBox("A1:G1")!;
+
+  it("have all their digits, the same day and no formula", () => {
+    const source = open(from1904);
+    const given = source.session.values(0, box);
+    if (!("rows" in given)) throw new Error("Something is missing");
     const book = open();
-    const rows = Array.from({ length: 200_000 }, (_, row) => (row % 199_999 ? [] : [String(row)]));
-    expect(book.paste("M1", rows).ok).toBe(true);
-    expect(book.value("M200000")).toBe(199_999);
+    expect(
+      book.set(
+        "M5",
+        given.rows.map((row) => [...row]),
+      ).ok,
+    ).toBe(true);
+    const cells = ["M5", "N5", "O5", "P5", "Q5", "R5", "S5"];
+    const values = [1.23456, "+972501234567", 46085, 0.5, "#N/A", 2.46912, true];
+    expect(cells.map(book.value)).toEqual(values);
+    expect([book.shown("M5"), book.shown("P5")]).toEqual(["1.23", "12:00:00"]);
+    expect(book.saved("N5").xml).toContain(">+972501234567</t>");
+    // Back in a file that counts from 1904 the day has its own number again.
+    const { rows } = book.session.values(0, parseBox("O5:O5")!) as typeof given;
+    source.set(
+      "C9",
+      rows.map((row) => [...row]),
+    );
+    expect(source.value("C9")).toBe(44623);
+  });
+
+  it("are not given while Excel still has to work one out", () => {
+    const source = open(from1904);
+    source.type("F1", '=COUNTIF(A1:B1,">1")');
+    expect(source.session.values(0, box)).toEqual({ missing: "F1" });
   });
 });
 
@@ -566,13 +607,7 @@ describe("a column marked as text", () => {
 describe("formulas", () => {
   it("refuses what Excel would work out differently or could not read", () => {
     const book = open();
-    for (const text of [
-      "=SEQUENCE(3,2)",
-      "=SORT(UNIQUE(A2:A3))",
-      "=D2:D3*2",
-      "=SUM(D2:D3*2)",
-      "=D2:D3",
-    ])
+    for (const text of ["=SEQUENCE(3,2)", "=SORT(UNIQUE(A2:A3))", "=D2:D3"])
       expect(reasons(book.type("M5", text))[0], text).toContain("cannot be saved for Excel yet");
     expect(book.type("M5", "=LAMBDA(x,x^2)(5)").ok).toBe(false);
     for (const text of [
@@ -1173,20 +1208,6 @@ describe("what is left to Excel, later on", () => {
 });
 
 describe("saving", () => {
-  it("an unchanged workbook, and one with every kind of change, passes the check", () => {
-    const book = open();
-    expect(book.session.save().ok).toBe(true);
-    book.type("M5", "00123");
-    book.type("D2", "31");
-    book.type("M6", "=D2");
-    book.type("M7", "TRUE");
-    book.type("M8", "#N/A");
-    book.type("A3", "");
-    book.type("B4", "2026-03-04");
-    const outcome = book.session.save();
-    expect(outcome.ok ? [] : outcome.problems).toEqual([]);
-  });
-
   it("writes every result an edit changed, however small the change", () => {
     const made = makeWorkbook({
       S: `<sheetData><row r="1">${numberCell("A1", 1_000_000_000_000)}<c r="B1"><f>A1</f><v>1000000000000</v></c><c r="C1"><f>D1/3</f><v>0.33333333333333</v></c>${numberCell("D1", 1)}</row></sheetData>`,

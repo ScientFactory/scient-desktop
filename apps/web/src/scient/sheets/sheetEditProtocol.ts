@@ -8,6 +8,7 @@ import type {
   SheetCommand,
   SheetNote,
   SheetResult,
+  SheetValues,
 } from "@scientfactory/scient-sheets";
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
 import type { Method } from "~/components/files/office/worker-rpc";
@@ -74,5 +75,7 @@ export type SheetEditMethods = {
     { readonly sheet: number; readonly box: CellBox },
     readonly CellState[]
   >;
+  /** What cells came to, to be set in another workbook. */
+  readonly values: Method<{ readonly sheet: number; readonly box: CellBox }, SheetValues>;
   readonly save: Method<Record<string, never>, SavedBytes>;
 };

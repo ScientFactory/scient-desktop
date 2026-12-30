@@ -915,10 +915,11 @@ function SpreadsheetGrid(props: {
       }
       void engine
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
-        .then<unknown>((text) => {
+        .then<unknown>(async (text) => {
           if (text === undefined) throw new Error("No cells");
           // SCIENT-FORK: pasted into the same workbook, the cells keep their formulas and looks.
-          if (editing) return copyCells(root.ownerDocument, text, editing.copying(sheet, clipped));
+          if (editing)
+            return copyCells(root.ownerDocument, text, await editing.copying(sheet, clipped));
           return writeTextToClipboard(text);
         })
         .catch(() => {

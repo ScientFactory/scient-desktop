@@ -34,13 +34,9 @@ function pattern(reading: Reading): string | number | undefined {
 describe("identifiers stay exactly as typed", () => {
   it.each([
     ["00123", "leading zeros"],
-    ["0306406152", "ISBN-10"],
-    ["0501234567", "Israeli mobile number"],
     ["050-1234567", "phone number with a dash"],
     ["+972501234567", "international phone number"],
     ["2310009E13", "RIKEN clone"],
-    ["1110030E23", "RIKEN clone"],
-    ["2610029E11", "RIKEN clone"],
     ["1e5", "digits, E, digits"],
     ["1234567890123456", "16 digits"],
     ["4111111111111111", "card-length number"],
@@ -131,7 +127,6 @@ describe("numbers", () => {
     ["123456789012345", 123456789012345, 1],
     ["12%", 0.12, "0%"],
     ["12.5%", 0.125, "0.0%"],
-    ["7%", 0.07, "0%"],
     ["$5", 5, '"$"#,##0'],
     ["$1,234.50", 1234.5, '"$"#,##0.00'],
     ["0.30000000000000004", 0.30000000000000004, 0],

@@ -51,8 +51,8 @@ function spelledPart(part: string, table: Table): string | undefined {
     table.columns.includes(column.replace(/'(.)/gs, "$1").toLowerCase());
   // Of "Dose" and "Dose " it is not sure which one Excel takes.
   const loose = part.replace(/^\s*@/, "");
-  if (!loose.includes("[") && loose !== loose.trim() && has(loose) && has(loose.trim()))
-    return undefined;
+  const nested = loose.replace(/'./gs, "").includes("[");
+  if (!nested && loose !== loose.trim() && has(loose) && has(loose.trim())) return undefined;
   if (text === "") return "";
   if (text === "@") return "#This Row";
   if (text.startsWith("@")) {
