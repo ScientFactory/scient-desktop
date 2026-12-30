@@ -1,0 +1,214 @@
+import { makeWorkbook, numberCell } from "@scientfactory/scient-sheets/testing";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
+
+import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
+import { randomUUID } from "~/lib/utils";
+import { moveWorkspaceFocus } from "~/lib/workspaceFocus";
+import { openSheet, until } from "../../../test/openSheet";
+import { ownClipboard } from "../../../test/ownClipboard";
+import { render } from "../../../test/render";
+import { DocumentIdentityContext } from "../documentCache/documentIdentity";
+import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import { SheetDocument } from "./sheetDocument";
+import { SheetEditContext } from "./sheetEditContext";
+import { SheetEditor } from "./SheetEditor";
+import { SheetToolbar } from "./SheetToolbar";
+
+const typing = () =>
+  Object.keys(localStorage).filter((key) => key.startsWith("scient:sheet-typing:"));
+
+it("offers the other readings of every column that was pasted, also to the keyboard", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const field = root.querySelector("textarea")!;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  const data = new DataTransfer();
+  data.setData("text/plain", Array.from({ length: 6 }, () => "1e5").join("\t"));
+  field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  const notes = await until(() => {
+    const status = root.querySelector('[role="status"]')!;
+    expect(status.querySelectorAll("button")).toHaveLength(6);
+    return status;
+  });
+  expect(notes.scrollHeight).toBeGreaterThan(notes.clientHeight);
+  moveWorkspaceFocus(1);
+  const buttons = [...notes.querySelectorAll("button")];
+  expect(document.activeElement).toBe(buttons[0]);
+  buttons.at(-1)!.focus();
+  expect(buttons.at(-1)!.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    notes.getBoundingClientRect().bottom + 1,
+  );
+  await userEvent.keyboard("{Escape}");
+  expect(document.activeElement).toBe(field);
+  moveWorkspaceFocus(1);
+  await userEvent.keyboard("{Enter}");
+  await until(() => expect(notes.querySelectorAll("button")[0]!.textContent).toBe("Text"));
+  expect(grid.active()).toEqual({ row: 2, col: 1 });
+  expect(document.activeElement).toBe(field);
+});
+
+it("copies what was there, though it is deleted right after", async () => {
+  using _ = ownClipboard();
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}{Delete}");
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  await until(() => expect(cell("B3")?.textContent).toBe(""));
+  await userEvent.keyboard("{ArrowDown}{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(cell("B4")?.textContent).toBe("302"));
+});
+
+it("pastes the blanks that were selected, and a cut column once", async () => {
+  using _ = ownClipboard();
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const select = (top: number, left: number, bottom: number, right: number) =>
+    grid.select({ anchor: { row: top, col: left }, focus: { row: bottom, col: right } });
+  root.focus();
+  select(59, 0, 60, 0);
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+  select(1, 1, 2, 1);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(cell("B2")?.textContent).toBe("6001"));
+  expect(cell("B3")?.textContent).toBe("");
+  // The sheet's 60 rows and the one just put below, though the selection has room for them twice.
+  select(60, 0, 60, 0);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  select(0, 0, 1_048_575, 0);
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+  select(0, 2, 139, 2);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(grid.range()).toEqual({ top: 0, left: 2, bottom: 60, right: 2 }));
+});
+
+it("writes down what is typed with every key, until it is entered or given up", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  for (const [key, text] of [
+    ["4", "4"],
+    ["2", "42"],
+  ] as const) {
+    await userEvent.keyboard(key);
+    expect(JSON.parse(localStorage.getItem(typing()[0] ?? "") ?? "{}")).toMatchObject({
+      entries: [{ kind: "enter", sheet: 0, at: { row: 2, col: 1 }, text }],
+    });
+  }
+  await userEvent.keyboard("{Escape}");
+  expect(typing()).toEqual([]);
+  await userEvent.keyboard("43{Enter}");
+  await until(() => expect(typing()).toEqual([]));
+});
+
+it("takes what was being typed, and no more, while a stopped workbook opens again", async () => {
+  const workers: Worker[] = [];
+  const Real = Worker;
+  vi.stubGlobal(
+    "Worker",
+    class extends Real {
+      constructor(...how: ConstructorParameters<typeof Worker>) {
+        super(...how);
+        workers.push(this);
+      }
+    },
+  );
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => void vi.unstubAllGlobals());
+  const sheet = cleanup.use(await openSheet(vi.fn()));
+  const { root, grid, panel } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("42");
+  workers.at(-1)!.dispatchEvent(new Event("messageerror"));
+  // Clicking its tab opens the workbook again.
+  panel.querySelector<HTMLElement>('[role="tab"]')!.click();
+  await until(() => expect(root.querySelector("textarea")).toBeNull());
+  const tools = [...panel.querySelectorAll<HTMLElement>("[data-sheet-toolbar] button")];
+  expect(tools.map((tool) => tool.ariaDisabled ?? `${tool.matches(":disabled")}`)).toEqual(
+    tools.map(() => "true"),
+  );
+  await until(() => {
+    const cell = panel.querySelector('[role="gridcell"][aria-label="B3"]');
+    expect(cell?.textContent).toBe("42");
+    expect(panel.querySelector("[data-sheet-editor] textarea")).not.toBeNull();
+  });
+  expect(workers).toHaveLength(2);
+});
+
+it("goes on where it was left once another file was shown", async () => {
+  const file = {
+    environmentId: EnvironmentId.make("local"),
+    cwd: "/project",
+    relativePath: `left-${randomUUID()}.xlsx`,
+  };
+  const sheet = `<sheetData><row r="1">${numberCell("A1", 118)}</row></sheetData>`;
+  const src = URL.createObjectURL(new Blob([new Uint8Array(makeWorkbook({ Visits: sheet }))]));
+  let editing: SheetDocument | null = null;
+  const host = {
+    file,
+    open: (original: ArrayBuffer) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
+    Editor: SheetEditor,
+    Toolbar: SheetToolbar,
+    reload: vi.fn(),
+    onDocument: (opened: SheetDocument | null) => {
+      editing = opened;
+    },
+  };
+  const shown = (name: string) => (
+    <div style={{ display: "flex", width: 720, height: 440 }}>
+      <ScientDocumentShelf className="flex min-w-0 flex-1 flex-col">
+        {name === "workbook" ? (
+          <ShelfItem shelfKey={name}>
+            <SheetEditContext value={host}>
+              <DocumentIdentityContext value={file.relativePath}>
+                <OfficeFilePreview src={src} name={file.relativePath} kind="xlsx" isLocalFile />
+              </DocumentIdentityContext>
+            </SheetEditContext>
+          </ShelfItem>
+        ) : (
+          <p>{name}</p>
+        )}
+      </ScientDocumentShelf>
+    </div>
+  );
+  await using screen = await render(shown("workbook"));
+  const grid = await until(() => {
+    const handle = editing?.snapshot().grid;
+    if (!handle) throw new Error("Waiting for the workbook");
+    return handle;
+  });
+  grid.root.focus();
+  await userEvent.keyboard("120{Enter}");
+  await until(() => expect(editing!.snapshot().canUndo).toBe(true));
+  const before = editing;
+
+  await screen.rerender(shown("another file"));
+  await screen.rerender(shown("workbook"));
+  expect(editing).toBe(before);
+  expect(grid.active()).toEqual({ row: 1, col: 0 });
+  await screen.getByRole("button", { name: "Undo" }).click();
+  await until(() => expect(editing!.snapshot()).toMatchObject({ dirty: false, canRedo: true }));
+  URL.revokeObjectURL(src);
+});
+
+it("types in the first cell of a row whose heading was clicked, not in the sheet's last", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const { left, top } = root.getBoundingClientRect();
+  const row = grid.rect({ top: 2, left: 0, bottom: 2, right: 0 })!;
+  const at = { clientX: left + 10, clientY: top + row.top + row.height / 2, pointerId: 1 };
+  root.dispatchEvent(new PointerEvent("pointerdown", { ...at, bubbles: true, cancelable: true }));
+  root.dispatchEvent(new PointerEvent("pointerup", { ...at, bubbles: true }));
+  expect(grid.range()).toEqual({ top: 2, left: 0, bottom: 2, right: 16_383 });
+  await userEvent.keyboard("5{Enter}");
+  const cell = root.querySelector('[role="gridcell"][aria-label="A3"]');
+  await until(() => expect(cell?.textContent).toBe("5"));
+  expect(grid.active()).toEqual({ row: 3, col: 0 });
+});

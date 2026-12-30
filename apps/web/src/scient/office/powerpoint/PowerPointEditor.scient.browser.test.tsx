@@ -11,7 +11,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../../test/render";
-import { officeRevision } from "../saveOfficeFile";
+import { officeRevision } from "../officeRevision";
 import { A, P, main, openParts, pack, read, shape, shapeText, R } from "./package";
 import Editor from "./PowerPointEditor";
 import { ShelfHeaderContext } from "~/scient/documentShelf/ScientDocumentShelf";

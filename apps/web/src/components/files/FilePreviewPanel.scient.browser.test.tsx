@@ -2,8 +2,16 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { queueRender } from "@pierre/diffs";
-import { cloneElement, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  cloneElement,
+  use,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
@@ -37,6 +45,8 @@ const state = vi.hoisted(() => ({
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
   wordEditing: null as boolean | null,
+  excelEditing: false,
+  sheet: null as object | null,
   /** The editor stays open behind the reader, as the real one does. */
   keepsWord: false,
   wordStatus: (_isSaved: boolean, _isOurs: boolean) => {},
@@ -55,7 +65,10 @@ vi.mock(import("~/state/entities"), async (original) => {
               "markdown-preview-test",
               {
                 environment: { capabilities: { wordEditor: true } },
-                settings: { wordEditingEnabled: state.wordEditing },
+                settings: {
+                  wordEditingEnabled: state.wordEditing,
+                  excelEditingEnabled: state.excelEditing,
+                },
               },
             ],
           ]) as never);
@@ -206,12 +219,22 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
     }) as never,
   };
 });
+// The table reads the file through the server.
+vi.mock(import("~/scient/dataTable/DataFileTable"), () => ({
+  DataFileTable: ({ name }) => <div data-testid="data-table">{name}</div>,
+}));
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
 // Like the real reader, it stays open behind another view of the panel.
 vi.mock(import("./OfficeFilePreview"), () => ({
   OfficeFilePreview: function ReaderStandIn({ src }: { src: string }) {
     const place = useShelfPlace();
     useEffect(() => place?.keep({ hide: () => true, show: () => {} }), [place]);
+    const onDocument = use(SheetEditContext)?.onDocument;
+    useEffect(() => {
+      if (!onDocument || !state.sheet) return;
+      onDocument(state.sheet as never);
+      return () => onDocument(null);
+    }, [onDocument]);
     return <div data-testid="office-preview">{src}</div>;
   },
 }));
@@ -299,12 +322,20 @@ function useDraft() {
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown", "scient.readWordFiles"];
+  const keys = [
+    "t3code.fileExplorerOpen",
+    "t3code.renderMarkdown",
+    "scient.readWordFiles",
+    "scient.readExcelFiles",
+  ];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   localStorage.removeItem(keys[2]!);
+  localStorage.removeItem(keys[3]!);
   state.wordEditing = null;
+  state.excelEditing = false;
+  state.sheet = null;
   state.keepsWord = false;
   state.file = null;
   state.reading = false;
@@ -1295,6 +1326,156 @@ describe("reading and editing a project Word file", () => {
     await using screen = await render(sized(filePreview("report.docx")));
     await expect.element(screen.getByTestId("office-preview")).toBeVisible();
     expect(screen.getByTestId("word-editor").query()).toBeNull();
+    for (const name of ["Edit", "Read"])
+      expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
+  });
+});
+
+describe("reading and editing a project workbook", () => {
+  const book = { _tag: "Success", url: "/assets/data.xlsx", expiresAt: 1e15 } as const;
+
+  it("goes to the table and back, and remembers which for other workbooks", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = true;
+    state.assetUrl = book;
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    const editor = screen.getByTestId("office-preview");
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    await expect.element(editor).toBeVisible();
+    await button("Read").click();
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    await expect.element(button("Edit")).toBeVisible();
+    expect(button("Read").query()).toBeNull();
+    await screen.rerender(sized(filePreview("other.xlsx")));
+    await button("Edit").click();
+    await expect.element(editor).toBeVisible();
+  });
+
+  /** An open workbook whose edits can be stored or not. */
+  const openSheet = (stores: boolean) => {
+    let unkept = false;
+    const tell = new Set<() => void>();
+    const store = (works: boolean) => {
+      stores = works;
+      unkept = !works;
+      for (const one of tell) one();
+    };
+    state.sheet = {
+      subscribe: (one: () => void) => (tell.add(one), () => tell.delete(one)),
+      snapshot: () => ({ unkept }),
+      look: async () => false,
+      settled: async () => {
+        if (unkept === stores) store(stores);
+        return stores;
+      },
+    };
+    return store;
+  };
+
+  it("leaves an open workbook for the table when Excel editing is turned off behind it", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = true;
+    state.assetUrl = book;
+    openSheet(true);
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+    state.excelEditing = false;
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    // It is closed, not only out of sight, so that another window can edit the file.
+    await expect.poll(() => screen.getByTestId("office-preview").query()).toBeNull();
+    for (const name of ["Edit", "Read"])
+      expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
+    // Turned off is no choice to read.
+    state.excelEditing = true;
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+  });
+
+  it("keeps other open files as they are when Excel editing is turned off", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = true;
+    state.keepsWord = true;
+    state.assetUrl = book;
+    const store = openSheet(false);
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    const editor = screen.getByTestId("office-preview");
+    await expect.element(editor).toBeVisible();
+    const sheet = editor.element();
+    await screen.rerender(sized(filePreview("report.docx")));
+    await expect.element(screen.getByTestId("word-editor")).toBeVisible();
+    const word = screen.getByTestId("word-editor").element();
+    state.excelEditing = false;
+    await screen.rerender(sized(filePreview("report.docx")));
+    expect([sheet.isConnected, word.isConnected]).toEqual([true, true]);
+    // Its edits are only in this window, so it is still there on coming back.
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(editor).toBeVisible();
+    expect(editor.element()).toBe(sheet);
+    expect(screen.getByTestId("data-table").query()).toBeNull();
+    expect(word.isConnected).toBe(true);
+    store(true);
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+  });
+
+  it.each(["once they are", "with a second Read", "once they are, read in another tab"])(
+    "stays with edits that cannot be stored, and leaves %s",
+    async (how) => {
+      using _settings = setup();
+      state.wordEditing = true;
+      state.excelEditing = true;
+      state.assetUrl = book;
+      const store = openSheet(false);
+      await using screen = await render(sized(filePreview("data.xlsx")));
+      const editor = screen.getByTestId("office-preview");
+      const read = screen.getByRole("button", { name: "Read", exact: true });
+      await expect.element(editor).toBeVisible();
+      if (how === "once they are") state.excelEditing = false;
+      else if (how === "with a second Read") await read.click();
+      else {
+        localStorage.setItem("scient.readExcelFiles", "true");
+        window.dispatchEvent(new StorageEvent("storage", { key: "scient.readExcelFiles" }));
+      }
+      await screen.rerender(sized(filePreview("data.xlsx")));
+      await expect.element(editor).toBeVisible();
+      expect(screen.getByTestId("data-table").query()).toBeNull();
+      if (how === "with a second Read") await read.click();
+      else store(true);
+      await expect.element(screen.getByTestId("data-table")).toBeVisible();
+      await expect.poll(() => editor.query()).toBeNull();
+      // Back in the editor, turning it off waits for the edits again.
+      store(false);
+      if (how === "once they are") {
+        state.excelEditing = true;
+        await screen.rerender(sized(filePreview("data.xlsx")));
+      } else await screen.getByRole("button", { name: /^(Edit|Recover edits)$/ }).click();
+      await expect.element(editor).toBeVisible();
+      // The table is read anew each time, so it never shows the file from before.
+      expect(screen.getByTestId("data-table").query()).toBeNull();
+      state.excelEditing = false;
+      await screen.rerender(sized(filePreview("data.xlsx")));
+      await expect.element(editor).toBeVisible();
+      expect(screen.getByTestId("data-table").query()).toBeNull();
+      store(true);
+      await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    },
+  );
+
+  it.each([
+    { name: "off in Labs", excelEditing: false, canWrite: true },
+    { name: "without write access", excelEditing: true, canWrite: false },
+  ])("shows only the table with Excel editing $name", async ({ excelEditing, canWrite }) => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = excelEditing;
+    state.canWrite = canWrite;
+    state.assetUrl = book;
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    expect(screen.getByTestId("office-preview").query()).toBeNull();
     for (const name of ["Edit", "Read"])
       expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
   });

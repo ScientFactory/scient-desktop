@@ -27,6 +27,12 @@ export function OfficeEditingSettingRows() {
       label: gt`PowerPoint editing`,
       description: gt`Edit project PowerPoint files (.pptx) in the file panel. While off, they open in the reader. Unsaved edits are kept until you turn it on again.`,
     },
+    {
+      id: "excel-editing",
+      setting: "excelEditingEnabled",
+      label: gt`Excel editing`,
+      description: gt`Experimental, so work on a copy. Edit project Excel files (.xlsx) in the file panel. While off, they open in the reader. Unsaved edits are kept until you turn it on again.`,
+    },
   ] as const;
   return rows.map(({ id, setting, label, description }) => (
     <SettingsRow

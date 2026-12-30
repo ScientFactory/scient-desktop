@@ -1997,6 +1997,8 @@ export const ServerSettings = Schema.Struct({
   /** Off also refuses the agents' Word edits. */
   wordEditingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   powerPointEditingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Experimental. */
+  excelEditingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // SCIENT-FORK:END
   /** Skipped top-level runs kept per workflow; older ones are deleted. */
   workflowSkippedRunsKept: WorkflowSkippedRunsKept.pipe(
@@ -2882,6 +2884,7 @@ export const ServerSettingsPatch = Schema.Struct({
   // SCIENT-FORK:START
   wordEditingEnabled: Schema.optionalKey(Schema.Boolean),
   powerPointEditingEnabled: Schema.optionalKey(Schema.Boolean),
+  excelEditingEnabled: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK:END
   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),

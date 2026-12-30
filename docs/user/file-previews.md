@@ -51,6 +51,23 @@ shown in its summary. Use **Cancel** to stop a profile in progress.
   values or shortened long values. Common values can be limited to the
   tracked values.
 
+## Edit an Excel workbook
+
+Excel editing is experimental and off by default. Work on a copy of any workbook you can't
+replace. Turn on **Settings → Labs → Excel editing**, then open a project `.xlsx` file. Choose
+**Read** in the file header to go back to the table. Excel files then open there until you choose
+**Edit**.
+
+Type, paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
+Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
+off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays
+open and says so. To go on with stored edits, choose **Recover edits**, or open the file again. If
+the file changed in the meantime, Scient asks whether to keep or discard them.
+
+Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
+out the next time you open the workbook there. New column widths aren't saved. Formulas that fill
+several cells at once can't be entered yet.
+
 ## Save and reuse a data view
 
 1. Open a CSV, TSV or Parquet file. Apply your filter, search and sort.

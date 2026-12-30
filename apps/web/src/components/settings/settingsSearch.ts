@@ -800,6 +800,15 @@ const SETTINGS_ROWS = [
     scope: "environment-defaults",
     searchTerms: [msg("beta office pptx presentation slides editor read only viewer")],
   },
+  {
+    id: "excel-editing",
+    title: msg("Excel editing"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("beta experimental office xlsx spreadsheet workbook editor read only viewer"),
+    ],
+  },
   // SCIENT-FORK:END
   {
     id: "broadcast-mode",

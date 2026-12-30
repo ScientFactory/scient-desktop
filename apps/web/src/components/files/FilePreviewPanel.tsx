@@ -42,9 +42,11 @@ import {
   isScientWordFile,
   ScientComputeFileSurface,
   ScientDataFileTable,
+  EditSheetButton,
   ScientLatexSurface,
   ScientNotebookSurface,
   ScientPdfReader,
+  ScientSheetSurface,
   ScientSurfaceSuspense,
   ScientWordSurface,
 } from "~/scient/fileSurfaces/scientLazyFileSurfaces";
@@ -278,6 +280,7 @@ import {
 import { ScientFileRevisionBoundary } from "~/scient/fileSurfaces/ScientFileRevisionBoundary"; // SCIENT-FORK
 import {
   ScientDocumentShelf,
+  ShelfHeaderContext,
   ShelfItem,
   useShelfParked,
   useChangesWhileShown,
@@ -2760,6 +2763,22 @@ function FilePreviewPanelContent({
   if (wantsWordEditor && !wordVisit?.open)
     setWordVisits(new Map(wordVisits).set(wordKey!, { open: true, left: wordVisit?.left ?? 0 }));
   const isProjectWord = wantsWordEditor || wordVisit?.open === true;
+  // A project workbook opens in its editor only where Settings → Labs has Excel editing on. An open editor stays until
+  // its edits are stored.
+  const hostsSheet = canWriteFiles && !isHostFile && /\.xlsx$/iu.test(relativePath ?? "");
+  const offersSheetEditor = hostsSheet && wordHost?.settings.excelEditingEnabled === true;
+  const [readsSheets, setReadsSheets] = useWindowPreference(
+    "scient.readExcelFiles",
+    false,
+    Schema.Boolean,
+  );
+  const wantsSheetEditor = offersSheetEditor && !readsSheets;
+  const [openSheets, setOpenSheets] = useState<ReadonlySet<string>>(() => new Set());
+  const onSheetOpen = useStableCallback((key: string, open: boolean) =>
+    setOpenSheets((all) =>
+      open ? new Set(all).add(key) : new Set([...all].filter((one) => one !== key)),
+    ),
+  );
   const [officeModeSlot, setOfficeModeSlot] = useState<HTMLElement | null>(null);
   // SCIENT-FORK:END
   const runAfterPendingSave = usePendingSurfaceDeparture(
@@ -4144,7 +4163,7 @@ function FilePreviewPanelContent({
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
           header={officeModeSlot} // SCIENT-FORK: the file that shows puts its Edit or Read button there.
-          scope={JSON.stringify([threadRef.threadId, hostsWord])} // SCIENT-FORK: release hidden editors on access loss.
+          scope={JSON.stringify([threadRef.threadId, canWriteFiles, hostsWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4259,9 +4278,49 @@ function FilePreviewPanelContent({
                 loadingMayOpenEditor,
               )
             )
-          ) : // SCIENT-FORK:START — data files open in the paged grid; CSV and TSV keep their text view
+          ) : // SCIENT-FORK:START — a project workbook opens to be edited, unless this window chose to read
+          (wantsSheetEditor || (hostsSheet && openSheets.has(documentShelfKey))) &&
+            relativePath &&
+            absolutePath ? (
+            <ShelfItem shelfKey={`sheet:${documentShelfKey}`}>
+              <ScientSurfaceSuspense>
+                <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
+                  <ScientSheetSurface
+                    key={documentShelfKey}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    resource={workspaceViewerAssetResource(
+                      { draft, threadRef, workspaceRoot: cwd, absolutePath, relativePath },
+                      "media-file",
+                    )}
+                    refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
+                    reloadKey={`${documentReloads}`}
+                    onOpen={(open) => onSheetOpen(documentShelfKey, open)}
+                    retire={wordHost !== undefined && !wantsSheetEditor}
+                    onLeave={(chosen) => {
+                      if (chosen) setReadsSheets(true);
+                      onSheetOpen(documentShelfKey, false);
+                    }}
+                  />
+                </OfficeFileContext>
+              </ScientSurfaceSuspense>
+            </ShelfItem>
+          ) : // SCIENT-FORK:END
+          // SCIENT-FORK:START — data files open in the paged grid; CSV and TSV keep their text view
           showDataGrid ? (
             <ScientSurfaceSuspense>
+              {offersSheetEditor ? (
+                <ShelfHeaderContext value={officeModeSlot}>
+                  <EditSheetButton
+                    key={documentShelfKey}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    onEdit={() => setReadsSheets(false)}
+                  />
+                </ShelfHeaderContext>
+              ) : null}
               <ScientDataFileTable
                 key={`${environmentId}:${absolutePath}`}
                 environmentId={environmentId}
