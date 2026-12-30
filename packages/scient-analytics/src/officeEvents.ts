@@ -121,7 +121,9 @@ export const OFFICE_ACTIONS = [
 ] as const;
 export type OfficeAction = (typeof OFFICE_ACTIONS)[number];
 const viewActions: ReadonlySet<string> = new Set(OFFICE_VIEW_ACTIONS);
-export const isOfficeEdit = (action: OfficeAction) => !viewActions.has(action);
+/** Cut cells in Excel stay where they are until they are pasted. */
+export const isOfficeEdit = (action: OfficeAction, app: OfficeApp) =>
+  !viewActions.has(action) && !(app === "excel" && action === "cut");
 
 /** Why something did not work, and whose failure that is (`failureOwner`). */
 export const OFFICE_REASONS = {
