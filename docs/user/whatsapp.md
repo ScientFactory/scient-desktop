@@ -36,7 +36,8 @@ Scient stays disconnected until then.
 ## Talk to Scient
 
 You can continue a conversation from your phone while Scient is running and
-connected. Talk starts off. Only turn it on if you trust everyone who can use
+connected. Talk starts off, and comes on by itself when you give Scient
+[its own number](#give-scient-its-own-number). Only use it if you trust everyone who can use
 your WhatsApp account, including on other linked devices. They can read replies
 and give instructions with the permissions of the threads you connect.
 
@@ -115,8 +116,13 @@ numbers usually don't work. One phone can hold both accounts.
 
 If your own WhatsApp is linked too, Scient confirms that the number is yours by
 sending it a short message from your account. If WhatsApp doesn't allow that, or
-yours isn't linked, one more step appears: switch back to your own account, scan
-the second code with your phone's camera and send the message it prepares.
+yours isn't linked, **Say hello to Scient** appears. Scan its code with your phone's
+camera, not from **Linked devices**, and send the message it prepares. You can also
+copy the message and send it yourself. Send it from your own account. This doesn't
+link that account.
+
+Talk to Scient then turns on by itself with the default settings, **Full access**
+included, and Scient writes that you're connected. Use **Change** to adjust them.
 
 Your chat with Scient's number is now your private chat with it. No tag needed.
 Approvals and alerts arrive there. An earlier Scient group keeps its thread and

@@ -21,6 +21,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../../components/ui/alert-dialog";
+import { MessageCopyButton } from "../../components/chat/MessageCopyButton";
 import { Button } from "../../components/ui/button";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 import { Spinner } from "../../components/ui/spinner";
@@ -122,6 +123,26 @@ function StepCard({
           ) : null}
         </div>
         {children ? <div className="flex flex-wrap gap-2">{children}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/** The same message as in the code, to send by hand. */
+function HelloMessage({ account, link }: { readonly account: string; readonly link: string }) {
+  const text = new URL(link).searchParams.get("text") ?? "";
+  return (
+    <div className="grid w-full max-w-prose gap-1.5">
+      <p className="text-xs text-muted-foreground">
+        <T>
+          Or send this to <Var>{<bdi className="whitespace-nowrap">{account}</bdi>}</Var>
+        </T>
+      </p>
+      <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/50 py-1.5 ps-3 pe-1.5 text-sm">
+        <span className="min-w-0 break-words select-text" dir="ltr">
+          {text}
+        </span>
+        <MessageCopyButton text={text} size="icon-xs" variant="ghost" />
       </div>
     </div>
   );
@@ -617,30 +638,40 @@ function NumbersSection({
       {linked && number?.confirm ? (
         <>
           <StepCard
-            title={<T>Confirm it's yours</T>}
+            title={<T>Say hello to Scient</T>}
             text={
-              <p>
-                <T>
-                  Last step. Switch back to your own account in WhatsApp, scan this with your
-                  phone's camera and send the message.
-                </T>
-              </p>
+              <>
+                <p>
+                  <T>
+                    Scan with your phone's camera and send the message from your own account, not
+                    Scient's. This doesn't link your account.
+                  </T>
+                </p>
+                <p>
+                  <T>
+                    Then just write to it. Scient works with full access on this computer, and only
+                    for you unless you let others ask.
+                  </T>
+                </p>
+              </>
             }
             code={number.confirm}
             codeTitle={gt`Confirm the number`}
-          />
+          >
+            <HelloMessage account={number.account} link={number.confirm} />
+          </StepCard>
           {number.problem ? (
             <Alert variant="warning">
               <TriangleAlertIcon />
               <AlertDescription>
                 {number.problem === "same-number" ? (
                   <T>
-                    That came from Scient's own account. Switch to yours and scan the code again.
+                    That came from Scient's own account. Switch to yours and send the new message.
                   </T>
                 ) : (
                   <T>
-                    That came from another number. Scan the code again and send it from the WhatsApp
-                    linked above.
+                    That came from another number. Send the new message from the WhatsApp linked
+                    above.
                   </T>
                 )}
               </AlertDescription>

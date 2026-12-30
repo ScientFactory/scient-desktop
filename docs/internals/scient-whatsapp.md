@@ -281,6 +281,10 @@ arrives within 30 seconds, or it isn't linked, the settings page shows a `wa.me`
 for the owner to send it. The proof (`scient-owner.json`) lives in the store, so it goes when
 the link does. With the owner's account linked too, the code must come from it.
 
+Talking is what the number is for, so `enableForNumber` then turns Talk on with the
+setup's defaults, before the settings page shows the number as theirs. With no agent to
+use, or when that fails, Talk stays off and the page opens the setup instead.
+
 `talkNumbers.ts` shows the bridge one transport over both accounts:
 
 - A direct chat with Scient's number is `scient:<JID>`. The owner's own takes the

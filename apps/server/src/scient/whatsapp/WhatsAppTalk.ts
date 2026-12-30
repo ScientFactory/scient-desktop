@@ -109,6 +109,40 @@ export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
   };
 });
 
+/**
+ * Turns Talk on for someone who just confirmed Scient's own number, as the setup would without
+ * changes: talking is what the number is for. False when they have to choose something first.
+ */
+export const enableForNumber = Effect.fn("WhatsAppTalk.enableForNumber")(function* (
+  command: WhatsAppTalk["Service"]["command"],
+) {
+  const { enabled, agents, suggestedThreadId } = yield* command({ action: "setup" });
+  if (enabled) return true;
+  const agent = agents?.[0];
+  if (!suggestedThreadId && !agent) return false;
+  const on = yield* command({
+    action: "enable",
+    chat: "self",
+    notify: true,
+    anywhere: true,
+    memory: !suggestedThreadId,
+    ...(suggestedThreadId
+      ? { threadId: suggestedThreadId }
+      : agent
+        ? {
+            assistant: {
+              projectId: null,
+              speed: "balanced",
+              agentId: agent.id,
+              model: agent.model,
+              runtimeMode: "full-access",
+            },
+          }
+        : {}),
+  });
+  return on.enabled;
+});
+
 const make = Effect.gen(function* () {
   const wa = yield* WhatsAppService;
   const own = wa.talk;
@@ -231,17 +265,25 @@ const make = Effect.gen(function* () {
       ),
   });
   const scope = yield* Effect.scope;
-  // The owner's message arrived on Scient's own number: the number is theirs.
+  // The owner's message arrived on Scient's own number: the number is theirs, to talk to right away.
   const welcome = Effect.gen(function* () {
-    const owner = yield* confirm;
+    let enabled = false;
+    const owner = yield* confirm((found) =>
+      home.markVerified(found.jid).pipe(
+        Effect.andThen(enableForNumber(bridge.command)),
+        Effect.tap((on) => {
+          enabled = on;
+          return Effect.void;
+        }),
+        Effect.ignore,
+      ),
+    );
     if (!owner) return;
-    yield* home.markVerified(owner.jid);
-    const { enabled } = yield* bridge.command({ action: "inspect" });
     yield* transport.sendChat(
       "scient:" + owner.jid,
       signature +
         (enabled
-          ? "You’re connected. Write to me here, no tag needed."
+          ? "You’re connected. Write to me here, no tag needed. In a group, add me and tag @scient."
           : "This number is yours now. Finish the setup in Scient, then write to me here."),
     );
   }).pipe(Effect.ignore);

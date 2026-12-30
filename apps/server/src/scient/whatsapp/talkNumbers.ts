@@ -583,6 +583,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       ...(problem ? { problem, written: false as const } : {}),
     };
   });
+  /** The number is the owner's but not ready for them yet, so it still shows as connecting. */
+  let connecting = false;
   const proofText = (code: string) => `Connect me to Scient ${code}`;
   /** Scient's number for the settings page, with the link to confirm it while that is open. */
   const number = Effect.gen(function* (): Effect.fn.Return<
@@ -592,6 +594,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     const use = yield* accounts;
     if (!use.jid) return undefined;
     const account = accountOf(use.jid);
+    if (use.owner && connecting) return { account, on: false };
     if (use.owner) return { account, on: !use.owner.off, owner: accountOf(use.owner.jid) };
     if (proof?.account !== use.jid || proof.expected !== use.account) yield* challenge(use);
     if (!proof) return undefined;
@@ -608,8 +611,13 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       ...(proof.problem ? { problem: proof.problem } : {}),
     };
   }).pipe(Effect.orElseSucceed(() => undefined));
-  /** Looks for the owner's message while a confirmation is open; the owner once it arrived. */
-  const confirm = Effect.gen(function* () {
+  /**
+   * Looks for the owner's message while a confirmation is open; the owner once it arrived.
+   * `connect` gets the number ready for them before it shows as theirs.
+   */
+  const confirm = Effect.fn("WhatsApp.confirmNumber")(function* (
+    connect: (owner: NumberOwner) => Effect.Effect<void> = () => Effect.void,
+  ) {
     if (!proof || !second || !scient) return undefined;
     const use = yield* accounts;
     if (use.owner || use.jid !== proof.account || use.account !== proof.expected) return undefined;
@@ -648,8 +656,18 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       since: Date.parse(message.timestamp) - 1,
       from,
     };
-    yield* second.setOwner(owner);
-    proof = undefined;
+    connecting = true;
+    yield* second.setOwner(owner).pipe(
+      Effect.tap(() => {
+        proof = undefined;
+        return connect(owner);
+      }),
+      Effect.ensuring(
+        Effect.sync(() => {
+          connecting = false;
+        }),
+      ),
+    );
     return owner;
   });
   const setOn = Effect.fn("WhatsApp.setNumberOn")(function* (on: boolean) {

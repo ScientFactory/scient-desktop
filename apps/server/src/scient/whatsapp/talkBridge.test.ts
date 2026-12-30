@@ -25,7 +25,7 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
-import { makeTalkHandoffs } from "./WhatsAppTalk.ts";
+import { enableForNumber, makeTalkHandoffs } from "./WhatsAppTalk.ts";
 import { paperSite } from "./paperHandoff.testkit.ts";
 import { hasAboutSection } from "./talkChatNotes.ts";
 import {
@@ -149,6 +149,7 @@ const fixture = Effect.gen(function* () {
     /** Stored messages other people sent, for the conversation before a tag. */
     conversation: [] as WhatsAppMessage[],
     created: 0,
+    agents: [] as Effect.Success<TalkThreads["setup"]>["agents"],
     /** Whose agent and permissions each new thread copied. */
     creates: [] as string[],
     groups: 0,
@@ -193,7 +194,7 @@ const fixture = Effect.gen(function* () {
       }),
     workspace: () => Effect.succeed("/test"),
     shareText: () => Effect.succeed("Shared reply"),
-    setup: Effect.succeed({ projects: [], agents: [] }),
+    setup: Effect.sync(() => ({ projects: [], agents: data.agents })),
     search: (_project, query) =>
       Effect.map(threads.list(["a", "b"].map((id) => ThreadId.make(id))), (rows) => ({
         threads: rows.filter((row) => row.title.includes(query)),
@@ -1856,6 +1857,32 @@ it.effect(
       expect(f.data.saved?.answered).toEqual(["first", "second"]);
       expect(f.sent.map((row) => row.chat)).toEqual([self, group, group]);
     }),
+);
+
+it.effect("answers on a number of its own as soon as the owner confirmed it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.direct = true;
+    f.data.verified = true;
+    // Without an agent there is something to choose first.
+    expect(yield* enableForNumber(f.bridge.command)).toBe(false);
+    expect(f.data.saved).toBeUndefined();
+    f.data.agents = [
+      { id: ProviderInstanceId.make("agent"), name: "Agent", model: "model", fast: false },
+    ];
+    expect(yield* enableForNumber(f.bridge.command)).toBe(true);
+    expect(f.data.saved).toMatchObject({ chat: "scient:" + self, anywhere: true, notify: true });
+    expect(f.sent).toEqual([]);
+    yield* TestClock.adjust("2 seconds");
+    f.add("Hello", { chat: "scient:" + self });
+    yield* f.bridge.tick;
+    expect(f.calls[0]?.threadId).toBe(f.data.saved?.threadId);
+    // Already on: another confirmation keeps what the owner set.
+    yield* f.bridge.command({ action: "settings", notify: false });
+    expect(yield* enableForNumber(f.bridge.command)).toBe(true);
+    expect(f.data.saved?.notify).toBe(false);
+    expect(f.data.created).toBe(1);
+  }),
 );
 
 it.effect("a failed assistant lookup still lets the owner customize setup", () =>
