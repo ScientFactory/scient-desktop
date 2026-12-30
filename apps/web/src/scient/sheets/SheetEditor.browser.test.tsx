@@ -103,6 +103,52 @@ it("writes down what is typed with every key, until it is entered or given up", 
   await until(() => expect(typing()).toEqual([]));
 });
 
+it("shows what the cell holds in the formula bar, where it can be typed as well", async () => {
+  await using sheet = await openSheet();
+  const { root, grid, panel } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const inCell = root.querySelector("textarea")!;
+  const bar = panel.querySelector<HTMLTextAreaElement>("[data-sheet-toolbar] textarea")!;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await until(() => expect(bar.value).toBe("302"));
+  await userEvent.keyboard("=SUM(A1:A3)");
+  expect(bar.value).toBe("=SUM(A1:A3)");
+  await userEvent.keyboard("{Enter}{ArrowUp}");
+  await until(() => expect(cell("B3")?.textContent).toBe("603"));
+  await until(() => expect(bar.value).toBe("=SUM(A1:A3)"));
+
+  await userEvent.click(bar);
+  await until(() => expect(inCell.value).toBe("=SUM(A1:A3)"));
+  await userEvent.keyboard("{End}*2");
+  expect(inCell.value).toBe("=SUM(A1:A3)*2");
+  expect(JSON.parse(localStorage.getItem(typing()[0]!)!)).toMatchObject({
+    entries: [{ at: { row: 2, col: 1 }, text: "=SUM(A1:A3)*2" }],
+  });
+  await userEvent.keyboard("{Escape}");
+  expect(typing()).toEqual([]);
+  expect(document.activeElement).toBe(inCell);
+  await until(() => expect(bar.value).toBe("=SUM(A1:A3)"));
+
+  await userEvent.click(bar);
+  await until(() => expect(inCell.value).toBe("=SUM(A1:A3)"));
+  await userEvent.keyboard("{End}/3{Enter}");
+  await until(() => expect(cell("B3")?.textContent).toBe("201"));
+  expect(grid.active()).toEqual({ row: 3, col: 1 });
+  expect(document.activeElement).toBe(inCell);
+});
+
+it("says why nothing was cut", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("{ControlOrMeta>}x{/ControlOrMeta}");
+  await until(() =>
+    expect(root.querySelector('[role="status"]')?.textContent).toContain("cannot be cut yet"),
+  );
+});
+
 it("takes what was being typed, and no more, while a stopped workbook opens again", async () => {
   const workers: Worker[] = [];
   const Real = Worker;

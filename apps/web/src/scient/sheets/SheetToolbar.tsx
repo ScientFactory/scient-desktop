@@ -11,7 +11,7 @@ import { sheetMessage } from "./sheetMessages";
 import type { SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
 
-/** Undo, the text mark for a column and Save, with whatever stands in the way of saving. */
+/** Undo, the text mark for a column, the selected cell's formula and Save, with whatever stands in the way of saving. */
 export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
   const state = useSyncExternalStore(editing.subscribe, editing.snapshot);
   const host = use(SheetEditContext);
@@ -88,7 +88,8 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         >
           <TypeIcon />
         </FileSurfaceAction>
-        <div className="relative ms-auto">
+        <div ref={editing.placeBar} className="flex min-w-0 flex-1 items-center" />
+        <div className="relative">
           <FileSurfaceAction
             label={gt`Save`}
             disabled={!unsaved || state.saving || state.changed || !state.editable}

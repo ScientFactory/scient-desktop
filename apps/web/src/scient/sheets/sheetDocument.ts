@@ -106,6 +106,8 @@ export interface SheetState {
   readonly editable: boolean;
   /** The grid of the sheet on show. */
   readonly grid: SheetGridHandle | undefined;
+  /** Where the formula bar goes. */
+  readonly bar: HTMLElement | undefined;
   readonly dirty: boolean;
   /** Whether a cell holds typing that is not entered yet. */
   readonly typing: boolean;
@@ -130,6 +132,7 @@ const opening: SheetState = {
   mode: "opening",
   editable: false,
   grid: undefined,
+  bar: undefined,
   dirty: false,
   typing: false,
   saving: false,
@@ -326,6 +329,8 @@ export class SheetDocument {
       if (this.state.grid === grid) this.update({ grid: undefined });
     };
   };
+  /** The toolbar has the place, but what is typed there belongs to the cells. */
+  readonly placeBar = (bar: HTMLElement | null) => this.update({ bar: bar ?? undefined });
   /** Whether this opening came on show. What it has to say was not seen before that. */
   private seen = false;
   /** Whether that is about typing that the file does not take any more. Its note stays until it was seen. */

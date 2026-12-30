@@ -20212,6 +20212,8 @@
   "0def0e84d22b1f59": "Mentions légales",
   "cb024feeff8e5de3": ["Masquer les sections de ", ["page"]],
   "4f94a1a9c82873cc": ["Afficher les sections de ", ["page"]],
+  "35307f922d5992d6": "Il n’est pas encore possible de couper des cellules.",
+  "a7d42302b242090e": ["Barre de formule, cellule ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

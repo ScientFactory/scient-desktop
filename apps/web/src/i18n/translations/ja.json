@@ -20187,6 +20187,8 @@
   "0def0e84d22b1f59": "法的情報",
   "cb024feeff8e5de3": [["page"], " のセクションを非表示"],
   "4f94a1a9c82873cc": [["page"], " のセクションを表示"],
+  "35307f922d5992d6": "セルの切り取りにはまだ対応していません。",
+  "a7d42302b242090e": ["数式バー、セル ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

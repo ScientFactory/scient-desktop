@@ -19074,6 +19074,8 @@
   "0def0e84d22b1f59": "法律信息",
   "cb024feeff8e5de3": ["隐藏 ", ["page"], " 分区"],
   "4f94a1a9c82873cc": ["显示 ", ["page"], " 分区"],
+  "35307f922d5992d6": "目前还不能剪切单元格。",
+  "a7d42302b242090e": ["编辑栏，单元格 ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],
