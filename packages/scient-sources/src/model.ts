@@ -346,6 +346,8 @@ export const ScientSourceExternalReference = Schema.Struct({
    * writes only over this. Absent when last read before it was kept.
    */
   zoteroDigest: Schema.optionalKey(NonEmptyString),
+  /** A refresh found details changed on both sides; nothing is sent until the person chooses. */
+  zoteroClash: Schema.optionalKey(Schema.Boolean),
   /** The legacy Zotero baseline verified when this concrete owner link was published. */
   zoteroLegacyBaselineSha256: Schema.optionalKey(
     Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)),

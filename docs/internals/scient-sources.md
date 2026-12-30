@@ -4282,8 +4282,9 @@ What Scient last read is the link's `zoteroDigest`, a digest of the item's
 details, not its version, and it is read again just before the write in case a
 refresh moved it. A link saved before digests were kept may hold a version of
 any database, so the user is asked to refresh once first; a second library's
-link, which Refresh does not read, still goes by its version. A clash that
-Refresh reported blocks the Send until it is settled. A Send leaves the item's
+link, which Refresh does not read, still goes by its version. A clash of details
+that Refresh reported marks the link (`zoteroClash`), and nothing of the source
+is sent, to any library, until it is settled. A Send leaves the item's
 own `citationKey` field and the types of its tags as they are, and sends the
 unchanged entries of a list as Zotero holds them (`asZoteroHolds`).
 The base then moves only by what the Send wrote: to Zotero's item as read back

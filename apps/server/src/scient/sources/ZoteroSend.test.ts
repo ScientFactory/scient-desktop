@@ -26,6 +26,7 @@ import { vi } from "vite-plus/test";
 import { fakeZoteroTransport, zoteroItem } from "./Zotero.testkit.ts";
 import type { ZoteroAccess } from "./ZoteroConnections.ts";
 import { zoteroItemMaterial, type ZoteroRawItem } from "./ZoteroItems.ts";
+import type { ZoteroRefreshChoices } from "./ZoteroRefreshPlan.ts";
 import { refreshZoteroSources, sendSourcesToZotero } from "./ZoteroSync.ts";
 import type { ZoteroWebHttp, ZoteroWebRequest } from "./ZoteroWebAdapter.ts";
 import { zoteroPatchFor } from "./ZoteroWrite.ts";
@@ -648,7 +649,7 @@ describe("Send to Zotero", () => {
         version: number,
         item = org.items.get(itemKey)!,
         serverId = "databaseA",
-        olderCopy = false,
+        choices: ZoteroRefreshChoices = {},
       ) => {
         const local = fakeZoteroTransport({
           items: new Map([
@@ -662,7 +663,7 @@ describe("Send to Zotero", () => {
         const result = await refreshZoteroSources({
           root,
           sourceIds: [sourceId],
-          choices: { olderCopy },
+          choices,
           actor: "user",
           zotero: {
             ...org.zotero,
@@ -741,12 +742,17 @@ describe("Send to Zotero", () => {
       const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
       const before = org.items.get(itemKey)!;
       await editHere(root, sourceId, { title: "Edited in Scient" });
-      const clash = await refresh(4, {
+      const inZotero = {
         ...before,
         data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
-      });
+      };
+      const clash = await refresh(4, inZotero);
       expect(clash?.conflicts.map((conflict) => conflict.field)).toEqual(["title"]);
+      const asked = (await send()).items[0];
+      expect(asked).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(asked?.message).toContain("choose what to keep");
 
+      await refresh(4, inZotero, "databaseA", { keepLocal: new Set(["title"]) });
       const held = (await send()).items[0];
       expect(held).toMatchObject({ outcome: "changed-in-zotero" });
       expect(held?.message).toContain("Sync Zotero");
@@ -925,7 +931,8 @@ describe("Send to Zotero", () => {
       const asked = await refresh(7, undefined, "databaseB");
       expect(asked).toMatchObject({ outcome: "stale", olderCopy: true });
       expect(await title()).toBe(before.title);
-      expect(await refresh(7, undefined, "databaseB", true)).toMatchObject({ outcome: "updated" });
+      const taken = await refresh(7, undefined, "databaseB", { olderCopy: true });
+      expect(taken).toMatchObject({ outcome: "updated" });
       expect(await title()).toBe("Changed elsewhere");
       await editHere(root, sourceId, { title: "Edited in Scient" });
       expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
@@ -941,16 +948,24 @@ describe("Send to Zotero", () => {
       const held = (await send()).items[0];
       expect(held).toMatchObject({ outcome: "changed-in-zotero" });
       expect(held?.message).toContain("choose what to keep");
-      expect(org.items.get(itemKey)?.data.title).toBe("Edited there");
-
-      await refreshZoteroSources({
+      // Nor to a group, whose link would take the place of this one with its clash.
+      const lab = zoteroOrg({ groupId: "77", groups: { "77": { library: true, write: true } } });
+      const toGroup = await sendSourcesToZotero({
         root,
         sourceIds: [sourceId],
-        connection: "web",
-        choices: { keepLocal: new Set(["title"]) },
+        groupId: "77",
         actor: "user",
-        zotero: org.zotero,
+        zotero: lab.zotero,
       });
+      expect(toGroup.items[0]).toMatchObject({ outcome: "changed-in-zotero", itemKey: null });
+      expect(lab.items.size).toBe(0);
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited there");
+
+      // Settled against a copy that differs from zotero.org's only in white space.
+      const there = org.items.get(itemKey)!;
+      const spaced = { ...there, data: { ...there.data, title: "Edited  there" } };
+      const settled = await refresh(5, spaced, "databaseA", { keepLocal: new Set(["title"]) });
+      expect(settled?.conflicts).toEqual([]);
       expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
       expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
     });

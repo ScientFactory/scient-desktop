@@ -499,13 +499,18 @@ async function refreshOne(input: {
     zotero: material,
     choices: input.choices,
   });
-  const current = currentReference;
+  // A Send leaves notes alone, so only a clash of details holds one back.
+  const current = currentReference && {
+    ...currentReference,
+    ...(plan.conflicts.some(({ field }) => field !== "note") ? { zoteroClash: true } : {}),
+  };
   // The link names the Zotero version read; written with the details when they change.
   const linkedReference =
     current &&
     (current.itemVersion !== reference.itemVersion ||
       current.zoteroServerId !== reference.zoteroServerId ||
       current.zoteroDigest !== reference.zoteroDigest ||
+      current.zoteroClash !== reference.zoteroClash ||
       current.libraryId !== reference.libraryId)
       ? // Publish the proof with the link so an interrupted sync write can reuse the exact legacy base.
         legacyBaselineSha256 !== undefined &&
@@ -1251,6 +1256,15 @@ async function sendOne(input: {
       if (sameZoteroLibrary(legacy.libraryId, libraryId, verifiedLocalOwner)) reference = legacy;
     }
   }
+  // Also for another library: sent there, the source would no longer be refreshed from this one.
+  if (zoteroReference(record)?.zoteroClash || reference?.zoteroClash) {
+    return {
+      ...summary,
+      outcome: "changed-in-zotero",
+      itemKey: reference?.itemKey ?? null,
+      message: CHANGED_ON_BOTH_SIDES,
+    };
+  }
   const current = reference ? await readTransportItem(library.transport, reference.itemKey) : null;
   if (reference && current) {
     const base = await readScientSourceZoteroSync(input.root, record.sourceId);
@@ -1296,14 +1310,6 @@ async function sendOne(input: {
       }
       return { ...summary, outcome: "unchanged", itemKey: current.key, message: null };
     }
-    // A clash that a refresh reported stays in the base until the person settles it.
-    if (
-      ownBase &&
-      planZoteroRefresh({ record, base: ownBase, zotero: material, choices: {} }).conflicts.length >
-        0
-    ) {
-      return leftAlone(CHANGED_ON_BOTH_SIDES);
-    }
     // A refresh meanwhile may have read a change that this patch would undo.
     const now = await readScientSourceRecord(input.root, record.sourceId);
     if (
@@ -1312,7 +1318,8 @@ async function sendOne(input: {
           entry.system === "zotero" &&
           entry.libraryId === reference.libraryId &&
           entry.itemKey === reference.itemKey &&
-          entry.zoteroDigest === reference.zoteroDigest,
+          entry.zoteroDigest === reference.zoteroDigest &&
+          !entry.zoteroClash,
       )
     ) {
       return leftAlone(CHANGED_IN_ZOTERO);
