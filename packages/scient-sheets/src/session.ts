@@ -20,6 +20,14 @@ import {
   textFormat,
 } from "./formats.ts";
 import { CellFacts } from "./cellFacts.ts";
+import {
+  type CellLook,
+  formatChange,
+  type LookChange,
+  numberLook,
+  stylePatch,
+  withDecimals,
+} from "./cellLook.ts";
 import { chartsIn } from "./charts.ts";
 import { canDiffer, differsFromExcel } from "./doubts.ts";
 import { needsArrayMark, readsName } from "./arrayMark.ts";
@@ -145,6 +153,13 @@ export type SheetCommand =
     }
   /** Marks a column as identifiers: everything entered in it from now on stays text, here and in Excel. */
   | { readonly kind: "markText"; readonly sheet: number; readonly col: number }
+  /** Changes how cells look, and nothing in them. */
+  | {
+      readonly kind: "format";
+      readonly sheet: number;
+      readonly box: CellBox;
+      readonly change: LookChange;
+    }
   /** Takes another of the readings a note offered, for the cells the note is about and no others. */
   | {
       readonly kind: "choose";
@@ -219,6 +234,7 @@ export type RefusalWhy =
   | "pivot-table"
   | "sheet-edge"
   | "table"
+  | "too-many"
   | "unsupported"
   | "would-damage";
 
@@ -340,6 +356,14 @@ interface CellStyle {
   readonly format: NumberFormat;
 }
 
+/** Whether text has the color of all text: none of its own, or the first one of the theme. */
+const isOrdinary = (color: Captured["font"]["color"]) =>
+  !color ||
+  color === "Auto" ||
+  ("Theme" in color && color.Theme.idx === 1 && (color.Theme.tint ?? 0) === 0);
+const isUnfilled = (fill: Captured["fill"]) =>
+  fill === "None" || ("Solid" in fill && fill.Solid === "Auto");
+
 /** A style no cell has yet, and the cells that are to get it. */
 interface FreshStyle {
   readonly key: string;
@@ -376,6 +400,10 @@ export interface SheetContents {
 const blockCells = 50_000;
 /** How far a column marked as text reaches below its last value. */
 const markedAhead = 1_000;
+/** How many cells get a new look at once. Each of them is written to the file. */
+const mostFormatted = 200_000;
+/** How many columns after the last one in use get the look of a whole row. */
+const columnsAhead = 25;
 
 /**
  * The only way to an open workbook's cells. Input is read by the rules first and written as a settled value, so the
@@ -515,6 +543,8 @@ export class SheetSession {
         return this.replace(command);
       case "markText":
         return this.markText(command.sheet, command.col);
+      case "format":
+        return this.format(command.sheet, command.box, command.change);
       case "choose":
         return this.choose(command.sheet, command.boxes, command.to);
       case "put":
@@ -1536,6 +1566,144 @@ export class SheetSession {
         });
     this.remember({ sheet, box, after, readings: new Map(), stepped });
     return { ok: true, sheet, box, notes: [] };
+  }
+
+  /** How a cell looks, for what offers to change that. */
+  look(sheet: number, at: CellPoint): CellLook {
+    const shown = this.workbook.selectionFormatting(sheet, cellName(at));
+    const { captured, format } = this.styleAt(sheet, at);
+    // The engine's answer goes by the value where the cell says nothing.
+    const align = captured.alignment.h?.toLowerCase();
+    return {
+      bold: shown.bold ?? false,
+      italic: shown.italic ?? false,
+      underline: captured.font.underline ?? false,
+      textColor: isOrdinary(captured.font.color) ? undefined : (shown.textColor ?? undefined),
+      // Without a fill it says white.
+      fillColor: isUnfilled(captured.fill) ? undefined : (shown.fillColor ?? undefined),
+      align: align === "left" || align === "center" || align === "right" ? align : undefined,
+      number: numberLook(format),
+    };
+  }
+
+  /** The cells to give a look: of whole rows and columns those in use, and some after them for what is to come. */
+  private formatted(sheet: number, box: CellBox): CellBox {
+    const [rows, columns] = [box.right === lastCol, box.bottom === lastRow];
+    const used = this.usedBox(sheet);
+    const ahead = rows && columns ? 0 : markedAhead;
+    return {
+      ...box,
+      bottom: columns
+        ? Math.min(Math.max(used?.bottom ?? 0, box.top) + ahead, lastRow)
+        : box.bottom,
+      right: rows
+        ? Math.min(Math.max(used?.right ?? 0, box.left) + (columns ? 0 : columnsAhead), lastCol)
+        : box.right,
+    };
+  }
+
+  private format(sheet: number, selected: CellBox, change: LookChange): SheetResult {
+    const box = this.formatted(sheet, selected);
+    const refuse = (reason: string, why: RefusalWhy) =>
+      refusal([{ cell: boxName(box), reason, why }]);
+    if (this.locksOf(sheet)?.guarded) return refuse("The file protects this sheet", "locked");
+    if (boxCells(box) > mostFormatted)
+      return refuse("These are too many cells to format at once", "too-many");
+    // Each part of such text says for itself how it looks, and would stay as it is.
+    const { bold, italic, underline, textColor } = change;
+    const forText = [bold, italic, underline, textColor].some((one) => one !== undefined);
+    if (
+      forText &&
+      boxCells(box) === 1 &&
+      this.origin(sheet, { row: box.top, col: box.left }) === "rich"
+    )
+      return refuse("This text has several fonts, which only Excel can change", "unsupported");
+    const boxes = this.shownRows(sheet, box);
+    const before = this.stylesIn(sheet, box);
+    const target = (one: CellBox) => ({ sheet, range: rangeOf(one) });
+    const patch = stylePatch(change);
+    const ops = boxes
+      .flatMap((one) => this.blocks(one))
+      .flatMap((one): object[] => [
+        ...(patch ? [{ type: "patchRangeStyle", ...target(one), patch }] : []),
+        ...(change.numberFormat
+          ? [
+              {
+                type: "setRangeNumberFormat",
+                ...target(one),
+                format: formatChange(change.numberFormat),
+              },
+            ]
+          : []),
+      ]);
+    if (change.decimals) ops.push(...this.decimalOps(sheet, boxes, before, change.decimals));
+    // What they were is only read when it is asked for, and it has to be before it changes.
+    for (const { top: row, left: col } of this.blocks(box)) before({ row, col });
+    const none: SheetResult = { ok: true, sheet, box: undefined, notes: [] };
+    if (ops.length === 0 || !this.apply(ops)) return none;
+    const styles = this.stylesIn(sheet, box);
+    const after = new Map<string, Written>();
+    for (const one of boxes)
+      for (const { at, cell } of this.points(sheet, one)) {
+        const style = styles(at).index;
+        if (style === before(at).index) continue;
+        const name = cellName(at);
+        const own = this.written.get(`${sheet}!${name}`);
+        after.set(name, { ...(own ?? { value: valueOf(cell), styleOnly: true }), style });
+      }
+    this.remember({ sheet, box, after, readings: new Map(), stepped: true });
+    return { ok: true, sheet, box, notes: [] };
+  }
+
+  /** The rows of a box without those a filter hides: what is done to filtered rows is meant for the ones on show. */
+  private shownRows(sheet: number, box: CellBox): CellBox[] {
+    const locks = this.locksOf(sheet);
+    if (locks?.hiddenRows(box) !== "filter") return [box];
+    const rows: CellPoint[] = [];
+    for (let row = box.top; row <= box.bottom; row++)
+      if (!locks.hiddenRows({ ...box, top: row, bottom: row })) rows.push({ row, col: box.left });
+    return columnRuns(rows).map((run) => ({ ...run, right: box.right }));
+  }
+
+  /** The engine takes so many cells at a time. */
+  private blocks(box: CellBox): CellBox[] {
+    const blocks: CellBox[] = [];
+    const rows = this.blockRows(box);
+    for (let { top } = box; top <= box.bottom; top += rows)
+      blocks.push({ ...box, top, bottom: Math.min(top + rows - 1, box.bottom) });
+    return blocks;
+  }
+
+  private decimalOps(
+    sheet: number,
+    boxes: readonly CellBox[],
+    styles: (at: CellPoint) => CellStyle,
+    by: 1 | -1,
+  ): object[] {
+    // Numbers without a format of their own all get as many decimals as the first of them that has any.
+    let shown: number | undefined;
+    const cells = new Map<number | null, { format: NumberFormat; at: CellPoint[] }>();
+    for (const box of boxes)
+      for (const { at, cell } of this.points(sheet, box)) {
+        const { index, format } = styles(at);
+        const group = cells.get(index);
+        if (group) group.at.push(at);
+        else cells.set(index, { format, at: [at] });
+        if (cell.value.kind === "number" && formatKind(format) === "general")
+          shown ??= /[.,](\d+)/.exec(cell.displayText)?.[1]?.length;
+      }
+    return [...cells.values()].flatMap((group) => {
+      const format = withDecimals(group.format, by, shown ?? 0);
+      if (!format) return [];
+      return columnRuns(group.at)
+        .flatMap((run) => this.blocks(run))
+        .map((run) => ({
+          type: "setRangeNumberFormat",
+          sheet,
+          range: rangeOf(run),
+          format: formatChange(format),
+        }));
+    });
   }
 
   private choose(sheet: number, boxes: readonly CellBox[], to: Way): SheetResult {

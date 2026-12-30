@@ -1,5 +1,11 @@
 import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office";
-import type { Refusal, RefusalWhy, SheetCommand, SheetResult } from "@scientfactory/scient-sheets";
+import type {
+  LookChange,
+  Refusal,
+  RefusalWhy,
+  SheetCommand,
+  SheetResult,
+} from "@scientfactory/scient-sheets";
 
 import type { OfficeEditing } from "../office/officeAnalytics";
 import { safely } from "../office/safely";
@@ -7,7 +13,9 @@ import type { SheetDocument } from "./sheetDocument";
 
 export type CopyAs = "copy" | "cut";
 type Kind = SheetCommand["kind"];
-const ACTIONS: Readonly<Record<Exclude<Kind, "enter" | "insert" | "remove">, OfficeAction>> = {
+const ACTIONS: Readonly<
+  Record<Exclude<Kind, "enter" | "insert" | "remove" | "format">, OfficeAction>
+> = {
   paste: "paste",
   set: "paste",
   copy: "paste",
@@ -32,9 +40,19 @@ function actionOf(command: SheetCommand): OfficeAction {
       return `${command.axis}-insert`;
     case "remove":
       return `${command.axis}-delete`;
+    case "format":
+      return formatOf(command.change);
     default:
       return ACTIONS[command.kind];
   }
+}
+function formatOf(change: LookChange): OfficeAction {
+  if (change.bold !== undefined) return "bold";
+  if (change.italic !== undefined) return "italic";
+  if (change.underline !== undefined) return "underline";
+  if (change.textColor !== undefined) return "text-color";
+  if (change.fillColor !== undefined) return "cell-style";
+  return change.align !== undefined ? "align" : "number-format";
 }
 
 /**

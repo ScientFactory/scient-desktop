@@ -1,6 +1,7 @@
 import type {
   Carried,
   CellBox,
+  CellLook,
   CellPoint,
   KeptCommand,
   Refusal,
@@ -74,13 +75,14 @@ export type SheetEditMethods = {
     Record<string, never>,
     { readonly sheet: number; readonly notes: readonly SheetNote[] }
   >;
-  /** A cell as its editor shows it, the items it can be chosen from, and whether its column is kept as text. */
+  /** A cell as its editor shows it, the items it can be chosen from, whether its column is kept as text, and its look. */
   readonly inspect: Method<
     { readonly sheet: number; readonly at: CellPoint },
     {
       readonly text: string;
       readonly items: readonly string[] | undefined;
       readonly marked: boolean;
+      readonly look: CellLook;
     }
   >;
   /** Remembers cells for pasting them in this workbook, and gives what they came to, to be set in another one. */

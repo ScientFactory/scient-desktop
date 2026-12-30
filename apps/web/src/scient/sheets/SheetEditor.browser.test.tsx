@@ -539,3 +539,64 @@ it("types in the first cell of a row whose heading was clicked, not in the sheet
   await until(() => expect(cell?.textContent).toBe("5"));
   expect(grid.active()).toEqual({ row: 3, col: 0 });
 });
+
+it("changes the look of the selected cells from the keyboard and the toolbar, and shows it", async () => {
+  await using sheet = await openSheet();
+  sheet.panel.style.width = "1100px";
+  const look = () => sheet.snapshot().look;
+  const button = (name: string) =>
+    until(() => {
+      const found = [...sheet.panel.querySelectorAll<HTMLButtonElement>("button")].find(
+        (one) => one.getAttribute("aria-label") === name && one.offsetParent !== null,
+      );
+      if (!found) throw new Error(name);
+      return found;
+    });
+  const command = navigator.platform.startsWith("Mac") ? "Meta" : "Control";
+  sheet.grid.select({ anchor: { row: 1, col: 1 }, focus: { row: 2, col: 1 } });
+  sheet.grid.root.focus();
+  await userEvent.keyboard(`{${command}>}b{/${command}}`);
+  const bold = await button("Bold");
+  await until(() => expect(bold.getAttribute("aria-pressed")).toBe("true"));
+  await userEvent.click(await button("Italic"));
+  await until(() => expect(look()).toMatchObject({ bold: true, italic: true }));
+  // The keys go to the cells again.
+  await userEvent.keyboard("5{Enter}");
+  await until(() => expect(sheet.snapshot().canUndo).toBe(true));
+  sheet.grid.select({ row: 1, col: 1 });
+  await userEvent.click(await button("Fill color"));
+  await userEvent.click(
+    await until(() => document.querySelector<HTMLButtonElement>('button[aria-label="Yellow"]')!),
+  );
+  await until(() => expect(look()).toMatchObject({ bold: true, fillColor: "#ffd633" }));
+  // Pressed twice in a row it is as before.
+  bold.click();
+  bold.click();
+  await until(() => expect(look()?.bold).toBe(true));
+  sheet.grid.select({ row: 8, col: 3 });
+  await until(() => expect(look()).toMatchObject({ bold: false, fillColor: undefined }));
+});
+
+it("keeps the tools behind one button where there is no room", async () => {
+  await using sheet = await openSheet();
+  sheet.panel.style.width = "480px";
+  const visible = (name: string) =>
+    [...document.querySelectorAll<HTMLElement>(`button[aria-label="${name}"]`)].find((one) =>
+      one.checkVisibility(),
+    );
+  await until(() => expect(visible("Bold")).toBeUndefined());
+  sheet.grid.select({ row: 1, col: 1 });
+  await userEvent.click(await until(() => visible("Format") ?? Promise.reject(new Error())));
+  const bold = await until(() => {
+    const found = visible("Bold");
+    if (!found) throw new Error("Not open yet");
+    return found;
+  });
+  await userEvent.click(bold);
+  await until(() => expect(sheet.snapshot().look?.bold).toBe(true));
+  // It stays for the next one, and gives the keys back once it is closed.
+  expect(visible("Bold")).toBe(bold);
+  await userEvent.keyboard("{Escape}");
+  await until(() => expect(visible("Bold")).toBeUndefined());
+  await until(() => expect(sheet.root.contains(document.activeElement)).toBe(true));
+});

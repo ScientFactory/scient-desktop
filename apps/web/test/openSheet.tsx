@@ -98,5 +98,14 @@ export async function openSheet(
   const dispose = cleanup.move();
   /** The grid on show now, which is another one for each sheet. */
   const shown = () => sheet!.snapshot().grid!;
-  return { root, grid, shown, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
+  const snapshot = () => sheet!.snapshot();
+  return {
+    root,
+    grid,
+    shown,
+    snapshot,
+    panel,
+    resize,
+    [Symbol.asyncDispose]: () => dispose.disposeAsync(),
+  };
 }

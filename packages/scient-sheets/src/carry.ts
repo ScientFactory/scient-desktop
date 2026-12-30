@@ -15,6 +15,7 @@ import {
   type PutCell,
   type Refusal,
   sameContent,
+  type SheetCommand,
   type SheetContents,
   type SheetSession,
 } from "./session.ts";
@@ -46,6 +47,8 @@ interface Edit {
   readonly was: CellState;
   readonly is: CellState;
   readonly look: Look | undefined;
+  /** Only its look changed, and doing again what changed it brings that. */
+  readonly dressed?: boolean;
 }
 
 /** One sheet of one of the workbooks. */
@@ -88,6 +91,7 @@ export function carry(
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
 
   const compare = new Comparison(before, now);
+  const formats = formatsSince(commands, saved, missing);
   const marks = columnsMarked(
     commands.filter((_, index) => !missing.has(index)),
     saved,
@@ -104,7 +108,8 @@ export function carry(
       for (const at of cells) lost.push(`${title}!${cellName(at)}`);
     };
     const columns = marks.get(from) ?? new Set<number>();
-    const { edits, stuck } = editsOf(before, after, from, columns);
+    const looks = formats?.get(from) ?? [];
+    const { edits, stuck } = editsOf(before, after, from, columns, looks);
     if (edits.length === 0 && stuck.length === 0 && columns.size === 0) continue;
     const headings = [...columns].map((col) => ({ row: 0, col }));
     const all = [...edits.map((edit) => edit.at), ...stuck, ...headings];
@@ -135,7 +140,8 @@ export function carry(
       to,
       edits.map((edit) => edit.at),
     );
-    const cells = edits.flatMap(({ at, is, look }): PutCell[] => {
+    const cells = edits.flatMap(({ at, is, look, dressed }): PutCell[] => {
+      if (dressed) return [];
       const has = there.get(cellName(at));
       if (has && sameContent(has.value, is.value) && sameLook(has.look, is.look, look)) return [];
       return [{ at, value: is.value, look }];
@@ -145,6 +151,8 @@ export function carry(
     for (const col of columns)
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
+    // Last, for what was entered comes with the look it was given on its own.
+    for (const one of looks) planned.push({ from, command: { ...one, sheet: to } });
   }
   if (lost.length > 0) {
     const cells = new Set(lost);
@@ -181,12 +189,31 @@ function columnsMarked(
   return marks;
 }
 
+type Format = Extract<SheetCommand, { readonly kind: "format" }>;
+/** What gave cells another look since the save, by sheet. Undefined when a look the file has was taken back. */
+function formatsSince(
+  commands: readonly KeptCommand[],
+  saved: number,
+  missing: ReadonlySet<number>,
+): ReadonlyMap<number, readonly Format[]> | undefined {
+  const isFormat = (one: SheetCommand): one is Format => one.kind === "format";
+  const now = new Set(standing(commands.filter((_, index) => !missing.has(index))));
+  const old = standing(commands.slice(0, saved)).filter(isFormat);
+  if (old.some((one) => !now.has(one))) return undefined;
+  const had = new Set(old);
+  const formats = new Map<number, Format[]>();
+  for (const one of [...now].filter(isFormat))
+    if (!had.has(one)) formats.set(one.sheet, [...(formats.get(one.sheet) ?? []), one]);
+  return formats;
+}
+
 /** The cells that are other than they were at the save, whichever commands made them so. */
 function editsOf(
   before: SheetSession,
   after: SheetSession,
   sheet: number,
   marked: ReadonlySet<number>,
+  formats: readonly Format[],
 ): { readonly edits: readonly Edit[]; readonly stuck: readonly CellPoint[] } {
   const cells = new Map(
     [before, after].flatMap((book) =>
@@ -199,10 +226,17 @@ function editsOf(
   for (const [cell, at] of cells) {
     const [was, is] = [old?.get(cell), next?.get(cell)];
     if (!was || !is) continue;
-    const look = lookSince(was.look, is.look);
+    const since = lookSince(was.look, is.look);
     const same = sameContent(was.value, is.value);
-    if (same && !look) continue;
+    if (same && !since) continue;
     const origin = after.origin(sheet, at);
+    const formatted = since && formats.some(({ box }) => inBox(at, box));
+    if (formatted && same && origin !== "entered") {
+      edits.push({ at, was, is, look: undefined, dressed: true });
+      continue;
+    }
+    // The look is given to it again after its value.
+    const look = formatted ? numberLook(was.look, is.look) : since;
     if (origin === "entered") edits.push({ at, was, is, look });
     // The mark on its column gives it this look.
     else if (same && marked.has(at.col)) continue;
@@ -219,7 +253,9 @@ const restOf = (look: Captured) =>
   JSON.stringify({ ...look, numberFormat: null, quotePrefix: false });
 
 function lookSince(was: Captured, is: Captured): Look | undefined {
-  if (restOf(was) !== restOf(is)) return { whole: is };
+  return restOf(was) === restOf(is) ? numberLook(was, is) : { whole: is };
+}
+function numberLook(was: Captured, is: Captured): Look | undefined {
   const [format, quote] = [formatOf(is), quoteOf(is)];
   return sameFormat(formatOf(was), format) && quoteOf(was) === quote
     ? undefined

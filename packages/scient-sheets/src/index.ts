@@ -1,5 +1,6 @@
 export * from "./book.ts";
 export * from "./carry.ts";
+export { type Align, type CellLook, type LookChange, regionalDate } from "./cellLook.ts";
 export * from "./choices.ts";
 export * from "./column.ts";
 export * from "./delimited.ts";

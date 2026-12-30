@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import {
   type CellBox,
+  type CellLook,
   type CellPoint,
   cellName,
   changesFile,
@@ -14,6 +15,7 @@ import {
   type SetValue,
   type KeptCommand,
   type FileChange,
+  type LookChange,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -145,6 +147,8 @@ export interface SheetState {
   readonly notes: { readonly sheet: number; readonly list: readonly SheetNote[] } | undefined;
   /** Whether the column of the selected cell is kept as text. */
   readonly marked: boolean;
+  /** How the selected cell looks, once that is known. */
+  readonly look: CellLook | undefined;
   /** Counts the changes to the workbook. */
   readonly version: number;
 }
@@ -167,6 +171,7 @@ const opening: SheetState = {
   unkept: false,
   notes: undefined,
   marked: false,
+  look: undefined,
   version: 0,
 };
 
@@ -181,6 +186,24 @@ function arrived(state: DraftState, revision: string, unsure: boolean): DraftSta
   const { count: saved, more: behind } = sent;
   const rest = { sends: undefined, changed: unsure ? changed : undefined, outside: undefined };
   return { ...state, ...rest, revision, saved, behind };
+}
+
+/** How this computer writes numbers and dates. */
+export const systemLocale = () => window.desktopBridge?.getSystemLocale() ?? navigator.language;
+
+const sameLook = (a: CellLook, b: CellLook | undefined) => JSON.stringify(a) === JSON.stringify(b);
+
+function changedLook(look: CellLook, change: LookChange): CellLook {
+  const { bold, italic, underline, textColor, fillColor, align } = change;
+  return {
+    ...look,
+    bold: bold ?? look.bold,
+    italic: italic ?? look.italic,
+    underline: underline ?? look.underline,
+    ...(textColor === undefined ? {} : { textColor: textColor ?? undefined }),
+    ...(fillColor === undefined ? {} : { fillColor: fillColor ?? undefined }),
+    ...(align === undefined ? {} : { align: align ?? undefined }),
+  };
 }
 
 const isOfficeSaveError = Schema.is(OfficeSaveError);
@@ -369,7 +392,7 @@ export class SheetDocument {
       by: this.newId(),
       revision: "",
       saved: 0,
-      locale: window.desktopBridge?.getSystemLocale() ?? navigator.language,
+      locale: systemLocale(),
       year: Number(digitsOfYear.format()),
     };
   }
@@ -1202,8 +1225,25 @@ export class SheetDocument {
     const found = await this.engine
       ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
       .catch(() => undefined);
-    if (found && found.marked !== this.state.marked) this.update({ marked: found.marked });
+    if (found && (found.marked !== this.state.marked || !sameLook(found.look, this.state.look)))
+      this.update({ marked: found.marked, look: found.look });
     return found;
+  }
+
+  /** Gives the selected cells what the first of them does not have, or takes it from all of them. */
+  toggle(one: "bold" | "italic" | "underline"): Promise<void> {
+    const { look } = this.state;
+    return look ? this.format({ [one]: !look[one] }) : Promise.resolve();
+  }
+
+  /** Changes how the selected cells look. The buttons show it at once, so that pressing one again takes it back. */
+  async format(change: LookChange): Promise<void> {
+    const { grid, look } = this.state;
+    if (!grid || !this.state.editable || this.state.moving) return;
+    const command = { kind: "format", sheet: grid.sheet, box: grid.range(), change } as const;
+    if (look) this.update({ look: changedLook(look, change) });
+    const result = await this.press(command);
+    if (!result?.ok || !result.box) await this.inspect(grid.sheet, grid.active(), "select");
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. The worker has the cells. */

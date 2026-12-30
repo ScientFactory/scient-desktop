@@ -604,7 +604,7 @@ function CellEditor(props: {
     return { kind: insert ? "insert" : "remove", sheet, axis, at, count: last - at + 1 };
   });
   const claimed = useEffectEvent(
-    (event: KeyboardEvent) => forLater(event) || lineKey(event) !== undefined,
+    (event: KeyboardEvent) => lookKey(event) !== undefined || lineKey(event) !== undefined,
   );
   const fillDown = useEffectEvent(() => {
     const range = grid.range();
@@ -638,7 +638,12 @@ function CellEditor(props: {
       void editing.save();
       return;
     }
-    if (forLater(event)) return done();
+    const look = lookKey(event);
+    if (look) {
+      done();
+      if (look !== "find" && !event.repeat) void editing.toggle(look);
+      return;
+    }
     const lines = lineKey(event);
     if (lines) {
       done();
@@ -1149,12 +1154,15 @@ function moving(command: NonNullable<SheetState["moving"]>, gt: ReturnType<typeo
   return command.kind === "insert" ? gt`Inserting columns…` : gt`Deleting columns…`;
 }
 
-/** Bold, italic, underline and find, which there are none of yet. In a sheet they must not do something else either. */
-function forLater(event: KeyboardEvent): boolean {
+const looks = { b: "bold", i: "italic", u: "underline" } as const;
+/** Bold, italic and underline, and find, which there is none of yet: in a sheet it must not do something else either. */
+function lookKey(event: KeyboardEvent): (typeof looks)[keyof typeof looks] | "find" | undefined {
   const command = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-  if (!command || event.shiftKey || event.altKey) return false;
+  if (!command || event.shiftKey || event.altKey) return undefined;
   const keys = resolveEventKeys(event);
-  return ["b", "i", "u", "f"].some((key) => keys.has(key));
+  if (keys.has("f")) return "find";
+  const key = (["b", "i", "u"] as const).find((one) => keys.has(one));
+  return key && looks[key];
 }
 
 /** Leaves the cursor alone in the field that has this text already. */

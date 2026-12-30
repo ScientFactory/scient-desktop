@@ -106,6 +106,7 @@ export function sheetEditing(
         text: session.editText(sheet, at),
         items: session.dropDown(sheet, at),
         marked: session.isMarked(sheet, at.col),
+        look: session.look(sheet, at),
       };
     },
     take: ({ mark, sheet, box: selected, cut }) => {
