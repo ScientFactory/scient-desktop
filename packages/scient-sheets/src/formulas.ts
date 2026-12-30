@@ -62,6 +62,10 @@ export function namesOutside(bound: ReadonlySet<string>, names: NameLookup): Nam
 const withoutCells = (formula: string) =>
   formula.replace(reference, (all, _quoted, _bare, range: string) => (parseBox(range) ? " " : all));
 
+/** What is left of cells that were deleted, as in Sheet1!#REF!. */
+const lostCells = /(?:(?:'(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?#REF!/giu;
+export const isLost = (text: string) => text !== "" && text.replace(lostCells, "") === "";
+
 /** What stands in a table's brackets for the values of one column. */
 export const oneColumn = /^[^[\]#@',:]+$/;
 
@@ -104,7 +108,7 @@ export function formulaUses(
   let unknown = computed.test(code);
   let changes = timed.test(code);
   let random = chance.test(code);
-  const rest = withoutCells(code)
+  const rest = withoutCells(code.replace(lostCells, " "))
     .replace(/[\p{L}_][\p{L}\p{N}_.]*\s*\(/gu, " ")
     .replace(
       /\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#(?:N\/A|GETTING_DATA|[A-Z/0]+[!?])/gi,
@@ -135,6 +139,7 @@ export function formulaUses(
     for (const { name, args } of callsIn(formula)) {
       const [compared, , worked] = args;
       if (!/^(?:SUMIF|AVERAGEIF)$/.test(name) || !compared || !worked) continue;
+      if ([compared, worked].some(({ text }) => isLost(text))) continue;
       const [like, own] = [compared, worked].map(({ text, calls, operator }) => {
         const uses = formulaUses(text, moved, names, depth + 1);
         const plain = !operator && !uses.unknown && calls.every((one) => one.name === "INDIRECT");

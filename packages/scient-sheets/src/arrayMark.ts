@@ -50,6 +50,9 @@ take("AGGREGATE TEXTJOIN", (place) => place > 2);
 take("COUNTIFS", (place) => place % 2 === 1);
 take("AVERAGEIFS MAXIFS MINIFS SORTBY SUMIFS", (place) => place === 1 || place % 2 === 0);
 
+/** Whether this function takes several cells as they are in this argument, counted from 1. */
+export const takesCells = (name: string, place: number) => takers.get(name)?.(place) === true;
+
 /** These work on each value of their arguments by themselves. */
 const eachTakers = new Set(words("AGGREGATE LOOKUP MMULT SUMPRODUCT"));
 const choices = new Set(words("CHOOSE IF IFERROR IFNA IFS INDEX N OFFSET SWITCH T TRANSPOSE"));
