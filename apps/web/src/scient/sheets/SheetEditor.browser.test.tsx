@@ -225,7 +225,7 @@ it("points at cells of another sheet, and goes back to enter the formula", async
   await userEvent.keyboard("{Enter}");
   await shows("0");
   await until(() => expect(b5()).toBe("109"));
-  expect(typing()).toEqual([]);
+  await until(() => expect(typing()).toEqual([]));
   // After a click on a tab the keys go to the cells. Arrow keys on the tabs stay there.
   await userEvent.click(tab("Mia's mice"));
   await shows("1");
