@@ -132,6 +132,28 @@ it.each([
   expect(drag.problem(b.pkg, selection, span, false, false)).toContain(reason);
 });
 
+it("keeps a pending word separate at both ends of a cut, including a paragraph join", () => {
+  const pending = (text: string, id: number) =>
+    `<w:ins w:id="${id}" w:author="Ada">${runXml(text)}</w:ins>`;
+  const { session, b, take } = attached([
+    "<w:p>" + runXml("Alpha ") + pending("ted", 1) + runXml(" tail") + "</w:p>",
+    "One. Dose was 50 mg. Three.",
+    "<w:p>" + runXml("Intro. ") + pending("Ada added this.", 2) + "</w:p>",
+  ]);
+  take();
+  const at = (i: number, offset: number) => ({ paragraphId: b.place(i), offset });
+  const check = (start: ReturnType<typeof at>, end: typeof start, drop: typeof start) => {
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false);
+  };
+  expect(check(at(0, 2), at(0, 6), at(1, 0))).toContain("pending change");
+  expect(check(at(1, 5), at(1, 21), at(2, 22))).toContain("pending change");
+  expect(check(at(1, 3), at(2, 7), at(0, 0))).toContain("pending change");
+  // A blank left in the file still separates the cut from Ada's insertion.
+  expect(check(at(0, 2), at(0, 5), at(1, 0))).toBeNull();
+});
+
 it("checks every duplicate bookmark but leaves unrelated text draggable", () => {
   const { session, b, take } = attached(
     [1, 2].map((id) => "<w:p>" + marker(id) + line + stop(id) + "</w:p>").concat("Other text"),

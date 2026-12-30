@@ -867,6 +867,11 @@ const bookmark = (text: string) =>
 const inLink = run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`;
 const inControl =
   run("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${run("here Z")}</w:sdtContent></w:sdt>`;
+const replacement =
+  run("Move here ") +
+  '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
+  proposed("50") +
+  run(" mg");
 const cite =
   run("number ") +
   '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
@@ -891,12 +896,20 @@ it.each([
   ["suggested suffix", run("number") + proposed("ed") + run(" "), "pending change"],
   ["part of insertion", proposed("numbers") + run(" "), "pending change"],
   ["inserted suffix", run("number "), "pending change", run("Move here") + proposed("Z")],
+  ["copy after replacement", run("number "), "pending change", replacement, "0"],
+  [
+    "suggested after insertion",
+    run("number "),
+    "pending change",
+    run("Move here ") + proposed("now") + run(" or later"),
+    "w",
+  ],
   ["bookmark into link", bookmark("number") + run(" "), "Drop outside", inLink],
   ["note into link", run("number") + footnote + run(" "), "Drop outside", inLink],
   ["embedded citation", cite, "Drop outside", inControl],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
-  async (kind, content, refusal, destination = run("Move here Z")) => {
+  async (kind, content, refusal, destination = run("Move here Z"), afterLetter) => {
     const note = kind === "note into link";
     const { screen, words, placeCaret, give, drafts } = await opened(
       kind === "late turn" ? { later: true } : { turn: 1 },
@@ -917,7 +930,9 @@ it.each([
     const select = () =>
       editor.surface!.setSelection({
         anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
-        head: { paragraphId, offset: citation ? 11 : note ? 9 : 8 },
+        // Include the space when dropping just after a change. The editor
+        // then pastes the text as-is, with no leading space of its own.
+        head: { paragraphId, offset: citation ? 11 : note || afterLetter ? 9 : 8 },
       });
     if (kind !== "first move" && kind !== "late turn") give();
     if (kind.endsWith("comment")) {
@@ -933,10 +948,10 @@ it.each([
     try {
       const source = words("A number")!.querySelector(".docx-line")!;
       const target = words("Move here")!.querySelector(".docx-line")!;
-      const drop = middleOf(target, "Z");
+      const drop = middleOf(target, afterLetter ?? "Z");
       await userEvent.dragAndDrop(source, target, {
         sourcePosition: middleOf(source, "umb"),
-        targetPosition: { ...drop, x: drop.x - 2 },
+        targetPosition: { ...drop, x: drop.x + (afterLetter ? 2 : -2) },
         force: true,
       });
     } finally {

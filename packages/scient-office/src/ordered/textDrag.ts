@@ -75,7 +75,7 @@ function touchesRevision(
   p: OoxmlParagraphNode,
   start: number,
   end: number,
-  carries?: (mark: Span) => boolean,
+  carries?: "copy" | ((mark: Span) => boolean),
 ) {
   let found = false;
   let text: string | undefined;
@@ -86,19 +86,26 @@ function touchesRevision(
       found = true;
       return;
     }
-    if (pos.start < end && start < pos.end) {
-      const point = (offset: number) => ({ paragraphId: p.id, offset });
-      found =
-        node.kind === "revisionMoveFrom" ||
-        node.kind === "revisionMoveTo" ||
-        !carries?.({ start: point(pos.start), end: point(pos.end) });
+    const moved = node.kind === "revisionMoveFrom" || node.kind === "revisionMoveTo";
+    const overlaps = pos.start < end && start < pos.end;
+    // A copy leaves the original word untouched, but duplicating either
+    // half of a tracked move reuses its name and the room rejects the edit.
+    if (carries === "copy") {
+      found = moved && overlaps;
       return;
     }
-    // Match the extent of a pending change in suggestions.ts. A space or
-    // an atomic object separates the two, even at a revision boundary.
+    if (overlaps) {
+      const point = (offset: number) => ({ paragraphId: p.id, offset });
+      found = moved || !carries?.({ start: point(pos.start), end: point(pos.end) });
+      return;
+    }
+    // Only a separator that survives between the edit and the revision
+    // keeps them in different words (suggestions.ts). A cut can take the
+    // space with it, and a paste can insert text before an existing space,
+    // even at the end of a paragraph. Don't rely on automatic spacing.
     text ??= paragraphTextOf(part, p.id) ?? "";
     const [left, right] = pos.end <= start ? [pos.end, start] : [end, pos.start];
-    found = left > 0 && right < text.length && !/[\s\ufffc]/u.test(text.slice(left - 1, right + 1));
+    found = !/[\s\ufffc]/u.test(text.slice(left, right));
   });
   return found;
 }
@@ -188,7 +195,11 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
     if (touchesRevision(part, dest, span.drop.offset, span.drop.offset)) return revision;
     if (insideContainer(dest, span.drop.offset))
       return "Drop outside this link or embedded item to keep the content and formatting.";
-    const carries = suggest ? undefined : (mark: Span) => contains({ start, end }, mark);
+    const carries = suggest
+      ? undefined
+      : copy
+        ? "copy"
+        : (mark: Span) => contains({ start, end }, mark);
     const first = order.get(span.start.paragraphId)!;
     const last = order.get(span.end.paragraphId)!;
     for (const [id, rank] of order) {
@@ -199,7 +210,7 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
       const a = rank === first ? span.start.offset : 0;
       const b = rank === last ? span.end.offset : index.length;
       if (ranged && hasPointComment(p, a, b, ranged)) return comment;
-      if ((!copy || suggest) && touchesRevision(part, p, a, b, carries)) return revision;
+      if (touchesRevision(part, p, a, b, carries)) return revision;
       if (
         !keepsFields &&
         index.segments.some(
@@ -209,8 +220,12 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
       )
         return "This drag could turn a citation or another Word field into plain text.";
       const properties = childNamed(p, "pPr");
-      if (!copy && rank < last && properties && childNamed(properties, "sectPr"))
-        return "This move would remove a section break.";
+      if (!copy && rank < last && properties) {
+        if (childNamed(properties, "sectPr")) return "This move would remove a section break.";
+        const mark = childNamed(properties, "rPr");
+        if (mark && ["ins", "del", "moveFrom", "moveTo"].some((name) => childNamed(mark, name)))
+          return revision;
+      }
       // Inserting a whole paragraph inside another can restyle the existing
       // text, move a section boundary or leave an empty paragraph behind.
       if (
