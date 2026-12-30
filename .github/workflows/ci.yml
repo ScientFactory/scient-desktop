@@ -45,6 +45,17 @@ jobs:
       overleaf_windows: ${{ steps.restore.outputs.overleaf_windows }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        # Ends a download GitHub leaves silent for a minute. The action retries its fetch, but git
+        # downloads a sparse checkout's file contents afterwards, once per remote: `retry` is
+        # this repository again. Its variables end with the step.
+        env: &checkout_env
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000
+          GIT_HTTP_LOW_SPEED_TIME: 60
+          GIT_CONFIG_COUNT: 2
+          GIT_CONFIG_KEY_0: remote.retry.url
+          GIT_CONFIG_VALUE_0: ${{ github.server_url }}/${{ github.repository }}
+          GIT_CONFIG_KEY_1: remote.retry.promisor
+          GIT_CONFIG_VALUE_1: "true"
         with:
           sparse-checkout: |
             .github/scripts
@@ -116,6 +127,7 @@ jobs:
       # SCIENT-FORK: retain the immutable event base even if main has since advanced.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           fetch-depth: 0
           sparse-checkout: |
@@ -186,6 +198,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           fetch-depth: 2
           sparse-checkout: |
@@ -216,6 +229,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /.github/scripts/ghostty-binaries.sh
@@ -241,6 +255,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -362,6 +377,7 @@ jobs:
       # leaves out the apps its desktop build does not read.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -485,6 +501,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -690,6 +707,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -731,6 +749,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           # Fetch file contents with the commit: asked for by name afterwards, as a sparse checkout
           # does, GitHub takes 25 s instead of 10 s to prepare them. No file is that large.
@@ -889,6 +908,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           fetch-depth: 0
           sparse-checkout: |
@@ -1125,6 +1145,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /.cargo/
@@ -1175,6 +1196,7 @@ jobs:
       # vendored deps stay: the lockfile check needs every workspace package.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -1262,6 +1284,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -1291,6 +1314,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -1395,6 +1419,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -1445,6 +1470,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: |
             /*
@@ -1610,6 +1636,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           # T3's own tree says which tests are Scient's.
           fetch-depth: 0
@@ -1636,6 +1663,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: .github/scripts
       - name: Record complete qualification
@@ -1676,6 +1704,7 @@ jobs:
     steps:
       # SCIENT-FORK:START — validate explicit skip reasons, including reuse and native gates.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env: *checkout_env
         with:
           sparse-checkout: .github/scripts
       - name: Require every job to pass
