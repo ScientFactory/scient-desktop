@@ -215,6 +215,7 @@ import {
 // SCIENT-FORK:START
 import { usePanelFilesOpen } from "~/scient/rightPanel/PanelFilesColumn";
 import { OfficeFileContext } from "~/scient/office/officeQuote"; // SCIENT-FORK
+import { OfficeModeButton } from "~/scient/office/OfficeModeButton"; // SCIENT-FORK
 import { TabHistoryButtons } from "~/scient/rightPanel/tabHistory";
 // SCIENT-FORK:END
 import { scientificSourceLanguageOverride } from "~/scient/presentation/sourceLanguage";
@@ -2736,17 +2737,35 @@ function FilePreviewPanelContent({
   });
   const sourcePending = relativePath !== null && pendingPaths.has(relativePath);
   const effectiveSourcePending = sourcePending || selectedFilePending;
-  const runAfterPendingSave = usePendingSurfaceDeparture(pendingPaths, departureOptions);
+  // SCIENT-FORK:START — a project Word file opens in its editor, unless this window chose to read or
+  // Settings → Labs turned Word editing off.
+  const wordHost = useServerConfigs().get(environmentId);
+  const canEditWord =
+    canWriteFiles &&
+    wordHost?.environment.capabilities.wordEditor === true &&
+    wordHost.settings.wordEditingEnabled;
+  const offersWordEditor = canEditWord && !isHostFile && isScientWordFile(relativePath);
+  const [readsWord, setReadsWord] = useWindowPreference(
+    "scient.readWordFiles",
+    false,
+    Schema.Boolean,
+  );
+  const isProjectWord = offersWordEditor && !readsWord;
+  const [officeModeSlot, setOfficeModeSlot] = useState<HTMLElement | null>(null);
+  // SCIENT-FORK:END
+  const runAfterPendingSave = usePendingSurfaceDeparture(
+    pendingPaths,
+    // SCIENT-FORK: Word saves by itself in a moment, which needs no notice.
+    isProjectWord
+      ? { ...departureOptions, quietSurfaceIds: new Set([...quietMarkdownPaths, relativePath!]) }
+      : departureOptions,
+  );
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
   const [podcastView, setPodcastView] = useState<{ path: string; podcast: boolean }>();
   // SCIENT-FORK:START — only a project notebook can use the cell editor.
   const isProjectNotebook = !isHostFile && isScientNotebookFile(relativePath);
-  const supportsWord =
-    useServerConfigs().get(environmentId)?.environment.capabilities.wordEditor === true;
-  const canEditWord = canWriteFiles && supportsWord;
-  const isProjectWord = canEditWord && !isHostFile && isScientWordFile(relativePath);
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
@@ -3839,6 +3858,9 @@ function FilePreviewPanelContent({
               )}
             </Button>
           ) : null}
+          {/* SCIENT-FORK:START — Edit or Read, from the Office view that is open. */}
+          <div ref={setOfficeModeSlot} className="contents" />
+          {/* SCIENT-FORK:END */}
           {canToggleRenderedForSurface && !showPodcast ? (
             // SCIENT-FORK: a paired Source view lets presses here keep its caret for the switch.
             <span ref={markdownViewToggleRef} className="contents">
@@ -4085,6 +4107,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
+          header={officeModeSlot} // SCIENT-FORK: the file that shows puts its Edit or Read button there.
           scope={JSON.stringify([threadRef.threadId, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
@@ -4230,6 +4253,7 @@ function FilePreviewPanelContent({
                     cwd={cwd}
                     relativePath={relativePath!}
                     onPendingChange={handlePendingChange}
+                    onRead={() => runAfterPendingSave([relativePath!], () => setReadsWord(true))}
                   />
                 </OfficeFileContext>
               </ScientSurfaceSuspense>
@@ -4275,6 +4299,10 @@ function FilePreviewPanelContent({
             // kept hidden for a while once left.
             <ShelfItem shelfKey={documentShelfKey}>
               <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
+                {/* SCIENT-FORK: the way back to the Word editor. */}
+                {offersWordEditor ? (
+                  <OfficeModeButton to="edit" onPress={() => setReadsWord(false)} />
+                ) : null}
                 {/* SCIENT-FORK: a possible change remounts the preview only when the file changed;
                   a reload the reader asks for always does, so a failed preview can retry. */}
                 <ScientFileRevisionBoundary

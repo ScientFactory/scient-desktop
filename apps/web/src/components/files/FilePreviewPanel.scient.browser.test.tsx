@@ -36,6 +36,44 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  wordEditing: null as boolean | null,
+}));
+
+vi.mock(import("~/state/entities"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useServerConfigs: () => {
+      const configs = actual.useServerConfigs();
+      return state.wordEditing === null
+        ? configs
+        : (new Map([
+            [
+              "markdown-preview-test",
+              {
+                environment: { capabilities: { wordEditor: true } },
+                settings: { wordEditingEnabled: state.wordEditing },
+              },
+            ],
+          ]) as never);
+    },
+  };
+});
+// The real editor needs a server document; the panel only decides whether it shows.
+vi.mock(import("~/scient/officeEditor/ScientWordSurface"), () => ({
+  default: function WordStandIn({ relativePath, onPendingChange, onRead }) {
+    return (
+      <div data-testid="word-editor">
+        <OfficeModeButton to="read" onPress={onRead} />
+        <button type="button" onClick={() => onPendingChange(relativePath, true)}>
+          Type
+        </button>
+        <button type="button" onClick={() => onPendingChange(relativePath, false)}>
+          Saved
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -225,6 +263,7 @@ vi.mock(import("~/scient/fileSurfaces/latexSurfaceImports"), async (original) =>
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
+import { OfficeModeButton } from "~/scient/office/OfficeModeButton";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
 import { ScientRightPanelContent } from "~/scient/rightPanel/ScientRightPanelContent";
 import { scientSourcesSurface } from "~/scient/rightPanel/surfaces";
@@ -246,10 +285,12 @@ function useDraft() {
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown", "scient.readWordFiles"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
+  localStorage.removeItem(keys[2]!);
+  state.wordEditing = null;
   state.file = null;
   state.reading = false;
   state.canRead = true;
@@ -1084,5 +1125,49 @@ describe("an open Markdown document's two views", () => {
     await userEvent.keyboard("Nx");
     await expect.poll(renderedText).toContain("Nx");
     expect(renderedText()).not.toContain("⟦END⟧ FinalNx");
+  });
+});
+
+describe("reading and editing a project Word file", () => {
+  const word = { _tag: "Success", url: "/assets/report.docx", expiresAt: 1e15 } as const;
+
+  it("goes to the reader once typing is saved, remembers that, and comes back to the editor", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.assetUrl = word;
+    const screen = await render(sized(filePreview("report.docx")));
+    const editor = screen.getByTestId("word-editor");
+    const reader = screen.getByTestId("office-preview");
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    await button("Type").click();
+    await button("Read").click();
+    // The reader shows the file, so it waits for what was typed to be in there.
+    await expect.element(editor).toBeVisible();
+    expect(reader.query()).toBeNull();
+    await button("Saved").click();
+    await expect.element(reader).toBeVisible();
+    await expect.element(button("Edit")).toBeVisible();
+    expect(button("Read").query()).toBeNull();
+
+    await screen.rerender(sized(filePreview("other.docx")));
+    await expect.element(reader).toBeVisible();
+    await button("Edit").click();
+    await expect.element(editor).toBeVisible();
+    await screen.unmount();
+  });
+
+  it.each([
+    { name: "turned off in Labs", wordEditing: false, canWrite: true },
+    { name: "without write access", wordEditing: true, canWrite: false },
+  ])("offers only the reader when Word editing is $name", async ({ wordEditing, canWrite }) => {
+    using _settings = setup();
+    state.wordEditing = wordEditing;
+    state.canWrite = canWrite;
+    state.assetUrl = word;
+    await using screen = await render(sized(filePreview("report.docx")));
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+    expect(screen.getByTestId("word-editor").query()).toBeNull();
+    for (const name of ["Edit", "Read"])
+      expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
   });
 });
