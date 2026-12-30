@@ -130,6 +130,34 @@ it("ends a session that is left alone, and begins another when they go on", () =
   expect(received("office.session.ended").map(({ endedBy }) => endedBy)).toEqual(["idle", "quit"]);
 });
 
+it("ends the session at the reader with its last save, also when the editor stays hidden", () => {
+  const deck = editing();
+  deck.ready(new Uint8Array(1));
+  deck.toReader();
+  deck.show(false);
+  vi.advanceTimersByTime(1_000);
+  deck.worked("save", 40);
+  vi.advanceTimersByTime(60_000);
+  expect(received("office.session.ended")).toMatchObject([
+    { endedBy: "reader", saveOk: 1, visibleMs: 0 },
+  ]);
+  // Back in the same editor, and at once to the reader and back.
+  deck.show(true);
+  deck.toReader();
+  deck.show(false);
+  deck.show(true);
+  vi.advanceTimersByTime(60_000);
+  expect(received("office.session.started").map(({ continued }) => continued)).toEqual([
+    false,
+    true,
+  ]);
+  deck.close();
+  expect(received("office.session.ended").map(({ endedBy }) => endedBy)).toEqual([
+    "reader",
+    "closed",
+  ]);
+});
+
 it("says that they gave up only soon after a problem that nothing put right", () => {
   const deck = editing();
   const leave = () => deck.gaveUp("other-program");

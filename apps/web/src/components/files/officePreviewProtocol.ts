@@ -96,6 +96,8 @@ export type OfficeWorkerResult =
       readonly bytes: ArrayBuffer;
       // SCIENT-FORK: the exact project bytes, before preview preparation.
       readonly originalOfficeBytes?: ArrayBuffer;
+      // SCIENT-FORK: how large the file is, as `bytes` can be a larger copy of it.
+      readonly fileBytes?: number | undefined;
       readonly truncated: boolean;
       /** For a workbook; undefined for other files. */
       readonly view: WorkbookView | undefined;

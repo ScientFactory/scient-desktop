@@ -61,6 +61,7 @@ function prepareOfficeFile(
           ),
         30_000,
       );
+    let fileBytes: number | undefined; // SCIENT-FORK
     // A file the reader chose to load anyway gets its timeout once the download finishes.
     let timer = source.allowLargeFile ? undefined : startTimeout();
     const onAbort = () => failure(new DOMException("Aborted", "AbortError"));
@@ -94,7 +95,7 @@ function prepareOfficeFile(
         );
       else if ("bytes" in event.data) {
         finish();
-        resolve(event.data);
+        resolve({ ...event.data, fileBytes });
       }
     });
     void readBoundedDocument(
@@ -105,6 +106,7 @@ function prepareOfficeFile(
     )
       .then((bytes) => {
         if (!controller.signal.aborted) {
+          fileBytes = bytes.byteLength;
           if (timer === undefined) timer = startTimeout();
           worker.postMessage({ type: "open", kind, bytes, editable }, [bytes]);
         }
@@ -154,6 +156,7 @@ export default function OfficeViewer(
     const prepared = opened?.prepared;
     reading.ready({
       bytes: prepared && (prepared.originalOfficeBytes ?? prepared.bytes),
+      fileBytes: prepared?.fileBytes,
       kept: wasKept.current,
       limited: limited || prepared?.truncated === true,
     });

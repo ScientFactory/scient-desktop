@@ -38,6 +38,8 @@ const ACTIVE_GAP_MS = 30_000;
 const TYPING_RUN_MS = 2_000;
 /** Leaving within this long of a problem counts as giving up because of it. */
 const GIVE_UP_MS = 2 * 60_000;
+/** After someone turns to the reader, what the editor still saves belongs to the session. */
+const LAST_SAVE_MS = 5_000;
 const SAME_PROBLEM_EVENTS = 3;
 const MOST_ACTIONS = 32;
 const MOST_FILES = 32;
@@ -134,6 +136,8 @@ export interface OfficeOpening {
   readonly shown: () => void;
   readonly ready: (known?: {
     readonly bytes?: ArrayBuffer | Uint8Array | undefined;
+    /** How large the file itself is, where `bytes` can be a changed copy of it. */
+    readonly fileBytes?: number | undefined;
     /** It was still in memory from a moment before. */
     readonly kept?: boolean;
     /** Not all of it can be shown. */
@@ -186,7 +190,7 @@ export function officeOpening(options: {
     shown: () => {
       shownAt ??= now();
     },
-    ready: ({ bytes, kept = false, limited = false } = {}) =>
+    ready: ({ bytes, fileBytes, kept = false, limited = false } = {}) =>
       safely(() => {
         const at = now();
         finish(
@@ -194,6 +198,7 @@ export function officeOpening(options: {
             outcome: "ready",
             kept,
             limited,
+            ...(fileBytes !== undefined && { sizeBytes: fileBytes }),
             ...(!isUntimed && {
               readyMs: whole(at - startedAt),
               ...(shownAt !== undefined && { shownMs: whole(shownAt - startedAt) }),
@@ -263,6 +268,7 @@ export class OfficeSession {
   #isShown = false;
   #via: OfficeVia = "page";
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #leaving: OfficeEnding | undefined;
   readonly #typing = typingDelay();
   readonly #stop: Array<() => void> = [];
 
@@ -337,6 +343,10 @@ export class OfficeSession {
       const stretch = isVisible ? (this.#stretch ?? this.#begin()) : this.#stretch;
       if (stretch === undefined) return;
       if (isVisible) {
+        if (this.#leaving !== undefined) {
+          this.#leaving = undefined;
+          this.#wait(IDLE_MS);
+        }
         if (stretch.shownAt === undefined) this.#present(false);
         stretch.shownAt ??= now();
       } else this.#rest(stretch);
@@ -406,6 +416,13 @@ export class OfficeSession {
     });
   }
 
+  /** They turned to something else, and the editor stays in memory behind it. */
+  leave(by: OfficeEnding) {
+    if (this.#stretch === undefined) return;
+    this.#leaving = by;
+    this.#wait(LAST_SAVE_MS);
+  }
+
   /** Ends this stretch. What they do next begins another. */
   pause(by: OfficeEnding) {
     safely(() => this.#end(by));
@@ -465,6 +482,7 @@ export class OfficeSession {
         safely(() => {
           const stretch = this.#stretch;
           if (stretch === undefined) return;
+          if (this.#leaving !== undefined) return this.#end(this.#leaving);
           this.#announce(stretch);
           const left = stretch.presentAt + IDLE_MS - now();
           if (left > 0) this.#wait(left);
@@ -508,6 +526,7 @@ export class OfficeSession {
     const stretch = this.#stretch;
     if (stretch === undefined) return;
     this.#stretch = undefined;
+    this.#leaving = undefined;
     this.#hasEnded = true;
     clearTimeout(this.#timer);
     this.#rest(stretch);
@@ -570,8 +589,8 @@ export class OfficeEditing {
     this.#file = officeFileKey(environmentId, cwd, path);
   }
 
-  /** The file was asked for. */
-  open() {
+  /** The file was asked for. `isTimed` is false for a try that nobody saw begin. */
+  open(isTimed = true) {
     this.#ending = "closed";
     safely(() => {
       this.#opening = officeOpening({
@@ -581,6 +600,7 @@ export class OfficeEditing {
         file: this.#file,
         editing: "on",
       });
+      if (!isTimed) this.#opening.waits();
     });
   }
   shown() {
@@ -605,6 +625,7 @@ export class OfficeEditing {
   }
   show(isShown: boolean) {
     this.#isShown = isShown;
+    if (isShown) this.#ending = "closed";
     this.#session?.show(isShown);
   }
   /** Once `ready`: listens to where in the editor the person works. */
@@ -623,10 +644,11 @@ export class OfficeEditing {
   gaveUp(how: OfficeGiveUp) {
     officeGaveUp(this.#send, this.#file, how);
   }
-  /** They chose the reader, and the editor closes for that. */
+  /** They chose the reader. The editor closes for that, or stays hidden for when they return. */
   toReader() {
     this.#ending = "reader";
     this.gaveUp("reader");
+    this.#session?.leave("reader");
   }
   close() {
     this.#opening?.left();

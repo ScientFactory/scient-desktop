@@ -104,3 +104,34 @@ it("counts a refused command, a refused key and each trouble with the file once,
   expect(JSON.stringify(events)).not.toContain("SECRET");
   vi.unstubAllGlobals();
 });
+
+it("counts a file that does not open once, and once more when a later try works", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  const opened: unknown[] = [];
+  const open = () =>
+    new WordAnalytics(EnvironmentId.make("e"), "/project", "b.docx", (name, properties) => {
+      if (name === "office.opened") opened.push([properties.outcome, properties.afterFailure]);
+      return true;
+    });
+  const view = { opened: null, problem: null } as WordView;
+  const failed = { ...view, problem: "SECRET cannot be read" } as WordView;
+  const given = open();
+  given.see(view);
+  given.see(failed);
+  given.see({ ...failed });
+  given.close();
+  expect(opened).toEqual([["failed", false]]);
+  const back = open();
+  back.see(failed);
+  back.see({ ...view, opened: {} as never, isKept: true, status: null } as WordView);
+  const root = Object.assign(new EventTarget(), { ownerDocument: document });
+  back.ready(new Uint8Array(1), root as unknown as Element);
+  back.close();
+  await vi.waitFor(() => expect(opened).toHaveLength(3));
+  expect(opened.slice(1)).toEqual([
+    ["failed", true],
+    ["ready", true],
+  ]);
+  vi.unstubAllGlobals();
+});

@@ -1274,6 +1274,9 @@ parts and a few fixed XML marks; only the closed names come back.
 - `typingP50Ms` and `typingP95Ms` come from the browser's own Event Timing: from the key to the next
   frame, in steps of 8 ms. The browser does not report frames within 16 ms, so `16` means 16 ms or
   less. A browser without Event Timing sends neither.
+- Going to the reader ends the session, after the save that comes with it. The editor may stay in
+  memory: coming back is a `continued` session and no new `office.opened`.
+- A chart brings its data as an embedded workbook, so such a file has `embedded-files` as well.
 - `activeMs` adds up the time between keys and clicks in the editor when it is under 30 seconds.
 - Word saves by itself. `saveOk` counts each time the file caught up with the edits and
   `saveP50Ms` is how long the server took to write it. PowerPoint and Excel count presses of Save.

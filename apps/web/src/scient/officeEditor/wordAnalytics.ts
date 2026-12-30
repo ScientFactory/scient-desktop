@@ -150,6 +150,7 @@ const listed = (reasons: ReadonlyArray<OfficeReason>, code: string | undefined):
 export class WordAnalytics {
   readonly #editing: OfficeEditing;
   #before: WordView | undefined;
+  #hasFailed = false;
   /** An edit that was refused just now, until it is known which command that was. */
   #blocked: OfficeReason | undefined;
   /** What a key, the clipboard or the mouse is about to do. */
@@ -231,12 +232,13 @@ export class WordAnalytics {
     this.#before = view;
     if (view.opened === null) {
       if (view.problem !== null && view.problem !== before?.problem) {
+        this.#openAgain();
         this.#editing.failed(listed(OPEN_REASONS, view.problemCode));
-        // It goes on trying, and that is another opening.
-        this.#editing.open();
+        this.#hasFailed = true;
       }
       return;
     }
+    this.#openAgain();
     const session = this.#editing;
     if (!view.isKept && before?.isKept !== false)
       session.problem({ step: "draft", result: "failed", reason: "storage-full", shown: true });
@@ -257,6 +259,13 @@ export class WordAnalytics {
       reason: isDraft ? "draft-unreadable" : listed(SAVE_REASONS, status.problem),
       shown: true,
     });
+  }
+
+  /** It goes on trying by itself. That is another opening once something comes of it. */
+  #openAgain() {
+    if (!this.#hasFailed) return;
+    this.#hasFailed = false;
+    this.#editing.open(false);
   }
 
   show(isShown: boolean) {
