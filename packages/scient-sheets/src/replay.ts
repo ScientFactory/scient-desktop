@@ -4,6 +4,8 @@ import { copyable, copyAgain, type Cut, TakenCells } from "./taken.ts";
 
 /** A command with what became of it, or else with all that the workbook was told with it. */
 export type KeptCommand = SheetCommand & {
+  /** The name of an entry, by which it is known whether it was stored. */
+  readonly id?: string;
   /** What it came to in the cells it wrote, so that carrying it out again can be held against that. */
   readonly outcome?: string;
   /** It was refused with nobody there to be told. It is no step, so an undo after it is about the one before. */
@@ -55,7 +57,7 @@ export function replay(
         const box = copyable(session, one.from.sheet, one.from.box, one.pastes.cut);
         if (box) taken.set(one, new TakenCells(session, one.from.sheet, box));
       }
-    const { outcome, refused: never, pastes, afterEntry, ...asked } = kept;
+    const { id: _, outcome, refused: never, pastes, afterEntry, ...asked } = kept;
     if (never || (afterEntry && !accepted)) {
       left.push(index);
       if (never) refused.push(refusalOf(asked, never));
@@ -98,7 +100,8 @@ export function replay(
     if (!here && index >= saved && unanswered(kept)) continue;
     if (!here && undone.includes(true)) {
       // A step that changes nothing takes its place. What was undone before it could be done again otherwise.
-      const empty = { kind: "size", sheet: 0, axis: "column", index: 0 } as const;
+      const sheet = "sheet" in asked ? asked.sheet : 0;
+      const empty = { kind: "size", sheet, axis: "column", index: 0 } as const;
       run(empty);
       ran.push(empty);
       here = true;

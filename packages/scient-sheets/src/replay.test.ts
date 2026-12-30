@@ -4,6 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { initWasm, openWorkbook } from "@betteroffice/xlsx";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
@@ -138,6 +139,27 @@ describe("edits kept from an earlier window", () => {
       replay(again, ran);
       expect(again.canRedo).toBe(false);
     }
+    // The first sheet can be a chart, which has no sizes.
+    const chart = () => {
+      const parts = unzipSync(makeWorkbook({ Chart: "<sheetData/>", Data: "<sheetData/>" }));
+      const swap = (part: string, from: string, to: string) =>
+        (parts[part] = strToU8(strFromU8(parts[part] ?? new Uint8Array()).replace(from, to)));
+      swap("xl/_rels/workbook.xml.rels", '/worksheet"', '/chartsheet"');
+      swap("[Content_Types].xml", "worksheet+xml", "chartsheet+xml");
+      const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+      parts["xl/worksheets/sheet1.xml"] = strToU8(`<chartsheet xmlns="${main}"/>`);
+      return open(zipSync(parts));
+    };
+    const second = (cell: string, text: string) => ({ ...enter(cell, text), sheet: 1 });
+    const other = { ...second("E1", "90"), outcome: "then" };
+    const session = chart();
+    const { ran } = replay(session, [second("B1", "8"), second("A1", "7"), undo, other, undo]);
+    expect(session.editText(1, at("B1"))).toBe("8");
+    expect(session.canRedo).toBe(true);
+    const again = chart();
+    expect(replay(again, ran).left).toEqual([]);
+    again.run(redo);
+    expect(["A1", "B1", "E1"].map((cell) => again.editText(1, at(cell)))).toEqual(["", "8", ""]);
     // So many cells are only known until something is done to them. That was so for the worker, too.
     const many: KeptCommand = {
       kind: "copy",

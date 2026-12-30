@@ -103,6 +103,41 @@ it("writes down what is typed with every key, until it is entered or given up", 
   await until(() => expect(typing()).toEqual([]));
 });
 
+it("takes what was being typed, and no more, while a stopped workbook opens again", async () => {
+  const workers: Worker[] = [];
+  const Real = Worker;
+  vi.stubGlobal(
+    "Worker",
+    class extends Real {
+      constructor(...how: ConstructorParameters<typeof Worker>) {
+        super(...how);
+        workers.push(this);
+      }
+    },
+  );
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => void vi.unstubAllGlobals());
+  const sheet = cleanup.use(await openSheet(vi.fn()));
+  const { root, grid, panel } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("42");
+  workers.at(-1)!.dispatchEvent(new Event("messageerror"));
+  // Clicking its tab opens the workbook again.
+  panel.querySelector<HTMLElement>('[role="tab"]')!.click();
+  await until(() => expect(root.querySelector("textarea")).toBeNull());
+  const tools = [...panel.querySelectorAll<HTMLElement>("[data-sheet-toolbar] button")];
+  expect(tools.map((tool) => tool.ariaDisabled ?? `${tool.matches(":disabled")}`)).toEqual(
+    tools.map(() => "true"),
+  );
+  await until(() => {
+    const cell = panel.querySelector('[role="gridcell"][aria-label="B3"]');
+    expect(cell?.textContent).toBe("42");
+    expect(panel.querySelector("[data-sheet-editor] textarea")).not.toBeNull();
+  });
+  expect(workers).toHaveLength(2);
+});
+
 it("goes on where it was left once another file was shown", async () => {
   const file = {
     environmentId: EnvironmentId.make("local"),

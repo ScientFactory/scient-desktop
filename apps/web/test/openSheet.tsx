@@ -17,7 +17,11 @@ import "~/index.css";
 export const until = <T,>(check: () => T) => vi.waitFor(check, { timeout: 10_000 });
 
 /** Shows a workbook open for editing, in a panel whose width can change. */
-export async function openSheet() {
+export async function openSheet(
+  onError: (error: unknown) => void = (error) => {
+    throw error;
+  },
+) {
   const rows = Array.from(
     { length: 60 },
     (_, i) =>
@@ -60,9 +64,7 @@ export async function openSheet() {
           original={bytes}
           view={{ digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } }}
           onDetails={vi.fn()}
-          onError={(error) => {
-            throw error;
-          }}
+          onError={onError}
         />
       </SheetEditContext>,
       { container: panel },
