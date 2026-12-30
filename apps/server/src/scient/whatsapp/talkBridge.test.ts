@@ -1231,6 +1231,86 @@ it.effect("answers each request in the chat it came from when Scient's number is
   }),
 );
 
+it.effect("never answers the private chat in the thread of a group", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.direct = true;
+    // The number was the owner's before they chose a group for Talk.
+    yield* f.setupGroup;
+    f.add("private", { chat: scients });
+    f.add("in the group", { chat: group });
+    f.add("private again", { chat: scients });
+    yield* f.bridge.tick;
+    const [first, second, third] = f.calls.map((c) => c.threadId);
+    expect(second).toBe("a");
+    expect(first).not.toBe("a");
+    expect(third).toBe(first);
+    // Without a thread to start from, the switch waits instead of sharing the group's.
+    const g = yield* fixture;
+    yield* g.setupGroup;
+    g.data.unavailable = "a";
+    g.data.direct = true;
+    yield* g.bridge.tick;
+    expect(g.data.saved).toMatchObject({ chat: group, problem: expect.stringContaining("Choose") });
+    g.data.unavailable = "";
+    yield* g.bridge.tick;
+    expect(g.data.saved).toMatchObject({ chat: scients });
+    expect(g.data.saved).not.toHaveProperty("problem");
+  }),
+);
+
+it.effect("puts what other chats wait on to the owner again after a switch", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.direct = true;
+    yield* f.bridge.tick;
+    f.add("@scient run it", { chat: family, at: 5000 });
+    yield* f.bridge.tick;
+    const { runId, threadId } = f.data.saved!.jobs[0]!;
+    f.data.request = approval();
+    f.data.changedPeer = shell(threadId, {
+      activeRunId: runId,
+      pendingRuntimeRequest: { id: "ask" } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+    });
+    f.data.notAlone = true;
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: scients });
+    f.data.direct = false;
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: self, text: expect.stringContaining("npm test") });
+    f.add("yes", { chat: self, at: 6000, quotedId: "s" + f.sent.length });
+    yield* f.bridge.tick;
+    expect(f.data.responses).toEqual([{ decision: "accept" }]);
+  }),
+);
+
+it.effect("asks a private question on the number in use when its first send was cut short", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.ready = true;
+    f.data.result = "[[ask-owner]]\nWhich dataset?";
+    f.data.offlinePart = "Which dataset?";
+    f.add("@scient Share the plot", { chat: family, at: 5000 });
+    for (const [direct, chat] of [
+      [true, scients],
+      [false, self],
+    ] as const) {
+      f.data.direct = direct;
+      yield* f.bridge.tick;
+      expect(f.data.saved?.jobs).toHaveLength(1);
+      if (chat === self) f.data.offlinePart = "";
+    }
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({
+      chat: self,
+      text: expect.stringContaining("Which dataset?"),
+    });
+    expect(f.data.saved?.incomplete ?? []).toEqual([]);
+  }),
+);
+
 it.effect("moves home to Scient's own number and back, answering without tags in both", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

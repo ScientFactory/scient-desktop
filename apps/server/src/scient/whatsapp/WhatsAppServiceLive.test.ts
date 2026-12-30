@@ -1991,6 +1991,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect(JSON.parse(NodeFS.readFileSync(sentFile, "utf8"))).toEqual(["R1", "F1"]);
           const commands = fake.calls().map((call) => call.split("|")[1] ?? "");
           expect(commands.some((command) => command.includes("Scient ·"))).toBe(false);
+          // An id that can't be saved leaves the text's fingerprint in its place.
+          NodeFS.mkdirSync(`${sentFile}.tmp`);
+          expect(yield* talk.sendChat(DM, "unsaved id", undefined, guard)).toBe("R1");
           yield* service.unlink;
           expect(NodeFS.existsSync(outbox)).toBe(false);
           // What may still arrive is known without the link and after a restart, but not its words.
@@ -1999,7 +2002,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             NodePath.join(NodePath.dirname(storeDir), "talk-unconfirmed.json"),
             "utf8",
           );
-          expect(JSON.parse(saved)).toHaveLength(3);
+          expect(JSON.parse(saved)).toHaveLength(4);
           expect(saved).not.toContain("lost");
         }),
     ),

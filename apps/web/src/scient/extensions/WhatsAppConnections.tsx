@@ -276,12 +276,13 @@ export function useChatSummary() {
   const gt = useGT();
   return (chat: Conversation) =>
     [
-      isScientsChat(chat.chat) ? gt`With Scient's number` : null,
-      chat.answers === "always"
-        ? gt`Answers every message`
-        : chat.answers === "helpful"
-          ? gt`Answers when it can help`
-          : null,
+      isScientsChat(chat.chat)
+        ? gt`With Scient's number`
+        : chat.answers === "always"
+          ? gt`Answers every message`
+          : chat.answers === "helpful"
+            ? gt`Answers when it can help`
+            : null,
       chat.people === "everyone"
         ? chat.kind === "direct"
           ? gt`${{ name: chat.name }} can ask`

@@ -298,7 +298,6 @@ export interface TalkTransportDeps {
   /** Ids Scient sent here, kept across restarts: they are never the user's messages. */
   readonly sent: {
     readonly has: (id: string) => Effect.Effect<boolean>;
-    readonly add: (id: string) => Effect.Effect<void>;
     /**
      * Whether a recent send whose id never came back (no confirmation) had this text: such a
      * message has no id to remember, so an unprefixed owner message is checked against its text.
@@ -919,9 +918,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           // Proven under the send lock, right before the send: nothing else sends meanwhile.
           const { self } = yield* talkChat(chat);
           if (!self) return yield* invalid("Replies go to Message Yourself.");
-          return yield* Effect.uninterruptible(
-            deps.sendText({ to: chat, text, replyTo }).pipe(Effect.tap(deps.sent.add)),
-          );
+          return yield* Effect.uninterruptible(deps.sendText({ to: chat, text, replyTo }));
         }),
       );
     }),
@@ -974,14 +971,12 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           // Fails on a changed link before anything is sent.
           yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
-            deps
-              .sendText({
-                to: chat,
-                text,
-                replyTo,
-                ...(guard ? { start: guard.start } : {}),
-              })
-              .pipe(Effect.tap(deps.sent.add)),
+            deps.sendText({
+              to: chat,
+              text,
+              replyTo,
+              ...(guard ? { start: guard.start } : {}),
+            }),
           );
         }),
       );
@@ -1005,16 +1000,14 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           // Fails on a changed link before anything is sent.
           yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
-            deps
-              .sendFile({
-                to: chat,
-                path,
-                caption,
-                replyTo,
-                ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
-                ...(options?.asDocument ? { asDocument: true } : {}),
-              })
-              .pipe(Effect.tap(deps.sent.add)),
+            deps.sendFile({
+              to: chat,
+              path,
+              caption,
+              replyTo,
+              ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
+              ...(options?.asDocument ? { asDocument: true } : {}),
+            }),
           );
         }),
       );
@@ -1040,8 +1033,9 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       yield* sending.withPermits(1)(Effect.void);
       if (yield* deps.sent.has(id)) return true;
       if (text.trim() !== "" && (yield* deps.sent.unconfirmed(text))) return true;
+      // Without the link or a readable store, what Scient saved about its sends decides.
       if (!(yield* deps.account.pipe(Effect.isSuccess))) return false;
-      const row = yield* readRow(chat, id);
+      const row = yield* readRow(chat, id).pipe(Effect.orElseSucceed(() => undefined));
       // wacli stores what this device sent without a sender.
       return row?.fromMe === true && row.senderJid === "";
     }),
@@ -1087,7 +1081,14 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           (yield* deps.sent.unconfirmed(owner.text || owner.caption)))
       )
         return yield* unavailable;
-      const row = yield* readRow(request.chat, request.quotedId);
+      let row = yield* readRow(request.chat, request.quotedId);
+      if (!row && numberOwner) {
+        // The store may name the owner's chat by another of their JIDs than when it was quoted.
+        const { jid, also } = yield* numberOwner;
+        const names = [jid, ...also];
+        for (const chat of names.includes(request.chat) ? names : [])
+          row ??= yield* readRow(chat, request.quotedId);
+      }
       if (
         !row ||
         row.deleted ||

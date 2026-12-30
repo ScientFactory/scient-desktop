@@ -261,6 +261,13 @@ it.effect("leaves what was written while Scient's number was off", () =>
       f.scient.messages.push({ chat: dana, id: "on" + look, at: 1, text: "hi", from: dana });
       const found = (yield* transport.changes(off.checkpoint)).changes.map((c) => c.id);
       expect(found).toEqual(["on" + look]);
+      // Written before it was on again, and synced only after.
+      f.saved.owner = { ...f.saved.owner!, since: 1000 };
+      f.scient.messages.push({ chat: dana, id: "late" + look, at: 900, text: "hi", from: dana });
+      f.scient.messages.push({ chat: dana, id: "new" + look, at: 1100, text: "hi", from: dana });
+      const read = (id: string) => transport.message("scient:" + dana, id + look, true, true, true);
+      expect(yield* read("late")).toBeUndefined();
+      expect(yield* read("new")).toMatchObject({ from: dana });
     }
   }).pipe(Effect.scoped),
 );

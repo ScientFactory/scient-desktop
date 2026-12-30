@@ -220,6 +220,9 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     if (!use.jid) return message;
     const scients = yield* namesOf(use);
     if (message.from && scients.includes(message.from)) return undefined;
+    // What was written before the number was on can still arrive late.
+    if (at.side === "scient" && use.scient && message.at <= use.scient.owner.since)
+      return undefined;
     // Neither the message that proved the number nor what an agent sent from the owner's number is
     // the owner asking.
     if (

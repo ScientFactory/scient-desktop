@@ -127,16 +127,14 @@ function fakeDeps(scenario: Scenario) {
     connectedAt: Effect.succeed(
       "connectedAt" in scenario ? scenario.connectedAt : NOW - 60 * 60_000,
     ),
-    sendText:
-      scenario.sendText ??
-      ((request) =>
-        Effect.sync(() => {
-          sends.push(request);
-          return `SENT${sends.length}`;
-        })),
+    // The service saves what it sent before it answers.
+    sendText: (request) =>
+      (scenario.sendText?.(request) ?? Effect.sync(() => `SENT${sends.push(request)}`)).pipe(
+        Effect.tap((id) => Effect.sync(() => void sent.push(id))),
+      ),
     sendFile: (request) =>
       Effect.sync(() => {
-        files.push(request);
+        sent.push(`FILE${files.push(request)}`);
         return `FILE${files.length}`;
       }),
     downloadMedia: (input) =>
@@ -146,7 +144,6 @@ function fakeDeps(scenario: Scenario) {
       }),
     sent: {
       has: (id) => Effect.sync(() => sent.includes(id)),
-      add: (id) => Effect.sync(() => void sent.push(id)),
       unconfirmed: (text) => Effect.sync(() => (scenario.unconfirmed ?? []).includes(text.trim())),
     },
   };
@@ -741,6 +738,35 @@ describe("authorized chats", () => {
       fake.sent.push("M1");
       expect(yield* talk.message(GROUP, "M1", true, true)).toBeUndefined();
       expect(fake.calls.some((call) => call.startsWith("groups participants"))).toBe(true);
+    }),
+  );
+
+  it.effect("finds what the owner quoted under another of their ids", () =>
+    Effect.gen(function* () {
+      const owner = "972500000009@s.whatsapp.net";
+      const lid = "777@lid";
+      const from = { FromMe: false, SenderJID: lid };
+      const messages = {
+        [`${lid}/M1`]: row({ ...from, ChatJID: lid, Text: "and this?", quoted_msg_id: "Q1" }),
+        [`${owner}/Q1`]: row({ ...from, ChatJID: owner, MsgID: "Q1", Text: "the first draft" }),
+      };
+      const { deps } = fakeDeps({ messages });
+      const talk = yield* makeTalkTransport({
+        ...deps,
+        owner: Effect.succeed({ jid: owner, also: [lid] }),
+      });
+      const request = yield* talk.message(lid, "M1", true, true);
+      if (!request) return expect.fail("missing request");
+      expect(yield* talk.quote(request, true)).toEqual({ text: "the first draft" });
+    }),
+  );
+
+  it.effect("tells its own sends apart while the store can't be read", () =>
+    Effect.gen(function* () {
+      const { talk, sent } = yield* transportFor({ unreadable: ["messages show"] });
+      sent.push("mine");
+      expect(yield* talk.sentHere(OTHER, "mine", "yes")).toBe(true);
+      expect(yield* talk.sentHere(OTHER, "theirs", "yes")).toBe(false);
     }),
   );
 

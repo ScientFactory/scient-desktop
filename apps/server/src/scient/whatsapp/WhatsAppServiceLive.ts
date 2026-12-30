@@ -1071,10 +1071,16 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
       }),
     );
 
-  /** Keeps a text's fingerprint from before its send until WhatsApp's answer is certain. */
-  const untilConfirmed = <A, R>(text: string, send: Effect.Effect<A, WhatsAppToolError, R>) =>
+  /**
+   * Remembers what is sent as Scient's own: by its id once WhatsApp answered, and by the text's
+   * fingerprint from before the send until that id is saved.
+   */
+  const untilConfirmed = <A extends { readonly messageId: string }, R>(
+    text: string,
+    send: Effect.Effect<A, WhatsAppToolError, R>,
+  ) =>
     text.trim() === ""
-      ? send
+      ? send.pipe(Effect.tap(({ messageId }) => rememberTalkSent(messageId)))
       : Effect.gen(function* () {
           const entry = { hash: fingerprint(text), at: yield* Clock.currentTimeMillis };
           const forget = changeUnconfirmed((known) => {
@@ -1083,7 +1089,11 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
           });
           yield* changeUnconfirmed((known) => [...known, entry]);
           return yield* send.pipe(
-            Effect.tap(() => forget),
+            Effect.tap(({ messageId }) =>
+              Effect.flatMap(rememberTalkSent(messageId), (saved) =>
+                saved ? forget : Effect.void,
+              ),
+            ),
             Effect.tapError((error) => (error.code === "send-uncertain" ? Effect.void : forget)),
           );
         });
@@ -1351,9 +1361,12 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
         yield* fileSystem.writeFileString(temporary, yield* encodeTalkSent(next));
         yield* fileSystem.rename(temporary, talkSentPath);
       }).pipe(
+        Effect.as(true),
         // Kept in memory still; wacli also stores what this device sent without a sender.
         Effect.catchCause((cause) =>
-          Effect.logWarning("whatsapp: could not save talk's sent ids", { cause }),
+          Effect.logWarning("whatsapp: could not save talk's sent ids", { cause }).pipe(
+            Effect.as(false),
+          ),
         ),
       ),
     );
@@ -1549,7 +1562,6 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
     downloadMedia: (input) => talkDownload(input).pipe(Effect.provideContext(context)),
     sent: {
       has: (id) => talkSentLock.withPermits(1)(Effect.map(loadTalkSent, (ids) => ids.includes(id))),
-      add: rememberTalkSent,
       unconfirmed: isUnconfirmed,
     },
   });
@@ -1854,7 +1866,6 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
                 data.source !== id
               )
                 return yield* uncertain;
-              yield* rememberTalkSent(data.id);
               return { messageId: data.id, to: data.to };
             }),
           ),
@@ -1893,7 +1904,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
             deadline_unix_ms: deadline,
             post_send_wait_ms: POST_SEND_WAIT_MS,
           }),
-        }).pipe(Effect.tap(({ messageId }) => rememberTalkSent(messageId))),
+        }),
       );
     },
     agentSending.withPermits(1),
@@ -2111,9 +2122,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
         const tagged = mentionedIn(text, mentions);
         if (!Array.isArray(tagged)) return yield* tagged;
         return yield* Effect.uninterruptible(
-          delegateText({ to: recipient, text, replyTo, mentions: tagged }).pipe(
-            Effect.tap((result) => rememberTalkSent(result.messageId)),
-          ),
+          delegateText({ to: recipient, text, replyTo, mentions: tagged }),
         );
       },
       agentSending.withPermits(1),
@@ -2155,7 +2164,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
           replyTo,
           ...(asDocument ? { asDocument: true } : {}),
           ...(voiceNote ? { as: "voice" as const } : sticker ? { as: "sticker" as const } : {}),
-        }).pipe(Effect.tap(rememberTalkSent)),
+        }),
       );
       const info = yield* fileSystem.stat(file).pipe(Effect.mapError(() => fileUnreadable));
       // The owner's messages wait for sends to record their ids. A long upload would hold them

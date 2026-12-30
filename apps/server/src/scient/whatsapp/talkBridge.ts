@@ -366,6 +366,7 @@ const settleReads = (state: TalkState | undefined) =>
     : state;
 const unconfirmed = (outcome: Outcome) => outcome === "attempting" || outcome === "unconfirmed";
 const uncertainReply = (reply: ReplyPlan) => reply.parts.some((part) => unconfirmed(part.outcome));
+const noThread = "Choose a thread for your Scient group, so Scient’s own number can answer.";
 const invitationProblem =
   "WhatsApp didn’t confirm a private sign-in message. Open Scient to continue.";
 const incompleteMessage = (reply: ReplyPlan) => {
@@ -385,10 +386,13 @@ const recentFailure = (state: TalkState, now: number, threadId?: ThreadId) =>
   );
 const peersFor = (config: TalkState) =>
   (config.peers ?? []).filter((peer) => openSince(config, peer.chat) !== undefined);
-/** The thread that answers in a chat. The owner's private chats share home's unless connected. */
+/**
+ * The thread that answers in a chat. Message Yourself shares home's unless connected. The chat with
+ * Scient's number doesn't share a group's: like any other chat, it opens its own.
+ */
 const threadFor = (config: TalkState, chat: string) =>
   peersFor(config).find((peer) => peer.chat === chat)?.threadId ??
-  (chat === config.chat || isOwners(config, chat) ? config.threadId : undefined);
+  (chat === config.chat || chat === config.self ? config.threadId : undefined);
 /** Whether the thread of one of the owner's private chats also answers where others may read. */
 const isShared = (config: TalkState, chat: string) => {
   const own = threadFor(config, chat);
@@ -528,22 +532,25 @@ const homeAsPeer = (config: TalkState, now: number): Peer => ({
   at: now,
   linkedAt: config.homeSince ?? config.since,
 });
-/** What an answer still owes one chat goes to a private chat of the owner instead. */
+/** What is still owed to a private chat of the owner, or to a home that is gone, goes to another. */
 const withJobsMoved = (config: TalkState, from: string, to: string) =>
-  config.jobs.map((job) =>
-    job.chat === from
-      ? {
-          ...job,
-          chat: to,
-          replyTo: undefined,
-          reviewProvider: undefined,
-          // What it waits on is put to the owner again, where they can answer it now.
-          request: undefined,
-          // Keep existing receipts and file digests on the private fallback.
-          ...(job.reply ? { reply: { ...job.reply, to: keyFor(to, "") } } : {}),
-        }
-      : job,
-  );
+  config.jobs.map((job) => {
+    const moved = job.chat === from;
+    // A question for the owner is put to them again, where they can answer it now.
+    const asked =
+      job.request &&
+      config.sent.findLast((row) => row.request === job.request && row.threadId === job.threadId);
+    const { reply } = job;
+    return {
+      ...job,
+      ...(moved ? { chat: to, replyTo: undefined, reviewProvider: undefined } : {}),
+      ...(moved || (asked && asked.chat === from) ? { request: undefined } : {}),
+      // Keep existing receipts and file digests on the private fallback.
+      ...(reply && (moved || reply.to === keyFor(from, ""))
+        ? { reply: { ...reply, to: keyFor(to, "") } }
+        : {}),
+    };
+  });
 /** Makes the owner's private chat home, with the thread they gave it, if any. */
 const withPrivateHome = (config: TalkState): TalkState => {
   const { groupName: _name, homeSince: _since, before, threadId, ...rest } = config;
@@ -581,6 +588,12 @@ const withNumber = (
     ...routeOf(known ?? { threadId, ...(before && isOwners(config, chat) ? { before } : {}) }),
     chat: to,
     homeSince: since,
+    // Answers keep their chats. Only a private question not sent yet goes to the new one.
+    jobs: config.jobs.map((job) =>
+      job.reply?.asking && job.reply.to === keyFor(privateOf(config), "")
+        ? { ...job, reply: { ...job.reply, to: keyFor(to, "") } }
+        : job,
+    ),
     number: {
       home: {
         chat,
@@ -1413,9 +1426,15 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ? config.threadId
         : yield* openThread(config, keyFor("private", config.storeId, config.self), "Scient").pipe(
             Effect.map((shell) => shell.id),
-            Effect.catchIf(isLinkError, () => Effect.succeed(config.threadId)),
+            Effect.catchIf(isLinkError, () => Effect.undefined),
           );
-    yield* save(withNumber(config, since, own, now));
+    // Home's thread is gone, so there is nothing to start from until the owner chooses another.
+    if (!own) {
+      if (config.problem !== noThread) yield* save({ ...config, problem: noThread });
+      return;
+    }
+    const { problem, ...next } = withNumber(config, since, own, now);
+    yield* save(problem && problem !== noThread ? { ...next, problem } : next);
   });
   const configure = Effect.fn("WhatsApp.configureTalk")(function* (input: WhatsAppTalkCommand) {
     if (input.action === "disable") {
@@ -2482,6 +2501,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     }
     const owners = isOwners(config, chat);
     const peerChat = chat !== config.chat && !owners;
+    const opensThread = peerChat || (chat !== config.chat && chat === chatWithScient(config));
     // Where only the owner reads, beside the chat they wrote in.
     const privately = { chat: owners ? chat : privateOf(config) };
     if (message.from && recentAsks(chat + message.from, observedAt).length >= MAX_ASKS) {
@@ -2585,17 +2605,24 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         return yield* post(connectedTo ?? config.threadId, confirmation, undefined, privately);
       }
     }
-    if (peerChat && !shell) {
-      if (!freshRequest && !input.helpful) return yield* save(next);
+    if (opensThread && !shell) {
+      if (peerChat && !freshRequest && !input.helpful) return yield* save(next);
       const info = yield* (
         transport.chatInfo?.(chat).pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
       );
       if (info?.unavailable) return yield* save(next);
-      const name = shortTitle(info?.name.trim() || bareChat(chat).split("@")[0] || "WhatsApp");
+      const name = owners
+        ? ownersName(config, chat)
+        : shortTitle(info?.name.trim() || bareChat(chat).split("@")[0] || "WhatsApp");
       // Whether Scient can help is judged before anything is made for the chat.
       if (input.helpful && !(yield* canHelp(config.threadId, message, body)))
         return yield* save(next);
-      shell = yield* openThread(config, keyFor(key, "conversation"), name, config.workspace);
+      shell = yield* openThread(
+        config,
+        keyFor(key, "conversation"),
+        name,
+        owners ? undefined : config.workspace,
+      );
       next = withOwnThread(next, { threadId: shell.id, name, chat }, observedAt);
     } else if (input.helpful && shell && !(yield* canHelp(shell.id, message, body)))
       return yield* save(next);
@@ -3164,7 +3191,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       const plan = yield* deliverReply(
         job,
         { runId: answerId, text: unavailable, paperNotice: true },
-        { chat: owner.self, runId: answerId, requestedAt: job.requestedAt },
+        { chat: job.chat ?? owner.self, runId: answerId, requestedAt: job.requestedAt },
         false,
         unavailable,
         [],
