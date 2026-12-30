@@ -20993,6 +20993,7 @@
   "3c8a9bd88338b8f9": ["Dans Zotero : ", ["value"]],
   "0729a780f42029b3": "Modifié à la fois ici et dans Zotero. Votre version a été conservée.",
   "58845e5de4ecea15": "Utiliser celle de Zotero",
+  "0409e271173453ca": "Utiliser la copie de Zotero",
   "cf57a2aa2c1c3afb": [["count", "plural", { "one": [["shown"], " autre source n’a pas été modifiée."], "other": [["shown"], " autres sources n’ont pas été modifiées."] }]],
   "9e2ddab3840b5ff3": [["count", "plural", { "one": [["shown"], " autre source n’a pas été ajoutée."], "other": [["shown"], " autres sources n’ont pas été ajoutées."] }]],
   "5fa3e903453b9979": [["count", "plural", { "one": ["Aucune réponse n’est revenue pour ", ["shown"], " source ; on ne sait donc pas si elle a été modifiée."], "other": ["Aucune réponse n’est revenue pour ", ["shown"], " sources ; on ne sait donc pas si elles ont été modifiées."] }]],

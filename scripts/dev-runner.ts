@@ -382,6 +382,9 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     "scratch",
   );
 
+  // The sidebar names the candidate, so that several open ones can be told apart.
+  output.VITE_SCIENT_DEV_APP_LABEL = baseEnv.SCIENT_DEV_APP_LABEL ?? "";
+
   // Managed T3 service shells leak launcher variables that make dev servers fail version checks.
   // Dev-runner servers are never launcher-managed (serviceLauncherClient.ts resolveStartup).
   delete output.T3_SERVICE_LAUNCHER_CONTEXT;
