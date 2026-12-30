@@ -12,6 +12,7 @@ import {
   type SheetCommand,
   type SheetNote,
   type SheetResult,
+  type Span,
   standing,
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
@@ -163,6 +164,15 @@ function arrived(state: DraftState, revision: string, unsure: boolean): DraftSta
 const isOfficeSaveError = Schema.is(OfficeSaveError);
 const digitsOfYear = new Intl.DateTimeFormat("en-US", { year: "numeric", calendar: "gregory" });
 
+/** What is typed in a cell, as its editor needs it to go on. */
+export interface TypingAside {
+  readonly entry: Entry;
+  readonly how: "over" | "into";
+  readonly was: string;
+  /** Where the next cell pointed at goes. */
+  readonly spot: Span;
+}
+
 interface Unstored {
   readonly owner: string;
   /** Lists it took the place of. The store may have the last that it could take. */
@@ -313,6 +323,7 @@ export class SheetDocument {
   private shown = false;
   /** Shows the cells of this worker. Edits are for what is on screen, so none is taken before that. */
   readonly attach = (grid: SheetGridHandle, engine: Engine) => {
+    this.switching = false;
     if (this.opened === engine) {
       this.engine = engine;
       this.showUntold();
@@ -329,6 +340,24 @@ export class SheetDocument {
       if (this.state.grid === grid) this.update({ grid: undefined });
     };
   };
+  private switching = false;
+  /** Called right before another sheet takes the place of the one on show. */
+  turning() {
+    this.switching = true;
+    // The next cells must not start out in the grid that goes.
+    this.update({ grid: undefined });
+  }
+  /**
+   * A formula that is written on while its cell's sheet is not on show, to point at cells of another one. It is held
+   * here until something is typed in the editor that goes on with it.
+   */
+  aside: TypingAside | undefined;
+  /** Whether it goes on there. If the workbook closes instead, it has to be entered. */
+  setAside(typing: TypingAside): boolean {
+    if (!this.switching || this.parting || !this.state.editable) return false;
+    this.aside = typing;
+    return true;
+  }
   /** The toolbar has the place, but what is typed there belongs to the cells. */
   readonly placeBar = (bar: HTMLElement | null) => this.update({ bar: bar ?? undefined });
   /** Whether this opening came on show. What it has to say was not seen before that. */
@@ -348,6 +377,9 @@ export class SheetDocument {
   /** `navigate` shows another sheet, with these cells selected. */
   onNavigate(navigate: (sheet: number, box: CellBox) => void) {
     this.navigate = navigate;
+  }
+  goTo(sheet: number, box: CellBox) {
+    this.navigate?.(sheet, box);
   }
 
   /** The draft of an earlier version of the file, untouched until someone says what to do with it. */
@@ -818,11 +850,12 @@ export class SheetDocument {
     return () => {
       if (this.enterTyping !== enter) return;
       this.enterTyping = undefined;
-      this.typed(undefined);
+      if (!this.aside) this.typed(undefined);
     };
   }
   /** What the cell being typed in would enter now, or nothing once that is over. */
   typed(entry: Entry | undefined) {
+    this.aside = undefined;
     if (this.typing === entry) return;
     this.typing = entry;
     this.noteTyping();
@@ -948,13 +981,14 @@ export class SheetDocument {
   }
 
   /** Enters what was being typed when its sheet was left. Refused, it is named with the reason. */
-  async enterLeft(command: SheetCommand & { readonly kind: "enter" }): Promise<void> {
+  async enterLeft(command: SheetCommand & { readonly kind: "enter" }): Promise<boolean> {
     const result = await this.run(command);
-    if (!result || result.ok) return;
+    if (!result || result.ok) return true;
     const { cell, reason } = withText(result.refused[0] ?? { cell: "", reason: "" }, command);
     this.update({
       message: { kind: "refused", cell, reason, more: 0 },
     });
+    return false;
   }
 
   /** Gives a row or column another size. That is a step like any other, also once the sheet or the file is left. */
@@ -1640,6 +1674,8 @@ export class SheetDocument {
     this.unlock = undefined;
     // The cells close with this. What is still being typed is kept in the same moment, before the file is let go.
     this.update({});
+    if (this.aside) void this.enterLeft(this.aside.entry);
+    this.aside = undefined;
     await new Promise((resolve) => setTimeout(resolve));
     this.parting = false;
     await opening;

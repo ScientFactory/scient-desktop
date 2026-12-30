@@ -5,6 +5,7 @@ export * from "./delimited.ts";
 export * from "./fill.ts";
 export * from "./formats.ts";
 export * from "./numbers.ts";
+export * from "./pointing.ts";
 export * from "./reading.ts";
 export * from "./refs.ts";
 export * from "./region.ts";

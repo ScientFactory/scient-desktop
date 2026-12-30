@@ -211,6 +211,7 @@ export default function Spreadsheet(props: {
           const root = sheetView.current;
           const focusGrid =
             target !== undefined && root?.contains(root.ownerDocument.activeElement);
+          editing?.turning(); // SCIENT-FORK
           setPreview({ opened: { ...opened, layout, target, selection, focusGrid } }); // SCIENT-FORK
         }
       })
@@ -899,7 +900,7 @@ function SpreadsheetGrid(props: {
       // While editing, only a right-click asks: the next cells must stay free to type in.
       if (dragged && !editing) offer(event.clientX);
       // SCIENT-FORK:END
-      const start = pressed;
+      const start = editedCell ? undefined : pressed; // SCIENT-FORK: pointing for a formula follows no link
       pressed = undefined;
       const found = hit(event);
       if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
@@ -1097,10 +1098,19 @@ function SpreadsheetGrid(props: {
     const detach = editing?.attach(
       {
         sheet,
+        name: info.sheetNames[sheet] ?? "",
         root,
         headers,
         active: () => selection.anchor,
         range,
+        picked: () => {
+          const { top, left, bottom, right } = range();
+          const merged = layout.merges.some(
+            (one) =>
+              one.top === top && one.left === left && one.bottom === bottom && one.right === right,
+          );
+          return merged ? { top, left, bottom: top, right: left } : { top, left, bottom, right };
+        },
         used: () => used,
         rect: (cells) => {
           const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));
