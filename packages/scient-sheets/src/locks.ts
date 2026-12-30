@@ -14,6 +14,8 @@ export interface SheetLocks {
   readonly headings: readonly CellBox[];
   /** Whether the file hides the cell's row or column. */
   readonly hidden: (at: CellPoint) => boolean;
+  /** What hides rows of the box, when any is hidden. On a sheet with a filter it can be that. */
+  readonly hiddenRows: (box: CellBox) => "filter" | "hand" | undefined;
 }
 
 /** `arrays` are the cells of each formula that fills several. One that fills its own can be replaced like any other. */
@@ -45,6 +47,10 @@ export function readLocks(
           columns.push({ top: 0, bottom: lastRow, left: min ?? 0, right: max ?? 0 });
       }
   const rows = rowsUnlike(sheet, shownRows);
+  const filtered = [
+    sheet,
+    ...source.linked(part, "/table").map((table) => source.text(table)),
+  ].some((text) => /<(?:\w+:)?filterColumn\b/.test(text));
   return {
     worksheet: root.name === "worksheet",
     guarded,
@@ -52,6 +58,11 @@ export function readLocks(
     arrays,
     headings: tableHeadings(source, part),
     hidden: (at) => rows.has(at.row) === shownRows || columns.some((box) => inBox(at, box)),
+    hiddenRows: ({ top, bottom }) => {
+      const unlike = [...rows].filter((row) => row >= top && row <= bottom).length;
+      if (shownRows ? unlike === 0 : unlike > bottom - top) return undefined;
+      return filtered ? "filter" : "hand";
+    },
   };
 }
 

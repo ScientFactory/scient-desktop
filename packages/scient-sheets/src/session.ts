@@ -1044,6 +1044,7 @@ export class SheetSession {
     const facts = new CellFacts({
       used: (sheet) => used[sheet],
       read: (sheet, box) => this.read(sheet, box),
+      hidden: (sheet, box) => this.locksOf(sheet)?.hiddenRows(box),
     });
     const sheets = new Map(
       this.source.sheets.map(({ name }, index) => [name.toLowerCase(), index] as const),

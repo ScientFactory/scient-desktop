@@ -769,6 +769,109 @@ describe("results left to Excel", () => {
     expect(book.value("C1")).toBe(result);
   });
 
+  // What Excel for Mac 16.118 gives stands beside each. A holds 1, TRUE, 0, "TRUE", nothing and 2; B 1 to 6.
+  const mixed = () => {
+    const book = list("1", "TRUE", "0", "'TRUE", "", "2");
+    for (let row = 1; row <= 6; row++) book.type(`B${row}`, `${row}`);
+    book.type("D1", '=""');
+    book.type("D2", "x");
+    book.type("E1", "4.35");
+    book.type("E2", "2014-11-01");
+    book.type("E3", "'2020-01-02 7:45");
+    return book;
+  };
+  it.each([
+    ["TRUE among numbers", "=COUNTIF(A1:A6,1)", 1],
+    ["TRUE among numbers", '=COUNTIF(A1:A6,">0")', 2],
+    ["TRUE among numbers", "=COUNTIF(A1:A6,A3)", 1],
+    ["TRUE among numbers", "=SUMIF(A1:A6,1,B1:B6)", 1],
+    ['the text "TRUE"', "=COUNTIF(A1:A6,TRUE)", 1],
+    ['the text "TRUE"', '=SUMIFS(B1:B6,A1:A6,"TRUE")', 2],
+    ["a text of no letters", '=COUNTIF(D1:D3,"")', 2],
+    ["a sign alone", '=SUMIF(A1:A6,">=",B1:B6)', 0],
+    ["a number just below", "=ROUNDDOWN(E1,2)", 4.35],
+    ["a number just below", "=TRUNC(8.94-8,2)", 0.94],
+    ["a number just below", "=INT((0.1+0.7)*10)", 8],
+    ["a number just below", "=FLOOR(0.3,0.1)", 0.3],
+    ["a mean that can be just below", "=ROUNDDOWN(AVERAGE(E1,E1),2)", 4.35],
+    ["days from a Saturday", "=WORKDAY(E2,5)", 41950],
+    ["days from a Saturday", "=WORKDAY(DATE(2014,11,1),-5)", 41939],
+    ["a day off written as text", '=WORKDAY(E2,5,"2014-11-05")', 41953],
+    ["another weekend", "=WORKDAY.INTL(E2,5,7)", 41949],
+    ["a time after a date in a text", "=HOUR(E3)", 7],
+    ["part of a minute", "=TIME(1,2.5,0)", 0.0430555555555556],
+    ["days without the years", '=DATEDIF(DATE(2008,1,1),DATE(2009,7,1),"yd")', 182],
+    ["an argument left out", "=AVERAGE(1,)", 0.5],
+    ["an argument left out", "=MIN(5,)", 0],
+    ["the root of a number below zero", "=(-8)^(1/3)", -2],
+    ["the root of a number below zero", "=POWER(-8,1/3)", -2],
+    ["an empty cell", "=LCM(4,A5)", 4],
+    ["a list in the formula", '=VLOOKUP(2,{1,"a";2,"b"},2,FALSE)', "b"],
+    ["zero with a minus", '=TEXT(-0.001,"0.00")', "0.00"],
+    ["the pica of print", '=CONVERT(1,"pica","in")', 1 / 6],
+  ])("%s: %s", (_, formula, excel) => {
+    const book = mixed();
+    expect(noted(book.type("G1", formula)), `Excel gives ${excel}`).toEqual(["waiting"]);
+    expect(book.value("G1")).toBeNull();
+    expect(book.saved("G1").xml).toMatch(/<\/f><\/c>/);
+  });
+
+  it.each([
+    ['=COUNTIF(A1:A6,"x")', 0],
+    ['=COUNTIF(A1:A6,"<>x")', 6],
+    ["=COUNTIF(B1:B6,3)", 1],
+    ['=COUNTIF(B1:B6,">=3")', 4],
+    ['=COUNTIF(D1:D3,"x")', 1],
+    ["=SUM(A1:A6)", 3],
+    ["=ROUNDDOWN(4.36,1)", 4.3],
+    ["=ROUNDDOWN(AVERAGE(B1:B6),0)", 3],
+    ["=INT(-4.2)", -5],
+    ["=INT(B3/2)", 1],
+    ["=FLOOR(5,2)", 4],
+    ["=WORKDAY(DATE(2014,11,3),5)", 41953],
+    ["=WORKDAY(E2+2,5)", 41953],
+    ['=HOUR("7:45")', 7],
+    ["=TIME(1,2,3)", 0.0430902777777778],
+    ['=DATEDIF(DATE(2008,1,1),DATE(2009,7,1),"ym")', 6],
+    ["=AVERAGE(1,2)", 1.5],
+    ["=POWER(2,3)", 8],
+    ["=8^(1/3)", 2],
+    ["=LCM(4,6)", 12],
+    ['=CHOOSE(2,"a","b")', "b"],
+    ['=TEXT(-1.5,"0.0")', "-1.5"],
+    ['=TEXT(E2,"yyyy-mm-dd")', "2014-11-01"],
+    ["=SUBTOTAL(9,B1:B6)", 21],
+  ])("still works out %s", (formula, result) => {
+    const book = mixed();
+    expect(noted(book.type("G1", formula))).toEqual([]);
+    const value = book.value("G1");
+    if (typeof result === "number") expect(value).toBeCloseTo(result, 12);
+    else expect(value).toBe(result);
+  });
+
+  it("leaves totals of hidden rows to Excel only where it leaves those rows out", () => {
+    const rows = [1, 10, 100, 1000].map(
+      (value, index) =>
+        `<row r="${index + 1}"${index === 1 ? ' hidden="1"' : ""}>${numberCell(`A${index + 1}`, value)}</row>`,
+    );
+    const filter =
+      '<autoFilter ref="A1:A4"><filterColumn colId="0"><filters><filter val="100"/></filters></filterColumn></autoFilter>';
+    const total = (more: string, formula: string) => {
+      const book = open(makeWorkbook({ S: `<sheetData>${rows.join("")}</sheetData>${more}` }));
+      expect(book.type("C9", formula).ok).toBe(true);
+      return book.value("C9");
+    };
+    for (const formula of ["=SUBTOTAL(109,A1:A4)", "=AGGREGATE(9,5,A1:A4)"])
+      expect([total("", formula), total(filter, formula)], formula).toEqual([null, null]);
+    expect([total("", "=SUBTOTAL(9,A1:A4)"), total(filter, "=SUBTOTAL(9,A1:A4)")]).toEqual([
+      1111,
+      null,
+    ]);
+    expect(total(filter, "=AGGREGATE(9,6,A1:A4)")).toBe(1111);
+    expect(total(filter, "=SUBTOTAL(9,A3:A4)")).toBe(1100);
+    expect(total(filter, "=SUM(A1:A4)")).toBe(1111);
+  });
+
   it("leaves only the groups with an error among them to Excel", () => {
     const book = list("a", "b", "B", "5", "'5");
     for (const [index, text] of ["1", "2", "#N/A", "8", "16"].entries())
