@@ -1,5 +1,6 @@
+import { linesName, type SheetBook } from "./book.ts";
 import { boxName, type CellBox, cellName, columnName } from "./refs.ts";
-import type { Refusal, SheetCommand, SheetResult, SheetSession } from "./session.ts";
+import type { Refusal, SheetCommand, SheetResult } from "./session.ts";
 import { copyable, copyAgain, type Cut, TakenCells } from "./taken.ts";
 
 /** A command with what became of it, or else with all that the workbook was told with it. */
@@ -32,11 +33,7 @@ export interface Replayed {
  * undo. One that got no answer is carried out as it would have been then: the same commands in the same order come to
  * the same. The first `saved` are in the file already, so one of those has to be known to be the same.
  */
-export function replay(
-  session: SheetSession,
-  commands: readonly KeptCommand[],
-  saved = 0,
-): Replayed {
+export function replay(book: SheetBook, commands: readonly KeptCommand[], saved = 0): Replayed {
   const ran: KeptCommand[] = [];
   const left: number[] = [];
   const refused: Refusal[] = [];
@@ -47,20 +44,25 @@ export function replay(
   const pasting = commands.filter((command) => command.pastes);
   const taken = new Map<KeptCommand, TakenCells>();
   const run = (command: SheetCommand) => {
-    const result = session.run(command);
+    const { session } = book;
+    const result = book.run(command);
+    // Cells that were copied before rows or columns moved are not known any more.
+    if (book.session !== session) taken.clear();
     for (const cells of taken.values()) cells.edited(result);
     return result;
   };
   for (const [index, kept] of commands.entries()) {
     for (const one of pasting)
       if (one.pastes?.after === index && one.kind === "copy") {
-        const box = copyable(session, one.from.sheet, one.from.box, one.pastes.cut);
-        if (box) taken.set(one, new TakenCells(session, one.from.sheet, box));
+        const box = copyable(book.session, one.from.sheet, one.from.box, one.pastes.cut);
+        if (box) taken.set(one, new TakenCells(book.session, one.from.sheet, box));
       }
     const { id, outcome, refused: never, pastes, afterEntry, ...asked } = kept;
     if (never || (afterEntry && !accepted)) {
       left.push(index);
       if (never) refused.push(refusalOf(asked, never));
+      else if (asked.kind === "enter")
+        refused.push({ cell: placeOf(asked), reason: `(${asked.text})` });
       accepted = false;
       continue;
     }
@@ -75,22 +77,22 @@ export function replay(
       accepted = true;
       continue;
     }
-    const { steps } = session;
+    const { steps } = book;
     const command = pastes && asked.kind === "copy" ? taken.get(kept)?.pasted(asked) : asked;
     const result: SheetResult = command
       ? run(command)
       : { ok: false, refused: [copyAgain], count: 1 };
-    let here = session.steps > steps;
+    let here = book.steps > steps;
     if (!result.ok) {
       // One cell that is refused leaves out all that came with it.
       refused.push(refusalOf(asked, result.refused[0]));
     } else if (command && command.kind !== "size") {
-      const now = here ? session.outcome : undefined;
+      const now = here ? book.outcome : undefined;
       const same = outcome === undefined ? index >= saved : outcome === now;
       if (same && now !== undefined)
         ran.push({ ...command, ...(id === undefined ? {} : { id }), outcome: now });
       if (!same) {
-        if (here) session.takeBack();
+        if (here) book.takeBack();
         here = false;
         refused.push({ cell: placeOf(asked), reason: "It would not be the same edit now" });
       }
@@ -148,6 +150,9 @@ export function placeOf(command: SheetCommand): string {
       return columnName(command.col);
     case "clear":
       return boxName(command.box);
+    case "insert":
+    case "remove":
+      return linesName(command);
     case "replace":
       return command.box ? boxName(command.box) : command.find;
     default:

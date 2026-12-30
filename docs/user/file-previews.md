@@ -60,6 +60,8 @@ replace. Turn on **Settings → Labs → Excel editing**, then open a project `.
 
 Type in a cell or in the bar above the grid, which shows the selected cell's formula or full value.
 While you write a formula, click or drag over cells to put them in it, also on another sheet.
+Right-click a cell or the heading of a row or column to add or delete rows and columns. Formulas,
+charts and tables follow, and Scient refuses when it can't move something in the workbook.
 Paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
 off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays

@@ -74,23 +74,23 @@ const store = async ({ bytes, expectedRevision, mutationId }: Sent) => {
 
 /** The worker, with everything that goes in and out copied as it is between threads. */
 function worker(): Engine {
-  let session: ReturnType<typeof openForEditing> | undefined;
-  const layout = () => ({ info: session?.workbook.sheetInfo() }) as never;
-  const methods = sheetEditing(() => ({ session, redrawn: layout }));
+  let book: ReturnType<typeof openForEditing> | undefined;
+  const layout = () => ({ info: book?.workbook.sheetInfo() }) as never;
+  const methods = sheetEditing(() => ({ book, redrawn: layout }));
   return {
     async call(method: string, given: unknown): Promise<unknown> {
       const input = structuredClone(given) as any;
       if (method === "open") {
-        session = openForEditing(input.edit);
+        book = openForEditing(input.edit);
         return { editable: true, layout: layout() };
       }
       if (method === "show") return layout();
       if (method === "copy") {
         const { top, left, bottom, right } = input.range;
-        const read = session!.workbook.readCells({
+        const read = book!.workbook.readCells({
           ranges: [
             {
-              sheetId: session!.workbook.sheetInfo().sheetIds[input.sheet]!,
+              sheetId: book!.workbook.sheetInfo().sheetIds[input.sheet]!,
               range: {
                 kind: "rowCol",
                 start: { row: top, col: left },
@@ -109,7 +109,7 @@ function worker(): Engine {
       }
       const resize = () => {
         const command: SheetCommand = { ...input, kind: "size", size: 30 };
-        session!.run(command);
+        book!.run(command);
         return { command };
       };
       const result = await (method === "resize" ? resize() : (methods as any)[method](input));

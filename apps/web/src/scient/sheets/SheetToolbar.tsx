@@ -18,6 +18,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
   const gt = useGT();
   const m = useMessages();
   const { mode, message, grid } = state;
+  const ready = state.editable && !state.moving;
   if (mode === "reading" || mode === "elsewhere")
     return (
       <FileNotice
@@ -65,7 +66,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
       >
         <FileSurfaceAction
           label={gt`Undo`}
-          disabled={!state.editable || (!state.canUndo && !state.typing)}
+          disabled={!ready || (!state.canUndo && !state.typing)}
           focusableWhenDisabled
           onPress={() => void editing.press({ kind: "undo" })}
         >
@@ -73,7 +74,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt`Redo`}
-          disabled={!state.editable || !state.canRedo}
+          disabled={!ready || !state.canRedo}
           focusableWhenDisabled
           onPress={() => void editing.press({ kind: "redo" })}
         >
@@ -82,7 +83,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         <FileSurfaceAction
           label={gt`Keep this column as text`}
           pressed={state.marked}
-          disabled={!state.editable}
+          disabled={!ready}
           focusableWhenDisabled
           onPress={keepAsText}
         >
@@ -92,7 +93,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         <div className="relative">
           <FileSurfaceAction
             label={gt`Save`}
-            disabled={!unsaved || state.saving || state.changed || !state.editable}
+            disabled={!unsaved || state.saving || state.changed || !ready}
             focusableWhenDisabled
             onPress={() => void editing.save()}
           >

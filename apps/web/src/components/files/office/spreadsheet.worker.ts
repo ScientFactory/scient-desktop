@@ -18,7 +18,7 @@ import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
 // SCIENT-FORK:START
-import { copyable, type SheetCommand, type SheetSession } from "@scientfactory/scient-sheets";
+import { copyable, type SheetBook, type SheetCommand } from "@scientfactory/scient-sheets";
 import { openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
 // SCIENT-FORK:END
 
@@ -34,7 +34,7 @@ type Opened = {
   /** The one canvas every frame paints on and hands over as a bitmap. */
   readonly surface: OffscreenCanvas;
   readonly view: WorkbookView;
-  readonly session: SheetSession | undefined; // SCIENT-FORK
+  readonly book: SheetBook | undefined; // SCIENT-FORK
 };
 
 /** The workbook this worker opened, once it has. */
@@ -51,17 +51,20 @@ serveWorker<SheetMethods>({
     await initWasm();
 
     // SCIENT-FORK: a workbook that cannot be edited still opens to be read.
-    const session = input.edit && attempt(() => openForEditing(input.edit!));
-    const workbook = session?.workbook ?? openWorkbook(new Uint8Array(input.bytes));
+    const book = input.edit && attempt(() => openForEditing(input.edit!));
+    const workbook = book?.workbook ?? openWorkbook(new Uint8Array(input.bytes));
     const info = workbook.sheetInfo();
 
     state.opened = {
-      workbook,
+      // SCIENT-FORK: another one takes its place when rows or columns are added or deleted.
+      get workbook() {
+        return book?.workbook ?? workbook;
+      },
       info,
       ends: new Map(),
       surface: new OffscreenCanvas(1, 1),
       view: input.view,
-      session, // SCIENT-FORK
+      book, // SCIENT-FORK
     };
 
     const tabs = visibleTabs(workbook, info);
@@ -71,7 +74,7 @@ serveWorker<SheetMethods>({
     if (!first) return undefined;
 
     // SCIENT-FORK: tells whether it can be edited.
-    return { tabs, layout: show(state.opened, first.index), editable: session !== undefined };
+    return { tabs, layout: show(state.opened, first.index), editable: book !== undefined };
   },
   show: (input) => {
     const opened = required();
@@ -109,7 +112,7 @@ serveWorker<SheetMethods>({
       Math.min(maximum, column ? Math.round(target) : target),
     );
     // SCIENT-FORK:START — while editing, a new size is a step to undo like any other.
-    if (opened.session) {
+    if (opened.book) {
       const command: SheetCommand = {
         kind: "size",
         sheet: input.sheet,
@@ -117,7 +120,7 @@ serveWorker<SheetMethods>({
         index: input.index,
         size: column ? size / digitWidth : size * 0.75,
       };
-      opened.session.run(command);
+      opened.book.run(command);
       const { info, chartWidth, chartHeight } = redrawn(opened);
       return { info, chartWidth, chartHeight, command };
     }
@@ -154,7 +157,7 @@ serveWorker<SheetMethods>({
 
     if (!context) return undefined;
 
-    const editing = opened.session !== undefined; // SCIENT-FORK
+    const editing = opened.book !== undefined; // SCIENT-FORK
     paintFrame(context, drawn, { ratio: input.ratio, origin: input.offset, editing });
 
     const bitmap = surface.transferToImageBitmap();
@@ -203,8 +206,8 @@ serveWorker<SheetMethods>({
   copy: (input) => {
     const { sheet, cut } = input;
     // SCIENT-FORK: an edit that was still under way in the window can have put more cells in use.
-    const { session } = required();
-    const range = cut && session ? copyable(session, sheet, input.range, cut) : input.range;
+    const { book } = required();
+    const range = cut && book ? copyable(book.session, sheet, input.range, cut) : input.range;
     const cells = range && read(required(), sheet, range);
 
     if (!cells) return undefined;
@@ -218,7 +221,7 @@ serveWorker<SheetMethods>({
       ),
     );
   },
-  ...sheetEditing(() => ({ session: required().session, redrawn: () => redrawn(required()) })), // SCIENT-FORK
+  ...sheetEditing(() => ({ book: required().book, redrawn: () => redrawn(required()) })), // SCIENT-FORK
 });
 
 // SCIENT-FORK:START
