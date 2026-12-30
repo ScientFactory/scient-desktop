@@ -28,6 +28,9 @@ a column header to sort. In a CSV, TSV, Parquet file or SQL data view, use
 open a table-like variable from
 **Variables** to inspect it in the same grid.
 
+In a workbook, drag the edge of a column heading to see more of the column. The file
+keeps its own widths.
+
 When a table has a preview limit, the banner says which rows or columns are
 available. Hover over a type name in the grid or profile to see the source's
 type label.
