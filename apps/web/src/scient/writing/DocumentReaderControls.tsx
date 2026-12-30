@@ -137,6 +137,7 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
     input.current?.focus();
     input.current?.select();
   }, [focusRequest]);
+  const searchLabel = gt`Search ${{ document: props.label }}`;
   const searching = props.query !== "";
   // The note shows from an Enter that found nothing until the query changes or focus leaves.
   const [explained, setExplained] = useState(false);
@@ -144,6 +145,8 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
   return (
     <div
       ref={field}
+      role="search"
+      aria-label={searchLabel}
       className="scient-reader-search"
       data-searching={searching ? "" : undefined}
       onKeyDown={(event) => {
@@ -167,7 +170,7 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           ref={input}
           value={props.query}
           placeholder={gt({ context: "search field placeholder" })`Search`}
-          aria-label={gt`Search ${{ document: props.label }}`}
+          aria-label={searchLabel}
           spellCheck={false}
           onFocus={props.onFocus}
           onBlur={() => setExplained(false)}

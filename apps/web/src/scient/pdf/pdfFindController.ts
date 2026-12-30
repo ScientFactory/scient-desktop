@@ -33,7 +33,9 @@ export class ScientPdfFindController extends PDFFindController {
 
   override match(query: string | string[], pageContent: string, pageIndex: number) {
     const normalizedQuery =
-      typeof query === "string" ? normalizeFindTerm(query) : query.map(normalizeFindTerm);
+      typeof query === "string"
+        ? normalizeFindTerm(query)
+        : query.map(normalizeFindTerm).filter(Boolean);
     if (!pageContent.includes("\u0307"))
       return super.match(normalizedQuery, pageContent, pageIndex);
     // Where each dropped dot was, in the text searched without them.
