@@ -226,6 +226,15 @@ it("points at cells of another sheet, and goes back to enter the formula", async
   await shows("0");
   await until(() => expect(b5()).toBe("109"));
   expect(typing()).toEqual([]);
+  // After a click on a tab the keys go to the cells. Arrow keys on the tabs stay there.
+  await userEvent.click(tab("Mia's mice"));
+  await shows("1");
+  tab("Mia's mice").focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await until(() =>
+    expect(panel.querySelector<HTMLElement>('[role="grid"]')!.dataset.sheet).toBe("0"),
+  );
+  expect(document.activeElement).toBe(tab("Measurements"));
 });
 
 it("keeps what is typed right after a formula out of the sheet it took cells from", async () => {
