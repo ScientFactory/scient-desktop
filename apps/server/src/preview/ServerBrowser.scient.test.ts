@@ -1164,8 +1164,11 @@ it.effect("a page a person used privately, or a task's own tab, ends with the se
             expect(desktopConnections).toHaveLength(2);
             desktopReleased = Promise.withResolvers<void>();
           }
-          if (end === "crash")
+          if (end === "crash") {
             yield* Effect.promise(() => contexts.at(-1)!.page.emitAsync("crash"));
+            const reopened = yield* askBrowser<PreviewAutomationSnapshot>("snapshot", tabId);
+            expect(reopened.loadError?.description).toBe("Page crashed");
+          }
         }
         // A task's tab belongs to the store its key is bound to, which only this server knows.
         yield* reportWorkAndHome(browser);

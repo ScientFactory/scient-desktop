@@ -2869,12 +2869,8 @@ paragraph.
 
 ## Selection action placement
 
-`observeSelectionActions` reports the release point to `onSelection`. For a drag,
-`SelectionCitationToolbar` normally keeps T3's first action under the pointer where it
-fits. In Word that can hide an entire number at page-fit zoom. Word opts into
-`keepSelectionVisible` to use the pointer's horizontal position and place the bar
-below the selection, or above when space is tight. The PDF reader uses the same
-placement in `PdfQuoteLayer`.
+Word and PDF use T3's placement below the selection or above it when space
+is tight. The release point sets the horizontal position after a drag.
 
 For a selection without a release point, `resolveSelectionToolbarPosition` keeps
 the source's left edge and prefers below. This keeps the actions clear of the

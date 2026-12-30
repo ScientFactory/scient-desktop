@@ -1888,8 +1888,8 @@ const make = Effect.gen(function* () {
       privateSignIn: () =>
         isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
       // A reattached desktop page can still hold the private document and its history.
-      guestDocument: guestTabs.has(snapshot.tabId),
-      guestHistory: guestTabs.has(snapshot.tabId),
+      guestDocument: desktop !== null && guestTabs.has(snapshot.tabId),
+      guestHistory: desktop !== null && guestTabs.has(snapshot.tabId),
       wake: null,
       activityLifetime: new AbortController(),
       temporaryViewer: null,
