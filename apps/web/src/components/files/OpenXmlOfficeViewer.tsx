@@ -155,6 +155,9 @@ export default function OfficeViewer(
   const showDetails = useStableCallback((text: string) => {
     setDetails(text);
     const prepared = opened?.prepared;
+    // Unlocked with a password, a workbook is only shown.
+    if (sheetEditor && prepared && !prepared.originalOfficeBytes)
+      sheetEditor.onFailed?.({ code: "protected" });
     reading.ready({
       bytes: prepared && (prepared.originalOfficeBytes ?? prepared.bytes),
       fileBytes: prepared?.fileBytes,

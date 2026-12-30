@@ -215,6 +215,7 @@ export type RefusalWhy =
   | "invalid"
   | "locked"
   | "merged-cells"
+  | "other"
   | "pivot-table"
   | "sheet-edge"
   | "table"

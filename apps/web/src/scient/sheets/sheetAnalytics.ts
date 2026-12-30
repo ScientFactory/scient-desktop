@@ -1,9 +1,11 @@
 import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office";
-import type { RefusalWhy, SheetCommand, SheetResult } from "@scientfactory/scient-sheets";
+import type { Refusal, RefusalWhy, SheetCommand, SheetResult } from "@scientfactory/scient-sheets";
 
 import type { OfficeEditing } from "../office/officeAnalytics";
+import { safely } from "../office/safely";
 import type { SheetDocument } from "./sheetDocument";
 
+export type CopyAs = "copy" | "cut";
 type Kind = SheetCommand["kind"];
 const ACTIONS: Readonly<Record<Exclude<Kind, "enter" | "insert" | "remove">, OfficeAction>> = {
   paste: "paste",
@@ -41,24 +43,28 @@ function actionOf(command: SheetCommand): OfficeAction {
  */
 export class SheetAnalytics {
   readonly #file: OfficeEditing;
-  /** What came of the kept edits is known before the cells are on show, and told after. */
-  #waiting: (() => void)[] = [];
   #hasConflict = false;
-  #isUnkept = false;
+  /** The opening that is known to have failed. More can go wrong with it, but it is one failure. */
+  #failed: number | undefined;
+  #count = 0;
 
   constructor(file: OfficeEditing) {
     this.#file = file;
   }
 
-  /** Follows one opening of the workbook. `original` is only looked at for what kind of things it has. */
-  follow(document: SheetDocument, original: ArrayBuffer): () => void {
+  /**
+   * Follows the workbook as it was opened for the `count`th time. `original` is only looked at for
+   * what kind of things it has.
+   */
+  follow(document: SheetDocument, original: ArrayBuffer, count: number): () => void {
+    this.#count = count;
     let last = document.snapshot();
+    let isUnkept = false;
     let stopDrawing: (() => void) | undefined;
     let watched: Element | null = null;
     let unwatch: (() => void) | undefined;
     const drawn = (grid: Element) => {
       this.#file.ready(original);
-      for (const tell of this.#waiting.splice(0)) tell();
       const root = grid.closest("[data-office-editor]");
       if (root === null || root === watched) return;
       unwatch?.();
@@ -67,47 +73,44 @@ export class SheetAnalytics {
     };
     const see = () => {
       const state = document.snapshot();
-      const { mode, grid, changed, unkept } = state;
+      const { mode, grid, changed, unsure, unkept } = state;
       if (mode !== last.mode) {
-        if (mode === "reading") this.#file.failed("unsupported");
-        if (mode === "elsewhere") this.#file.failed("other-window");
+        if (mode === "reading") this.failed("unsupported", count);
+        if (mode === "elsewhere") this.failed("other-window", count);
       }
       if (grid !== last.grid) {
         stopDrawing?.();
         stopDrawing =
           grid &&
-          grid.watch(() => {
-            stopDrawing?.();
-            if (document.snapshot().mode === "editing") drawn(grid.root);
-          });
+          grid.watch(() =>
+            safely(() => {
+              stopDrawing?.();
+              if (document.snapshot().mode === "editing") drawn(grid.root);
+            }),
+          );
       }
       last = state;
       if (mode !== "editing") return;
-      if (changed !== this.#hasConflict) {
-        this.#hasConflict = changed;
-        if (changed) this.#problem("merge", "changed");
-        else this.#later(() => this.#file.worked("merge"));
-      }
-      if (unkept !== this.#isUnkept) {
-        this.#isUnkept = unkept;
-        if (unkept) this.#problem("draft", "not-written");
-        else this.#later(() => this.#file.worked("draft"));
-      }
+      if (changed && !this.#hasConflict)
+        // The file can also be as they left it, with a save in between that nobody can account for.
+        this.#problem("merge", unsure ? "unconfirmed" : "changed");
+      this.#hasConflict = changed;
+      if (unkept && !isUnkept) this.#problem("draft", "not-written");
+      isUnkept = unkept;
     };
-    const stop = document.subscribe(see);
-    see();
+    const stop = document.subscribe(() => safely(see));
+    safely(see);
     return () => {
       stop();
       stopDrawing?.();
       unwatch?.();
-      this.#waiting = [];
     };
   }
-
-  /** They let their edits go, so what comes next puts nothing right. */
-  discarded() {
-    this.#hasConflict = false;
-    this.#isUnkept = false;
+  failed(reason: OfficeReason, count: number) {
+    if (this.#failed === count) return;
+    this.#failed = count;
+    if (this.#file.isReady) this.#problem("draw", reason);
+    else this.#file.failed(reason);
   }
 
   /** A command was carried out or refused. Without a result, the workbook did not answer. */
@@ -125,20 +128,20 @@ export class SheetAnalytics {
     if (isDone) this.#file.did("resize");
     else if (isDone === undefined) this.#edit("failed", "resize", "engine");
   }
-  pasteRefused(why: RefusalWhy) {
+  pasteRefused({ why }: Refusal) {
     this.#edit("refused", "paste", why);
   }
-  copied(as: "copy" | "cut") {
+  copied(as: CopyAs) {
     this.#file.did(as);
   }
-  notCopied(as: "copy" | "cut", reason: "engine" | "too-many") {
+  notCopied(as: CopyAs, reason: "engine" | "too-many") {
     this.#edit(reason === "engine" ? "failed" : "refused", as, reason);
   }
   /** The cells on screen were drawn, or could not be. */
   drew(isDrawn: boolean) {
     if (isDrawn) this.#file.worked("draw");
     else if (this.#file.isReady) this.#problem("draw", "engine");
-    else this.#file.failed("engine");
+    else this.failed("engine", this.#count);
   }
 
   saving() {
@@ -150,31 +153,39 @@ export class SheetAnalytics {
   notSaved(reason: OfficeReason) {
     this.#problem("save", reason);
   }
-  /** Their version was downloaded beside the changed file, or could not be made. */
-  tookMine(failed?: "check-failed" | "engine") {
-    if (failed) return this.#problem("copy", failed);
+  /** The download of their version, beside the changed file, was started. */
+  tookMine() {
     this.#file.worked("copy");
     this.#file.gaveUp("copy");
   }
+  noMine(reason: "check-failed" | "engine") {
+    this.#problem("copy", reason);
+  }
 
-  /** Edits kept from before are in the workbook again. Undefined: all of them. */
-  restored(refused?: RefusalWhy) {
-    if (refused === undefined) this.#later(() => this.#file.worked("draft"));
-    else this.#problem("draft", refused, "refused");
+  /** Edits kept from before are in the workbook again, or could be stored after all. */
+  kept() {
+    this.#file.worked("draft");
+  }
+  /** Not all of the edits kept from before could be carried out again. */
+  notRestored({ why }: Refusal) {
+    this.#problem("draft", why, "refused");
   }
   /** The kept edits could not even be read. */
   unread() {
     this.#problem("draft", "unavailable");
   }
-  /** Not all edits could go to the file that changed. */
+  /** Edits went into the file that had changed. */
+  merged() {
+    this.#file.worked("merge");
+  }
+  /** They let go of the edits that the changed file does not have. */
+  discarded() {
+    this.#file.settled("merge");
+  }
   notMerged(why: RefusalWhy) {
     this.#problem("merge", why, "refused");
   }
 
-  #later(tell: () => void) {
-    if (this.#file.isReady) tell();
-    else this.#waiting.push(tell);
-  }
   #edit(result: "failed" | "refused", action: OfficeAction, reason: OfficeReason) {
     this.#file.problem({ step: "edit", result, action, reason, shown: true });
   }
@@ -183,6 +194,6 @@ export class SheetAnalytics {
     reason: OfficeReason,
     result: "failed" | "refused" = "failed",
   ) {
-    this.#later(() => this.#file.problem({ step, result, reason, shown: true }));
+    this.#file.problem({ step, result, reason, shown: true });
   }
 }

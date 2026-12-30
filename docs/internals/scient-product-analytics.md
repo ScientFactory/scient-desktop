@@ -1312,13 +1312,17 @@ open workbook of each command and what came of it.
 - A workbook that can only be read, or that another window has open, shows in the editor all the
   same. For editing it did not open: `failed` with `unsupported` or `other-window`.
 - A file that changed outside is a `merge` problem once, when the person is asked, and `mergeOk`
-  when their edits went into it. Discarding them is no `mergeOk`. A second one, `refused`, says that
-  not all of them had a place there. Opening the file anew for this is no new `office.opened`, and
+  when edits of theirs went into it. Discarding them is no `mergeOk`. A second one, `refused`, says
+  that not all of them had a place there. `unconfirmed` is a file that is as they left it, with a
+  save in between that got no answer. Opening the file anew for this is no new `office.opened`, and
   the session goes on.
 - `draftOk` is an opening that brought back edits from before, or edits that could be stored on the
-  computer after all.
-- `copy` and `cut` can fail (`engine`, `too-many`) though a copy is no edit: those problems are in
-  `editProblems`.
+  computer after all. Saving them to the file instead is neither.
+- `copy` and `cut` count once the cells are on the clipboard, and are no edits: cut cells that are
+  pasted are `cells-move`. When one fails (`engine`, `too-many`) that is in `editProblems` all the
+  same.
+- However many things go wrong with one opening, it is one `failed`. A workbook unlocked with a
+  password is only shown, so for editing it is `failed` with `protected`.
 - The reader of a project workbook gets rows from the server, not the file, so it reports no _file_.
 - The cell being typed in when the file is closed is kept, but not counted.
 

@@ -123,7 +123,7 @@ function refusalOf(command: SheetCommand, first: Refusal | undefined): Refusal {
   const cell = placeOf(command);
   const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
   // One kept by an earlier version of Scient has no `why`.
-  return { cell, reason: reason.filter(Boolean).join(": "), why: first?.why ?? "changed" };
+  return { cell, reason: reason.filter(Boolean).join(": "), why: first?.why ?? "other" };
 }
 
 /** The cells a command is about, as they are called on their sheet. */

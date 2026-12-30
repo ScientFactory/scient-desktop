@@ -723,7 +723,7 @@ function CellEditor(props: {
       fillDown();
     } else if (pressed("x")) {
       done();
-      if (grid.copy()) editing.cutCopied();
+      if (grid.copy("cut")) editing.cutCopied();
     } else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
       // The field takes it, and typing starts with its input event.
       event.stopImmediatePropagation();

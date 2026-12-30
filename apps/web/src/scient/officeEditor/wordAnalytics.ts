@@ -3,7 +3,8 @@ import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office
 import type { Acted, Blocked, WordView } from "@scientfactory/scient-office/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-import { type OfficeConsent, OfficeEditing, safely } from "../office/officeAnalytics";
+import { type OfficeConsent, OfficeEditing } from "../office/officeAnalytics";
+import { safely } from "../office/safely";
 
 /** Commands that only change what is on the screen. */
 const VIEWS =

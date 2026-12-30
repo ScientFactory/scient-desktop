@@ -10,6 +10,7 @@ import { officeRevision } from "../office/officeRevision";
 import type { saveOfficeFile } from "../office/saveOfficeFile";
 import { SheetAnalytics } from "./sheetAnalytics";
 import { type Resolve, SheetDocument } from "./sheetDocument";
+import { sheetDrafts } from "./sheetDrafts";
 
 type Engine = Parameters<SheetDocument["open"]>[0];
 type Save = Parameters<typeof saveOfficeFile>[0];
@@ -57,7 +58,10 @@ beforeEach(() => {
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 /** A workbook in one view, which can be opened there more than once. */
 function view() {
@@ -67,18 +71,28 @@ function view() {
   const analytics = new SheetAnalytics(office);
   office.open();
   let stop: (() => void) | undefined;
+  let opened = 0;
   const answers = {
     editable: true,
     isDead: false,
     canSave: true,
-    refuses: undefined as RefusalWhy | undefined,
+    /** `unsaid` is a refusal that an earlier version of Scient stored, without a code. */
+    refuses: undefined as RefusalWhy | "unsaid" | undefined,
   };
   const open = async (resolve: Resolve = "ask") => {
     stop?.();
     const original = new Uint8Array(disk).buffer;
     const can = { canUndo: true, canRedo: true };
     const refused = () =>
-      answers.refuses ? [{ cell: secret, reason: secret, why: answers.refuses }] : [];
+      answers.refuses
+        ? [
+            {
+              cell: secret,
+              reason: secret,
+              ...(answers.refuses !== "unsaid" && { why: answers.refuses }),
+            },
+          ]
+        : [];
     let made = 0;
     const engine = {
       async call(method: string, input: any): Promise<any> {
@@ -115,7 +129,7 @@ function view() {
       () => `id-${++ids}`,
       analytics,
     );
-    stop = analytics.follow(document, original);
+    stop = analytics.follow(document, original, ++opened);
     const input = { bytes: original.slice(0) } as Parameters<SheetDocument["open"]>[1];
     await document.open(engine, input, new AbortController().signal);
     const painted = new Set<() => void>();
@@ -153,7 +167,7 @@ it("sends which steps were made and why one was refused, and nothing a cell or m
   ] satisfies SheetCommand[])
     await document.run(command);
   await document.resize({ sheet: 0, axis: "column", index: 0, delta: 9 });
-  await document.copying(0, box, { rows: false, columns: false }, async () => secret).whole;
+  await document.copies("copy", Promise.resolve());
   answers.refuses = "data-rule";
   await document.run(enter(secret));
   answers.refuses = undefined;
@@ -266,7 +280,9 @@ it("tells a change from elsewhere, and whether the edits got into the changed fi
   analytics.discarded();
   document = await open("discard");
   await document.close();
+  office.toReader();
   office.close();
+  expect(received("office.gave_up").filter(({ step }) => step === "merge")).toEqual([]);
 
   expect(received("office.problem").map(({ step, reason }) => [step, reason])).toEqual([
     ["save", "changed"],
@@ -298,13 +314,14 @@ it("tells whether edits kept from before came back", async () => {
   events = [];
 
   const third = view();
-  third.answers.refuses = "changed";
+  third.answers.refuses = "unsaid";
   document = await third.open();
   await document.close();
   third.office.close();
   expect(received("office.problem")).toMatchObject([
-    { step: "draft", result: "refused", reason: "changed" },
+    { step: "draft", result: "refused", reason: "other" },
   ]);
+  expect(received("office.session.ended")).toMatchObject([{ draftOk: 0, draftProblems: 1 }]);
 });
 
 it("counts a workbook that can only be read as one that did not open for editing", async () => {
@@ -327,4 +344,89 @@ it("does not call a save failed that stopped because the file was left", async (
   await Promise.all([saving, closed]);
   office.close();
   expect(received("office.problem")).toEqual([]);
+});
+
+it("says that edits are not kept, and does not call that put right because they were saved", async () => {
+  const { office, open } = view();
+  vi.spyOn(sheetDrafts, "begin").mockResolvedValue(false);
+  const document = await open();
+  await document.run(enter("5"));
+  await vi.waitFor(() => expect(document.snapshot().unkept).toBe(true));
+  // The file has them now, and the store still took nothing.
+  await document.save();
+  expect(document.snapshot().unkept).toBe(false);
+  await document.run(enter("6"));
+  await vi.waitFor(() => expect(document.snapshot().unkept).toBe(true));
+  office.close();
+  expect(received("office.session.ended")).toMatchObject([
+    { saveOk: 1, draftOk: 0, draftProblems: 2, draftRecovered: 0 },
+  ]);
+  await document.close();
+});
+
+it("does not call it merged when none of the edits had a place in the changed file", async () => {
+  const { office, open, answers } = view();
+  let document = await open();
+  await document.run(enter("5"));
+  disk = new Uint8Array([2]);
+  await document.save();
+  await document.close();
+  answers.refuses = "locked";
+  document = await open("keep");
+  await document.close();
+  office.close();
+  expect(received("office.session.ended")).toMatchObject([
+    { mergeOk: 0, mergeProblems: 2, mergeRecovered: 0 },
+  ]);
+  expect(received("office.problem").at(-1)).toMatchObject({ step: "merge", reason: "locked" });
+});
+
+it("counts cut cells once they are somewhere else, and a copy once it is on the clipboard", async () => {
+  const { office, open } = view();
+  const document = await open();
+  await document.copies("cut", Promise.resolve());
+  await document.copies("copy", Promise.reject(new Error(secret)));
+  document.copiesTooMany("cut");
+  await document.run({ kind: "move", sheet: 0, box, to: { sheet: 0, at: { row: 5, col: 5 } } });
+  await document.close();
+  office.close();
+  expect(received("office.session.ended")).toMatchObject([
+    { actions: ["cut", "cells-move"], editOk: 1 },
+  ]);
+  expect(received("office.problem")).toMatchObject([
+    { action: "copy", result: "failed", reason: "engine" },
+    { action: "cut", result: "refused", reason: "too-many" },
+  ]);
+});
+
+it("reports one failure of an opening, whatever else goes wrong with it", async () => {
+  const { office, analytics } = view();
+  analytics.failed("engine", 1);
+  analytics.failed("unreadable", 1);
+  analytics.failed("engine", 2);
+  office.close();
+  expect(
+    received("office.opened").map(({ outcome, afterFailure }) => [outcome, afterFailure]),
+  ).toEqual([
+    ["failed", false],
+    ["failed", true],
+  ]);
+});
+
+it("goes on editing and saving when reporting breaks", async () => {
+  const { office, analytics, open } = view();
+  for (const method of ["ran", "saving", "saved", "drew"] as const)
+    vi.spyOn(analytics, method).mockImplementation(() => {
+      throw new Error("analytics is broken");
+    });
+  vi.spyOn(office, "ready").mockImplementation(() => {
+    throw new Error("analytics is broken");
+  });
+  const document = await open();
+  document.drew(true);
+  expect(await document.run(enter("5"))).toMatchObject({ ok: true });
+  expect(document.snapshot().dirty).toBe(true);
+  await document.save();
+  expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+  await document.close();
 });

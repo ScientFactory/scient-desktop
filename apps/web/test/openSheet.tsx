@@ -66,7 +66,7 @@ export async function openSheet(
             reload: vi.fn(),
             onDocument: (opened) => {
               unfollow?.();
-              unfollow = opened ? analytics?.follow(opened, opened.original) : undefined;
+              unfollow = opened ? analytics?.follow(opened, opened.original, 1) : undefined;
               sheet = opened;
             },
           }}

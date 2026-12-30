@@ -57,7 +57,7 @@ export function ScientSheetSurface(props: {
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
     unfollow.current?.();
-    unfollow.current = next ? analytics.follow(next, next.original) : undefined;
+    unfollow.current = next ? analytics.follow(next, next.original, opened?.count ?? 0) : undefined;
     document.current = next;
     setShown(next);
     setLoaded(next !== null);
@@ -81,7 +81,7 @@ export function ScientSheetSurface(props: {
       reopen(resolve);
     },
     onDocument,
-    onFailed: (cause: unknown) => office.failed(readingReason(cause)),
+    onFailed: (cause: unknown) => analytics.failed(readingReason(cause), opened?.count ?? 0),
     onPassword: () => office.waits(),
   };
 
@@ -95,8 +95,8 @@ export function ScientSheetSurface(props: {
   const isUnavailable = asset._tag === "Failure";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- without an address the file is never asked for, so nothing else can tell
   useEffect(() => {
-    if (isUnavailable) office.failed("unavailable");
-  }, [office, isUnavailable]);
+    if (isUnavailable) analytics.failed("unavailable", 0);
+  }, [analytics, isUnavailable]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the file again when the project reports that it changed, to tell someone else's change from this window's own save
   useEffect(() => {

@@ -599,8 +599,8 @@ function SpreadsheetGrid(props: {
               return;
             }
             received = order;
-            editing?.drew(reply !== undefined); // SCIENT-FORK
             if (!reply) {
+              editing?.drew(false); // SCIENT-FORK
               if (requested === key) requested = "";
               setNotice(
                 readMessages()(
@@ -627,6 +627,7 @@ function SpreadsheetGrid(props: {
             painted?.frame.bitmap.close();
             painted = { request: input, frame: reply };
             stale = false; // SCIENT-FORK
+            editing?.drew(true); // SCIENT-FORK
             end = reply.end;
             schedule();
           })
@@ -970,7 +971,8 @@ function SpreadsheetGrid(props: {
       if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;
       followLink(found.cell);
     };
-    const copy = () => {
+    // SCIENT-FORK: `as` is for usage reports, as a cut begins with a copy.
+    const copy = (as: "copy" | "cut" = "copy") => {
       const selected = range();
       const clipped = {
         ...selected,
@@ -986,7 +988,7 @@ function SpreadsheetGrid(props: {
       if (editing && !cut.columns) clipped.right = selected.right;
       // SCIENT-FORK:END
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
-        editing?.copiesTooMany(); // SCIENT-FORK
+        editing?.copiesTooMany(as); // SCIENT-FORK
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return false; // SCIENT-FORK: cells are only cut once they are copied
       }
@@ -999,7 +1001,9 @@ function SpreadsheetGrid(props: {
       if (editing) {
         const read = () => engine.call("copy", { sheet, range: selected, cut });
         const { mark, whole } = editing.copying(sheet, selected, cut, read);
-        void copyCells(root.ownerDocument, mark, whole).catch(failed);
+        const written = copyCells(root.ownerDocument, mark, whole);
+        void editing.copies(as, written);
+        void written.catch(failed);
         return true;
       }
       // SCIENT-FORK:END
