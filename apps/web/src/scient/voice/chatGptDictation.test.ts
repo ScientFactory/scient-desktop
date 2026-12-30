@@ -191,6 +191,11 @@ describe("dictating in a chat on another computer", () => {
     expect(
       routes({ mac: [codex("codex", undefined)], remote: [signedIn] }, { pinned: "codex" }),
     ).toEqual([]);
+    // Its namesake on the chat's computer is another account, even before this list arrives.
+    expect(
+      routes({ mac: [codex("codex", "chatgpt", false)], remote: [signedIn] }, { pinned: "codex" }),
+    ).toEqual([]);
+    expect(routes({ remote: [signedIn] }, { pinned: "codex" })).toEqual([]);
     expect(
       routes({ mac: [signedIn], remote: [codex("lab", "chatgpt")] }, { pinned: "lab" }),
     ).toEqual(["remote/lab"]);
@@ -249,7 +254,24 @@ describe("dictating in a chat on another computer", () => {
     },
   );
 
-  it.each(["invalid-audio", "rate-limited"] as const)(
+  it("switches after losing the connection to this computer's service", async () => {
+    const { tried, transcriber } = switching({
+      mac: () => Promise.reject(new Error("not connected", { cause: { reason: "connection" } })),
+      remote: async () => ({ text: "from the lab" }),
+    });
+    await expect(transcriber.transcribe(request)).resolves.toEqual({ text: "from the lab" });
+    expect(tried).toEqual(["mac:clip", "remote:clip"]);
+  });
+
+  it("does not resend a recording after a failure it cannot name", async () => {
+    const { tried, transcriber } = switching({
+      mac: () => Promise.reject(new Error("This connection requires orchestration:operate.")),
+    });
+    await expect(transcriber.transcribe(request)).rejects.toThrow("requires");
+    expect(tried).toEqual(["mac:clip"]);
+  });
+
+  it.each(["invalid-audio", "rate-limited", "update-required"] as const)(
     "does not resend a recording after %s",
     async (reason) => {
       const { tried, transcriber } = switching({ mac: () => Promise.reject(failure(reason)) });

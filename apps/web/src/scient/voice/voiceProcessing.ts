@@ -16,7 +16,7 @@ import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics"
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { describeVoiceError, dictationFailureReason } from "./voiceErrorPresentation.ts";
+import { describeVoiceError } from "./voiceErrorPresentation.ts";
 import {
   correctVoiceTranscript,
   type VoiceTranscriptCorrectionClient,
@@ -83,6 +83,8 @@ interface VoiceJob {
   waiting: boolean;
   phase: VoiceJobPhase;
   active: boolean;
+  /** False once its draft was discarded. */
+  keepsRecording: boolean;
   requestId: string | null;
   readonly startedAt: number;
   transcriptionDurationMs?: number;
@@ -105,7 +107,6 @@ export interface VoiceJobView {
 export interface FailedVoiceRecording {
   readonly clip: VoiceWavClip;
   readonly engineClass: VoiceEngineClass;
-  readonly voiceBridge: VoiceJobTranscriber;
 }
 
 interface VoiceProcessingSnapshot {
@@ -193,14 +194,28 @@ export function clearVoiceJobError(ownerKey: string | null): void {
   publish({ errors });
 }
 
+export function readFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
+  return snapshot.recordings.get(ownerKey) ?? null;
+}
+
 /** The recording a failed job left for this owner key, until it is retried or replaced. */
 export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
-  const read = () => getSnapshot().recordings.get(ownerKey) ?? null;
+  const read = () => readFailedVoiceRecording(ownerKey);
   return useSyncExternalStore(subscribe, read, read);
 }
 
-function keepFailedVoiceRecording(ownerKey: string, recording: FailedVoiceRecording): void {
-  publish({ recordings: new Map(snapshot.recordings).set(ownerKey, recording) });
+/** Three minutes of audio is about 20 MB here, so only the latest few are worth holding. */
+const MAX_FAILED_RECORDINGS = 5;
+
+function keepFailedVoiceRecording(job: VoiceJob, clip: VoiceWavClip): void {
+  if (!job.keepsRecording) return;
+  const { ownerKey, engineClass } = job.input;
+  const recordings = new Map(snapshot.recordings).set(ownerKey, { clip, engineClass });
+  for (const key of recordings.keys()) {
+    if (recordings.size <= MAX_FAILED_RECORDINGS) break;
+    recordings.delete(key);
+  }
+  publish({ recordings });
 }
 
 export function discardFailedVoiceRecording(ownerKey: string): void {
@@ -208,6 +223,16 @@ export function discardFailedVoiceRecording(ownerKey: string): void {
   const recordings = new Map(snapshot.recordings);
   recordings.delete(ownerKey);
   publish({ recordings });
+}
+
+/** A discarded draft takes its failed recording along, and that of a job still running for it. */
+export function forgetVoiceDraft(draftKey: string): void {
+  const ownerKey = `draft:${draftKey}`;
+  for (const job of jobsById.values()) {
+    if (job.input.ownerKey === ownerKey) job.keepsRecording = false;
+  }
+  clearVoiceJobError(ownerKey);
+  discardFailedVoiceRecording(ownerKey);
 }
 
 /** Ends the job exactly once; later results, cancels and fallbacks become no-ops. */
@@ -368,6 +393,8 @@ async function run(job: VoiceJob): Promise<void> {
           transcriptionDurationMs: job.transcriptionDurationMs,
         },
       });
+      // Another engine may hear what this one did not.
+      keepFailedVoiceRecording(job, clip);
       input.fail(emptyTranscriptMessage(input.messages));
       return;
     }
@@ -410,12 +437,7 @@ async function run(job: VoiceJob): Promise<void> {
         transcriptionDurationMs: performance.now() - startedAt,
       },
     });
-    if (dictationFailureReason(error) !== "invalid-audio")
-      keepFailedVoiceRecording(input.ownerKey, {
-        clip,
-        engineClass: input.engineClass,
-        voiceBridge: input.voiceBridge,
-      });
+    keepFailedVoiceRecording(job, clip);
     input.fail(describeVoiceError(error, input.messages));
   }
 }
@@ -435,6 +457,7 @@ export function startVoiceJob(input: VoiceJobInput): {
     waiting: false,
     abortController: new AbortController(),
     active: true,
+    keepsRecording: true,
     requestId: null,
     startedAt: performance.now(),
     correction: null,

@@ -264,6 +264,31 @@ describe("voice operation ownership", () => {
     expect(control(_fixture).errorMessage).toBeNull();
   });
 
+  it("retries with the model Automatic would dictate with now", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const forModel = vi.fn((_id: string) => ({ transcribe: async () => ({ text: "locally" }) }));
+    client = { ...client, forModel };
+    const show = (signIn: VoiceJobTranscriber | undefined) =>
+      act(
+        async () =>
+          await _fixture.root0.rerender(
+            <Probe _fixture={_fixture} owner="owner" {...(signIn ? { signIn } : {})} />,
+          ),
+      );
+    await show({ transcribe: () => Promise.reject(new Error("ChatGPT is down")) });
+    await start(_fixture);
+    const { completion } = await stop(_fixture);
+    await act(async () => await completion);
+
+    engine = "auto";
+    await show(undefined);
+    await act(async () => await control(_fixture).retry!());
+    expect(forModel).toHaveBeenCalledExactlyOnceWith("catalog/example-small");
+    expect(delivered).toHaveBeenCalledExactlyOnceWith("owner", "locally");
+  });
+
   describe("before an engine is chosen", () => {
     const model = snapshot.models[0]!;
 

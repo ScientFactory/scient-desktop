@@ -662,28 +662,36 @@ export function useScientVoiceController({
    * a way out. It only inserts: the draft may have changed since the original Send.
    */
   const retry = async (): Promise<void> => {
-    if (!failedVoiceRecording || phase !== "idle") return;
-    const { clip, engineClass, voiceBridge } = failedVoiceRecording;
+    if (!failedVoiceRecording || phaseRef.current !== "idle") return;
+    const { clip, engineClass } = failedVoiceRecording;
     const retryEngine: RecordingEngine =
       engine === "chatgpt" || engine === "cloud" ? engine : "local";
-    const transcriber =
-      retryEngine === "chatgpt"
-        ? chatGpt
-        : retryEngine === "cloud"
-          ? cloud
-          : // Automatic has no saved model; the recording's own local transcriber knows which ran.
-            engine === "auto" && engineClass === "local-whisper"
-            ? voiceBridge
-            : client;
+    const operation = (operationRef.current += 1);
+    const destination = destinationKeyRef.current;
     clearErrors();
+    let transcriber = retryEngine === "chatgpt" ? chatGpt : cloud;
+    let unavailable =
+      retryEngine === "chatgpt"
+        ? chatGptUnavailableMessage
+        : m(msg("The selected cloud speech engine is unavailable."));
+    if (retryEngine === "local") {
+      transcriber = null;
+      unavailable = m(msg("The local speech engine is unavailable on this computer."));
+      try {
+        const state = await client?.getModelsState();
+        const model = state?.models.find(({ id }) => id === state.selectedModelId);
+        if (client && model?.state.state === "ready")
+          transcriber = client.forModel?.(model.id) ?? client;
+        else if (state?.runtimeAvailable)
+          unavailable = m(msg("Download a speech model in Settings, then retry."));
+      } catch (error) {
+        unavailable = describeVoiceError(error, m);
+      }
+      // The microphone, another retry or a different draft came first.
+      if (operation !== operationRef.current || destination !== destinationKeyRef.current) return;
+    }
     if (!transcriber) {
-      setErrorMessage(
-        retryEngine === "chatgpt"
-          ? chatGptUnavailableMessage
-          : retryEngine === "cloud"
-            ? m(msg("The selected cloud speech engine is unavailable."))
-            : m(msg("The local speech engine is unavailable on this computer.")),
-      );
+      setErrorMessage(unavailable);
       return;
     }
     const notify = observation(environmentId, "dictation", dimensions);

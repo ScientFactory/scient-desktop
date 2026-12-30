@@ -7,6 +7,8 @@ import {
   finishVoiceJobWithOriginal,
   resetVoiceProcessingForTests,
   startVoiceJob,
+  forgetVoiceDraft,
+  readFailedVoiceRecording,
   type VoiceJobInput,
 } from "./voiceProcessing.ts";
 
@@ -236,4 +238,25 @@ it("distinguishes an empty recognition from a recording that never flushed", asy
     ["failed", "preparing"],
     ["failed", "empty"],
   ]);
+});
+
+it("forgets a discarded draft's recording, even when its transcription fails afterwards", async () => {
+  const pending = deferred<{ text: string }>();
+  const f = fixture({
+    ownerKey: "draft:edit",
+    voiceBridge: {
+      transcribe: () => pending.promise.then(() => Promise.reject(new Error("x"))),
+    },
+  });
+  const failed = { ...f.input, voiceBridge: { transcribe: () => Promise.reject(new Error("x")) } };
+  await startVoiceJob(failed).done;
+  expect(readFailedVoiceRecording("draft:edit")).not.toBeNull();
+  forgetVoiceDraft("edit");
+  expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+
+  const { done } = startVoiceJob(f.input);
+  forgetVoiceDraft("edit");
+  pending.resolve({ text: "" });
+  await done;
+  expect(readFailedVoiceRecording("draft:edit")).toBeNull();
 });
