@@ -280,9 +280,9 @@ over; ids settle ties, since WhatsApp's times have whole seconds.
 The owner can give Scient a second WhatsApp account. `WhatsAppServiceLive` runs
 the same account code twice, each with its own store, connection and restriction:
 `<stateDir>/whatsapp` for the owner's and `<stateDir>/whatsapp-scient` for
-Scient's (`WhatsAppService.scient`). The number is the owner's once a random code
-arrives from their own account. While that is linked, Scient sends the code from it.
-When WhatsApp refuses that (error 463, a first message to someone new), nothing
+Scient's (`WhatsAppService.scient`). The number is the owner's once a random code,
+alone in its message, arrives from their own account. While that is linked, Scient
+sends the code from it. When WhatsApp refuses that (error 463, a first message to someone new), nothing
 arrives within 30 seconds, or it isn't linked, the settings page shows a `wa.me` link
 for the owner to send it. The proof (`scient-owner.json`) lives in the store, so it goes when
 the link does. With the owner's account linked too, the code must come from it.

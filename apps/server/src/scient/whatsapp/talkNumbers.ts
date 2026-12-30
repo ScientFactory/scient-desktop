@@ -64,10 +64,10 @@ const notConnected = new WhatsAppToolError({
   code: "not-connected",
   message: "Check the WhatsApp link.",
 });
-const CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
-/** Short enough to type by hand, and still far beyond guessing: about 850 billion codes. */
+const CODE_LETTERS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+/** Short enough to type by hand, and beyond guessing at one per message: about 890 million codes. */
 const newCode = () =>
-  Array.from({ length: 8 }, () => CODE_LETTERS[NodeCrypto.randomInt(CODE_LETTERS.length)]).join("");
+  Array.from({ length: 6 }, () => CODE_LETTERS[NodeCrypto.randomInt(CODE_LETTERS.length)]).join("");
 /** How long Scient's own message may take to prove the number before the owner is asked to write. */
 const WRITTEN_MS = 30_000;
 /** How long a group's place is remembered while reading: joining and leaving are rare. */
@@ -586,7 +586,6 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
   });
   /** The number is the owner's but not ready for them yet, so it still shows as connecting. */
   let connecting = false;
-  const proofText = (code: string) => `Connect me to Scient ${code}`;
   /** Scient's number for the settings page, with the link to confirm it while that is open. */
   const number = Effect.gen(function* (): Effect.fn.Return<
     WhatsAppNumber | undefined,
@@ -604,7 +603,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       !use.own ||
       written === false ||
       (written !== undefined && (yield* Clock.currentTimeMillis) - written > WRITTEN_MS);
-    const text = encodeURIComponent(proofText(proof.code));
+    const text = encodeURIComponent(proof.code);
     return {
       account,
       ...(byOwner ? { confirm: `https://wa.me/${account.slice(1)}?text=${text}` } : {}),
@@ -626,8 +625,9 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       yield* challenge(use);
       return undefined;
     }
+    // The code and nothing else: one message is one guess.
     const found = (yield* second.searchMessages({ query: code, limit: 5 })).filter(
-      (row) => row.text.includes(code) && !isGroup(row.chatJid),
+      (row) => row.text.trim().toUpperCase() === code && !isGroup(row.chatJid),
     );
     const message = found.find((row) => !row.fromMe);
     if (!message) {
@@ -635,7 +635,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       if (found.length) yield* challenge(use, "same-number");
       else if (use.own && proof.written === undefined) {
         proof = { ...proof, written: yield* Clock.currentTimeMillis };
-        const sent = yield* own.sendChat(use.jid, proofText(code)).pipe(Effect.isSuccess);
+        const sent = yield* own.sendChat(use.jid, code).pipe(Effect.isSuccess);
         if (!sent) proof = { ...proof, written: false };
       }
       return undefined;

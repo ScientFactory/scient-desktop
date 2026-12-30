@@ -127,52 +127,119 @@ function StepCard({
   );
 }
 
-/** The owner's first message to Scient's number: scan it, or copy it and send it by hand. */
-function HelloCard({ account, link }: { readonly account: string; readonly link: string }) {
+/** The world's one- and two-digit country codes; every other one has three digits. */
+const COUNTRY_CODE = /^\+(1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|\d{3})(?=\d)/u;
+
+/** A phone number to read, set apart from its country code: `+972-501234567`. */
+const readableNumber = (account: string) => account.replace(COUNTRY_CODE, "+$1-");
+
+/** One part of what the owner sends by hand, with its own copy button. */
+function CopyRow({
+  label,
+  value,
+  copyLabel,
+  children,
+}: {
+  readonly label: ReactNode;
+  readonly value: string;
+  readonly copyLabel: string;
+  readonly children: ReactNode;
+}) {
   const gt = useGT();
-  const text = new URL(link).searchParams.get("text") ?? "";
   const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500 });
   return (
-    <div className="grid justify-items-center gap-5 rounded-xl border bg-card p-6 text-center">
-      <div className="grid gap-1">
+    <div className="flex items-center gap-2 py-2 ps-3 pe-3">
+      <div className="grid min-w-0 flex-1 justify-items-start gap-1">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        {children}
+      </div>
+      <Button
+        size="compact"
+        variant="soft"
+        aria-label={isCopied ? gt`Copied` : copyLabel}
+        onClick={() => copyToClipboard(value, undefined)}
+      >
+        {isCopied ? <CheckIcon /> : <CopyIcon />}
+        {isCopied ? <T>Copied</T> : <T>Copy</T>}
+      </Button>
+    </div>
+  );
+}
+
+/** The code the owner sends Scient's number to show it is theirs: scanned, or written by hand. */
+function HelloCard({ account, link }: { readonly account: string; readonly link: string }) {
+  const gt = useGT();
+  const code = new URL(link).searchParams.get("text") ?? "";
+  return (
+    <div className="grid gap-6 rounded-xl border bg-card p-6">
+      <div className="grid gap-1 text-center">
         <p className="text-base font-medium">
           <T>Say hello to Scient</T>
         </p>
         <p className="text-sm text-muted-foreground">
-          <T>Send this from your own account so Scient knows you. It doesn't link your account.</T>
+          <T>
+            Send this code from <span className="font-medium text-foreground">your own number</span>
+            , so Scient knows it's you.
+          </T>
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-5">
-        <div className="grid w-64 justify-items-center gap-2">
+      <div className="flex flex-col items-center justify-center gap-5 md:flex-row md:items-stretch md:gap-8">
+        <div className="grid w-72 content-start justify-items-center gap-3 text-center">
+          <p className="text-sm font-medium">
+            <T>Scan with your phone's camera</T>
+          </p>
           <div className="overflow-hidden rounded-lg bg-white">
             <QRCodeSvg value={link} size={144} marginSize={2} title={gt`Confirm the number`} />
           </div>
           <p className="text-xs text-muted-foreground">
-            <T>Scan with your phone's camera</T>
+            <T>The code is already written. Just send it.</T>
           </p>
         </div>
-        <span className="text-xs text-muted-foreground">
-          <T context="between two ways to do the same thing">or</T>
-        </span>
-        <div className="grid w-64 justify-items-center gap-3">
-          <p
-            className="w-full rounded-2xl rounded-ee-sm bg-muted px-4 py-3 text-sm select-text"
-            dir="ltr"
-          >
-            {text}
+        <div className="flex w-72 items-center gap-3 md:w-auto md:flex-col">
+          <span aria-hidden className="h-px flex-1 bg-border md:h-auto md:w-px" />
+          <span className="text-sm font-medium text-muted-foreground">
+            <T context="between two ways to do the same thing">or</T>
+          </span>
+          <span aria-hidden className="h-px flex-1 bg-border md:h-auto md:w-px" />
+        </div>
+        <div className="grid w-72 content-start gap-3">
+          <p className="text-center text-sm font-medium">
+            <T>Write it yourself</T>
           </p>
-          <Button size="sm" variant="outline" onClick={() => copyToClipboard(text, undefined)}>
-            {isCopied ? <CheckIcon /> : <CopyIcon />}
-            {isCopied ? <T>Copied</T> : <T>Copy message</T>}
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Send it to <Var>{<bdi className="whitespace-nowrap">{account}</bdi>}</Var>
-            </T>
-          </p>
+          <div className="grid min-h-36 auto-rows-fr divide-y divide-border rounded-lg border">
+            <CopyRow
+              label={<T context="a short code that confirms a phone number">Code</T>}
+              value={code}
+              copyLabel={gt`Copy code`}
+            >
+              {/* Inline, so a code selected by hand still copies as one word. */}
+              <p
+                dir="ltr"
+                className="font-mono text-lg font-semibold whitespace-nowrap select-text"
+              >
+                {Array.from(code, (letter, index) => (
+                  <span
+                    key={index}
+                    className="inline-block w-6 rounded-md bg-foreground/5 py-0.5 text-center not-first:ms-1"
+                  >
+                    {letter}
+                  </span>
+                ))}
+              </p>
+            </CopyRow>
+            <CopyRow
+              label={<T context="label above the phone number a message goes to">Send to</T>}
+              value={account}
+              copyLabel={gt`Copy number`}
+            >
+              <p className="font-mono text-sm font-medium tracking-wide select-text">
+                <bdi>{readableNumber(account)}</bdi>
+              </p>
+            </CopyRow>
+          </div>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-center text-xs text-muted-foreground">
         <T>After that, Scient answers only you, with full access to this computer.</T>
       </p>
     </div>
@@ -474,8 +541,8 @@ function Choice({
         <span className="min-w-0 text-xs text-muted-foreground">{needs}</span>
         <Button
           size="compact"
-          variant="ghost"
-          className="pointer-events-none bg-foreground/5 group-hover/choice:bg-foreground/10"
+          variant="soft"
+          className="pointer-events-none group-hover/choice:bg-foreground/10"
           render={<span />}
         >
           <T context="verb, button that links a WhatsApp number to Scient">Link</T>
@@ -625,7 +692,7 @@ function NumbersSection({
           text={
             mine.message ??
             (status.state._tag === "Linked" ? (
-              <bdi>{status.state.account}</bdi>
+              <bdi>{readableNumber(status.state.account)}</bdi>
             ) : (
               <T>Let Scient find messages and answer in all your chats</T>
             ))
@@ -640,7 +707,7 @@ function NumbersSection({
             text={
               scients.message ??
               (scientStatus.state._tag === "Linked" ? (
-                <bdi>{scientStatus.state.account}</bdi>
+                <bdi>{readableNumber(scientStatus.state.account)}</bdi>
               ) : (
                 <T>Let Scient answer as itself</T>
               ))
@@ -660,13 +727,10 @@ function NumbersSection({
               <TriangleAlertIcon />
               <AlertDescription>
                 {number.problem === "same-number" ? (
-                  <T>
-                    That came from Scient's own account. Switch to yours and send the new message.
-                  </T>
+                  <T>That came from Scient's own account. Switch to yours and send the new code.</T>
                 ) : (
                   <T>
-                    That came from another number. Send the new message from the WhatsApp linked
-                    above.
+                    That came from another number. Send the new code from the WhatsApp linked above.
                   </T>
                 )}
               </AlertDescription>

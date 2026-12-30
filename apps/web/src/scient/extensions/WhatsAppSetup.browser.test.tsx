@@ -225,7 +225,7 @@ describe("WhatsApp setup", () => {
 
   it("shows the linked account and confirms before unlinking", async () => {
     await using fixture = await setup(linked);
-    await expect.element(fixture.screen.getByText(account)).toBeVisible();
+    await expect.element(fixture.screen.getByText("+1-5550101000")).toBeVisible();
     await expect.element(page.getByRole("switch", { name: "Talk to Scient" })).toBeVisible();
     expect(mocks.talk).toHaveBeenCalledExactlyOnceWith({
       environmentId,
@@ -257,7 +257,7 @@ describe("WhatsApp setup", () => {
     mocks.talk.mockResolvedValue({ ...off, number: account2 });
     await fixture.updateNumber({ ...linked, account: account2.account });
     await expect.element(section.getByText("Connecting it to you…")).toBeVisible();
-    const confirm = "https://wa.me/15550102000?text=Connect%20me%20to%20Scient%201a2b";
+    const confirm = "https://wa.me/15550102000?text=K7P4QM";
     mocks.talk.mockResolvedValue({
       ...off,
       number: { ...account2, confirm, problem: "same-number" },
@@ -266,11 +266,11 @@ describe("WhatsApp setup", () => {
       .element(section.getByRole("img", { name: "Confirm the number" }), { timeout: 5000 })
       .toBeInTheDocument();
     await expect.element(section.getByText(/That came from Scient's own account/)).toBeVisible();
-    // The same message, for whoever would rather not scan.
-    await expect
-      .element(section.getByText("Connect me to Scient 1a2b", { exact: true }))
-      .toBeVisible();
-    await expect.element(section.getByRole("button", { name: "Copy message" })).toBeVisible();
+    // The same code and where to send it, for whoever would rather not scan.
+    await expect.element(section.getByText("K7P4QM", { exact: true })).toBeVisible();
+    await expect.element(section.getByRole("button", { name: "Copy code" })).toBeVisible();
+    await expect.element(section.getByRole("button", { name: "Copy number" })).toBeVisible();
+    await expect.element(section.getByText("+1-5550102000").last()).toBeVisible();
 
     // The owner's message arrives: the page notices by itself.
     const number = { account: "+15550102000", owner: account };
@@ -279,7 +279,7 @@ describe("WhatsApp setup", () => {
     await expect
       .element(page.getByRole("switch", { name: "Talk to Scient" }), { timeout: 5000 })
       .toBeChecked();
-    await expect.element(section.getByText("Connect me to Scient 1a2b")).not.toBeInTheDocument();
+    await expect.element(section.getByText("K7P4QM")).not.toBeInTheDocument();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 });

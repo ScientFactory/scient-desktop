@@ -115,7 +115,9 @@ const fixture = Effect.sync(() => {
       listMessages: ({ id }: { id: string }) =>
         Effect.succeed(other.data.messages.filter((m) => m.id === id)),
       searchMessages: ({ query }: { query: string }) =>
-        Effect.succeed(other.data.rows.filter((row) => row.text.includes(query))),
+        Effect.succeed(
+          other.data.rows.filter((row) => row.text.toLowerCase().includes(query.toLowerCase())),
+        ),
     },
   } as unknown as WhatsAppService["Service"];
   const build = (checkpoint?: { storeId: string; checkpoint: string }) =>
@@ -329,12 +331,17 @@ it.effect("takes a number as the owner's only from the owner's own message", () 
     // A message refused once proves nothing later, whoever is linked by then.
     expect(yield* confirm()).toBeUndefined();
     f.own.state = linked("+111");
-    yield* row({ chatJid: owner, senderJid: owner });
+    // One message is one guess: a code among others is none.
+    const code = new URL((yield* number)!.confirm!).searchParams.get("text")!;
+    yield* row({ chatJid: owner, senderJid: owner, text: `ABC234 ${code}` });
+    expect(yield* confirm()).toBeUndefined();
+    // Typed by hand.
+    yield* row({ chatJid: owner, senderJid: owner, text: ` ${code.toLowerCase()} ` });
     expect(yield* confirm()).toMatchObject({
       jid: owner,
       also: [],
       chat: owner,
-      proof: "m2",
+      proof: "m3",
       from: ["scient", "scient0"],
     });
     expect(yield* number).toEqual({ account: "+222", owner: "+111" });
