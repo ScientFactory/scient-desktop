@@ -71,11 +71,6 @@ export function memoryCommand(text: string) {
 }
 
 type MemoryCommand = NonNullable<ReturnType<typeof memoryCommand>>;
-export const newChatNoteResponse = (cmd: MemoryCommand) => {
-  if (cmd.action === "memory" || cmd.action === "forget") return "No notes for this chat.";
-  if (!safeNote(cmd.value)) return invalidNote;
-  return;
-};
 const invalidNote = "Use a short note without sensitive details (up to 300 characters).";
 
 // Store only short, attributable owner excerpts. Generated prose and model supplied

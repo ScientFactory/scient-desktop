@@ -33,6 +33,10 @@ import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.
 import { makeTalkAttachments, type TalkAttachments } from "./talkAttachments.ts";
 import type { TalkRequest, TalkRequestAnswer } from "./talkRequests.ts";
 
+/** A request someone else made. Kept in its message's id, so schedules and hand-offs carry it. */
+export const guestKey = (key: string) => key.replace(/^wa-/u, "wa-guest-");
+const isGuestKey = (id: string) => /(?:^|:)wa-guest-/u.test(id);
+
 export const Destination = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
@@ -625,6 +629,43 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         )
       : undefined;
   });
+  /**
+   * Whether someone other than the owner asked for what a thread is doing now: in WhatsApp, or
+   * through a schedule or the thread that handed the work on.
+   */
+  const forGuest = Effect.fn("WhatsApp.forGuest")(function* (id: ThreadId) {
+    let threadId = id;
+    let runId: RunId | null = null;
+    for (let depth = 0; depth < 10; depth++) {
+      if (!runId) {
+        const shell = yield* threads.getThreadShell(threadId);
+        runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
+      }
+      if (runId) {
+        const [asked] = yield* sql<{ message: string | null; origin: string | null }>`
+          SELECT json_extract(run.payload_json, '$.userMessageId') AS message,
+            task.origin_message_id AS origin
+          FROM orchestration_v2_projection_runs AS run
+          LEFT JOIN orchestration_v2_projection_messages AS message
+            ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+          LEFT JOIN scheduled_tasks AS task
+            ON task.task_id = json_extract(message.payload_json, '$.scheduledTaskId')
+          WHERE run.run_id = ${runId}`;
+        if (isGuestKey(asked?.message ?? "") || isGuestKey(asked?.origin ?? "")) return true;
+      }
+      const parents: ReadonlyArray<{ thread_id: ThreadId; run_id: RunId | null }> = yield* sql<{
+        thread_id: ThreadId;
+        run_id: RunId | null;
+      }>`
+        SELECT thread_id, run_id FROM orchestration_v2_projection_subagents
+        WHERE child_thread_id = ${threadId} ORDER BY updated_at DESC LIMIT 1`;
+      const parent = parents[0];
+      if (!parent) return false;
+      threadId = parent.thread_id;
+      runId = parent.run_id;
+    }
+    return false;
+  });
   const respond = (target: Destination, key: string, id: string, answer: TalkRequestAnswer) =>
     threads
       .dispatch({
@@ -640,6 +681,7 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
   return {
     request,
     respond,
+    forGuest,
     workspace,
     delegationStatus,
     memoryRequests,

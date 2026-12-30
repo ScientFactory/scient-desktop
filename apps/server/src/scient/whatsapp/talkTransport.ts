@@ -163,6 +163,14 @@ export interface WhatsAppTalkTransport {
     before: number,
     limit: number,
   ) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+  /** Messages in `chat` from `after` (epoch ms) on, oldest first, at most `limit`: also data. */
+  readonly since?: (
+    chat: string,
+    after: number,
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+  /** Whether WhatsApp says, now, that the owner is a group's only member. */
+  readonly onlyOwner?: (chat: string) => Effect.Effect<boolean, WhatsAppToolError>;
   /** Groups where `person` wrote, most recent first: where the owner and they meet. */
   readonly groupsOf?: (
     person: string,
@@ -664,7 +672,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     Required<
       Pick<
         WhatsAppTalkTransport,
-        "sendFile" | "chatInfo" | "recent" | "conversation" | "groupsOf" | "person"
+        "sendFile" | "chatInfo" | "recent" | "conversation" | "since" | "groupsOf" | "person"
       >
     > = {
     checkpoint,
@@ -792,6 +800,24 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           .filter((m) => m.chatJid === chat && Date.parse(m.timestamp) < second + 1000)
           .toReversed()
       );
+    }),
+    since: Effect.fn("WhatsAppTalk.since")(function* (chat: string, after: number, limit: number) {
+      if (!canMentionIn(chat)) return yield* invalid("Unsupported chat.");
+      // Whole seconds again: ask from the second before, and leave out what is too early.
+      const rows = readMessages(
+        yield* readOk(
+          [
+            "messages",
+            "list",
+            `--chat=${chat}`,
+            `--after=${DateTime.formatIso(DateTime.makeUnsafe(after - 1000))}`,
+            "--asc",
+            `--limit=${limit}`,
+          ],
+          "messages list",
+        ),
+      );
+      return rows.filter((m) => m.chatJid === chat && Date.parse(m.timestamp) >= after);
     }),
     groupsOf: Effect.fn("WhatsAppTalk.groupsOf")(function* (person: string) {
       if (!PERSON_JID.test(person)) return [];

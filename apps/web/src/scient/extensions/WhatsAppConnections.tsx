@@ -326,6 +326,7 @@ export function ChatDialog({
   const thread = threads.find((t) => t.id === chat.threadId);
   const follower = threads.find((t) => t.id === chat.watch);
   const some = Array.isArray(chat.people) ? chat.people : [];
+  // Choosing shows the list before anyone is picked; until then the saved setting stays.
   const [choosing, setChoosing] = useState(some.length > 0);
   const update = (settings: {
     readonly answers?: WhatsAppAnswers;
@@ -452,7 +453,7 @@ export function ChatDialog({
                       { id: "some", name: gt`People you choose` },
                       { id: "everyone", name: gt`Everyone in this chat` },
                     ]}
-                    value={chat.people === "everyone" ? "everyone" : choosing ? "some" : "me"}
+                    value={choosing ? "some" : chat.people === "everyone" ? "everyone" : "me"}
                     disabled={busy}
                     onChange={(who) => {
                       if (who === "some") return void choosePeople();
@@ -460,7 +461,7 @@ export function ChatDialog({
                       void update({ people: who === "everyone" ? "everyone" : [] });
                     }}
                   />
-                  {choosing && chat.people !== "everyone" ? (
+                  {choosing ? (
                     <div className="grid max-h-48 gap-1 overflow-y-auto rounded-lg border p-2">
                       {listed.map((person) => {
                         const checked = some.some((p) => p.jid === person.jid);

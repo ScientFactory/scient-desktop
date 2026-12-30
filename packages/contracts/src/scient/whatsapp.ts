@@ -243,9 +243,7 @@ export type WhatsAppAnswers = typeof WhatsAppAnswers.Type;
 /** Who besides the owner may ask in a chat. */
 export const WhatsAppAskers = Schema.Union([
   Schema.Literal("everyone"),
-  Schema.Array(Schema.Struct({ jid: NonEmptyText, name: Schema.String })).check(
-    Schema.isMaxLength(100),
-  ),
+  Schema.Array(Schema.Struct({ jid: NonEmptyText, name: Schema.String })),
 ]);
 export type WhatsAppAskers = typeof WhatsAppAskers.Type;
 

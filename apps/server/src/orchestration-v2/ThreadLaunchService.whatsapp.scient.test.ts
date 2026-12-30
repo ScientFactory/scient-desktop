@@ -326,6 +326,15 @@ it.effect(
         ["WhatsApp test message"],
       );
       assert.equal(projection.messages[0]?.runId, run);
+      assert.isFalse(yield* router.forGuest(threadId));
+      yield* router.send(
+        destination(followUp),
+        "wa-guest-one-self",
+        "Someone else asked",
+        undefined,
+        () => true,
+      );
+      assert.isTrue(yield* router.forGuest(followUp.id));
       const notice = yield* router.send(
         target,
         "message:launch-notice:wa-one:origin:test",

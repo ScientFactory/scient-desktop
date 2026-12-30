@@ -2083,6 +2083,11 @@ const make = Effect.gen(function* () {
       recent: (chat, after, mention) => ownerRead(true, talkTransport.recent(chat, after, mention)),
       conversation: (chat, before, limit) =>
         talkCall(talkTransport.conversation(chat, before, limit)),
+      since: (chat, after, limit) => talkCall(talkTransport.since(chat, after, limit)),
+      onlyOwner: (chat) =>
+        Effect.map(group(chat), ({ live, members }) =>
+          Boolean(live && members.length === 1 && members[0]?.you),
+        ),
       groupsOf: (person) => talkCall(talkTransport.groupsOf(person)),
       quote: (request, allowUnprefixed) => talkCall(talkTransport.quote(request, allowUnprefixed)),
       send: (chat, text, replyTo) => talkCall(talkTransport.send(chat, text, replyTo)),
