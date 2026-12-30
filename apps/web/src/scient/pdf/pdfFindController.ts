@@ -11,7 +11,10 @@ const KANA_WRAP = /([々〻〱-〵ㇰ-ㇿｦ-ﾟ])\n(?=[\p{Ideographic}々〻〱
 const WORD_WRAP = /([\p{L}\p{M}])[-‐\u00ad]\n(?=\p{L})/gu;
 
 function normalizeFindTerm(term: string) {
-  return term.replace(DOTTED_I, "").replace(/[\u2010\u2011]/g, "-");
+  return term
+    .replaceAll("\u00ad", "")
+    .replace(DOTTED_I, "")
+    .replace(/[\u2010\u2011]/g, "-");
 }
 
 export class ScientPdfFindController extends PDFFindController {

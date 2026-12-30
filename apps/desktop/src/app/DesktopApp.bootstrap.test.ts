@@ -34,6 +34,7 @@ import * as DesktopKeepAwake from "../scient/keepAwake/DesktopKeepAwake.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 // SCIENT-FORK:END
+import * as DesktopThreadNotifications from "./DesktopThreadNotifications.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -191,6 +192,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         list: Effect.succeed([primary]),
       }),
       Layer.mock(DesktopServerExposure.DesktopServerExposure, {
+        disableRetiredTailscaleServe: Effect.void,
         configureFromSettings: (input) =>
           Effect.sync(() => {
             port = input.port;
@@ -311,6 +313,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(BrowserImport.BrowserImport, {}),
       Layer.mock(MacPermissions.MacPermissions, {}),
       Layer.mock(AppleSpeech.AppleSpeech, {}),
+      Layer.mock(DesktopThreadNotifications.DesktopThreadNotifications, {}),
       Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
     );
     const exit = yield* DesktopApp.program.pipe(Effect.provide(services), Effect.exit);

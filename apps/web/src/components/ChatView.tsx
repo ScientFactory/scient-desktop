@@ -1891,6 +1891,7 @@ function ChatViewContent(props: ChatViewProps) {
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
+    draftId !== null,
   );
   const addProjectTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
@@ -5769,6 +5770,7 @@ function ChatViewContent(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 key={composerTargetKey(baseComposerDraftTarget)}
+                                embedded={embedded}
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

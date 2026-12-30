@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   decodeProviderReplayNdjson,
@@ -195,6 +196,11 @@ describe("orchestrator MCP toolkit", () => {
               // The supported MCP transport publishes a complete-empty scope
               // even when the default planner has no skill releases.
               includeEmptySkillCatalogMarker: true,
+              // The recording starts the parent first, then the child in the same session.
+              listenerOwner: listenerOwner(
+                "provider-session:provider-instance:codex:shared",
+                threadId === parentThreadId ? "1" : "2",
+              ),
             };
       });
       const credentialRegistryLayer = makeCredentialRegistryLayer(environmentId);
@@ -493,6 +499,14 @@ describe("orchestrator MCP toolkit", () => {
             (run) => run.status === "running",
           ),
         ).toBe(true);
+
+        const beforeSelfRead = threadRecordReads.length;
+        yield* invoke("scient_thread_inspect", { threadId: parentThreadId, limit: 1 });
+        expect(
+          threadRecordReads
+            .slice(beforeSelfRead)
+            .some(({ fields }) => fields.includes("subagents")),
+        ).toBe(false);
 
         const beforeProgress = threadRecordReads.length;
         const progress = yield* invoke("scient_thread_inspect", {

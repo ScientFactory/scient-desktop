@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — one required gate covers upstream lanes and Scient qualification.
 const GATED = {
   rust: ["rust"],
+  ghostty: ["ghostty"],
   release_smoke: ["release_smoke"],
   mobile_native_static_analysis: ["mobile_native"],
   overleaf_windows: ["windows_overleaf"],
@@ -10,7 +11,7 @@ const GATED = {
   linux_packaging: ["linux_changed"],
 };
 const REPORTERS = ["test_web_reused", "test_server_reused", "stable_contexts_reused"];
-const STANDARD = ["changes", "lint", "build", "test", "test_web", "test_server"];
+const STANDARD = ["changes", "fork_archives", "lint", "build", "test", "test_web", "test_server"];
 const REPLACED_BY_NOTES = [
   "test",
   "test_web",

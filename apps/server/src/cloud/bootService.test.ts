@@ -1739,7 +1739,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const pathNode = path.join(home, "nodejs", "bin", input.node);
       yield* writeFakeNode(fs, path, bundledNode);
       yield* writeFakeNode(fs, path, pathNode);
-      control.nodeVersions = { [bundledNode]: "v24.11.0", [pathNode]: "v24.11.0" };
+      control.nodeVersions = { [bundledNode]: "v26.15.1", [pathNode]: "v26.15.1" };
       const environmentPath = [path.dirname(bundledNode), path.dirname(pathNode)].join(
         input.platform === "win32" ? ";" : ":",
       );
@@ -1782,7 +1782,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const newNode = path.join(home, "new", "node");
       yield* writeFakeNode(fs, path, oldNode);
       yield* writeFakeNode(fs, path, newNode);
-      control.nodeVersions = { [oldNode]: "v22.15.1", [newNode]: "v24.10.0" };
+      control.nodeVersions = { [oldNode]: "v26.14.0", [newNode]: "v24.24.0" };
       const desktop = (environmentPath: string) =>
         makeService(
           environmentPath,
@@ -1796,12 +1796,12 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       const missing = yield* (yield* desktop(path.join(home, "empty"))).install().pipe(Effect.flip);
       expect(missing._tag).toBe("BootServiceNodeUnavailableError");
-      expect(missing.message).toContain("The background service needs Node.js 22.16+");
+      expect(missing.message).toContain("The background service needs Node.js 24.24");
 
       const tooOld = yield* desktop(path.dirname(oldNode));
       const refused = yield* tooOld.install().pipe(Effect.flip);
       expect(refused._tag).toBe("BootServiceNodeUnavailableError");
-      expect(refused.message).toContain(`${oldNode} is v22.15.1`);
+      expect(refused.message).toContain(`${oldNode} is v26.14.0`);
       expect(yield* tooOld.status).toMatchObject({ supported: true, installed: false });
 
       const plan = yield* (yield* desktop(
@@ -1817,7 +1817,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const path = yield* Path.Path;
       const pathNode = path.join(home, "nodejs", "bin", "node");
       yield* writeFakeNode(fs, path, pathNode);
-      control.nodeVersions = { [pathNode]: "v24.11.0" };
+      control.nodeVersions = { [pathNode]: "v26.15.1" };
 
       const plan = yield* (yield* makeService(path.dirname(pathNode))).install();
 

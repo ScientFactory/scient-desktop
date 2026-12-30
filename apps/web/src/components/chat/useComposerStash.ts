@@ -83,6 +83,7 @@ import {
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
+import { isComposerBehindModal } from "./composerFocusRedirect";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { isSideChatCommandTarget, isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -92,10 +93,6 @@ import {
   restoreLegacyQueueEditStash,
 } from "../../scient/threadQueue/legacyQueueEditStash";
 import { isOfficeEditorTarget } from "~/scient/office/officeEditorTarget"; // SCIENT-FORK
-
-const OPEN_MODAL_DIALOG_SELECTOR =
-  ':is([data-slot="dialog-popup"], [data-slot="media-dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
-const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
 export interface QueuedMessageStashMove {
   readonly unstash: () => void;
@@ -995,9 +992,7 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (event.repeat) return;
     if (isCommandPaletteOpen(view) || isRevertingCheckpoint()) return;
-    if (isContextMenuOpen() || view.document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null)
-      return;
-    if (!embedded && view.document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (isContextMenuOpen() || isComposerBehindModal(view.document, { embedded })) return;
     if (embedded && !isSideChatCommandTarget(event.target)) return;
     if (
       event.target instanceof Element &&

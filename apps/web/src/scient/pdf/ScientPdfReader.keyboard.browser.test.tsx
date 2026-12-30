@@ -227,7 +227,12 @@ it("goes to the previous match with Shift+Enter and the next with Enter", async 
   expect(reader.findAgain).toHaveBeenLastCalledWith(true);
   await userEvent.keyboard("{Enter}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(false);
-  expect(reader.findAgain).toHaveBeenCalledTimes(2);
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Shift>}g{/Shift}{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(true);
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(false);
+  expect(reader.findAgain).toHaveBeenCalledTimes(4);
 });
 
 it("finds from the chat PDF header and hides stale matches while the next query loads", async () => {

@@ -1829,6 +1829,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          holdForTurnStart: (_, effect) => effect,
           forgetLoadedProviderThread: () => Effect.void,
           get: () =>
             Effect.succeed(

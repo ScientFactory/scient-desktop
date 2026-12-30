@@ -79,6 +79,7 @@ import { applyOneTimeMainWindowSizing, nearFullMainWindowSize } from "./scientMa
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {
+  ActivationWindow,
   type AppWindowOptions,
   additionalWindowBounds,
   appWindowUrl,
@@ -1201,6 +1202,10 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      popout.webContents.on("zoom-changed", (_event, direction) => {
+        if (window.isDestroyed()) return;
+        runFork(zoomWindow(window, direction));
+      });
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
@@ -1235,8 +1240,7 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      installWindowInputHandlers(popout);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1271,24 +1275,70 @@ export const make = Effect.gen(function* () {
       failedLoads.delete(window);
     });
     // SCIENT-FORK:END
-    const altMenuTap =
-      environment.platform === "darwin"
-        ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
+    function installWindowInputHandlers(targetWindow: Electron.BrowserWindow) {
+      const altMenuTap =
+        environment.platform === "darwin"
+          ? undefined
+          : makeAltMenuTap(() => {
+              if (window.isDestroyed() || targetWindow.isDestroyed()) return;
+              Electron.Menu.getApplicationMenu()?.popup({
+                window: targetWindow,
+                x: 0,
+                y:
+                  environment.platform === "win32"
+                    ? WINDOWS_TITLEBAR_HEIGHT
+                    : WORKSPACE_TOPBAR_HEIGHT,
+              });
             });
-          });
-    if (altMenuTap) {
-      altMenus.set(window.webContents, altMenuTap);
-      window.on("blur", altMenuTap.reset);
+      if (altMenuTap) {
+        targetWindow.on("blur", altMenuTap.reset);
+      }
+      targetWindow.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (targetWindow.isDestroyed()) return;
+        altMenuTap?.onKey(input);
+        // The advertised exit key takes priority over a custom binding while fullscreen.
+        if (
+          environment.platform !== "darwin" &&
+          input.type === "keyDown" &&
+          input.key === "F11" &&
+          !input.control &&
+          !input.meta &&
+          !input.shift &&
+          !input.alt &&
+          (input.isAutoRepeat || targetWindow.isFullScreen())
+        ) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) targetWindow.setFullScreen(false);
+        }
+        // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+        const isCloseShortcut =
+          (environment.platform === "darwin" ? input.meta : input.control) &&
+          !input.alt &&
+          !input.shift &&
+          input.key.toLowerCase() === "w";
+        targetWindow.webContents.setIgnoreMenuShortcuts(isCloseShortcut);
+        // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+        if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
+          event.preventDefault();
+        }
+      });
+      targetWindow.webContents.on("input-event", (_event, input) => {
+        if (targetWindow.isDestroyed()) return;
+        if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
+        if (window.isDestroyed()) return;
+        if (input.type === "gestureScrollBegin") {
+          window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
+        } else if (input.type === "gestureScrollEnd") {
+          window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
+        }
+      });
+      return altMenuTap;
     }
+    const altMenuTap = installWindowInputHandlers(window);
+    // SCIENT-FORK:START — guest webviews follow the app window that currently owns them.
+    if (altMenuTap) altMenus.set(window.webContents, altMenuTap);
+    // SCIENT-FORK:END
     // A focused Browser page receives the keys instead of the app page.
     window.webContents.on("did-attach-webview", (_event, contents) => {
       contents.on("before-input-event", (inputEvent, input) => {
@@ -1308,47 +1358,6 @@ export const make = Effect.gen(function* () {
           if (input.type === "mouseDown" || input.type === "mouseWheel")
             altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
-      }
-    });
-    window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
-      altMenuTap?.onKey(input);
-      // The advertised exit key takes priority over a custom binding while fullscreen.
-      if (
-        environment.platform !== "darwin" &&
-        input.type === "keyDown" &&
-        input.key === "F11" &&
-        !input.control &&
-        !input.meta &&
-        !input.shift &&
-        !input.alt &&
-        (input.isAutoRepeat || window.isFullScreen())
-      ) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) window.setFullScreen(false);
-      }
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
-      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
-      if (input.type === "gestureScrollBegin") {
-        window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
-      } else if (input.type === "gestureScrollEnd") {
-        window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
       }
     });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
@@ -1960,7 +1969,11 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowRequested;
       }
       // SCIENT-FORK:END
-      const existingWindow = yield* currentMainWindow;
+      // SCIENT-FORK:START — a notification can activate a different window from the last focused one.
+      const target = yield* ActivationWindow;
+      if (target?.isDestroyed()) return;
+      const existingWindow = target ? Option.some(target) : yield* currentMainWindow;
+      // SCIENT-FORK:END
       if (Option.isSome(existingWindow)) {
         // SCIENT-FORK:START — a foreground window may already have shown the error page.
         // Retry until the app itself loads.

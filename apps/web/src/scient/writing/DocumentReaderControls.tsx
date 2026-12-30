@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { findBarStepFromKey } from "~/keybindings";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { Spinner } from "~/components/ui/spinner";
 import { observeResize } from "~/lib/observeResize";
@@ -145,6 +146,14 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
       ref={field}
       className="scient-reader-search"
       data-searching={searching ? "" : undefined}
+      onKeyDown={(event) => {
+        const step = findBarStepFromKey(event.nativeEvent, input.current);
+        if (step === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Enter" && props.notFound && props.notFoundNote) setExplained(true);
+        props.onNavigate(step === -1);
+      }}
       onMouseDown={(event) => {
         // The whole field takes the click, not only the text.
         if (isElementOfAnyWindow(event.target) && event.target.closest("input, button")) return;
@@ -168,12 +177,9 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              if (event.key === "Enter" && props.notFound && props.notFoundNote) setExplained(true);
-              props.onNavigate(
-                event.key === "ArrowUp" || (event.key === "Enter" && event.shiftKey),
-              );
+              props.onNavigate(event.key === "ArrowUp");
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();

@@ -107,7 +107,7 @@ it.each(["find", "menu", "drawer", "suggestions"] as const)(
       const shortcut = {
         keybindings: [],
         terminalOpen: false,
-        modelPickerOpen: false,
+        isModelPickerOpen: () => false,
         menuOpen: open && layer === "suggestions",
       };
       return (
