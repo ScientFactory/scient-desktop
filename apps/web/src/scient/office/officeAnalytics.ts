@@ -5,6 +5,7 @@
  */
 import {
   isOfficeEdit,
+  OFFICE_REASONS,
   OFFICE_SESSION_STEPS,
   type OfficeAction,
   type OfficeApp,
@@ -43,6 +44,7 @@ const GIVE_UP_MS = 2 * 60_000;
 const LAST_SAVE_MS = 5_000;
 const SAME_PROBLEM_EVENTS = 3;
 const MOST_ACTIONS = 32;
+const MOST_EARLY = 16;
 const MOST_FILES = 32;
 
 const now = () => performance.now();
@@ -54,6 +56,10 @@ export const safely = (work: () => void) => {
     // The editor goes on as if nothing were measured.
   }
 };
+
+/** A code can come from a draft that another version of Scient stored, so it is checked here too. */
+const knownReason = (reason: OfficeReason): OfficeReason =>
+  Object.hasOwn(OFFICE_REASONS, reason) ? reason : "other";
 
 /** The same `OfficeSend` for as long as the consent stays the same. */
 const senders = new Map<string, { readonly context: string; readonly send: OfficeSend }>();
@@ -212,9 +218,10 @@ export function officeOpening(options: {
         failedOpenings.delete(file);
         if (lastProblems.get(file)?.step === "open") lastProblems.delete(file);
       }),
-    failed: (reason: OfficeReason) =>
+    failed: (given: OfficeReason) =>
       safely(() => {
         if (isDone) return;
+        const reason = knownReason(given);
         finish({ outcome: "failed", reason });
         remember(failedOpenings, file, send);
         remember(lastProblems, file, {
@@ -235,6 +242,22 @@ export function officeOpening(options: {
         finish({ outcome: "left", ...(!isUntimed && { waitedMs: whole(now() - startedAt) }) }),
       ),
   };
+}
+
+/**
+ * What came of a draft or a merge before the document was on screen, and the consent it happened
+ * under. The first stretch tells it.
+ */
+interface Early {
+  readonly send: OfficeSend;
+  readonly tell: (session: OfficeSession) => void;
+}
+const isEarly = (step: OfficeSessionStep) => step === "draft" || step === "merge";
+function keepEarly(early: Early[], consent: OfficeConsent, tell: Early["tell"]) {
+  safely(() => {
+    const send = consent();
+    if (send !== undefined && early.length < MOST_EARLY) early.push({ send, tell });
+  });
 }
 
 interface Tally {
@@ -272,6 +295,7 @@ export class OfficeSession {
   readonly #consent: OfficeConsent;
   readonly #app: OfficeApp;
   readonly #file: string;
+  readonly #early: Early[];
   #facts: OfficeFacts | undefined;
   #stretch: Stretch | undefined;
   /** The one before, for a problem that comes after its summary. */
@@ -291,8 +315,10 @@ export class OfficeSession {
     readonly app: OfficeApp;
     readonly file: string;
     readonly bytes?: ArrayBuffer | Uint8Array | undefined;
+    readonly early?: Early[];
   }) {
     this.#consent = options.consent;
+    this.#early = options.early ?? [];
     this.#app = options.app;
     this.#file = options.file;
     if (options.bytes && options.consent() !== undefined)
@@ -321,10 +347,8 @@ export class OfficeSession {
           this.#isHere = inside(element);
           if (!this.#isHere) return;
           if (element!.closest('[role="menu"], [role="menubar"]')) this.#via = "menu";
-          else if (event.type === "keydown") {
-            this.#via = "keyboard";
-            this.#typing.key(event as KeyboardEvent);
-          } else
+          else if (event.type === "keydown") this.#via = "keyboard";
+          else
             this.#via = element!.closest(
               'button, select, input, [role="toolbar"], [role="combobox"]',
             )
@@ -332,6 +356,9 @@ export class OfficeSession {
               : "page";
         }
         this.#present(true);
+        // Without a stretch nothing may be collected.
+        if (this.#via === "keyboard" && event.type === "keydown" && this.#stretch !== undefined)
+          this.#typing.key(event as KeyboardEvent);
       });
     const scroll = (event: Event) => {
       if (inside(event.target)) safely(() => this.#present(false));
@@ -398,7 +425,7 @@ export class OfficeSession {
       else if (stretch.actions.size < MOST_ACTIONS)
         stretch.actions.set(key, { action, via, count: 1 });
       else stretch.otherActions += 1;
-      if (isOfficeEdit(action)) this.#worked(stretch, "edit", action);
+      if (isOfficeEdit(action, this.#app)) this.#worked(stretch, "edit", action);
     });
   }
 
@@ -407,7 +434,10 @@ export class OfficeSession {
     safely(() => {
       // It can come of itself, behind a session that is over. Nobody went on with it for that.
       const stretch = this.#stretch;
-      if (stretch === undefined) return;
+      if (stretch === undefined) {
+        if (isEarly(step) && this.#isUnseen) this.#keep((session) => session.worked(step, ms));
+        return;
+      }
       this.#worked(stretch, step);
       if (step === "save" && ms !== undefined && stretch.saves.length < 500)
         stretch.saves.push(whole(ms));
@@ -416,11 +446,15 @@ export class OfficeSession {
 
   problem(problem: OfficeProblem) {
     safely(() => {
-      const { step, result, reason, action, shown } = problem;
+      const { step, result, action, shown } = problem;
+      const reason = knownReason(problem.reason);
       const isTried = result !== "withheld";
       // Only an edit is something they do. The rest can come of itself, after the summary.
       const stretch = this.#stretch ?? (step === "edit" && isTried ? this.#begin() : this.#ended);
-      if (stretch === undefined) return;
+      if (stretch === undefined) {
+        if (isEarly(step) && this.#isUnseen) this.#keep((session) => session.problem(problem));
+        return;
+      }
       // Nobody tried what was never offered, so it is no part of a rate and no reason to leave.
       if (isTried) {
         this.#tally(stretch, step).problems += 1;
@@ -429,6 +463,7 @@ export class OfficeSession {
         const { send, ref: sessionRef } = stretch;
         remember(lastProblems, this.#file, {
           ...problem,
+          reason,
           app: this.#app,
           send,
           sessionRef,
@@ -476,6 +511,12 @@ export class OfficeSession {
     window.removeEventListener("scient:quit", quit);
   }
 
+  get #isUnseen() {
+    return !this.#isClosed && this.#ended === undefined;
+  }
+  #keep(tell: Early["tell"]) {
+    keepEarly(this.#early, this.#consent, tell);
+  }
   #begin(): Stretch | undefined {
     const send = this.#isClosed ? undefined : this.#consent();
     if (send === undefined) return undefined;
@@ -506,6 +547,7 @@ export class OfficeSession {
       continued: this.#ended !== undefined,
     });
     this.#wait(IDLE_MS);
+    for (const early of this.#early.splice(0)) if (early.send === send) early.tell(this);
     return stretch;
   }
   /** One timer, set again only when it runs out: a key costs none. */
@@ -610,6 +652,9 @@ export class OfficeEditing {
   #hasFailed = false;
   #opening: OfficeOpening | undefined;
   #session: OfficeSession | undefined;
+  /** The one that was closed, for a save that fails after it. */
+  #closed: OfficeSession | undefined;
+  #early: Early[] = [];
   #isShown = true;
   #ending: OfficeEnding = "closed";
 
@@ -629,6 +674,7 @@ export class OfficeEditing {
   open() {
     this.#ending = "closed";
     this.#hasFailed = false;
+    this.#closed = undefined;
     safely(() => {
       this.#opening = officeOpening({
         consent: this.#consent,
@@ -663,6 +709,7 @@ export class OfficeEditing {
         app: this.#app,
         file: this.#file,
         bytes,
+        early: this.#early,
       });
       this.#session.show(this.#isShown);
     });
@@ -687,10 +734,15 @@ export class OfficeEditing {
     this.#session?.did(action, via);
   }
   worked(step: Exclude<OfficeSessionStep, "edit">, ms?: number) {
-    this.#session?.worked(step, ms);
+    const session = this.#session ?? this.#closed;
+    if (session) session.worked(step, ms);
+    else if (isEarly(step)) keepEarly(this.#early, this.#consent, (one) => one.worked(step, ms));
   }
   problem(problem: OfficeProblem) {
-    this.#session?.problem(problem);
+    const session = this.#session ?? this.#closed;
+    if (session) session.problem(problem);
+    else if (isEarly(problem.step))
+      keepEarly(this.#early, this.#consent, (one) => one.problem(problem));
   }
   gaveUp(how: OfficeGiveUp) {
     officeGaveUp(this.#file, how);
@@ -705,7 +757,9 @@ export class OfficeEditing {
     this.#opening?.left();
     this.#session?.close(this.#ending);
     this.#opening = undefined;
+    this.#closed = this.#session ?? this.#closed;
     this.#session = undefined;
+    this.#early = [];
   }
 }
 

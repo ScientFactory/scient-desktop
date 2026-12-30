@@ -287,3 +287,84 @@ it("never passes on what identifies a file", async () => {
   await vi.waitFor(() => expect(received("office.opened")).not.toEqual([]));
   expect(JSON.stringify(sent.events)).not.toContain(secret);
 });
+
+it("tells what came of a draft once the document is on screen, if it could be collected then", () => {
+  const lost = { step: "draft", result: "failed", reason: "unavailable", shown: true } as const;
+  sent.may = false;
+  const early = editing();
+  early.problem(lost);
+  sent.may = true;
+  early.ready(new Uint8Array(1));
+  early.close();
+  expect(received("office.problem")).toEqual([]);
+
+  const hidden = editing();
+  hidden.show(false);
+  hidden.problem(lost);
+  hidden.ready(new Uint8Array(1));
+  hidden.worked("merge");
+  expect(received("office.session.started")).toHaveLength(1);
+  hidden.show(true);
+  hidden.close();
+  expect(received("office.problem")).toHaveLength(1);
+  expect(received("office.session.ended").at(-1)).toMatchObject({ draftProblems: 1, mergeOk: 1 });
+});
+
+it("says which session a save belonged to that fails after the editor was closed", () => {
+  const deck = editing();
+  deck.ready(new Uint8Array(1));
+  deck.close();
+  deck.problem({ step: "save", result: "failed", reason: "unconfirmed", shown: false });
+  deck.problem(refusal);
+  const [{ sessionRef } = {}] = received("office.session.ended");
+  expect(received("office.session.started")).toHaveLength(1);
+  expect(received("office.problem")).toMatchObject([{ step: "save", sessionRef }]);
+});
+
+it("does not even hand on a reason that it does not know", () => {
+  const deck = editing();
+  deck.failed(secret as "other");
+  deck.ready(new Uint8Array(1));
+  deck.problem({ ...refusal, reason: secret as "other" });
+  deck.problem({ ...refusal, reason: undefined as unknown as "other" });
+  deck.close();
+  expect(sent.events.filter(({ properties }) => properties.reason === "other")).toHaveLength(3);
+  expect(JSON.stringify(sent.events)).not.toContain(secret);
+});
+
+it("does not count the keys from before it may collect", () => {
+  class Part {
+    closest = () => null;
+    contains = () => true;
+  }
+  vi.stubGlobal("Element", Part);
+  vi.stubGlobal("Node", Part);
+  vi.stubGlobal(
+    "PerformanceObserver",
+    class {
+      static supportedEntryTypes = ["event"];
+      observe = () => undefined;
+      disconnect = () => undefined;
+      takeRecords = () => [];
+    },
+  );
+  const page = new Map<string, (event: unknown) => void>();
+  const ownerDocument = {
+    addEventListener: (type: string, listener: (event: unknown) => void) =>
+      page.set(type, listener),
+    removeEventListener: () => undefined,
+  };
+  const target = new Part();
+  const press = (timeStamp: number) =>
+    page.get("keydown")!({ type: "keydown", target, isTrusted: true, key: "a", timeStamp });
+  sent.may = false;
+  const deck = editing();
+  deck.ready(new Uint8Array(1));
+  deck.watch(Object.assign(target, { ownerDocument }) as unknown as Element);
+  for (const time of [1, 2, 3]) press(time);
+  sent.may = true;
+  press(4);
+  press(5);
+  deck.close();
+  expect(received("office.session.ended")).toMatchObject([{ typedKeys: 2 }]);
+});
