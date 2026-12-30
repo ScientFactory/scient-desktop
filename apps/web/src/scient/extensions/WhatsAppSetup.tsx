@@ -468,7 +468,7 @@ function Choice({
       onClick={onPick}
       className="group/choice flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-xl border bg-card p-4 text-start transition-colors outline-none hover:border-foreground/20 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60"
     >
-      <span className="text-sm font-medium">{title}</span>
+      <span className="text-base font-medium">{title}</span>
       <span className="text-sm text-muted-foreground">{text}</span>
       <span className="mt-auto flex w-full items-center justify-between gap-3 pt-2">
         <span className="min-w-0 text-xs text-muted-foreground">{needs}</span>
