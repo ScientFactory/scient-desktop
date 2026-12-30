@@ -1085,7 +1085,7 @@ async function syncAfterSend(input: {
     // A clash with another library stays first, with its base, so Refresh can still settle it.
     const clashElsewhere = (references: ReadonlyArray<ScientSourceExternalReference>) => {
       const first = zoteroReference({ externalReferences: references });
-      return first?.zoteroClash === true && first.libraryId !== fresh.libraryId;
+      return first?.zoteroClash && first.libraryId !== fresh.libraryId ? first : undefined;
     };
     const base = now && clashElsewhere(now.externalReferences) ? null : baseAfterSend(previous);
     const result = await commitScientSourceZoteroSync({
@@ -1104,7 +1104,11 @@ async function syncAfterSend(input: {
                   entry.itemKey === input.reference.itemKey))
             ),
         );
-        return clashElsewhere(references) ? [...others, linked] : [linked, ...others];
+        // Right after it: before a link to an item that this one replaces.
+        const first = clashElsewhere(references);
+        return first
+          ? others.flatMap((entry) => (entry === first ? [entry, linked] : [entry]))
+          : [linked, ...others];
       },
       actor: input.actor,
     });

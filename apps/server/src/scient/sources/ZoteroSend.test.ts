@@ -678,8 +678,8 @@ describe("Send to Zotero", () => {
       return { root, sourceId, org, send, refresh, itemKey };
     }
 
-    it.each([3, 5000])("sends an edit made here (local version %i)", async (localVersion) => {
-      const { root, sourceId, org, send, itemKey } = await readFromZotero10(localVersion);
+    it("sends an edit made here, also when the local version is the higher one", async () => {
+      const { root, sourceId, org, send, itemKey } = await readFromZotero10(5000);
       await editHere(root, sourceId, { title: "Edited in Scient" });
 
       expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
@@ -863,49 +863,6 @@ describe("Send to Zotero", () => {
       expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
     });
 
-    it("keeps an unsynced clash that a refresh finds while Send reads zotero.org", async () => {
-      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
-      const before = org.items.get(itemKey)!;
-      const inZotero = {
-        ...before,
-        data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
-      };
-      await editHere(root, sourceId, { title: "Edited in Scient" });
-      const during = (method: string) => {
-        let raced = false;
-        return afterEachRequest(org, async (request) => {
-          if (raced || request.method !== method || !request.url.pathname.includes(itemKey)) return;
-          raced = true;
-          await refresh(4, inZotero);
-        });
-      };
-      const input = { root, sourceIds: [sourceId], actor: "user" as const };
-      const early = await sendSourcesToZotero({ ...input, zotero: during("GET") });
-      expect(early.items[0]).toMatchObject({ outcome: "changed-in-zotero" });
-      expect(org.items.get(itemKey)).toEqual(before);
-      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
-    });
-
-    it("does not lose sight of an unsynced clash that a refresh finds as Send writes", async () => {
-      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
-      const before = org.items.get(itemKey)!;
-      await editHere(root, sourceId, { title: "Edited in Scient" });
-      let raced = false;
-      const during = afterEachRequest(org, async (request) => {
-        if (raced || request.method !== "PATCH") return;
-        raced = true;
-        await refresh(4, {
-          ...before,
-          data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
-        });
-      });
-      await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: during });
-      await editHere(root, sourceId, { title: "Edited again" });
-
-      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
-      expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
-    });
-
     it("takes a change both sides hold, though Zotero did not date it", async () => {
       const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
       const { dateModified } = org.items.get(itemKey)!.data;
@@ -1015,11 +972,13 @@ describe("Send to Zotero", () => {
       expect(await restoreOver("A third title", withOpenClash)).toBeUndefined();
     });
 
-    it.each(["read", "written"])(
-      "keeps a clash that a refresh finds after zotero.org is %s by a Send",
-      async (moment) => {
+    it.each([
+      { moment: "read", method: "GET", title: "Written in Scient" },
+      { moment: "written", method: "PATCH", title: "Edited in Scient" },
+    ])(
+      "keeps a clash that a refresh finds after zotero.org is $moment by a Send",
+      async ({ method, title }) => {
         const { root, sourceId, org, send, clash, itemKey } = await withClash();
-        const method = moment === "read" ? "GET" : "PATCH";
         let raced = false;
         const during = afterEachRequest(org, async (request) => {
           if (raced || request.method !== method || !request.url.pathname.includes(itemKey)) return;
@@ -1030,7 +989,9 @@ describe("Send to Zotero", () => {
 
         expect(raced).toBe(true);
         expect(await linksOf(root, sourceId)).toMatchObject([{ itemKey, zoteroClash: true }]);
+        await editHere(root, sourceId, { title: "Edited again" });
         expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+        expect(org.items.get(itemKey)?.data.title).toBe(title);
       },
     );
 
