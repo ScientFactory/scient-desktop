@@ -2881,6 +2881,7 @@ describe("keeping edits when the file changed", () => {
       // Also in a new worker, the file is shown as it is.
       for (const _ of [1, 2]) {
         expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
+        Object.assign(asked.snapshot().grid ?? {}, { active: () => at("C2") });
         expect(await asked.inspect(0, at("C2"), "select")).toMatchObject({ text: now });
         await asked.close();
         await show(asked);
