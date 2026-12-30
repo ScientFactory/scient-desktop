@@ -245,6 +245,7 @@ export class OrderedSession implements EditorCollaborationSession {
       isBusy: () =>
         this.#later !== null || this.#hands?.isSlow === true || Date.now() < this.#dragUntil,
       whenFree: (run) => void (this.#later === null ? run() : this.#later.push(run)),
+      onWaiting: () => options.onDrafts(),
     });
   }
 
@@ -260,6 +261,17 @@ export class OrderedSession implements EditorCollaborationSession {
   }
   get isWaiting() {
     return this.#wordless > 0;
+  }
+  /** Whether anything this person did still waits for the turn, with words or without. */
+  get hasUndone() {
+    return this.isWaiting || this.turn.isWaiting;
+  }
+  /** A comment that is being written. The editor's form has it, and it is a draft if that goes. */
+  unsent: WordDraft | null = null;
+  write(comment: string | null) {
+    const { edit = this.#edit(), paragraph = this.#at?.head.paragraph } = this.unsent ?? {};
+    this.unsent = comment === null ? null : draftOf(comment, edit, paragraph);
+    this.#options.onDrafts();
   }
   get attached() {
     return this.window !== null;

@@ -39,7 +39,7 @@ const state = vi.hoisted(() => ({
   wordEditing: null as boolean | null,
   /** The editor stays open behind the reader, as the real one does. */
   keepsWord: false,
-  wordStatus: (_isSaved: boolean) => {},
+  wordStatus: (_isSaved: boolean, _isOurs: boolean) => {},
 }));
 
 vi.mock(import("~/state/entities"), async (original) => {
@@ -67,16 +67,16 @@ vi.mock(import("~/scient/officeEditor/ScientWordSurface"), () => ({
   default: function WordStandIn({ relativePath, onPendingChange, onRead }) {
     const place = useShelfPlace();
     useEffect(() => {
-      state.wordStatus = (isSaved) => onPendingChange(relativePath, !isSaved);
+      state.wordStatus = (isSaved, isOurs) => onPendingChange(relativePath, !isSaved, isOurs);
       return place?.keep({ hide: () => state.keepsWord, show: () => {} });
     }, [place, onPendingChange, relativePath]);
     return (
       <div data-testid="word-editor">
         <OfficeModeButton to="read" onPress={onRead} />
-        <button type="button" onClick={() => onPendingChange(relativePath, true)}>
+        <button type="button" onClick={() => onPendingChange(relativePath, true, true)}>
           Type
         </button>
-        <button type="button" onClick={() => onPendingChange(relativePath, false)}>
+        <button type="button" onClick={() => onPendingChange(relativePath, false, true)}>
           Saved
         </button>
       </div>
@@ -1270,12 +1270,17 @@ describe("reading and editing a project Word file", () => {
     await button("Read").click();
     await expect.element(screen.getByTestId("office-preview")).toBeVisible();
     // The editor behind the reader hears that the shared document could not be saved.
-    state.wordStatus(false);
+    state.wordStatus(false, false);
     expect(pending).not.toContain(true);
+    // What this window wrote there counts, also when it was only on its way.
+    state.wordStatus(false, true);
+    expect(pending.at(-1)).toBe(true);
+    state.wordStatus(true, true);
+    pending.length = 0;
     // Back in the editor, which shows why, it counts again.
     await button("Edit").click();
     await expect.element(button("Read")).toBeVisible();
-    state.wordStatus(false);
+    state.wordStatus(false, false);
     expect(pending).toContain(true);
   });
 

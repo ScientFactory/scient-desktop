@@ -37,7 +37,9 @@ export class Turn {
   readonly #isBusy: () => boolean;
   readonly #isAgent: boolean;
   readonly #whenFree: (run: () => void) => void;
+  readonly #onWaiting: () => void;
   #waiting: Waiting[] = [];
+  #saidWaiting = false;
   #asked: "patient" | "now" | null = null;
   #wanted: { readonly patient: boolean; readonly since: number } | null = null;
   #last = -Infinity;
@@ -53,12 +55,15 @@ export class Turn {
     readonly isAgent?: boolean;
     /** Does this now, or after the word that is being composed. */
     readonly whenFree?: (run: () => void) => void;
+    /** Something waits now, or nothing does any more. */
+    readonly onWaiting?: () => void;
   }) {
     this.#say = options.say;
     this.#flush = options.flush;
     this.#isBusy = options.isBusy ?? (() => false);
     this.#isAgent = options.isAgent ?? false;
     this.#whenFree = options.whenFree ?? ((run) => run());
+    this.#onWaiting = options.onWaiting ?? (() => {});
   }
   destroy() {
     for (const timer of [this.#timer, this.#holding]) if (timer !== null) clearTimeout(timer);
@@ -71,6 +76,15 @@ export class Turn {
   /** Whether something they just did waits, so that what comes next has to wait behind it. */
   get isHeld() {
     return this.#waiting.some(({ patient }) => !patient);
+  }
+  /** Whether anything they did is not done yet. */
+  get isWaiting() {
+    return this.#running || this.#waiting.length > 0;
+  }
+  #tellWaiting() {
+    if (this.isWaiting === this.#saidWaiting) return;
+    this.#saidWaiting = this.isWaiting;
+    this.#onWaiting();
   }
   /** The person did something. */
   touch = () => void (this.#last = Date.now());
@@ -85,6 +99,7 @@ export class Turn {
     }
     this.#waiting.push(what);
     this.#ask();
+    this.#tellWaiting();
   }
   #ask() {
     if (this.number !== null) return;
@@ -110,11 +125,13 @@ export class Turn {
     this.#asked = null;
     for (const { beside } of aside) beside!();
     this.#ask();
+    this.#tellWaiting();
   }
   /** Nothing that waits can be done any more. */
   drop() {
     this.#stop();
     for (const { drop } of this.#waiting.splice(0)) drop?.();
+    this.#tellWaiting();
   }
   #stop() {
     if (this.#holding !== null) clearTimeout(this.#holding);
@@ -144,6 +161,7 @@ export class Turn {
     } finally {
       this.#running = false;
     }
+    this.#tellWaiting();
     if (hasTyped) this.touch();
     if (this.#isAgent) this.#give();
     else this.#pass();

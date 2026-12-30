@@ -3558,12 +3558,14 @@ function FilePreviewPanelContent({
     });
     onPendingChange(path, pending);
   };
-  // SCIENT-FORK: an editor left for the reader has nothing of its own to save. What another writer
-  // cannot save must not hold this window, which shows no notice about it.
-  const handleWordPendingChange = useStableCallback((path: string, pending: boolean) => {
-    const key = JSON.stringify([environmentId, threadRef.threadId, cwd, path]);
-    handlePendingChange(path, pending && wordVisits.get(key)?.open === true);
-  });
+  // SCIENT-FORK: what another writer cannot save must not hold this window once its editor was left
+  // for the reader, which shows no notice about it. What this window wrote always holds it.
+  const handleWordPendingChange = useStableCallback(
+    (path: string, pending: boolean, isOurs: boolean) => {
+      const key = JSON.stringify([environmentId, threadRef.threadId, cwd, path]);
+      handlePendingChange(path, pending && (isOurs || wordVisits.get(key)?.open === true));
+    },
+  );
   const genericSaveEnabled =
     !usesDocumentSession &&
     !isDocument &&

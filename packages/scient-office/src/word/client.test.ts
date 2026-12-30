@@ -202,3 +202,36 @@ describe("an edit that an older Scient kept", () => {
     expect([isThere(), shelf.kept.get(window)?.left.waiting]).toEqual([false, waiting]);
   });
 });
+
+describe("a comment that was being written and not sent", () => {
+  const begin = async () => {
+    const shelf = new TestShelf();
+    const page = await open(shelf, "one");
+    page.view.opened!.session.write("Check the");
+    page.view.opened!.session.write("Check the dose");
+    expect(page.drafts).toEqual([]);
+    return { shelf, page };
+  };
+  it.each(["old", "new"])("is a draft in the next window of the %s document", async (id) => {
+    const { shelf, page } = await begin();
+    page.close();
+    expect((await open(shelf, "two", id)).drafts).toEqual(["Check the dose"]);
+  });
+  it("is a draft after a crash", async () => {
+    const { shelf } = await begin();
+    shelf.open.clear();
+    expect((await open(shelf, "two")).drafts).toEqual(["Check the dose"]);
+  });
+  it("is a draft in the document that takes the place of this one", async () => {
+    const { page } = await begin();
+    await page.become("new", OUTSIDE);
+    expect(page.drafts).toEqual(["Check the dose"]);
+  });
+  it("is nowhere once it was sent or given up", async () => {
+    const { shelf, page } = await begin();
+    page.view.opened!.session.write(null);
+    expect(shelf.kept.size).toBe(0);
+    page.close();
+    expect((await open(shelf, "two")).drafts).toEqual([]);
+  });
+});

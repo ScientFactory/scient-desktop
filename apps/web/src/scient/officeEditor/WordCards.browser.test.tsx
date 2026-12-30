@@ -1,6 +1,6 @@
 import { DocxEditor, useDocxEditor, useEditorState } from "@docx-editor.dev/react";
 import { AgentDesk, OfficeDocument } from "@scientfactory/scient-office";
-import { WordClient, type WordPanel } from "@scientfactory/scient-office/session";
+import { WordClient, type WordPanel, type WordShelf } from "@scientfactory/scient-office/session";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ComposerCitation, isOfficeCitation } from "@t3tools/contracts/fileCitations";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
@@ -144,9 +144,15 @@ async function opened(
   wrap = (editor: ReactElement) => editor,
 ) {
   const panels: (WordPanel | null)[] = [];
+  /** What the window would leave if it closed now. */
+  const shelf: { kept: Parameters<WordShelf["keep"]>[1] } = { kept: null };
+  const keep: WordShelf["keep"] = (_, kept) => {
+    shelf.kept = kept;
+    return true;
+  };
   const word = new WordClient({
     color: "#2563eb",
-    shelf: { hold: () => nothing, keep: () => true, left: async () => [] },
+    shelf: { hold: () => nothing, keep, left: async () => [] },
     send: async ({ said = [], panel }) => {
       if (panel !== undefined) panels.push(panel);
       for (const each of said) {
@@ -211,6 +217,7 @@ async function opened(
     give,
     drafts,
     panels,
+    shelf,
     refused: () => word.view().refused,
   };
 }
@@ -1979,7 +1986,7 @@ it.each(["comment", "reply"])(
 it("says again that a document is not saved when its view hides or shows", async () => {
   const said: boolean[] = [];
   function Unsaved() {
-    usePendingWord(true, (pending) => void said.push(pending));
+    usePendingWord(true, true, (pending) => void said.push(pending));
     useKeptWord("unsaved", FILE_OF_ONE);
     return <p>Unsaved</p>;
   }
@@ -1997,4 +2004,61 @@ it("says again that a document is not saved when its view hides or shows", async
   // The same view, not one that was opened anew.
   expect(screen.getByText("Unsaved").element()).toBe(shown);
   await vi.waitFor(() => expect(said).toEqual([true, false, true, false, true]));
+});
+
+it.each(["comment", "reply"])("leaves an unsent %s as a draft when its view goes", async (kind) => {
+  /** The panel closes the connection with the view. */
+  function Closing({ editor }: { readonly editor: ReactElement<{ readonly word: WordClient }> }) {
+    const { word } = editor.props;
+    useEffect(() => () => word.close(), [word]);
+    return editor;
+  }
+  const { screen, placeCaret, shelf } = await opened({ turn: 1 }, BODY, false, (editor) => (
+    <Closing editor={editor as ReactElement<{ readonly word: WordClient }>} />
+  ));
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+  const field = screen.getByRole("textbox", { name: "Comment", exact: true });
+  await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+  if (kind === "reply") {
+    await field.fill("First");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+    await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  }
+  await field.fill("Check the dose");
+  await screen.unmount();
+  expect(shelf.kept?.left.drafts.map(({ text }) => text)).toEqual(["Check the dose"]);
+});
+
+it.each(["a comment", "a letter"])("counts %s as not saved while it waits", async (what) => {
+  const { screen, placeCaret, word, give } = await opened({ later: true });
+  await using _ = screen;
+  placeCaret("Plain line");
+  expect(word.view().isWaiting).toBe(false);
+  if (what === "a letter") await userEvent.keyboard("x");
+  else {
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+    await screen.getByRole("textbox", { name: "Comment", exact: true }).fill("Check the dose");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  }
+  expect(word.view().isWaiting).toBe(true);
+  // The turn comes, and until the server has it nothing says that it is saved.
+  const said: boolean[] = [];
+  word.subscribe(() => void said.push(word.view().isWaiting || word.view().drafts.length > 0));
+  give();
+  await vi.waitFor(() =>
+    expect(word.view().opened!.session.window!.pending.length).toBeGreaterThan(0),
+  );
+  expect(said).not.toContain(false);
+});
+
+it("counts nothing once a key that waited wrote nothing", async () => {
+  const { screen, placeCaret, word, give } = await opened({ later: true });
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard("{ArrowLeft}");
+  give();
+  await vi.waitFor(() => expect(word.view().isWaiting).toBe(false));
 });

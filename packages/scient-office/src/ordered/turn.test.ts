@@ -193,3 +193,29 @@ describe("a window that says no more", () => {
     expect(b.turn.isMine).toBe(false);
   });
 });
+
+it("tells when something waits, and once nothing does, however that ends", () => {
+  const said: boolean[] = [];
+  const turn: Turn = new Turn({
+    say: () => {},
+    flush: () => {},
+    onWaiting: () => void said.push(turn.isWaiting),
+  });
+  const run = () => void expect(turn.isWaiting).toBe(true);
+  turn.do({ run });
+  turn.do({ run });
+  expect(said).toEqual([true]);
+  turn.hear({ turn: 1 });
+  expect(said).toEqual([true, false]);
+  turn.back(false);
+  turn.do({ run, beside: () => {} });
+  turn.hear({ busy: true });
+  expect(said).toEqual([true, false, true, false]);
+  turn.do({ run });
+  // Without a place beside, it waits for a pause.
+  turn.hear({ busy: true });
+  expect(said).toEqual([true, false, true, false, true]);
+  turn.drop();
+  expect(said).toEqual([true, false, true, false, true, false]);
+  turn.destroy();
+});
