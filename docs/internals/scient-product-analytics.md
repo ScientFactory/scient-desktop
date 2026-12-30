@@ -1248,6 +1248,12 @@ optional, and a field that is not known is left out rather than guessed.
   step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook or
   results run whose code may have succeeded but whose notebook or results could not be saved, with
   the `notebook-run` reason in `failureCategory`.
+- **Code that never ran:** a run Scient refused also has `runStatus: failed`. `ok` with any
+  `failureStep` means none of its code ran: `start` for a program whose file changed or whose
+  runtime is missing, `submit` for a session's run whose source changed or that was not accepted. A
+  program run that failed also has the owner and category of its `compute-run`. Why a program did
+  not start is kept in memory for recent runs only, so a call that reads it after Scient restarts
+  says `not-started`. Cells run in a person's notebook session report only their worst `runStatus`.
 - **Why:** the typed reason is `failureClass` (`compute_capacity_reached`, `compute_runtime_missing`,
   `compute_session_not_running`, ...), with the owner and `failureCategory` from the rule above. A
   call Scient's tools refuse themselves has a class from `ComputeRefusal`

@@ -29,7 +29,7 @@ interface FreshRunCall {
 }
 const calls = new WeakMap<object, FreshRunCall>();
 
-/** How the code stood when a run failed for a reason of its own; absent when it never ran. */
+/** How the code stood when a run failed for a reason of its own; absent when none of it ran. */
 const RUN_STATUS_AT: Partial<Record<NotebookRunFailure, ComputeRunStatus>> = {
   "cells-incomplete": "lost",
   "output-copy-failed": "succeeded",
@@ -45,14 +45,27 @@ const notebookFailure = (attribution: FailureAttribution): ComputeToolFailure =>
   facts: { failureCategory: attribution.failureCategory },
 });
 
+/** What a call says of a run that failed for a reason of its own rather than a cell's. */
+function ownFailureCall(failure: NotebookRunFailure, ran = true): FreshRunCall {
+  const runStatus = ran ? RUN_STATUS_AT[failure] : undefined;
+  return {
+    ...(runStatus === undefined ? {} : { runStatus }),
+    failure: notebookFailure(notebookRunAttribution(failure)),
+  };
+}
+
 /** An outcome no one marked says only that its run ended, or nothing when it did not succeed. */
 export const freshRunCall = (outcome: object): FreshRunCall =>
   calls.get(outcome) ?? (fieldOf(outcome, "_tag") === "failed" ? {} : { runStatus: "succeeded" });
 
-/** A failed outcome whose closed reason the observer reads; the outcome itself is unchanged. */
+/**
+ * A failed outcome whose closed reason the observer reads; the outcome itself is unchanged.
+ * `ran: false` is a reason that usually comes after the code, met before any of it ran.
+ */
 export function failedNotebookRun(
   failure: NotebookRunFailure | FailureAttribution | "stopped",
   message: string,
+  { ran = true }: { readonly ran?: boolean } = {},
 ): { readonly _tag: "failed"; readonly message: string } {
   const outcome = { _tag: "failed" as const, message };
   marked.set(
@@ -64,13 +77,7 @@ export function failedNotebookRun(
   // Facts given whole are a cell's own: its code ran and failed.
   if (failure === "stopped") calls.set(outcome, { runStatus: "cancelled" });
   else if (typeof failure !== "string") calls.set(outcome, { runStatus: "failed" });
-  else {
-    const runStatus = RUN_STATUS_AT[failure];
-    calls.set(outcome, {
-      ...(runStatus === undefined ? {} : { runStatus }),
-      failure: notebookFailure(notebookRunAttribution(failure)),
-    });
-  }
+  else calls.set(outcome, ownFailureCall(failure, ran));
   return outcome;
 }
 
@@ -94,6 +101,7 @@ export function unstartedFreshRun(start: ComputeToolFailure, message: string) {
 /** Marks an error a run raises, or an outcome that lost its results, with its closed reason. */
 export function markNotebookRunFailure<E extends object>(error: E, failure: NotebookRunFailure): E {
   marked.set(error, notebookRunAttribution(failure));
+  calls.set(error, ownFailureCall(failure));
   return error;
 }
 

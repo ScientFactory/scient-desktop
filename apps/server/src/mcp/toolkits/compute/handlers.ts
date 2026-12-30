@@ -73,8 +73,17 @@ import {
   forgetComputeSession,
   noteComputeCall,
 } from "../../../telemetry/ComputeCallFacts.ts";
-import { failedStartOf } from "../../../telemetry/ComputeFailures.ts";
-import { noteToolFailureClass, withFailureClass } from "../../../telemetry/ScientMcpAnalytics.ts";
+import { failedStartOf, unstartedProgramOf } from "../../../telemetry/ComputeFailures.ts";
+import {
+  computeRunAttribution,
+  failedExecutionFacts,
+  programRunAttribution,
+} from "../../../telemetry/FailureAttribution.ts";
+import {
+  noteToolFailureClass,
+  noteToolFailureOwner,
+  withFailureClass,
+} from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
@@ -404,9 +413,15 @@ function missingInSession(
   });
 }
 
+/** The categories of a run Scient refused after its session was ready, as a call's class. */
+const REFUSED_RUN_CLASSES: Readonly<Record<string, string>> = {
+  "source-conflict": "compute_source_changed",
+  dispatch: "compute_operation_failed",
+};
+
 /**
- * Notes how a run stands, and why it never ran when its session did not start, so that differs
- * from code that failed.
+ * Notes how a run stands, and why it never ran when its session did not start or refused it, so
+ * that differs from code that failed.
  */
 const noteRun = Effect.fn("ScientComputeToolkit.noteRun")(function* (
   session: ComputeSessionRecord,
@@ -422,6 +437,16 @@ const noteRun = Effect.fn("ScientComputeToolkit.noteRun")(function* (
   yield* noteSession(session, { runStatus, ...unstarted?.facts });
   if (unstarted !== undefined)
     yield* noteToolFailureClass(unstarted.failureClass, unstarted.failureOwner);
+  if (result === null || runStatus !== "failed") return;
+  // A run Scient refused also ends in "failed", though none of its code ran.
+  const refusal = computeRunAttribution(
+    failedExecutionFacts(result),
+    chosenRuntime(session)?.source === "managed",
+  );
+  const refusedClass = REFUSED_RUN_CLASSES[refusal.failureCategory];
+  if (refusedClass === undefined) return;
+  yield* noteComputeCall({ failureStep: "submit", failureCategory: refusal.failureCategory });
+  yield* noteToolFailureClass(refusedClass, refusal.failureOwner);
 });
 
 /** Reads a run back as text plus figure images the model can look at. */
@@ -617,12 +642,27 @@ const MAXIMUM_FILE_RUN_OUTPUT = 64 * 1024;
 
 const isFinishedRun = (run: AnalysisRunSnapshot) => TERMINAL_RUN_STATUSES.has(run.receipt.status);
 
-const noteFileRun = (run: AnalysisRunSnapshot) =>
-  noteComputeCall({
+/** Notes how a program run stands and whose failure it was, as its own `compute-run` says it. */
+const noteFileRun = Effect.fn("ScientComputeToolkit.noteFileRun")(function* (
+  run: AnalysisRunSnapshot,
+) {
+  const { runId, status, exitCode } = run.receipt;
+  const unstarted = unstartedProgramOf(runId);
+  const failure =
+    status === "failed" || status === "lost"
+      ? programRunAttribution(status, exitCode, unstarted)
+      : undefined;
+  yield* noteComputeCall({
     entry: "run-file",
     language: run.runtime.kind,
-    runStatus: computeRunStatus(run.receipt.status),
+    runStatus: computeRunStatus(status),
+    ...(failure === undefined ? {} : { failureCategory: failure.failureCategory }),
   });
+  if (failure === undefined) return;
+  if (unstarted === undefined) return yield* noteToolFailureOwner(failure.failureOwner);
+  yield* noteComputeCall({ failureStep: "start" });
+  yield* noteToolFailureClass(`compute_${unstarted}`, failure.failureOwner);
+});
 
 const describeFileRun = (run: AnalysisRunSnapshot) => {
   const output = run.receipt.output.map((chunk) => chunk.text).join("");

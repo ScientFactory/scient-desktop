@@ -312,7 +312,9 @@ export function makeNotebookRuns(deps: {
       executionId,
     );
     if (stagingFolder === null)
-      return failedNotebookRun("publication-failed", "This run could not name a results folder.");
+      return failedNotebookRun("publication-failed", "This run could not name a results folder.", {
+        ran: false,
+      });
 
     const operation = Effect.gen(function* () {
       yield* project.admission?.assertCurrent ?? Effect.void;

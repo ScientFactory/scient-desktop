@@ -57,6 +57,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { rememberUnstartedProgram, unstartedProgramOf } from "../../telemetry/ComputeFailures.ts";
 import { programRunAttribution } from "../../telemetry/FailureAttribution.ts";
 import { makeOperationAnalytics } from "../../telemetry/OperationAnalytics.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
@@ -253,8 +254,6 @@ const make = Effect.gen(function* () {
     ),
   );
   const runsRef = yield* Ref.make(new Map<string, AnalysisRunSnapshot>());
-  // Why a run could not start, by run id, kept only until its failure is measured.
-  const notStartedReasons = new Map<string, "source-changed" | "runtime-missing">();
   const loadedProjectsRef = yield* Ref.make(new Set<string>());
   const dirtyIndexProjectsRef = yield* Ref.make(new Set<string>());
   const runtimeQueuesRef = yield* Ref.make(new Map<string, ReadonlyArray<string>>());
@@ -296,11 +295,7 @@ const make = Effect.gen(function* () {
     // Whose failure a failed program was, also for capture it ended before it could run.
     const runAttribution =
       receipt.status === "failed" || receipt.status === "lost"
-        ? programRunAttribution(
-            receipt.status,
-            receipt.exitCode,
-            notStartedReasons.get(String(receipt.runId)),
-          )
+        ? programRunAttribution(receipt.status, receipt.exitCode, unstartedProgramOf(receipt.runId))
         : undefined;
     const actor =
       analysisRunAgentThread(run) === undefined ? ("user" as const) : ("agent" as const);
@@ -325,7 +320,6 @@ const make = Effect.gen(function* () {
         language: run.runtime.kind,
         ...(runAttribution === undefined ? {} : { attribution: runAttribution }),
       });
-      if (isTerminal(receipt.status)) notStartedReasons.delete(String(receipt.runId));
     }
 
     // Capture is a separate persisted outcome: code can succeed without its figures.
@@ -1153,7 +1147,7 @@ const make = Effect.gen(function* () {
             isOperationError(failure) &&
             (failure.reason === "source-changed" || failure.reason === "runtime-missing")
           ) {
-            notStartedReasons.set(runId, failure.reason);
+            rememberUnstartedProgram(runId, failure.reason);
           }
           yield* finishRun(
             runId,

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a real project folder for the workspace receipt.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -22,6 +23,7 @@ import {
   computeToolFailure,
   markComputeFailure,
   rememberFailedStart,
+  rememberUnstartedProgram,
 } from "../../../telemetry/ComputeFailures.ts";
 import {
   failedNotebookRun,
@@ -101,6 +103,7 @@ const gateway = (overrides: Record<string, unknown> = {}) => ({
         startedAt: "2026-12-18T10:00:01.000Z",
         finishedAt: "2026-12-18T10:00:02.000Z",
         writtenFiles: [],
+        diagnostics: [],
       }),
     ),
   ...overrides,
@@ -288,6 +291,95 @@ describe("what an agent's Compute call reports", () => {
       );
       expect(submits).toBe(2);
       expect(sent).toMatchObject({ outcome: "ok", sessionRetried: true });
+    }),
+  );
+
+  // regression: a program Scient never started, or a run it refused, read as code that failed.
+  it.effect("tells a run that never executed from code that failed", () =>
+    Effect.gen(function* () {
+      const program = (runId: string, exitCode: number | null) =>
+        reported(
+          runScientComputeFile({ path: "study.do", run: runId }),
+          gateway({
+            findRun: () => Effect.succeed(null),
+            subscribeFileRuns: () => Effect.succeed(Stream.empty),
+            getFileRun: () =>
+              Effect.succeed({
+                source: { relativePath: "study.do" },
+                runtime: { kind: "stata", label: "Stata", version: null, executablePath: null },
+                artifacts: [],
+                receipt: {
+                  runId,
+                  status: "failed",
+                  exitCode,
+                  failureMessage: `private ${PRIVATE}`,
+                  output: [],
+                  startedAt: "2026-12-18T10:00:01.000Z",
+                  finishedAt: "2026-12-18T10:00:02.000Z",
+                },
+              }),
+          }),
+        );
+      const ids = Array.from({ length: 4 }, () => NodeCrypto.randomUUID());
+      rememberUnstartedProgram(ids[0]!, "runtime-missing");
+      expect(yield* program(ids[0]!, null)).toMatchObject({
+        outcome: "ok",
+        entry: "run-file",
+        language: "stata",
+        runStatus: "failed",
+        failureStep: "start",
+        failureClass: "compute_runtime_missing",
+        failureOwner: "environment",
+        failureCategory: "runtime-missing",
+      });
+      rememberUnstartedProgram(ids[1]!, "source-changed");
+      expect(yield* program(ids[1]!, null)).toMatchObject({
+        runStatus: "failed",
+        failureStep: "start",
+        failureClass: "compute_source_changed",
+        failureOwner: "input",
+        failureCategory: "source-changed",
+      });
+      const code = yield* program(ids[2]!, 9);
+      expect(code).toMatchObject({
+        runStatus: "failed",
+        failureOwner: "code",
+        failureCategory: "nonzero-exit",
+      });
+      // Nothing remembered says why, so nothing is claimed.
+      const unknown = yield* program(ids[3]!, null);
+      expect(unknown).toMatchObject({ runStatus: "failed", failureOwner: "unknown" });
+
+      const session = (result: Record<string, unknown>) =>
+        reported(
+          runScientCompute({ code: "1" }),
+          gateway({
+            submitExecution: ({ executionId }: { readonly executionId: string }) =>
+              Effect.succeed(
+                execution(executionId, { status: "failed", writtenFiles: [], ...result }),
+              ),
+          }),
+        );
+      expect(
+        yield* session({
+          startedAt: "2026-12-18T10:00:01.000Z",
+          diagnostics: [{ errorName: "Scient:SourceConflict", message: PRIVATE }],
+        }),
+      ).toMatchObject({
+        outcome: "ok",
+        runStatus: "failed",
+        failureStep: "submit",
+        failureClass: "compute_source_changed",
+        failureOwner: "input",
+        failureCategory: "source-conflict",
+      });
+      const raised = yield* session({
+        startedAt: "2026-12-18T10:00:01.000Z",
+        diagnostics: [{ errorName: "ZeroDivisionError", message: PRIVATE }],
+      });
+      expect(raised).toMatchObject({ outcome: "ok", runStatus: "failed" });
+      for (const sent of [code, unknown, raised])
+        for (const field of ["failureStep", "failureClass"]) expect(sent).not.toHaveProperty(field);
     }),
   );
 

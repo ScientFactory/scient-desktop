@@ -1,7 +1,11 @@
 import { analyticsRuntimeOrigin, type FailureOwner } from "@scientfactory/analytics";
 
 import { rememberBounded } from "./BoundedMap.ts";
-import { packageInstallAttribution, type FailureAttribution } from "./FailureAttribution.ts";
+import {
+  packageInstallAttribution,
+  type FailureAttribution,
+  type UnstartedProgram,
+} from "./FailureAttribution.ts";
 import { packageInstallFacts } from "./PackageInstallAnalytics.ts";
 
 /** The step of a session start that failed. */
@@ -378,3 +382,13 @@ export function rememberFailedStart(sessionId: string, error: unknown): void {
 
 export const failedStartOf = (sessionId: string): ComputeToolFailure | undefined =>
   failedStarts.get(sessionId);
+
+/** Why recent program runs never started, by run id, in local memory only: receipts keep only text. */
+const unstartedPrograms = new Map<string, UnstartedProgram>();
+
+export function rememberUnstartedProgram(runId: string, reason: UnstartedProgram): void {
+  rememberBounded(unstartedPrograms, runId, reason, MAX_REMEMBERED_STARTS);
+}
+
+export const unstartedProgramOf = (runId: string): UnstartedProgram | undefined =>
+  unstartedPrograms.get(runId);

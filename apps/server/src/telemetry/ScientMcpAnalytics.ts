@@ -288,6 +288,12 @@ export const noteToolFailureClass = Effect.fn("ScientMcpAnalytics.noteToolFailur
   if (failureOwner !== undefined) note.failureOwner = failureOwner;
 });
 
+/** Says whose a failure was when the call itself answered and no class of its own applies. */
+export const noteToolFailureOwner = Effect.fnUntraced(function* (failureOwner: FailureOwner) {
+  const note = yield* ToolFailureNote;
+  if (note !== undefined) note.failureOwner = failureOwner;
+});
+
 /** The fixed reasons a browser snapshot gives for a picture it could not take. */
 const IMAGE_FAILURE_CLASSES: ReadonlySet<string> = new Set([
   "screenshot_no_frames",
