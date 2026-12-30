@@ -3,6 +3,7 @@ import { reviewItemKey, revisionItemsOf } from "@docx-editor.dev/core/store";
 import type { ServerWindow } from "./serverWindow.ts";
 import { paragraphsIn, reviewTargets } from "./word/read.ts";
 import type { WordPackage } from "./word/tree.ts";
+import { EditRefused } from "./refusal.ts";
 
 export interface AgentReview {
   readonly op: "review";
@@ -70,7 +71,8 @@ function checkDecisions(
         : signature(item, revising) === signature(now, revising))
     )
       continue;
-    throw new Error(
+    throw new EditRefused(
+      "pending-suggestion",
       "This would change a pending suggestion. Read it with scient_word_read. Comment on it, or review it first. If reviewable is false, use Review in the editor.",
     );
   }
@@ -81,11 +83,15 @@ export function reviewSuggestion(view: ServerWindow, edit: AgentReview) {
   const paragraph = paragraphsIn(view.pkg).find(({ id }) => id === edit.paragraph);
   const revision = paragraph?.revisions.find(({ id }) => id === edit.revision);
   if (!revision || paragraph?.story !== "body")
-    throw new Error(
+    throw new EditRefused(
+      "not-there",
       "This suggestion is not available here. Read the paragraph again with scient_word_read.",
     );
   if (!revision.reviewable)
-    throw new Error("This suggestion cannot be decided separately. Review it in the document.");
+    throw new EditRefused(
+      "pending-suggestion",
+      "This suggestion cannot be decided separately. Review it in the document.",
+    );
   const before = view.pkg;
   const pending = items(before);
   const { wordIds, original, proposed, start } = revision;
@@ -100,7 +106,10 @@ export function reviewSuggestion(view: ServerWindow, edit: AgentReview) {
   );
   const first = local[0];
   if (!first || local.length !== chosen.length)
-    throw new Error("This suggestion cannot be decided separately. Review it in the document.");
+    throw new EditRefused(
+      "pending-suggestion",
+      "This suggestion cannot be decided separately. Review it in the document.",
+    );
   const changes = view.edit("decide", () => {
     const key = reviewItemKey(first);
     view.run([
@@ -120,6 +129,9 @@ export function reviewSuggestion(view: ServerWindow, edit: AgentReview) {
     now.revisions.length !== paragraph.revisions.length - 1 ||
     now.revisions.some((item) => item.reviewable && item.wordIds.some((id) => wordIds.includes(id)))
   )
-    throw new Error("This suggestion cannot be decided separately. Review it in the document.");
+    throw new EditRefused(
+      "pending-suggestion",
+      "This suggestion cannot be decided separately. Review it in the document.",
+    );
   return changes;
 }

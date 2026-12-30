@@ -58,6 +58,11 @@ import {
   startJournal,
 } from "./officeJournal.ts";
 import * as OfficeStore from "./OfficeStore.ts";
+import {
+  noteToolFailure,
+  type ToolFailureFacts,
+  ToolFailureNote,
+} from "../../telemetry/ScientMcpAnalytics.ts";
 
 /** The editor that Scient's page uses, without a page. The server has no types for the rest of it. */
 interface Editor {
@@ -1727,13 +1732,14 @@ describe("Word file identity", () => {
           NodeFS.symlinkSync(copies, papers);
           editor.client.save();
           yield* until(() => editor.client.view().status?.saveProblem !== undefined);
-          expect(editor.client.view().status?.saved).toBe(false);
+          expect(editor.client.view().status).toMatchObject({ saved: false, problem: "moved" });
           // Once it is back, they go in.
           NodeFS.unlinkSync(papers);
           NodeFS.renameSync(moved, papers);
           editor.client.save();
           yield* until(() => editor.client.view().status?.saved === true);
-          expect(editor.client.view().status?.saveProblem).toBeUndefined();
+          expect(editor.client.view().status).not.toHaveProperty("problem");
+          expect(editor.client.view().status?.saveMs).toBeGreaterThanOrEqual(0);
         }).pipe(Effect.scoped),
       );
       expect([papers, copies].map((folder) => textIn(NodePath.join(folder, "a.docx")))).toEqual([
@@ -1845,6 +1851,79 @@ describe("Word save status", () => {
         }).pipe(Effect.scoped),
       );
     }),
+  );
+});
+
+describe("Word tools in usage reports", () => {
+  it.live(
+    "names why an edit was refused, and an edit the file does not have, without its text",
+    () =>
+      Effect.gen(function* () {
+        const on = yield* fixture;
+        const path = NodePath.basename(on.file);
+        NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg and 10 ml"]));
+        let locked = false;
+        const refuseWrite = () =>
+          locked
+            ? Effect.fail(
+                new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
+                  workspaceRoot: on.cwd,
+                  relativePath: path,
+                  resolvedPath: on.file,
+                  operationPath: on.file,
+                  operation: "atomic-write-file",
+                  cause: new Error("file locked"),
+                }),
+              )
+            : Effect.void;
+        yield* serve(
+          on,
+          (store) =>
+            Effect.gen(function* () {
+              const word = yield* wordToolsFor(on, store);
+              const off = yield* wordToolsFor(on, store, "test", { wordEditingEnabled: false });
+              const paragraph = readWord(NodeFS.readFileSync(on.file))[0]!.id;
+              const facts = (
+                tools: typeof word,
+                edit: { readonly old: string; readonly new: string },
+              ) => {
+                const note: ToolFailureFacts = {};
+                return tools("scient_word_edit", { path, paragraph, ...edit }).pipe(
+                  Effect.asVoid,
+                  Effect.catch(noteToolFailure),
+                  Effect.provideService(ToolFailureNote, note),
+                  Effect.as(note),
+                );
+              };
+              const stale = yield* facts(word, { old: "10 mg", new: "12 mg" });
+              yield* word("scient_word_read", { path });
+              const ambiguous = yield* facts(word, { old: "10", new: "12" });
+              const missing = yield* facts(word, { old: "SECRET", new: "12" });
+              expect([
+                stale,
+                ambiguous,
+                missing,
+                yield* facts(off, { old: "10 mg", new: "12 mg" }),
+              ]).toEqual(
+                [
+                  ["word_stale", "input"],
+                  ["word_quote_ambiguous", "input"],
+                  ["word_quote_missing", "input"],
+                  ["word_editing_off", "environment"],
+                ].map(([failureClass, failureOwner]) => ({
+                  tag: "ScientOfficeToolError",
+                  failureClass,
+                  failureOwner,
+                })),
+              );
+              expect(yield* facts(word, { old: "10 mg", new: "12 mg" })).toEqual({});
+              locked = true;
+              const unsaved = yield* facts(word, { old: "12 mg", new: "14 mg" });
+              expect(unsaved).toEqual({ failureClass: "word_not_saved" });
+            }).pipe(Effect.scoped),
+          Effect.suspend(refuseWrite),
+        );
+      }),
   );
 });
 

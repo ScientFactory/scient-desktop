@@ -43,8 +43,22 @@ import { OfficeThumbnails } from "../OfficeThumbnails";
 import type { OfficeFile } from "../officeQuote";
 import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
 import { officeRevision } from "../officeRevision";
+import { OfficeEditing, type OfficeSend } from "../officeAnalytics";
 import { saveOfficeFile } from "../saveOfficeFile";
-import { openParts, read, shape, shapeText, editText, A, child, type Parts } from "./package";
+import {
+  openParts,
+  read,
+  shape,
+  shapeText,
+  slideReason,
+  SlideRefused,
+  editText,
+  A,
+  child,
+  type Parts,
+} from "./package";
+import { useShelfHidden } from "~/scient/documentShelf/ScientDocumentShelf";
+import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office";
 import * as Schema from "effect/Schema";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import { readBoundedDocument } from "~/components/files/readBoundedDocument";
@@ -89,7 +103,7 @@ function hasExif(bytes: Uint8Array) {
 }
 
 async function readPicture(input: File): Promise<Picture> {
-  if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new Error("Image size");
+  if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new SlideRefused("too-large", "Image size");
   let bytes = new Uint8Array(await input.arrayBuffer());
   const ext =
     bytes[0] === 137 && bytes[1] === 80
@@ -97,7 +111,7 @@ async function readPicture(input: File): Promise<Picture> {
       : bytes[0] === 255 && bytes[1] === 216
         ? "jpeg"
         : null;
-  if (!ext) throw new Error("Unknown image");
+  if (!ext) throw new SlideRefused("image-format", "Unknown image");
   const bitmap = await createImageBitmap(input);
   try {
     // PowerPoint ignores EXIF orientation. Embed the browser's upright pixels
@@ -109,7 +123,7 @@ async function readPicture(input: File): Promise<Picture> {
       context.drawImage(bitmap, 0, 0);
       const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.96 });
       if (jpeg.type !== "image/jpeg" || jpeg.size > OFFICE_PREVIEW_MAX_BYTES)
-        throw new Error("Image size");
+        throw new SlideRefused("too-large", "Image size");
       bytes = new Uint8Array(await jpeg.arrayBuffer());
     }
     return { ext, bytes, aspect: bitmap.width / bitmap.height };
@@ -133,12 +147,39 @@ async function readRevision(url: string, signal: AbortSignal) {
   return officeRevision(new Uint8Array(bytes));
 }
 
+const SLIDE_ACTIONS = {
+  add: "slide-add",
+  duplicate: "slide-duplicate",
+  delete: "slide-delete",
+  earlier: "slide-move",
+  later: "slide-move",
+} as const satisfies Record<SlideAction, OfficeAction>;
+
+/** Why the first object that is not offered for editing is not, in a closed word. */
+function whyNotEditable(
+  parts: Parts,
+  part: string,
+  objects: readonly { readonly id: number }[],
+): OfficeReason {
+  try {
+    const doc = read(parts, part);
+    for (const { id } of objects) {
+      const el = shape(doc, id);
+      if (el.localName !== "pic") shapeText(el);
+    }
+  } catch (cause) {
+    return slideReason(cause, "unsupported");
+  }
+  return "unsupported";
+}
+
 type Props = {
   file: Extract<OfficeFile, { path: string }>;
   source: ArrayBuffer;
   writable: boolean;
   renderDeck?: typeof preview;
   saveProject?: typeof saveOfficeFile;
+  sendAnalytics?: OfficeSend;
   onClose: (bytes?: ArrayBuffer) => void;
   /** Editing was turned off: go to the reader, and leave what is not saved as a draft. */
   retire?: boolean;
@@ -159,6 +200,15 @@ export default function PowerPointEditor(props: Props) {
   const [failed, setFailed] = useState(false);
   const { source } = props;
   const [chosen, setChosen] = useState<Draft>();
+  const { citeThread, cwd, path } = props.file;
+  const [analytics] = useState(
+    () => new OfficeEditing("powerpoint", citeThread.environmentId, cwd, path, props.sendAnalytics),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- usage reports measure from the request for the editor until it is gone.
+  useEffect(() => {
+    analytics.open();
+    return () => analytics.close();
+  }, [analytics]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the opened file and durable drafts for this project identity.
   useEffect(() => {
     let live = true;
@@ -178,13 +228,15 @@ export default function PowerPointEditor(props: Props) {
             unavailable: !recovery,
           });
       })
-      .catch(() => {
-        if (live) setFailed(true);
+      .catch((cause: unknown) => {
+        if (!live) return;
+        analytics.failed(slideReason(cause, "unreadable"));
+        setFailed(true);
       });
     return () => {
       live = false;
     };
-  }, [source, key]);
+  }, [source, key, analytics]);
   // Nothing was typed yet before a draft is open; the stored ones stay.
   const isEditing = !failed && !!start && (start.recovery.length < 2 || !!chosen);
   const leave = useEffectEvent(() => props.onClose());
@@ -227,7 +279,14 @@ export default function PowerPointEditor(props: Props) {
         </Button>
       </div>
     );
-  return <Editor {...props} start={start} recovered={chosen ?? start.recovery[0]} />;
+  return (
+    <Editor
+      {...props}
+      start={start}
+      recovered={chosen ?? start.recovery[0]}
+      analytics={analytics}
+    />
+  );
 }
 function IncompleteDraft() {
   return (
@@ -248,7 +307,8 @@ function Editor({
   retire = false,
   renderDeck = preview,
   saveProject = saveOfficeFile,
-}: Props & { start: Start; recovered: Draft | undefined }) {
+  analytics,
+}: Props & { start: Start; recovered: Draft | undefined; analytics: OfficeEditing }) {
   const gt = useGT();
   const boundary = usePowerPointRevision();
   const splitHistory = useRef(false);
@@ -297,6 +357,8 @@ function Editor({
     !!recovered && (recovered.conflicted === true || recovered.revision !== start.revision),
   );
   function markConflict() {
+    if (!conflict)
+      analytics.problem({ step: "merge", result: "failed", reason: "changed", shown: true });
     setConflict(true);
     const current = owner.current;
     if (current && !current.conflicted) return persist({ ...current, conflicted: true });
@@ -366,13 +428,21 @@ function Editor({
         setView(next);
         setFailed(false);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        analytics.failed("engine");
+        analytics.problem({
+          step: "draw",
+          result: "failed",
+          reason: slideReason(cause, "engine"),
+          shown: true,
+        });
+        setFailed(true);
       });
     return () => {
       if (!published) controller.abort();
     };
-  }, [rendered, renderDeck, paintAttempt]);
+  }, [rendered, renderDeck, paintAttempt, analytics]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the last published worker on unmount.
   useEffect(() => () => activeView.current?.close(), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the selected slide through BetterOffice and cancel obsolete paints.
@@ -395,16 +465,41 @@ function Editor({
         if (!controller.signal.aborted) {
           setPainted(slide);
           setFailedSlide(undefined);
+          analytics.worked("draw");
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
+          analytics.problem({ step: "draw", result: "failed", reason: "engine", shown: true });
           setPainted(undefined);
           setFailedSlide(slide);
         }
       });
     return () => controller.abort();
-  }, [view, slide, page]);
+  }, [view, slide, page, analytics]);
+  const isReady = slide !== undefined && painted === slide;
+  const [isOpened, setIsOpened] = useState(false);
+  if (isReady && !isOpened) setIsOpened(true);
+  const { incomplete, unavailable } = start;
+  const hidden = useShelfHidden();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- usage reports count only the time a document is on screen.
+  useEffect(() => analytics.show(!hidden), [analytics, hidden]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the first drawn slide is when the deck can be edited, which usage reports measure.
+  useEffect(() => {
+    if (!isOpened || !root.current) return;
+    analytics.ready(source);
+    if (recovered) analytics.worked("draft");
+    if (incomplete)
+      analytics.problem({
+        step: "draft",
+        result: "failed",
+        reason: "draft-unreadable",
+        shown: true,
+      });
+    if (unavailable)
+      analytics.problem({ step: "draft", result: "failed", reason: "unavailable", shown: true });
+    return analytics.watch(root.current);
+  }, [isOpened, analytics, source, recovered, incomplete, unavailable]);
 
   async function persist(next: Draft | undefined) {
     owner.current = next;
@@ -415,6 +510,8 @@ function Editor({
       setStorageFailed(false);
     } catch {
       // Storage failure must not suppress a project write or its receipt.
+      if (!storageFailed)
+        analytics.problem({ step: "draft", result: "failed", reason: "not-written", shown: true });
       setStorageFailed(true);
     }
   }
@@ -467,6 +564,7 @@ function Editor({
     if (!next || saving || loadingPicture) return;
     finish();
     setSelected(undefined);
+    analytics.did(back ? "undo" : "redo");
     setPast(back ? list.slice(0, -1) : [...past, now]);
     setFuture(back ? [...future, now] : list.slice(0, -1));
     apply(next);
@@ -483,6 +581,10 @@ function Editor({
   const blocked = navigationBlocked || painted !== slide || !slide;
   const width = (slide?.width ?? 0) * 9525,
     height = (slide?.height ?? 0) * 9525;
+  function refused(action: OfficeAction, cause: unknown) {
+    const reason = slideReason(cause, "unsupported");
+    analytics.problem({ step: "edit", result: "refused", reason, action, shown: true });
+  }
   function structural(action: SlideAction) {
     if (!part || blocked) return;
     try {
@@ -490,7 +592,9 @@ function Editor({
       finish();
       setSelected(undefined);
       change(result.parts, result.index);
-    } catch {
+      analytics.did(SLIDE_ACTIONS[action]);
+    } catch (cause) {
+      refused(SLIDE_ACTIONS[action], cause);
       setWarning(gt`This slide has links, sections or objects that cannot safely be changed here.`);
     }
   }
@@ -509,7 +613,9 @@ function Editor({
       change(result.parts);
       setSelected(result.id);
       if (!picture) setTyping(result.id);
-    } catch {
+      analytics.did(picture ? "image-insert" : "text-box");
+    } catch (cause) {
+      refused(picture ? "image-insert" : "text-box", cause);
       setWarning(gt`This object could not be added.`);
     }
   }
@@ -517,7 +623,8 @@ function Editor({
     setLoadingPicture(true);
     try {
       insert(await readPicture(input));
-    } catch {
+    } catch (cause) {
+      refused("image-insert", cause);
       setWarning(gt`Choose a PNG or JPEG that fits in the 50 MB presentation limit.`);
     }
     setLoadingPicture(false);
@@ -527,7 +634,9 @@ function Editor({
     try {
       finish();
       change(moveObject(now.parts, part, selected, rect));
-    } catch {
+      analytics.did("object-move");
+    } catch (cause) {
+      refused("object-move", cause);
       setWarning(gt`This object cannot be moved or resized safely.`);
     }
   }
@@ -569,12 +678,29 @@ function Editor({
     }
   })();
   const current = objects.find((o) => o.id === selected);
+  const { parts } = now;
+  const isHoldingBack = isReady && objects.length < (slide?.objects?.length ?? 0);
+  // Objects that cannot be edited are not offered, and nothing says so.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells usage reports once for each slide shown, which no event of the person does.
+  useEffect(() => {
+    if (isHoldingBack && part)
+      analytics.problem({
+        step: "edit",
+        result: "withheld",
+        reason: whyNotEditable(parts, part, slide?.objects ?? []),
+        shown: false,
+      });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each slide, not for each edit on it
+  }, [isHoldingBack, part, analytics]);
   function replace(id: number, text: string, rtl?: boolean) {
     if (!part || loadingPicture) return;
+    const action = rtl === undefined ? "type" : "text-direction";
     try {
       change(editText(now.parts, part, id, text, rtl), page, rtl === undefined);
       if (rtl !== undefined) finish();
-    } catch {
+      analytics.did(action);
+    } catch (cause) {
+      refused(action, cause);
       setWarning(gt`This change would alter unsupported formatting. Edit one paragraph at a time.`);
     }
   }
@@ -592,6 +718,11 @@ function Editor({
   async function save(copy = false) {
     const draft = owner.current;
     if (!draft || saving || !dirty || loadingPicture || failed) return;
+    if (!copy) analytics.did("save");
+    const startedAt = performance.now();
+    const saved = () => analytics.worked("save", performance.now() - startedAt);
+    const notSaved = (reason: OfficeReason) =>
+      analytics.problem({ step: copy ? "copy" : "save", result: "failed", reason, shown: true });
     retainFocus(true);
     splitHistory.current = true;
     setSaving(true);
@@ -617,6 +748,8 @@ function Editor({
         );
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        analytics.worked("copy");
+        analytics.gaveUp("copy");
         return;
       }
       if (attention || conflict || draft.conflicted || !writable) return;
@@ -660,12 +793,15 @@ function Editor({
       if (result.mutationId !== draft.id || result.revision !== digest)
         throw new Error("Save not confirmed");
       accept(draft, bytes, digest);
+      saved();
     };
     const handleFailure = async (cause: unknown) => {
       if (isOfficeSaveError(cause)) {
         if (cause.failure === "revision_conflict") {
-          if (upload && digest && cause.currentRevision === digest) accept(draft, upload, digest);
-          else if (inFlight && cause.currentRevision === inFlight.digest) {
+          if (upload && digest && cause.currentRevision === digest) {
+            accept(draft, upload, digest);
+            saved();
+          } else if (inFlight && cause.currentRevision === inFlight.digest) {
             // The original upload landed after our read but before this guarded
             // write. The rejected request must not reuse its ID with a new base.
             setBase(inFlight.parts);
@@ -674,19 +810,26 @@ function Editor({
             const current = owner.current;
             if (current)
               await persist({ ...withoutPending(current, inFlight.digest), id: randomUUID() });
+            notSaved("unconfirmed");
             setWarning(gt`The previous save finished. Save again to include your latest edits.`);
-          } else await markConflict();
+          } else {
+            notSaved("changed");
+            await markConflict();
+          }
           return;
         }
         if (cause.failure === "recovery_required") {
+          notSaved("needs-review");
           setAttention(true);
           return;
         }
         if (cause.failure === "read_only_in_files") {
+          notSaved("read-only");
           setWarning(gt`This file is read-only. Download your edits from More.`);
           return;
         }
       }
+      notSaved(upload ? "unconfirmed" : slideReason(cause, "check-failed"));
       setWarning(gt`Save unconfirmed. Your edits are here. Retry or download a copy from More.`);
     };
     await publish()
@@ -712,6 +855,7 @@ function Editor({
       return;
     }
     if (owner.current !== closing) return;
+    analytics.toReader();
     onClose(latest === source ? undefined : latest);
   }
   const retired = useEffectEvent(() => onClose(latest === source ? undefined : latest));
@@ -977,7 +1121,10 @@ function Editor({
             variant="destructive-outline"
             size="compact"
             disabled={saving}
-            onClick={() => onClose(latest === source ? undefined : latest)}
+            onClick={() => {
+              analytics.toReader();
+              onClose(latest === source ? undefined : latest);
+            }}
           >
             <T>Close anyway</T>
           </Button>
@@ -1060,7 +1207,10 @@ function Editor({
             label={gt`Slide`}
             active={page}
             onSelect={go}
-            onError={() => setWarning(gt`A slide thumbnail could not be drawn.`)}
+            onError={() => {
+              analytics.problem({ step: "draw", result: "failed", reason: "engine", shown: true });
+              setWarning(gt`A slide thumbnail could not be drawn.`);
+            }}
           />
         ) : null}
         <div

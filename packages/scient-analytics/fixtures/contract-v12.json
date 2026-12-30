@@ -3012,6 +3012,162 @@
       }
     },
     {
+      "case": "office.switch.observed:fallbacks",
+      "name": "office.switch.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.switch.observed:representative",
+      "name": "office.switch.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.opened:fallbacks",
+      "name": "office.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.opened:representative",
+      "name": "office.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.started:fallbacks",
+      "name": "office.session.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.started:representative",
+      "name": "office.session.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.ended:fallbacks",
+      "name": "office.session.ended",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.ended:representative",
+      "name": "office.session.ended",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.problem:fallbacks",
+      "name": "office.problem",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.problem:representative",
+      "name": "office.problem",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "action": "other",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.gave_up:fallbacks",
+      "name": "office.gave_up",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.gave_up:representative",
+      "name": "office.gave_up",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "action": "other",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "work.observed:dictation-admission",
       "name": "work.observed",
       "privacyLevel": "product",
@@ -6496,6 +6652,230 @@
         "calls": 2,
         "tools": ["scient_compute_run"],
         "toolCalls": [1],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.switch.observed:ordinary",
+      "name": "office.switch.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "excel",
+        "enabled": true,
+        "change": "on",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.opened:ordinary",
+      "name": "office.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "word",
+        "sessionRef": "0123456789abcdef",
+        "route": "local",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "fileSize": "100kb-1mb",
+        "items": "11-50",
+        "contains": ["comments", "tables", "tracked-changes"],
+        "surface": "editor",
+        "outcome": "ready",
+        "switch": "on",
+        "readyMs": 840,
+        "kept": false,
+        "afterFailure": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.started:ordinary",
+      "name": "office.session.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "word",
+        "sessionRef": "0123456789abcdef",
+        "route": "local",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "continued": false,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.ended:ordinary",
+      "name": "office.session.ended",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "word",
+        "sessionRef": "0123456789abcdef",
+        "route": "local",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "fileSize": "100kb-1mb",
+        "items": "11-50",
+        "contains": ["comments", "tables", "tracked-changes"],
+        "actions": ["type", "bold", "bold", "comment"],
+        "actionVia": ["keyboard", "keyboard", "toolbar", "page"],
+        "actionCounts": [21, 2, 1, 1],
+        "endedBy": "reader",
+        "visibleMs": 310000,
+        "activeMs": 95000,
+        "editOk": 25,
+        "editProblems": 1,
+        "editRecovered": 1,
+        "saveOk": 9,
+        "saveProblems": 0,
+        "saveRecovered": 0,
+        "saveP50Ms": 35,
+        "saveMaxMs": 80,
+        "typedKeys": 640,
+        "typingP50Ms": 16,
+        "typingP95Ms": 40,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.problem:ordinary",
+      "name": "office.problem",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "powerpoint",
+        "sessionRef": "0123456789abcdef",
+        "route": "local",
+        "clientOs": "macOS",
+        "clientDeviceType": "desktop",
+        "fileSize": "100kb-1mb",
+        "items": "11-50",
+        "contains": ["comments", "tables", "tracked-changes"],
+        "reason": "linked-objects",
+        "failureOwner": "scient",
+        "step": "edit",
+        "result": "refused",
+        "action": "slide-delete",
+        "surface": "editor",
+        "shown": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.gave_up:ordinary",
+      "name": "office.gave_up",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "powerpoint",
+        "sessionRef": "0123456789abcdef",
+        "reason": "linked-objects",
+        "failureOwner": "scient",
+        "step": "edit",
+        "result": "refused",
+        "action": "slide-delete",
+        "how": "other-program",
+        "afterMs": 9000,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.switch.observed:hostile",
+      "name": "office.switch.observed",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.opened:hostile",
+      "name": "office.opened",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "contains": ["charts"],
+        "reason": "other",
+        "failureOwner": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.started:hostile",
+      "name": "office.session.started",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.session.ended:hostile",
+      "name": "office.session.ended",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "contains": ["charts"],
+        "actions": ["bold", "other"],
+        "actionVia": ["toolbar", "unknown"],
+        "actionCounts": [2, 1],
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.problem:hostile",
+      "name": "office.problem",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "contains": ["charts"],
+        "reason": "other",
+        "failureOwner": "unknown",
+        "action": "other",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "office.gave_up:hostile",
+      "name": "office.gave_up",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "app": "unknown",
+        "reason": "other",
+        "failureOwner": "unknown",
+        "action": "other",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

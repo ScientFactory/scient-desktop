@@ -24,6 +24,7 @@ import {
   usePendingWord,
   useWordNavigation,
 } from "./ScientWordSurface";
+import { WordAnalytics } from "./wordAnalytics";
 import { WordMenus } from "./WordMenus";
 import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
@@ -113,8 +114,10 @@ function Reader() {
 function Editor({
   word,
   onUnsent = nothing,
+  analytics,
 }: {
   readonly word: WordClient;
+  readonly analytics?: WordAnalytics | undefined;
   readonly onUnsent?: (isUnsent: boolean) => void;
 }) {
   const navigation = useWordNavigation();
@@ -130,7 +133,7 @@ function Editor({
       menu={false}
       renderTitleBarRight={() => (
         <>
-          <Hands word={word} onLeave={nothing} />
+          <Hands word={word} onLeave={nothing} {...(analytics && { analytics })} />
           <WordMenus onSave={() => word.save()} />
         </>
       )}
@@ -148,6 +151,7 @@ async function opened(
   body = BODY,
   withStories = false,
   wrap = (editor: ReactElement) => editor,
+  analytics?: WordAnalytics,
 ) {
   const panels: (WordPanel | null)[] = [];
   /** What the window would leave if it closed now. */
@@ -171,6 +175,7 @@ async function opened(
       return true;
     },
     again: nothing,
+    ...(analytics && { onAct: analytics.onAct, onEdit: analytics.onEdit }),
   });
   const opening = {
     documentId: "d",
@@ -186,7 +191,7 @@ async function opened(
   await using cleanup = new AsyncDisposableStack();
   // The document panel has no app routes.
   const screen = cleanup.use(
-    await render(wrap(<Editor word={word} />), { container, router: false }),
+    await render(wrap(<Editor word={word} analytics={analytics} />), { container, router: false }),
   );
   const words = (text: string) =>
     [...container.querySelectorAll(".docx-pages [data-paragraph-id]")].find((each) =>
@@ -2101,4 +2106,44 @@ it("lets go of an editor that was left with only a draft, which is in storage", 
   // The only copy there is, or something on its way, holds it.
   expect(pendingWord({ ...word.view(), isKept: false }).isOurs).toBe(true);
   expect(pendingWord({ ...word.view(), isWaiting: true }).isOurs).toBe(true);
+});
+
+it("tells usage reports how each edit was started, once, and nothing that was written", async () => {
+  const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
+  const send = (name: string, properties: Record<string, unknown>) => {
+    events.push({ name, properties });
+    return true;
+  };
+  const analytics = new WordAnalytics(EnvironmentId.make("e"), "/SECRET", "SECRET.docx", send);
+  const { screen, placeCaret } = await opened(
+    { turn: 1 },
+    BODY,
+    false,
+    (editor) => editor,
+    analytics,
+  );
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard(" SECRET");
+  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+  await userEvent.keyboard("{Control>}b{/Control}");
+  // The change comes before its command here, and the last key was not typing.
+  await screen.getByRole("button", { name: /^Italic/u }).click();
+  await page.getByRole("menuitem", { name: "Align", exact: true }).click();
+  await page.getByText("Center", { exact: true }).click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() =>
+    expect(reader.editor!.snapshot().formatting?.alignment).not.toBe("center"),
+  );
+  analytics.close();
+  const summary = events.find(({ name }) => name === "office.session.ended")?.properties;
+  expect(summary).toMatchObject({
+    actions: ["type", "bold", "italic", "align", "undo"],
+    actionVia: ["keyboard", "keyboard", "toolbar", "menu", "keyboard"],
+    actionCounts: [1, 1, 1, 1, 1],
+    editOk: 5,
+    editProblems: 0,
+    typedKeys: 7,
+  });
+  expect(JSON.stringify(events)).not.toContain("SECRET");
 });

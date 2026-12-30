@@ -1226,6 +1226,74 @@ Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.
 
+## Word, PowerPoint and Excel
+
+One recorder ([`officeAnalytics.ts`](../../apps/web/src/scient/office/officeAnalytics.ts)) serves the
+three editors and their readers. `app` is `word`, `powerpoint` or `excel`; the closed lists of
+actions, reasons and file contents are in
+[`officeEvents.ts`](../../packages/scient-analytics/src/officeEvents.ts), and the event normalizer
+drops everything else. A name that is not listed becomes `other`, which means the list needs an
+entry.
+
+| Event                    | Sent                                                                                                                        | Properties                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `office.switch.observed` | By the server, once per app when it starts, once a day while it runs, and at each change                                    | `app`, `enabled`, `change` (`none`, `on`, `off`)                                                                                                                                                                                                                                                                                                                                                                                       |
+| `office.opened`          | Once per opening of a file in a reader or an editor, when it is ready, fails or is left before either                       | `app`, `surface` (`reader`, `editor`), `outcome` (`ready`, `failed`, `left`), `switch` (`on`, `off`, `unavailable`), `readyMs`, `shownMs`, `waitedMs`, `kept`, `limited`, `afterFailure`, `reason`, `failureOwner`, _file_, _client_                                                                                                                                                                                                   |
+| `office.session.started` | When an editor is ready and on screen, and again when someone goes on after a session ended by itself                       | `app`, `sessionRef`, `continued`, _client_                                                                                                                                                                                                                                                                                                                                                                                             |
+| `office.session.ended`   | One summary per session: the editor was left or closed, ten minutes passed without a key, click or scroll, or the app quits | `app`, `sessionRef`, `endedBy` (`reader`, `closed`, `idle`, `hidden`, `quit`), `visibleMs`, `activeMs`, `actions` with `actionVia` (`toolbar`, `menu`, `keyboard`, `page`) and `actionCounts` item by item, `otherActions`, for each step (`edit`, `save`, `draft`, `merge`, `copy`, `draw`) `<step>Ok`, `<step>Problems` and `<step>Recovered`, `saveP50Ms`, `saveMaxMs`, `typedKeys`, `typingP50Ms`, `typingP95Ms`, _file_, _client_ |
+| `office.problem`         | When a step fails or is refused, at most three times per session for one step, action and reason                            | `app`, `surface`, `sessionRef`, `step`, `result` (`failed`, `refused`, `withheld`), `reason`, `failureOwner`, `action`, `shown`, _file_, _client_                                                                                                                                                                                                                                                                                      |
+| `office.gave_up`         | Someone went to the reader, another program or a copy within two minutes of a problem that nothing had put right            | `app`, `sessionRef`, `how` (`reader`, `other-program`, `copy`), `step`, `result`, `reason`, `failureOwner`, `action`, `afterMs`, _client_                                                                                                                                                                                                                                                                                              |
+
+_File_ is `fileSize` (`under-100kb` to `over-20mb`), `items` (slides, sheets or, as the file itself
+says, pages: `1` to `over-50`), `contains` (a list from a closed set, such as `charts`,
+`pivot-tables`, `tracked-changes`, `comments`, `macros` or `right-to-left`) and `containsPartial`
+when a part was too large to look at. _Client_ is `route`, `clientOs` and `clientDeviceType`.
+
+**Contents never leave.** No text, value, formula, comment, name (file, folder, sheet, style,
+object, author), document or thread identifier, or error text is read into an event. `sessionRef`
+is random and made for one session. The file's facts are read in a worker from the names of its
+parts and a few fixed XML marks; only the closed names come back.
+
+**What the numbers mean**
+
+- `readyMs` is from the request until the file can be read (`reader`) or edited (`editor`);
+  `shownMs` is sent only where the first content shows before that. Neither is sent when the window
+  was hidden meanwhile. `kept` marks a document still in memory from a moment before: leave those
+  out of speed.
+- `editOk` counts accepted actions. A run of typing is one `type` action, ended by a pause of two
+  seconds or another action. `copy`, `find` and `save` are actions but not edits. Edits of an agent
+  are not here: `mcp.tool.invoked` has them (below).
+- `<step>Problems` counts every problem, including those over the cap of `office.problem`. Use it
+  for rates and `office.problem` for reasons; never add the two. `<step>Recovered` counts problems
+  after which the same step, and for an edit the same action, worked in that session.
+- A file that does not open is only in `office.opened`, never in `office.problem`.
+- `withheld` is something the person was not offered and not told about, such as an object on a
+  slide that cannot be selected. Nobody tried it, so it is in `office.problem` only and in no
+  `<step>Problems`. `shown` says whether there was a message.
+- `office.gave_up` can also name the step `open`: the file did not open and they went elsewhere.
+- `typingP50Ms` and `typingP95Ms` come from the browser's own Event Timing: from the key to the next
+  frame, in steps of 8 ms. The browser does not report frames within 16 ms, so `16` means 16 ms or
+  less. A browser without Event Timing sends neither.
+- `activeMs` adds up the time between keys and clicks in the editor when it is under 30 seconds.
+- Word saves by itself. `saveOk` counts each time the file caught up with the edits and
+  `saveP50Ms` is how long the server took to write it. PowerPoint and Excel count presses of Save.
+- Word's shortcuts reach the document without a command, so a change right after one is counted as
+  that shortcut's action, and as `other` when the shortcut is not listed in `wordAnalytics.ts`.
+
+**Agents** edit Word through `scient_word_edit` and `scient_word_undo`. Both are in
+`SCIENT_ACTION_TOOLS`, so each call is one `mcp.tool.invoked` with the reason of a refusal in
+`failureClass`; a call that changed the document but not yet the file has `outcome: ok` and
+`failureClass: word_not_saved`. The editor that shows the same document records nothing for it.
+
+**What stays uncounted.** A crash, a kill or a power cut loses the summary of the session in
+progress. It leaves an `office.session.started` without an `office.session.ended`, so the share of
+lost sessions is known and their contents are not. Quitting sends the summary first
+(`scient:quit`, `pagehide`), as far as the server still answers. A server restart ends what an open
+session can report. The first opening after a connection can be missed while the client still asks
+whether it may collect. A key that the Word engine itself ignores (in a locked field, say) is not a
+refusal here, as the engine does not say so. File actions outside the file panel, and what someone
+then does in Word, PowerPoint or Excel, are not seen.
+
 ## Compute sessions, packages, notebook runs and worktrees
 
 These answer whether Compute works for agents and people, and whose failure it is when it does not.

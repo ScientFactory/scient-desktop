@@ -68,6 +68,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut = true,
   displayMode = "toolbar",
   fileManagerAction = "open",
+  onOpened, // SCIENT-FORK
 }: {
   environmentId: EnvironmentId;
   openFavoriteEditorShortcutLabel: string | null;
@@ -78,6 +79,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   enableShortcut?: boolean;
   displayMode?: "toolbar" | "panel";
   fileManagerAction?: FileManagerAction;
+  onOpened?: () => void; // SCIENT-FORK: another program has it now.
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -121,6 +123,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       if (!opened) return false;
       markRemoteHintSeen();
       setPreferredEditor(editor);
+      onOpened?.(); // SCIENT-FORK
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
@@ -134,7 +137,11 @@ export const OpenInPicker = memo(function OpenInPicker({
       },
     });
     setPreferredEditor(editor);
-    return (await result)._tag === "Success";
+    // SCIENT-FORK:START
+    const isOpened = (await result)._tag === "Success";
+    if (isOpened) onOpened?.();
+    return isOpened;
+    // SCIENT-FORK:END
   };
 
   const backgroundThread = use(BackgroundThreadContext);

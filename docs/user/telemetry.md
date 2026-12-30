@@ -109,6 +109,18 @@ it.
   internet addresses (and for how long), Scient kept your processor busy while no
   agent was working (how busy and for how long), or it had to move misplaced
   window buttons. Never which addresses or programs were involved.
+- For Word and PowerPoint files you open in Scient: whether editing is switched
+  on in Settings → Labs, whether the file opened and how long that took, and how
+  long it was on your screen. When you edit: which actions you use from a fixed
+  list (for example bold, comment, add slide, undo), how often, and whether you
+  used the toolbar, a menu or the keyboard; how long saving takes and how quickly
+  typing shows; what failed or was refused and why, from a fixed list (for
+  example "the file changed meanwhile"); and whether you then turned to the
+  reader, another program or a copy. About the file itself: its size in ranges,
+  how many pages or slides it has in ranges, and whether it holds certain things,
+  such as comments, tracked changes, charts, macros or right-to-left text. Never
+  what the file says, what you type, or the names of files, folders, styles or
+  authors.
 - How many threads and projects you have. Only the numbers, never their names.
 - Your app version, operating system, device type and how you connected.
 - A random identifier for this installation. When available, it also links [feedback](./feedback.md)

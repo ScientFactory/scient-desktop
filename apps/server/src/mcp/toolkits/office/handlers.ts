@@ -1,11 +1,16 @@
 import type { OfficeAgentEdit, WordParagraph } from "@scientfactory/scient-office";
-import type { OfficeStatus } from "@t3tools/contracts/scientOffice";
+import { OfficeProblem, type OfficeStatus } from "@t3tools/contracts/scientOffice";
 import * as Effect from "effect/Effect";
 
 import { OfficeStore } from "../../../scient/office/OfficeStore.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
+import {
+  noteToolFailureClass,
+  WORD_NOT_SAVED,
+  withFailureClass,
+} from "../../../telemetry/ScientMcpAnalytics.ts";
 import { wordContext } from "./context.ts";
 import { viewWord, inspectionHint } from "./view.ts";
 import { ScientOfficeToolError, ScientOfficeToolkit } from "./tools.ts";
@@ -13,13 +18,36 @@ import { ScientOfficeToolError, ScientOfficeToolkit } from "./tools.ts";
 /** A copy another program wrote anew can differ in hundreds of places. */
 const MOST_NOT_ADDED = 50;
 
+/** The edits Scient's editor cannot make yet, or that it could not keep safe. The rest an agent can put right. */
+const OURS: ReadonlySet<string> = new Set([
+  "citation-or-field",
+  "linked-content",
+  "bookmark",
+  "table",
+  "busy",
+  "would-damage",
+  "check-failed",
+]);
+const THE_FILE: ReadonlySet<string> = new Set(OfficeProblem.literals);
+/** The refusal, with its reason as one closed word for usage reports. */
+const refusal = (message: string, code: string | undefined) => {
+  const error = new ScientOfficeToolError({ message });
+  if (code === undefined) return error;
+  const owner = OURS.has(code) ? "scient" : THE_FILE.has(code) ? "environment" : "input";
+  return withFailureClass(error, `word_${code}`, owner);
+};
 const failed = Effect.mapError(
-  (error: { readonly message: string }) => new ScientOfficeToolError({ message: error.message }),
+  (error: { readonly message: string; readonly code?: string | undefined }) =>
+    refusal(error.message, error.code),
 );
-const selectionError = (message: string) =>
-  new ScientOfficeToolError({
-    message: `${message} If the handle expired, check scient_word_context. Retry only for the same range and version using selection.handle and new. Never fall back to search or a paragraph rewrite.`,
-  });
+const selectionError = (message: string, code = "invalid") =>
+  refusal(
+    `${message} If the handle expired, check scient_word_context. Retry only for the same range and version using selection.handle and new. Never fall back to search or a paragraph rewrite.`,
+    code,
+  );
+/** The document has the edit and the file does not. The agent is told; so are usage reports. */
+const noteUnsaved = <A extends { readonly saved: boolean }>(done: A) =>
+  (done.saved ? Effect.void : noteToolFailureClass(WORD_NOT_SAVED)).pipe(Effect.as(done));
 const statusFields = ({ saved, saveProblem }: Pick<OfficeStatus, "saved" | "saveProblem">) => ({
   saved,
   ...(saveProblem === undefined ? {} : { saveProblem }),
@@ -72,10 +100,14 @@ const scope = Effect.gen(function* () {
 const editingAllowed = Effect.gen(function* () {
   const { wordEditingEnabled } = yield* (yield* ServerSettingsService).getSettings.pipe(failed);
   if (!wordEditingEnabled)
-    return yield* new ScientOfficeToolError({
-      message:
-        "This request changed nothing. Word editing is turned off on this machine in Settings → Labs → Word editing. Tell the user, who can turn it on. If you sent it before and got no answer, read the document: the earlier request may have been done.",
-    });
+    return yield* withFailureClass(
+      new ScientOfficeToolError({
+        message:
+          "This request changed nothing. Word editing is turned off on this machine in Settings → Labs → Word editing. Tell the user, who can turn it on. If you sent it before and got no answer, read the document: the earlier request may have been done.",
+      }),
+      "word_editing_off",
+      "environment",
+    );
 });
 
 export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
@@ -174,22 +206,28 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
         );
       const done = yield* store
         .replaceSelection(current, input.selection, replacement, input.path)
-        .pipe(Effect.mapError(({ message }) => selectionError(message)));
+        .pipe(Effect.mapError(({ message, code }) => selectionError(message, code)));
       const { edit } = done.result;
-      return { path: done.path, ...(edit === null ? {} : { edit }), ...doneFields(done) };
+      return yield* noteUnsaved({
+        path: done.path,
+        ...(edit === null ? {} : { edit }),
+        ...doneFields(done),
+      });
     }
     if (input.path === undefined)
-      return yield* new ScientOfficeToolError({
-        message: "Supply the project-relative path. For selected text send only selection and new.",
-      });
+      return yield* refusal(
+        "Supply the project-relative path. For selected text send only selection and new.",
+        "invalid",
+      );
     // Expand before the native request is keyed. Retries, suggested edits, stale
     // checks and undo then follow exactly the ordinary single-batch path.
     const edits: OfficeAgentEdit[] = [];
     if (input.edits === undefined) {
       if (paragraph === undefined || old === undefined || replacement === undefined)
-        return yield* new ScientOfficeToolError({
-          message: "Supply paragraph, old and new for one replacement, or an edits array.",
-        });
+        return yield* refusal(
+          "Supply paragraph, old and new for one replacement, or an edits array.",
+          "invalid",
+        );
       edits.push({
         op: "replace",
         paragraph,
@@ -203,25 +241,20 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
       replacement !== undefined ||
       occurrence !== undefined
     )
-      return yield* new ScientOfficeToolError({
-        message:
-          "Use either a single replacement or edits. In a batch, put paragraph, old, new and occurrence on each replacement. Keep dependsOn and suggest at the top level.",
-      });
+      return yield* refusal(
+        "Use either a single replacement or edits. In a batch, put paragraph, old, new and occurrence on each replacement. Keep dependsOn and suggest at the top level.",
+        "invalid",
+      );
     for (const item of input.edits ?? []) {
       if (item.op === "insert") {
         const { before, after, ...insert } = item;
         if (before !== undefined && after === undefined) edits.push({ ...insert, before });
         else if (after !== undefined && before === undefined) edits.push({ ...insert, after });
-        else
-          return yield* new ScientOfficeToolError({
-            message: "Choose before or after for an insertion.",
-          });
+        else return yield* refusal("Choose before or after for an insertion.", "invalid");
       } else if (item.op === "replaceAcross") {
         const { paragraphs, old, new: replacement, occurrence } = item;
         if (new Set(paragraphs).size !== paragraphs.length)
-          return yield* new ScientOfficeToolError({
-            message: "Use each paragraph ID only once in replaceAcross.",
-          });
+          return yield* refusal("Use each paragraph ID only once in replaceAcross.", "invalid");
         for (const paragraph of paragraphs)
           edits.push({
             op: "replace",
@@ -232,9 +265,10 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
           });
       } else edits.push(item);
       if (edits.length > 100)
-        return yield* new ScientOfficeToolError({
-          message: "Limit the batch to 100 edits including each replaceAcross paragraph.",
-        });
+        return yield* refusal(
+          "Limit the batch to 100 edits including each replaceAcross paragraph.",
+          "invalid",
+        );
     }
     const done = yield* store
       .edit({ cwd, path: input.path }, actor, edits, {
@@ -248,12 +282,18 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
       edit && !done.isRepeated && !done.superseded.length
         ? inspectionHint(edits, done.result.changed)
         : undefined;
-    return { ...(inspect && { inspect }), ...(edit === null ? {} : { edit }), ...doneFields(done) };
+    return yield* noteUnsaved({
+      ...(inspect && { inspect }),
+      ...(edit === null ? {} : { edit }),
+      ...doneFields(done),
+    });
   }),
   scient_word_undo: Effect.fn("ScientOfficeToolkit.undo")(function* (input) {
     yield* editingAllowed;
     const store = yield* OfficeStore;
     const { cwd, actor } = yield* scope;
-    return doneFields(yield* store.undo({ cwd, path: input.path }, actor, input.edit).pipe(failed));
+    return yield* noteUnsaved(
+      doneFields(yield* store.undo({ cwd, path: input.path }, actor, input.edit).pipe(failed)),
+    );
   }),
 });

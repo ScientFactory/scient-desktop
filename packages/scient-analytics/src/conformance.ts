@@ -1761,6 +1761,95 @@ export function buildAnalyticsConformanceFixture() {
       title: "PRIVATE-CONTENT",
     }),
   );
+  const officeFile = {
+    app: "word",
+    sessionRef: "0123456789abcdef",
+    route: "local",
+    clientOs: "macOS",
+    clientDeviceType: "desktop",
+    sizeBytes: 240_000,
+    itemCount: 12,
+    contains: ["comments", "tracked-changes", "tables"],
+  };
+  const officeProblem = {
+    app: "powerpoint",
+    sessionRef: "0123456789abcdef",
+    step: "edit",
+    result: "refused",
+    reason: "linked-objects",
+    action: "slide-delete",
+  };
+  // What a careless call site could pass: contents, names and paths under real and made-up keys.
+  const officeLeak = {
+    app: "PRIVATE-CONTENT.xlsx",
+    sessionRef: "PRIVATE-CONTENT",
+    reason: "PRIVATE-CONTENT",
+    action: "=SUM(PRIVATE-CONTENT)",
+    actions: ["bold", "=SUM(PRIVATE-CONTENT)"],
+    actionVia: ["toolbar", "PRIVATE-CONTENT"],
+    actionCounts: [2, 1],
+    contains: ["charts", "PRIVATE-CONTENT"],
+    step: "PRIVATE-CONTENT",
+    fileName: "PRIVATE-CONTENT",
+    formula: "=SUM(PRIVATE-CONTENT)",
+    author: "PRIVATE-CONTENT",
+  };
+  cases.push(
+    fixtureCase("ordinary", "office.switch.observed", {
+      app: "excel",
+      enabled: true,
+      change: "on",
+    }),
+    fixtureCase("ordinary", "office.opened", {
+      ...officeFile,
+      surface: "editor",
+      outcome: "ready",
+      switch: "on",
+      readyMs: 840,
+      kept: false,
+      afterFailure: false,
+    }),
+    fixtureCase("ordinary", "office.session.started", { ...officeFile, continued: false }),
+    fixtureCase("ordinary", "office.session.ended", {
+      ...officeFile,
+      endedBy: "reader",
+      visibleMs: 310_000,
+      activeMs: 95_000,
+      actions: ["type", "bold", "bold", "comment"],
+      actionVia: ["keyboard", "keyboard", "toolbar", "page"],
+      actionCounts: [21, 2, 1, 1],
+      editOk: 25,
+      editProblems: 1,
+      editRecovered: 1,
+      saveOk: 9,
+      saveProblems: 0,
+      saveRecovered: 0,
+      saveP50Ms: 35,
+      saveMaxMs: 80,
+      typedKeys: 640,
+      typingP50Ms: 16,
+      typingP95Ms: 40,
+    }),
+    fixtureCase("ordinary", "office.problem", {
+      ...officeFile,
+      ...officeProblem,
+      surface: "editor",
+      shown: true,
+    }),
+    fixtureCase("ordinary", "office.gave_up", {
+      ...officeProblem,
+      how: "other-program",
+      afterMs: 9_000,
+    }),
+    ...[
+      "office.switch.observed",
+      "office.opened",
+      "office.session.started",
+      "office.session.ended",
+      "office.problem",
+      "office.gave_up",
+    ].map((name) => fixtureCase("hostile", name, { ...officeLeak, ...privateProperties })),
+  );
   for (const { name, properties } of passThroughCases) {
     cases.push(fixtureCase("passthrough", name, { ...properties, ...privateProperties }));
   }

@@ -3,7 +3,7 @@ import type { EditorModule } from "@docx-editor.dev/core/contracts/modules";
 
 import { type Entry, isChange, wordVersion } from "../ordered/change.ts";
 import type { WordDraft } from "../ordered/drafts.ts";
-import type { HandledEditor } from "../ordered/hands.ts";
+import type { Acted, HandledEditor } from "../ordered/hands.ts";
 import { type Said, WordLine } from "../ordered/line.ts";
 import { OrderedSession, type Whereabouts } from "../ordered/session.ts";
 import { WordTree } from "../ordered/tree.ts";
@@ -30,6 +30,9 @@ export type WordEvent =
 export interface WordStatus {
   readonly saved: boolean;
   readonly saveProblem?: string | undefined;
+  /** The kind of `saveProblem`, and how long the last write took: for usage reports. */
+  readonly problem?: string | undefined;
+  readonly saveMs?: number | undefined;
   readonly recoveryWarning?: boolean;
   readonly notAdded: number;
 }
@@ -108,6 +111,8 @@ export interface WordView {
   /** An older Scient kept an edit that cannot be shown here. It stays in storage. */
   readonly hasUnread: boolean;
   readonly problem: string | null;
+  /** The kind of `problem`, where that is known. */
+  readonly problemCode?: string | undefined;
 }
 
 export interface WordClientOptions {
@@ -119,6 +124,10 @@ export interface WordClientOptions {
   readonly again: () => void;
   /** An edit was not made. What they wrote with it is a draft. */
   readonly onBlocked?: (why: Blocked) => void;
+  /** They gave a command. */
+  readonly onAct?: (acted: Acted) => void;
+  /** Something they did is in the document that shows. */
+  readonly onEdit?: () => void;
 }
 
 const bytesOf = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
@@ -265,7 +274,7 @@ export class WordClient {
       try {
         opening = openWord(file);
       } catch (cause) {
-        return this.#show({ problem: describe(cause) });
+        return this.#show({ problem: describe(cause), problemCode: "unreadable" });
       }
       const old = this.#view.opened;
       const before = { window: this.#window, letGo: this.#letGo };
@@ -356,6 +365,7 @@ export class WordClient {
         this.#show({ refused: null });
         changed();
         line.send(change);
+        this.#options.onEdit?.();
       },
       say: line.say,
       tell: (at) => {
@@ -368,6 +378,7 @@ export class WordClient {
         if (why.isKept !== true) this.#show({ refused: why.isStale ? "stale" : "other" });
         this.#options.onBlocked?.(why);
       },
+      onAct: this.#options.onAct,
     });
   }
   #ready() {
@@ -471,9 +482,9 @@ export class WordClient {
     this.#others.clear();
   }
   /** It could not connect. It goes on trying. */
-  fail(problem: string) {
+  fail(problem: string, problemCode?: string) {
     this.lost();
-    this.#show({ problem });
+    this.#show({ problem, problemCode });
   }
   close() {
     const { opened } = this.#view;

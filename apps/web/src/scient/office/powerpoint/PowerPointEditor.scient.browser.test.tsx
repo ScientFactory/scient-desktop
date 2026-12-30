@@ -1,3 +1,4 @@
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { useState, type ComponentProps } from "react";
 import { observeResize } from "~/lib/observeResize";
 import { addObject } from "./slides";
@@ -884,4 +885,79 @@ it("closes the choice of drafts when editing is turned off, and keeps them", asy
   await screen.rerender(view(true));
   await vi.waitFor(() => expect(onClose).toHaveBeenCalledExactlyOnceWith());
   expect(await drafts(key)).toHaveLength(2);
+});
+
+it("reports what was done, refused and not saved, and nothing the deck says or is called", async () => {
+  const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
+  const secret = "SECRET-NAME";
+  const doc = { ...file, cwd: `/${secret}`, path: `${secret}.pptx` };
+  await using screen = await render(
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={await example(secret)}
+        renderDeck={renderDeck}
+        sendAnalytics={(name, properties) => {
+          events.push({ name, properties });
+          return true;
+        }}
+        writable
+        onClose={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Edit Title").click();
+  await userEvent.keyboard(`{End} ${secret}`);
+  await userEvent.keyboard("{Escape}");
+  await button("Undo").click();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await expect.element(button("Edit Title")).toBeEnabled();
+  await button("More editing actions").click();
+  await page.getByRole("menuitem", { name: "Duplicate slide" }).click();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent(
+      "This slide has links, sections or objects that cannot safely be changed here.",
+    );
+  await button("Save").click();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent(
+      "Save unconfirmed. Your edits are here. Retry or download a copy from More.",
+    );
+  await button("Read").click();
+  await button("Discard").click();
+  await vi.waitFor(() => expect(events.map(({ name }) => name)).toContain("office.gave_up"));
+  await screen.unmount();
+  const received = events.map((event) => {
+    const { name, properties } = normalizeInheritedEvent(event.name, event.properties, {
+      appVersion: "0.6.50",
+      buildChannel: "stable",
+    })!;
+    return { name, ...properties };
+  });
+  expect(JSON.stringify([events, received])).not.toContain(secret);
+  expect(received.filter(({ name }) => name === "office.session.started")).toHaveLength(1);
+  const [summary, ...more] = received.filter(({ name }) => name === "office.session.ended");
+  expect(more).toEqual([]);
+  expect(summary).toMatchObject({
+    endedBy: "reader",
+    actions: ["type", "undo", "redo", "save"],
+    actionVia: ["keyboard", "toolbar", "keyboard", "toolbar"],
+    actionCounts: [1, 1, 1, 1],
+    editOk: 3,
+    editProblems: 1,
+    editRecovered: 0,
+    saveOk: 0,
+    saveProblems: 1,
+    typedKeys: secret.length + 1,
+  });
+  const problems = received.filter(({ name }) => name === "office.problem");
+  expect(problems).toMatchObject([
+    { step: "edit", result: "refused", action: "slide-duplicate", failureOwner: "scient" },
+    { step: "save", result: "failed", reason: "unconfirmed", failureOwner: "unknown" },
+  ]);
+  expect(received.at(-2)).toMatchObject({ name: "office.gave_up", how: "reader", step: "save" });
 });

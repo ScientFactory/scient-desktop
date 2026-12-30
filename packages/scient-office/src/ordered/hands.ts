@@ -5,7 +5,20 @@ import type { Blocked, Range } from "./window.ts";
 import type { Turn } from "./turn.ts";
 
 type Run = (...args: ReadonlyArray<never>) => unknown;
+/**
+ * A command the person gave and what came of it, for usage reports. By the engine's own names:
+ * nothing of what the command was given to write is in it.
+ */
+export interface Acted {
+  readonly type: string;
+  /** Which look, for a command that sets one. */
+  readonly mark?: string;
+  readonly isDone: boolean;
+  /** Why not, as the engine's code. */
+  readonly code?: string;
+}
 interface Command {
+  readonly mark?: string;
   readonly direction?: "ltr" | "rtl";
   readonly type: string;
   readonly keys?: ReadonlyArray<string>;
@@ -321,6 +334,7 @@ interface Options<Place> {
   readonly onInput: () => void;
   readonly onCompose: (isComposing: boolean) => void;
   readonly onBlocked: (why: Blocked) => void;
+  readonly onAct?: ((acted: Acted) => void) | undefined;
   /** So many things more wait that have no words. */
   readonly onWait: (by: 1 | -1) => void;
 }
@@ -374,6 +388,8 @@ export class Hands<Place> {
   /** What was there when the person said yes or no, while that is done. */
   seen: ReadonlyMap<string, string> | null = null;
   #isBlocked = false;
+  /** How many commands are being done inside one another. */
+  #depth = 0;
   /** The command that is done now has words, which are kept if it is refused. */
   hasWords = false;
 
@@ -519,11 +535,30 @@ export class Hands<Place> {
 
   // ── commands ───────────────────────────────────────────────────────────────────────────
 
+  /** Says what came of a command, once that is known. One that another one is made of says nothing. */
+  #tell(type: string, args: ReadonlyArray<unknown>, result: unknown) {
+    const { onAct } = this.#options;
+    if (onAct === undefined || this.#depth > 0) return;
+    const { ok, code } = (result ?? {}) as { readonly ok?: boolean; readonly code?: string };
+    const mark = (args[0] as Command | null)?.mark;
+    onAct({
+      type,
+      isDone: ok !== false,
+      ...(typeof mark === "string" && { mark }),
+      ...(ok === false && typeof code === "string" && { code }),
+    });
+  }
   #act(name: (typeof ACTS)[number], raw: Run, args: ReadonlyArray<unknown>): unknown {
     const { turn, isOpen, place } = this.#options;
     const type = name === "exec" ? (args[0] as Command).type : name;
     const run = (all: ReadonlyArray<unknown>) => {
-      const result = raw(...(all as ReadonlyArray<never>));
+      this.#depth += 1;
+      let result: unknown;
+      try {
+        result = raw(...(all as ReadonlyArray<never>));
+      } finally {
+        this.#depth -= 1;
+      }
       // Selecting the current direction can succeed without emitting a style operation.
       if (
         (type === "setParagraphDirection" ||
@@ -533,7 +568,12 @@ export class Hands<Place> {
         this.#options.onDirection();
       return result;
     };
-    if (this.#isPlaying || !isOpen()) return run(args);
+    if (SELECTS.test(type)) return run(args);
+    if (this.#isPlaying || !isOpen()) {
+      const is = run(args);
+      this.#tell(type, args, is);
+      return is;
+    }
     const words = wordsFor(name, args);
     /** Does it, with what the person meant. Null when that is not there any more. */
     const make = (pinned: Pinned) => {
@@ -556,7 +596,6 @@ export class Hands<Place> {
         if (this.#isBlocked && words !== "") this.#options.keepWords(words);
       }
     };
-    if (SELECTS.test(type)) return run(args);
     if (turn.number !== null) {
       const pinned = this.#pinned(type, args, false);
       turn.touch();
@@ -564,12 +603,16 @@ export class Hands<Place> {
       this.#remember(() => make(pinned));
       const is = make(pinned) ?? { ok: false };
       this.#again = null;
+      this.#tell(type, args, is);
       return is;
     }
     const isSlow = SLOW.test(type);
     if (!isSlow && !turn.isHeld) {
       const done = this.#try(() => run(args));
-      if (done !== null) return done.is;
+      if (done !== null) {
+        this.#tell(type, args, done.is);
+        return done.is;
+      }
     }
     const pinned = this.#pinned(type, args, true);
     const from = NAMES_IT.test(type) || DECIDES.test(type) ? null : place();
@@ -579,15 +622,29 @@ export class Hands<Place> {
       const now = cards.length === 0 ? null : this.#see().cards;
       return now !== null && cards.some((key) => !now.has(key));
     };
-    const what = { from, words, isGone, run: () => make(pinned) };
-    if (name === "executeImageCommand")
-      return new Promise((resolve) => this.#wait({ ...what, done: resolve }));
+    const what = {
+      from,
+      words,
+      isGone,
+      run: () => make(pinned),
+      done: (is: unknown) => this.#tell(type, args, is),
+    };
+    const later = () => {
+      const { promise, resolve } = Promise.withResolvers<unknown>();
+      const done = (is: unknown) => {
+        what.done(is);
+        resolve(is);
+      };
+      this.#wait({ ...what, done });
+      return promise;
+    };
+    if (name === "executeImageCommand") return later();
     // The Find panel needs the actual number of replacements once the turn
     // arrives. Keep the synchronous acknowledgement the editor expects.
     if (type === "replaceAllMatches")
       return {
         ok: true,
-        afterTurn: new Promise((resolve) => this.#wait({ ...what, done: resolve })),
+        afterTurn: later(),
       };
     this.#wait(what);
     return { ok: true };
@@ -602,10 +659,10 @@ export class Hands<Place> {
     const mode = editor.getEditingMode?.();
     const stop = from === null ? () => {} : follow(from);
     if (words === "") onWait(1);
-    const block = (why: string, isStale = false) => {
+    const block = (why: string, isStale = false, kind?: Blocked["kind"]) => {
       const isKept = words !== "";
       if (isKept) keepWords(words);
-      onBlocked({ why, isStale, isKept });
+      onBlocked({ why, isStale, isKept, ...(kind !== undefined && { kind }) });
       return { ok: false };
     };
     const later = (isLate: boolean) => {
@@ -615,7 +672,7 @@ export class Hands<Place> {
         const isLook = words === "";
         if (!(isLate ? isSame(from, isLook) : isThere(from) && isStill(from, isLook)))
           return block("the document changed", true);
-        if (!isIn) return block("what they wrote there still waits");
+        if (!isIn) return block("what they wrote there still waits", false, "waiting");
         if (isLook && editor.getEditingMode?.() !== mode)
           return block("they edit in another way now");
       }
@@ -642,7 +699,7 @@ export class Hands<Place> {
     };
     turn.do({
       run: (isLate) => end(() => later(isLate)),
-      drop: () => end(() => block("the editor closed")),
+      drop: () => end(() => block("the editor closed", false, "waiting")),
     });
   }
   /** Runs one command as an edit of its own. */
