@@ -5,6 +5,7 @@
  */
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
+  type WhatsAppGroup,
   type WhatsAppLinkState,
   type WhatsAppStatus,
   WhatsAppError,
@@ -34,6 +35,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import {
   invalidAction,
+  mentionedIn,
   prepareMessage,
   readPoll,
   type MessageAction,
@@ -61,9 +63,12 @@ import {
   readEnvelope,
   readExactMessage,
   readFailure,
+  readGroupParticipants,
   readGroups,
+  readLiveGroup,
   readMediaDownload,
   readMessages,
+  readResolvedContacts,
   recipientFor,
   sendFailure,
   sendUncertainError,
@@ -78,6 +83,7 @@ import {
 } from "./wacliProcess.ts";
 import { attachmentFileExtension } from "../../attachmentStore.ts";
 import { classifyTalkMedia, makeWhatsAppTranscriber } from "./talkAttachments.ts";
+import { conversionFor, makeOutgoingMedia } from "./outgoingMedia.ts";
 import { exportDigest, INLINE_AUDIO } from "./talkDelivery.ts";
 import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
@@ -89,16 +95,22 @@ const PROBE_TIMEOUT = Duration.seconds(90);
 const SEND_BUDGET_MS = 90_000;
 /** Keep the connection a moment after a send, so retry receipts are handled (wacli's default). */
 const POST_SEND_WAIT_MS = 2_000;
+/** A live group lookup skips the send queue; past this the saved member list answers instead. */
+const GROUP_LOOKUP_MS = 15_000;
+/** Addresses per `contacts resolve`, well inside every platform's argument limit. */
+const RESOLVE_BATCH = 200;
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 4096;
 /** Fetching one talk file: wacli downloads it (at most 100 MiB) before Scient can refuse it. */
 const MEDIA_TIMEOUT = Duration.minutes(2);
 /** Ids of talk messages Scient sent that it keeps, newest last. */
 const TALK_SENT_KEEP = 2_000;
-/** A file send's budget: uploading takes longer than a text. */
-const FILE_SEND_BUDGET_MS = 180_000;
-/** wacli's own default cap for one sent file; it reads the whole file into memory. */
-const TALK_FILE_MAX_BYTES = 100 * 1024 * 1024;
+/** WhatsApp's own limit for one document. */
+const SENT_FILE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+/** Past this a file always goes as a document: photos and videos shown inline are smaller. */
+const INLINE_FILE_MAX_BYTES = 100 * 1024 * 1024;
+/** A file send's budget: the wait and pacing, then an upload as slow as 2 Mbit/s. */
+const fileSendBudget = (bytes: number) => 180_000 + Math.ceil(bytes / 250);
 /** Types WhatsApp shows inline as a photo, video or audio; every other file goes as a document. */
 const INLINE_MEDIA = /^\.(?:jpe?g|png|mp4|3gp|mp3|m4a|aac|ogg|opus|amr)$/iu;
 /** How long the text of a send WhatsApp never confirmed still blocks the same owner text. */
@@ -167,6 +179,7 @@ function isOpusNote(bytes: Uint8Array) {
 const make = Effect.gen(function* () {
   const usage = yield* makeWhatsAppUsage;
   const transcribe = yield* makeWhatsAppTranscriber;
+  const convertOutgoing = yield* makeOutgoingMedia();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const install = yield* WacliInstall;
@@ -1063,6 +1076,7 @@ const make = Effect.gen(function* () {
     readonly to: string;
     readonly text: string;
     readonly replyTo?: string | undefined;
+    readonly mentions?: ReadonlyArray<string>;
     readonly start?: TalkSendGuard["start"];
   }) {
     return yield* delegateSend({
@@ -1076,6 +1090,7 @@ const make = Effect.gen(function* () {
         to: request.to,
         message: request.text,
         ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
+        ...(request.mentions?.length ? { mentions: request.mentions } : {}),
         allow_self: true,
         no_preview: true,
         timeout_ms: budget,
@@ -1103,7 +1118,7 @@ const make = Effect.gen(function* () {
       readonly start?: TalkSendGuard["start"];
       readonly sha256?: string;
       readonly asDocument?: boolean;
-      readonly voiceNote?: boolean;
+      readonly as?: "voice" | "sticker";
     }) {
       const link = yield* requireLink;
       if (link.connection !== "connected") return yield* notConnected;
@@ -1113,8 +1128,8 @@ const make = Effect.gen(function* () {
       const checkSize = (size: number) =>
         size === 0
           ? Effect.fail(fileProblem("The file is empty."))
-          : size > TALK_FILE_MAX_BYTES
-            ? Effect.fail(fileProblem("The file is larger than 100 MB."))
+          : size > SENT_FILE_MAX_BYTES
+            ? Effect.fail(fileProblem("The file is larger than WhatsApp's 2 GB limit."))
             : Effect.void;
       const info = yield* fileSystem.stat(request.path).pipe(Effect.mapError(() => fileUnreadable));
       if (info.type !== "File") return yield* fileProblem("That path isn't a file.");
@@ -1154,40 +1169,56 @@ const make = Effect.gen(function* () {
               )) !== request.sha256
             )
               return yield* fileProblem("The export changed. Check the file in Scient.");
-            if (request.voiceNote) {
-              // wacli accepts a .ogg extension by itself, including Vorbis files that
-              // WhatsApp cannot play as voice notes. Check the actual first packet.
-              const header = yield* fileSystem.open(staged, { flag: "r" }).pipe(
+            // wacli accepts a .ogg extension by itself, including Vorbis files that
+            // WhatsApp cannot play as voice notes. Check the actual first packet.
+            const playable =
+              request.as === "voice" &&
+              (yield* fileSystem.open(staged, { flag: "r" }).pipe(
                 Effect.flatMap((file) => file.readAlloc(512)),
                 Effect.scoped,
+                Effect.map((header) => Option.exists(header, isOpusNote)),
                 Effect.mapError(() => fileUnreadable),
+              ));
+            const kind =
+              playable || request.asDocument || Number(copied.size) > INLINE_FILE_MAX_BYTES
+                ? undefined
+                : conversionFor(extension, request.as);
+            const converted = kind && (yield* convertOutgoing(kind, staged, dir));
+            if (request.as === "voice" && !playable && !converted)
+              return yield* fileProblem(
+                "Voice notes need Ogg Opus audio, and this computer has no FFmpeg to convert it. Send it as a normal audio file instead.",
               );
-              const bytes = Option.getOrUndefined(header);
-              if (!bytes || !isOpusNote(bytes))
-                return yield* fileProblem("Voice notes require Ogg Opus audio.");
-            }
+            const sending = converted ?? staged;
+            const size = converted
+              ? Number(
+                  (yield* fileSystem.stat(converted).pipe(Effect.mapError(() => fileUnreadable)))
+                    .size,
+                )
+              : Number(copied.size);
+            const sentExtension = path.extname(sending);
             const sent = yield* delegateSend({
               to: request.to,
               text: request.caption,
-              budget: FILE_SEND_BUDGET_MS,
+              budget: fileSendBudget(size),
               start: request.start,
               request: (budget, deadline) => ({
                 version: 1,
-                kind: request.voiceNote ? "voice" : "file",
+                kind: request.as ?? "file",
                 to: request.to,
-                file: staged,
+                file: sending,
                 filename: name,
                 // wacli would send any image, video or audio type inline; phones show only these.
-                ...(request.voiceNote
-                  ? { ptt: true, mime: "audio/ogg; codecs=opus" }
+                ...(request.as !== undefined
+                  ? request.as === "voice" && { ptt: true, mime: "audio/ogg; codecs=opus" }
                   : request.asDocument ||
-                      !INLINE_MEDIA.test(extension) ||
-                      (INLINE_AUDIO.test(extension) && request.caption.trim() !== "")
+                      size > INLINE_FILE_MAX_BYTES ||
+                      !INLINE_MEDIA.test(sentExtension) ||
+                      (INLINE_AUDIO.test(sentExtension) && request.caption.trim() !== "")
                     ? { as: "document" }
                     : {}),
                 ...(request.caption.trim() === "" ? {} : { caption: request.caption }),
                 ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
-                max_size_bytes: TALK_FILE_MAX_BYTES,
+                max_size_bytes: SENT_FILE_MAX_BYTES,
                 timeout_ms: budget,
                 deadline_unix_ms: deadline,
                 post_send_wait_ms: POST_SEND_WAIT_MS,
@@ -1465,21 +1496,15 @@ const make = Effect.gen(function* () {
 
   // A few wacli commands cannot use the delegate. Drain calls under the link
   // lifecycle lock. Validate while sync is still up, then lend out the store.
-  const exclusive = <A>(
-    effect: Effect.Effect<A, WhatsAppToolError, Services>,
-    beforeDrain: Effect.Effect<void> = Effect.void,
-  ) =>
+  const exclusive = <A>(effect: Effect.Effect<A, WhatsAppToolError, Services>) =>
     control
       .withPermits(1)(
-        Effect.andThen(
-          beforeDrain,
-          agentCalls.withPermits(AGENT_CALLS)(
-            Effect.gen(function* () {
-              const link = yield* requireLink;
-              if (link.connection !== "connected") return yield* notConnected;
-              return yield* effect;
-            }),
-          ),
+        agentCalls.withPermits(AGENT_CALLS)(
+          Effect.gen(function* () {
+            const link = yield* requireLink;
+            if (link.connection !== "connected") return yield* notConnected;
+            return yield* effect;
+          }),
         ),
       )
       .pipe(Effect.provideContext(context));
@@ -1524,47 +1549,34 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const createGroup = exclusive(
-    Effect.gen(function* () {
-      const name = yield* nextGroupName;
-      const uncertain = new WhatsAppToolError({
-        code: "invalid-input",
-        message:
-          "Couldn’t confirm group creation. Check WhatsApp for a Scient group before trying again.",
-      });
-      const create = Effect.gen(function* () {
-        const cmd = yield* command(
-          ["--json", "groups", "create", `--name=${name}`, "--join-approval", "--locked"],
-          "groups create",
-        );
-        const output = yield* runWacli({
-          ...cmd,
-          timeout: PROBE_TIMEOUT,
-          maxStdoutBytes: MAX_STDOUT_BYTES,
-        });
-        const result = envelopeOf(output);
-        const data = result?.data;
-        if (
-          output.exitCode !== 0 ||
-          !result?.success ||
-          typeof data !== "object" ||
-          !data ||
-          !("JID" in data) ||
-          typeof data.JID !== "string" ||
-          !/^[0-9-]+@g\.us$/u.test(data.JID)
-        )
-          return yield* uncertain;
-        return { chat: data.JID, name };
-      });
-      return yield* pauseSync(create.pipe(Effect.mapError(() => uncertain)));
-    }),
-    // Setup has already consumed the verification code. Wait for the cooldown
-    // while sync still serves reads and sends, before taking their permits.
-    Effect.gen(function* () {
-      const remaining = resumeUntil - (yield* Clock.currentTimeMillis);
-      if (remaining > 0) yield* Effect.sleep(Duration.millis(remaining));
-    }),
-  );
+  const createGroup = Effect.gen(function* () {
+    yield* requireLink;
+    const name = yield* nextGroupName;
+    const uncertain = new WhatsAppToolError({
+      code: "invalid-input",
+      message:
+        "Couldn’t confirm group creation. Check WhatsApp for a Scient group before trying again.",
+    });
+    const reply = yield* dispatch({
+      to: name,
+      budget: SEND_BUDGET_MS,
+      request: (budget, deadline) => ({
+        version: 1,
+        kind: "group_create",
+        name,
+        group_locked: true,
+        group_join_approval: true,
+        timeout_ms: budget,
+        deadline_unix_ms: deadline,
+      }),
+    }).pipe(
+      // Not connected: nothing went out. Anything else may have made the group.
+      Effect.mapError((error) => (error.code === "not-connected" ? error : uncertain)),
+    );
+    const chat = reply.group?.JID;
+    if (!chat || !/^[0-9-]+@g\.us$/u.test(chat)) return yield* uncertain;
+    return { chat, name };
+  }).pipe(asAgentCall);
 
   const historyReply = Schema.decodeUnknownOption(
     Schema.Struct({
@@ -1628,48 +1640,65 @@ const make = Effect.gen(function* () {
     Schema.Struct({
       id: Schema.String,
       to: Schema.String,
-      target: Schema.optional(Schema.String),
       source: Schema.optional(Schema.String),
-      revoked: Schema.optional(Schema.Boolean),
       forwarded: Schema.optional(Schema.Boolean),
     }),
   );
-  // Use "delete" rather than "revoke": only delete requires a stored, outgoing
-  // message. The original is rechecked with sync stopped before a native forward.
-  const mutateMessage = (input: Target & ({ kind: "delete" } | { kind: "forward"; to: string })) =>
+  /** Deletes one of the account's own messages for everyone, through the running sync. */
+  const deleteMessage = Effect.fn("WhatsApp.deleteMessage")(function* ({ chat, id }: Target) {
+    const message = yield* exactMessage(chat, id);
+    if (message.deleted || message.reaction || !message.fromMe)
+      return yield* invalidAction("Delete only an available message sent by this account.");
+    // wacli deletes only when a person's phone and private addresses lead to the same message.
+    let alias: string | undefined;
+    if (!chat.endsWith("@g.us")) {
+      const resolved = yield* readReply(["contacts", "resolve", "--", chat], "contacts resolve");
+      if (!resolved.ok) return yield* failedRead;
+      const known = readResolvedContacts(resolved.data).get(chat);
+      alias = chat.endsWith("@lid") ? known?.jid : known?.lid;
+    }
+    const reply = yield* dispatch({
+      to: chat,
+      budget: SEND_BUDGET_MS,
+      request: (budget, deadline) => ({
+        version: 1,
+        kind: "delete_bound",
+        to: chat,
+        target_chat: chat,
+        ...(alias ? { target_alias: alias } : {}),
+        id,
+        timeout_ms: budget,
+        deadline_unix_ms: deadline,
+        post_send_wait_ms: POST_SEND_WAIT_MS,
+      }),
+    });
+    if (!reply.id?.trim() || reply.target !== id) return yield* sendUncertainError();
+    yield* rememberTalkSent(reply.id);
+    return { messageId: reply.id, to: chat };
+  }, Effect.uninterruptible);
+  // wacli has no delegated forward. The original is rechecked with sync stopped.
+  const forwardMessage = (input: Target & { readonly to: string }) =>
     exclusive(
       Effect.gen(function* () {
-        const { chat, id, kind } = input;
-        const to = kind === "delete" ? chat : recipientFor(input.to);
-        yield* requireLink;
-        if (!to || (kind === "forward" && to === chat))
+        const { chat, id } = input;
+        const to = recipientFor(input.to);
+        if (!to || to === chat)
           return yield* invalidAction("Choose one other chat as the destination.");
         const verify = Effect.gen(function* () {
           const msg = yield* exactMessage(chat, id);
-          if (msg.deleted || msg.reaction || (kind === "delete" && !msg.fromMe))
-            return yield* invalidAction(
-              kind === "delete"
-                ? "Delete only an available message sent by this account."
-                : "Choose an available text or attachment.",
-            );
+          if (msg.deleted || msg.reaction)
+            return yield* invalidAction("Choose an available text or attachment.");
           return msg;
         });
         const original = yield* verify;
         yield* waitForSpacing;
-        const args = [
-          "--json",
-          "messages",
-          kind,
-          `--chat=${chat}`,
-          `--id=${id}`,
-          ...(kind === "forward" ? [`--to=${to}`] : []),
-        ];
-        const cmd = yield* command(args, "messages " + kind).pipe(
-          Effect.mapError(() => notConnected),
-        );
+        const cmd = yield* command(
+          ["--json", "messages", "forward", `--chat=${chat}`, `--id=${id}`, `--to=${to}`],
+          "messages forward",
+        ).pipe(Effect.mapError(() => notConnected));
         const uncertain = new WhatsAppToolError({
           code: "send-uncertain",
-          message: `Couldn't confirm the ${kind} request. Check WhatsApp before retrying.`,
+          message: "Couldn't confirm the forward request. Check WhatsApp before retrying.",
         });
         return yield* pauseSync(
           Effect.gen(function* () {
@@ -1692,15 +1721,11 @@ const make = Effect.gen(function* () {
             if (!result?.success || output.exitCode !== 0) {
               const error = result?.error ?? "";
               if (
-                /cannot be forwarded|only text messages|already deleted|not sent by me/iu.test(
+                /cannot be forwarded|only text messages|already deleted|message has (?:incomplete|no) media (?:MIME )?metadata|is deleted|was deleted for me|media forwarding to channels/iu.test(
                   error,
-                ) ||
-                (kind === "forward" &&
-                  /message has (?:incomplete|no) media (?:MIME )?metadata|is deleted|was deleted for me|media forwarding to channels/iu.test(
-                    error,
-                  ))
+                )
               )
-                return yield* invalidAction("WhatsApp can't " + kind + " this message.");
+                return yield* invalidAction("WhatsApp can't forward this message.");
               if (/\b463\b/u.test(error)) return yield* sendFailure(error, to);
               return yield* uncertain;
             }
@@ -1708,23 +1733,20 @@ const make = Effect.gen(function* () {
             if (
               !data?.id.trim() ||
               // wacli may resolve a dialled number to its registered account.
-              // Groups, LIDs and deletes stay exact.
+              // Groups and LIDs stay exact.
               (data.to !== to &&
                 !(
-                  kind === "forward" &&
-                  to.endsWith("@s.whatsapp.net") &&
-                  /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(data.to)
+                  to.endsWith("@s.whatsapp.net") && /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(data.to)
                 )) ||
-              (kind === "delete"
-                ? !data.revoked || data.target !== id
-                : !data.forwarded || data.source !== id)
+              !data.forwarded ||
+              data.source !== id
             )
               return yield* uncertain;
             yield* rememberTalkSent(data.id);
             return { messageId: data.id, to: data.to };
           }).pipe(
             Effect.tapError((error) =>
-              kind === "forward" && error.code === "send-uncertain" && original.text.trim() !== ""
+              error.code === "send-uncertain" && original.text.trim() !== ""
                 ? rememberUnconfirmed(original.text)
                 : Effect.void,
             ),
@@ -1770,6 +1792,87 @@ const make = Effect.gen(function* () {
     agentSending.withPermits(1),
     asAgentCall,
   );
+
+  /** Asks WhatsApp through the running sync; undefined when it isn't there or doesn't answer. */
+  const liveGroup = Effect.fn("WhatsApp.liveGroup")(function* (chat: string) {
+    if ((yield* requireLink).connection !== "connected") return undefined;
+    const address = yield* delegateAddressNow;
+    const deadline = (yield* Clock.currentTimeMillis) + GROUP_LOOKUP_MS;
+    const outcome = yield* callDelegate(
+      address,
+      {
+        version: 1,
+        kind: "group_info",
+        to: chat,
+        timeout_ms: GROUP_LOOKUP_MS,
+        deadline_unix_ms: deadline,
+      },
+      GROUP_LOOKUP_MS + 2_000,
+    );
+    return outcome._tag === "Replied" ? readLiveGroup(outcome.reply, chat) : undefined;
+  });
+  const savedGroup = Effect.fn("WhatsApp.savedGroup")(function* (chat: string) {
+    const list = yield* readReply(["groups", "list", `--query=${chat}`, "--limit=20"], "groups");
+    const people = yield* readReply(
+      ["groups", "participants", "list", `--jid=${chat}`],
+      "groups participants list",
+    );
+    if (!list.ok || !people.ok) return yield* failedRead;
+    const found = readGroups(list.data).find((group) => group.jid === chat);
+    const members = readGroupParticipants(people.data, chat);
+    if (found === undefined || members === undefined || members.length === 0)
+      return yield* invalidAction(
+        "This group's members aren't on this computer yet. Try again when WhatsApp is connected.",
+      );
+    return {
+      name: found.name,
+      description: undefined,
+      adminsOnly: false,
+      members: members.map(({ jid, role }) => ({ jid, role, name: undefined })),
+    };
+  });
+  const group = Effect.fn("WhatsApp.group")(function* (chat: string) {
+    const link = yield* requireLink;
+    if (!/^[\d-]+@g\.us$/u.test(chat))
+      return yield* invalidAction("Give one group's JID from whatsapp_chats, ending in @g.us.");
+    const live = yield* liveGroup(chat).pipe(Effect.orElseSucceed(() => undefined));
+    const found = live ?? (yield* savedGroup(chat));
+    const known = new Map<string, { jid?: string | undefined; phone?: string; name?: string }>();
+    for (let from = 0; from < found.members.length; from += RESOLVE_BATCH) {
+      const reply = yield* readReply(
+        [
+          "contacts",
+          "resolve",
+          "--",
+          ...found.members.slice(from, from + RESOLVE_BATCH).map(({ jid }) => jid),
+        ],
+        "contacts resolve",
+      );
+      // Members without names are still worth having.
+      if (reply.ok)
+        for (const [input, { jid, phone, name }] of readResolvedContacts(reply.data))
+          known.set(input, { jid, ...(phone ? { phone } : {}), ...(name ? { name } : {}) });
+    }
+    const own = recipientFor(link.account);
+    return {
+      jid: chat,
+      name: found.name,
+      ...(found.description === undefined ? {} : { description: found.description }),
+      ...(found.adminsOnly ? { adminsOnly: true } : {}),
+      members: found.members.map((member) => {
+        const contact = known.get(member.jid);
+        const jid = contact?.jid ?? member.jid;
+        return {
+          jid,
+          name: contact?.name ?? member.name ?? "",
+          ...(contact?.phone ? { phone: contact.phone } : {}),
+          role: member.role,
+          ...(jid === own ? { you: true } : {}),
+        };
+      }),
+      live: live !== undefined,
+    } satisfies WhatsAppGroup;
+  }, asAgentCall);
 
   const changeChat = Effect.fn("WhatsApp.changeChat")(function* ({
     chat,
@@ -1858,14 +1961,13 @@ const make = Effect.gen(function* () {
       );
     }),
     attachment,
+    group,
     history,
     act,
     changeChat,
-    forward: Effect.fn("WhatsAppService.forward")((input) =>
-      mutateMessage({ ...input, kind: "forward" }),
-    ),
+    forward: Effect.fn("WhatsAppService.forward")((input) => forwardMessage(input)),
     deleteForEveryone: Effect.fn("WhatsAppService.delete")((input) =>
-      mutateMessage({ ...input, kind: "delete" }),
+      agentSending.withPermits(1)(asAgentCall(deleteMessage(input))),
     ),
     poll: Effect.fn("WhatsAppService.poll")((target) => asAgentCall(pollFor(target))),
     searchMessages: Effect.fn("WhatsAppService.searchMessages")(function* ({ query, chat, limit }) {
@@ -1883,7 +1985,7 @@ const make = Effect.gen(function* () {
       );
     }),
     sendText: Effect.fn("WhatsAppService.sendText")(
-      function* ({ to, text, replyTo }) {
+      function* ({ to, text, replyTo, mentions = [] }) {
         if (text.trim() === "" || text.length > MAX_TEXT_LENGTH) {
           return yield* new WhatsAppToolError({
             code: "invalid-input",
@@ -1898,8 +2000,10 @@ const make = Effect.gen(function* () {
               "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
           });
         }
+        const tagged = mentionedIn(text, mentions);
+        if (!Array.isArray(tagged)) return yield* tagged;
         return yield* Effect.uninterruptible(
-          delegateText({ to: recipient, text, replyTo }).pipe(
+          delegateText({ to: recipient, text, replyTo, mentions: tagged }).pipe(
             Effect.tap((result) => rememberTalkSent(result.messageId)),
           ),
         );
@@ -1907,42 +2011,52 @@ const make = Effect.gen(function* () {
       agentSending.withPermits(1),
       asAgentCall,
     ),
-    sendFile: Effect.fn("WhatsAppService.sendFile")(
-      function* ({ to, path: file, caption = "", replyTo, asDocument, voiceNote }) {
-        if (voiceNote && (asDocument || caption !== ""))
-          return yield* invalidAction(
-            "Voice notes have no caption and cannot be sent as documents.",
-          );
-        if (caption.length > MAX_TEXT_LENGTH) {
-          return yield* new WhatsAppToolError({
-            code: "invalid-input",
-            message: `The caption can have up to ${MAX_TEXT_LENGTH} characters.`,
-          });
-        }
-        const recipient = recipientFor(to);
-        if (recipient === undefined) {
-          return yield* new WhatsAppToolError({
-            code: "invalid-input",
-            message:
-              "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
-          });
-        }
-        // The file is copied privately for the send; the send and its record finish together.
-        const messageId = yield* Effect.uninterruptible(
-          delegateFile({
-            to: recipient,
-            path: file,
-            caption,
-            replyTo,
-            ...(asDocument ? { asDocument: true } : {}),
-            ...(voiceNote ? { voiceNote: true } : {}),
-          }).pipe(Effect.tap(rememberTalkSent)),
+    sendFile: Effect.fn("WhatsAppService.sendFile")(function* ({
+      to,
+      path: file,
+      caption = "",
+      replyTo,
+      asDocument,
+      voiceNote,
+      sticker,
+    }) {
+      if ((voiceNote || sticker) && (asDocument || caption !== "" || (voiceNote && sticker)))
+        return yield* invalidAction(
+          "Voice notes and stickers have no caption and cannot be sent as documents.",
         );
-        return { messageId, to: recipient };
-      },
-      agentSending.withPermits(1),
-      asAgentCall,
-    ),
+      if (caption.length > MAX_TEXT_LENGTH) {
+        return yield* new WhatsAppToolError({
+          code: "invalid-input",
+          message: `The caption can have up to ${MAX_TEXT_LENGTH} characters.`,
+        });
+      }
+      const recipient = recipientFor(to);
+      if (recipient === undefined) {
+        return yield* new WhatsAppToolError({
+          code: "invalid-input",
+          message:
+            "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
+        });
+      }
+      // The file is copied privately for the send; the send and its record finish together.
+      const send = Effect.uninterruptible(
+        delegateFile({
+          to: recipient,
+          path: file,
+          caption,
+          replyTo,
+          ...(asDocument ? { asDocument: true } : {}),
+          ...(voiceNote ? { as: "voice" as const } : sticker ? { as: "sticker" as const } : {}),
+        }).pipe(Effect.tap(rememberTalkSent)),
+      );
+      const info = yield* fileSystem.stat(file).pipe(Effect.mapError(() => fileUnreadable));
+      // The owner's messages wait for sends to record their ids. A long upload would hold them
+      // back for minutes, and what this device sent is stored without the owner as its sender.
+      const messageId = yield* Number(info.size) > INLINE_FILE_MAX_BYTES
+        ? send
+        : agentSending.withPermits(1)(send);
+      return { messageId, to: recipient };
+    }, asAgentCall),
     talk: {
       createGroup,
       checkpoint: () => talkCall(talkTransport.checkpoint()),

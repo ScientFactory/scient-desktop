@@ -1,4 +1,8 @@
-import { type WhatsAppStatus, WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
+import {
+  type WhatsAppSendResult,
+  type WhatsAppStatus,
+  WhatsAppToolError,
+} from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -97,6 +101,51 @@ const writes = <P, A>(
     ),
   );
 
+const filesOf = (file: string | ReadonlyArray<string>) =>
+  typeof file === "string" ? [file] : file;
+
+/** In order, the caption and quote on the first. What went stays reported when a later one fails. */
+const sendFiles = Effect.fn("WhatsAppTools.sendFiles")(function* (
+  whatsapp: WhatsAppService["Service"],
+  input: {
+    readonly to: string;
+    readonly files: ReadonlyArray<string>;
+    readonly text?: string | undefined;
+    readonly replyTo?: string | undefined;
+    readonly asDocument?: boolean | undefined;
+    readonly voiceNote?: boolean | undefined;
+    readonly sticker?: boolean | undefined;
+  },
+) {
+  const sent: Array<WhatsAppSendResult> = [];
+  for (const [index, path] of input.files.entries()) {
+    const result = yield* whatsapp
+      .sendFile({
+        to: input.to,
+        path,
+        ...(index === 0 ? { caption: input.text, replyTo: input.replyTo } : {}),
+        asDocument: input.asDocument,
+        ...(input.voiceNote ? { voiceNote: true } : {}),
+        ...(input.sticker ? { sticker: true } : {}),
+      })
+      .pipe(Effect.result);
+    if (result._tag === "Success") {
+      sent.push(result.success);
+      continue;
+    }
+    const first = sent[0];
+    if (first === undefined) return yield* result.failure;
+    return {
+      ...first,
+      messageIds: sent.map((s) => s.messageId),
+      notSent: { files: input.files.slice(index), reason: withCode(result.failure).message },
+    };
+  }
+  return input.files.length === 1
+    ? sent[0]!
+    : { ...sent[0]!, messageIds: sent.map((s) => s.messageId) };
+});
+
 export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
   whatsapp_status: reads(() =>
     requireWhatsApp.pipe(
@@ -153,11 +202,15 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((contacts) => ({ contacts })),
     ),
   ),
+  whatsapp_group: reads(({ chat }) =>
+    requireWhatsApp.pipe(Effect.flatMap((wa) => wa.group(chat).pipe(Effect.mapError(withCode)))),
+  ),
   whatsapp_react: writes((wa, input) => wa.act({ ...input, kind: "react" })),
   whatsapp_create_poll: writes((wa, input) => wa.act({ ...input, kind: "poll" })),
   whatsapp_vote: writes((wa, input) => wa.act({ ...input, kind: "vote" })),
   whatsapp_edit: writes((wa, input) => wa.act({ ...input, kind: "edit" })),
   whatsapp_chat_state: writes((wa, input) => wa.changeChat(input)),
+  whatsapp_pin: writes((wa, input) => wa.act({ ...input, kind: "pin" })),
   whatsapp_forward: writes((wa, input) => wa.forward(input)),
   whatsapp_delete: writes((wa, input) => wa.deleteForEveryone(input)),
   whatsapp_send: McpToolAccess.requiringGrantHere(
@@ -165,35 +218,48 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
     McpToolAccess.writesWithCapability(
       (input) =>
         requireWhatsApp.pipe(
-          Effect.flatMap((whatsapp) =>
-            (input.file !== undefined
-              ? whatsapp.sendFile({
-                  to: input.to,
-                  path: input.file,
-                  caption: input.text,
-                  replyTo: input.replyTo,
-                  asDocument: input.asDocument,
-                  ...(input.voiceNote ? { voiceNote: true } : {}),
-                })
-              : input.text !== undefined && !input.voiceNote
-                ? whatsapp.sendText({ to: input.to, text: input.text, replyTo: input.replyTo })
-                : Effect.fail(
-                    new WhatsAppToolError({
-                      code: "invalid-input",
-                      message: input.voiceNote
-                        ? "Give an Ogg Opus file for a voice note."
-                        : "Give the text to send, a file, or both.",
-                    }),
-                  )
-            ).pipe(Effect.mapError(withCode)),
-          ),
+          Effect.flatMap((whatsapp) => {
+            const { file, text, location, contact, replyTo, to } = input;
+            const alone = location ?? contact;
+            const invalid = (message: string) =>
+              Effect.fail(new WhatsAppToolError({ code: "invalid-input", message }));
+            if (alone !== undefined) {
+              // WhatsApp gives a pin or a card no room for words, tags or a quote.
+              if (file ?? text ?? replyTo ?? input.mentions ?? (location && contact))
+                return invalid("Send a location or a contact card on its own.");
+              return location
+                ? whatsapp.act({ ...location, kind: "location", chat: to })
+                : whatsapp.act({ ...contact!, kind: "contact", chat: to });
+            }
+            if (file !== undefined)
+              return input.mentions?.length
+                ? invalid("Tag people in a text, not in a file's caption.")
+                : sendFiles(whatsapp, { ...input, files: filesOf(file) });
+            if (input.voiceNote || input.sticker)
+              return invalid("Give the file for a voice note or a sticker.");
+            if (text === undefined) return invalid("Give the text to send, a file, or both.");
+            return whatsapp.sendText({
+              to,
+              text,
+              replyTo,
+              ...(input.mentions?.length ? { mentions: input.mentions } : {}),
+            });
+          }),
+          Effect.catchTags({ WhatsAppToolError: (error) => Effect.fail(withCode(error)) }),
         ),
       {
         // A file path reaches past a restricted thread's own sandbox.
-        fullAccessFor: (input) =>
-          input.file === undefined
-            ? undefined
-            : "Only a conversation with full access can send a file from this computer. Ask the user to send it, or to raise this conversation's access.",
+        approvalFor: (input) => {
+          if (input.file === undefined) return undefined;
+          const files = filesOf(input.file);
+          return {
+            key: "whatsapp-file",
+            state: JSON.stringify([input.to, files, input.text ?? ""]),
+            message: `Send ${files.length === 1 ? "this file" : `these ${files.length} files`} to ${input.to} on WhatsApp?\n${files.join("\n")}`,
+            unavailable:
+              "This conversation can't send a file from this computer, and its agent can't ask the user here. Ask the user to send it, or to raise this conversation's access.",
+          };
+        },
       },
     ),
   ),

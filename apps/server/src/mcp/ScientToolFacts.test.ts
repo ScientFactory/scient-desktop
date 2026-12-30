@@ -336,6 +336,7 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
     "whatsapp_edit",
     "whatsapp_forward",
     "whatsapp_history",
+    "whatsapp_pin",
     "whatsapp_react",
     "whatsapp_vote",
   ] as ReadonlyArray<string>,

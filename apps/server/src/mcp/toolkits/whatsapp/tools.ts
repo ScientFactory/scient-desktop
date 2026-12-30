@@ -7,6 +7,7 @@ import {
   WhatsAppChat,
   WhatsAppConnection,
   WhatsAppContact,
+  WhatsAppGroup,
   WhatsAppMessage,
   WhatsAppSendResult,
   WhatsAppToolError,
@@ -16,7 +17,13 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { ChatAction, Poll } from "../../../scient/whatsapp/agentActions.ts";
+import {
+  ChatAction,
+  ContactCard,
+  PinFor,
+  Place,
+  Poll,
+} from "../../../scient/whatsapp/agentActions.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -205,6 +212,22 @@ const ContactsTool = Tool.make("whatsapp_contacts", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
+const GroupTool = Tool.make("whatsapp_group", {
+  description: `Read one WhatsApp group: description, and every member's name, number and role. live=false means the list last saved here. ${OTHER_PEOPLES_CONTENT}`,
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    chat: Text.annotate({ description: "Group JID, ending in @g.us." }),
+  }),
+  success: WhatsAppGroup,
+  failure: WhatsAppToolFailure,
+  dependencies: readDependencies,
+})
+  .annotate(Tool.Title, "Read WhatsApp group")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const PollTool = Tool.make("whatsapp_poll", {
   description: `Read a stored WhatsApp poll, options, selection limit (0 means unlimited), counts and voters. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct(Target),
@@ -311,6 +334,21 @@ const ChatStateTool = Tool.make("whatsapp_chat_state", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const PinTool = Tool.make("whatsapp_pin", {
+  description:
+    "Pin one message at the top of its chat for everyone, or unpin it. In some groups only admins can. " +
+    ACTION_GUIDANCE,
+  parameters: Schema.Struct({ ...Target, for: PinFor }),
+  success: WhatsAppSendResult,
+  failure: WhatsAppToolFailure,
+  dependencies: sendDependencies,
+})
+  .annotate(Tool.Title, "Pin a WhatsApp message")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true);
+
 const ForwardTool = Tool.make("whatsapp_forward", {
   description:
     "Forward the specified message or file to one other chat. Verify the original and destination first. " +
@@ -344,9 +382,11 @@ const DeleteTool = Tool.make("whatsapp_delete", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const FilePath = Schema.String.check(Schema.isNonEmpty());
+
 const SendTool = Tool.make("whatsapp_send", {
   description:
-    "Send one WhatsApp text, or one file with an optional caption, from the user's account to one chat. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
+    "Send one WhatsApp text, or files with an optional caption, from the user's account to one chat, the user's own included. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered; notSent lists files left out. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     // A JID or one phone number: names and lists of recipients do not match.
@@ -362,18 +402,39 @@ const SendTool = Tool.make("whatsapp_send", {
       }),
     ),
     file: Schema.optional(
-      Schema.String.check(Schema.isNonEmpty()).annotate({
-        description: "Absolute path of one file to send, any type, up to 100 MB.",
+      Schema.Union([
+        FilePath,
+        Schema.Array(FilePath).check(Schema.isMinLength(1), Schema.isMaxLength(30)),
+      ]).annotate({
+        description:
+          "Absolute path of a file to send, or a list of up to 30. Any type, up to 2 GB; over 100 MB goes as a document.",
       }),
     ),
     voiceNote: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Send an Ogg Opus file as a playable voice note. No caption or asDocument.",
+        description: "Send audio as a playable voice note. No caption or asDocument.",
       }),
     ),
     asDocument: Schema.optional(
       Schema.Boolean.annotate({
         description: "Send a photo, video or audio as a document, in original quality.",
+      }),
+    ),
+    sticker: Schema.optional(
+      Schema.Boolean.annotate({ description: "Send a picture as a sticker. No caption." }),
+    ),
+    mentions: Schema.optional(
+      Schema.Array(Text).check(Schema.isMaxLength(100)).annotate({
+        description:
+          "Phone numbers or JIDs of people to tag in a group text. Write @<number> in the text for each, using the digits of that JID.",
+      }),
+    ),
+    location: Schema.optional(
+      Place.annotate({ description: "Send a map pin instead of text or files." }),
+    ),
+    contact: Schema.optional(
+      ContactCard.annotate({
+        description: "Send a contact card instead of text or files. Phones with country code.",
       }),
     ),
     replyTo: Schema.optional(
@@ -398,12 +459,14 @@ export const WhatsAppToolkit = Toolkit.make(
   HistoryTool,
   SearchTool,
   ContactsTool,
+  GroupTool,
   PollTool,
   ReactTool,
   CreatePollTool,
   VoteTool,
   EditTool,
   ChatStateTool,
+  PinTool,
   ForwardTool,
   DeleteTool,
   SendTool,

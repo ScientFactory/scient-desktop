@@ -2195,6 +2195,15 @@
     "openWorld": true,
     "destructive": false
   },
+  "whatsapp_group": {
+    "effect": "read",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_history": {
     "effect": "external-write",
     "approval": "ask",
@@ -2207,6 +2216,15 @@
   "whatsapp_messages": {
     "effect": "read",
     "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
+  "whatsapp_pin": {
+    "effect": "external-write",
+    "approval": "ask",
     "load": "deferred",
     "blocksOnPerson": false,
     "blocksOnThread": false,

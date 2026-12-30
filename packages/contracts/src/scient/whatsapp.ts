@@ -127,10 +127,38 @@ export const WhatsAppContact = Schema.Struct({
 });
 export type WhatsAppContact = typeof WhatsAppContact.Type;
 
+export const WhatsAppGroup = Schema.Struct({
+  jid: NonEmptyText,
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+  /** Only admins can send messages. */
+  adminsOnly: Schema.optional(Schema.Boolean),
+  members: Schema.Array(
+    Schema.Struct({
+      jid: NonEmptyText,
+      /** Empty when neither the contacts nor WhatsApp gave a name. */
+      name: Schema.String,
+      phone: Schema.optional(Schema.String),
+      role: Schema.Literals(["creator", "admin", "member"]),
+      /** The linked account itself. */
+      you: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  /** WhatsApp answered just now; otherwise the list this computer last saved. */
+  live: Schema.Boolean,
+});
+export type WhatsAppGroup = typeof WhatsAppGroup.Type;
+
 export const WhatsAppSendResult = Schema.Struct({
   /** WhatsApp accepted the message and gave it this id. Acceptance is not delivery. */
   messageId: NonEmptyText,
   to: NonEmptyText,
+  /** Several files, in order: each one's id. */
+  messageIds: Schema.optional(Schema.Array(NonEmptyText)),
+  /** The files left when one failed; the ones before it went. */
+  notSent: Schema.optional(
+    Schema.Struct({ files: Schema.Array(Schema.String), reason: Schema.String }),
+  ),
 });
 export type WhatsAppSendResult = typeof WhatsAppSendResult.Type;
 

@@ -64,7 +64,12 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
   },
   sendFile: (input) => {
     calls.push({ operation: "sendFile", input });
-    return Effect.succeed({ messageId: "F1", to: "972501234567@s.whatsapp.net" });
+    return input.path.includes("missing")
+      ? Effect.fail(new WhatsAppToolError({ code: "invalid-input", message: "Can't read it." }))
+      : Effect.succeed({
+          messageId: `F${calls.length}`,
+          to: "972501234567@s.whatsapp.net",
+        });
   },
 });
 
@@ -98,15 +103,22 @@ const callAs = (
   scope: McpInvocationContext.McpInvocationScope,
   name: string,
   args: Record<string, unknown>,
+  from: McpSchema.McpServerClient["Service"] = client,
 ) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    return yield* server
-      .callTool({ name, arguments: args })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+    return yield* server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, from),
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: from.clientId,
+          protocolVersion: from.protocolVersion,
+          clientCapabilities: from.clientCapabilities,
+        }),
+      ),
+    );
   });
 
 const call = (
@@ -137,6 +149,7 @@ const actions = {
   whatsapp_delete: target,
   whatsapp_forward: { ...target, to: "123456789@s.whatsapp.net" },
   whatsapp_chat_state: { chat: target.chat, action: "pin" },
+  whatsapp_pin: { ...target, for: "7d" },
   whatsapp_history: { chat: target.chat },
 };
 
@@ -163,10 +176,35 @@ it.effect(
         { operation: "delete", input: target },
         { operation: "forward", input: actions.whatsapp_forward },
         { operation: "changeChat", input: actions.whatsapp_chat_state },
+        { operation: "pin", input: actions.whatsapp_pin },
         { operation: "history", input: target.chat },
         { operation: "sendFile", input: { path: "/tmp/audio.ogg", voiceNote: true } },
       ]);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends a location or a contact card alone, and tags people only in a text", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const to = target.chat;
+    const location = { latitude: 32.1, longitude: 34.8, name: "Lab" };
+    const contact = { name: "Dana", phones: ["+972501234567"] };
+    yield* call("whatsapp_send", { to, location });
+    yield* call("whatsapp_send", { to, contact });
+    yield* call("whatsapp_send", { to, text: "@77 hi", mentions: ["77@lid"] });
+    for (const mixed of [
+      { location, text: "here" },
+      { location, contact },
+      { file: "/a.png", text: "@77", mentions: ["77@lid"] },
+      { sticker: true, text: "hi" },
+    ])
+      expect((yield* call("whatsapp_send", { to, ...mixed })).isError).toBe(true);
+    expect(calls).toMatchObject([
+      { operation: "location", input: { chat: to, ...location } },
+      { operation: "contact", input: { chat: to, ...contact } },
+      { operation: "sendText", input: { to, text: "@77 hi", mentions: ["77@lid"] } },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("sends to one recipient only", () =>
@@ -205,6 +243,35 @@ it.effect("sends one file with its caption, and refuses a send with neither", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("sends several files in order and says which were left when one fails", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const result = yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: ["/a.png", "/b.png", "/missing.png", "/d.png"],
+      text: "The charts",
+      replyTo: "Q",
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({
+      messageId: "F1",
+      to: "972501234567@s.whatsapp.net",
+      messageIds: ["F1", "F2"],
+      notSent: {
+        files: ["/missing.png", "/d.png"],
+        reason: "invalid-input: Can't read it.",
+      },
+    });
+    // Only the first carries the caption and the quote, and nothing follows the failure.
+    expect(calls.map((c) => c.input)).toMatchObject([
+      { path: "/a.png", caption: "The charts", replyTo: "Q" },
+      { path: "/b.png" },
+      { path: "/missing.png" },
+    ]);
+    expect(calls[1]?.input).not.toHaveProperty("caption");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(
@@ -226,16 +293,48 @@ const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provide(NodeServices.layer),
 );
 
-it.effect("sends a file only for a conversation with full access", () =>
+it.effect("asks before sending a file from a conversation below full access", () =>
   Effect.gen(function* () {
     calls.length = 0;
-    const refused = yield* call("whatsapp_send", {
-      to: "+972501234567",
-      file: "/Users/me/.ssh/id_ed25519",
-    });
+    const file = "/Users/me/.ssh/id_ed25519";
+    const send = { to: "+972501234567", file };
+    // This client can't ask anyone, so nothing goes.
+    const refused = yield* call("whatsapp_send", send);
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("can't ask the user");
     yield* call("whatsapp_send", { to: "+972501234567", text: "hi" });
-    expect(JSON.stringify(refused)).toContain("full access");
     expect(calls.map((c) => c.operation)).toEqual(["sendText"]);
+
+    calls.length = 0;
+    const questions: string[] = [];
+    const answered = (action: "accept" | "decline") =>
+      callAs(
+        threadScope(["whatsapp"]),
+        "whatsapp_send",
+        send,
+        McpSchema.McpServerClient.of({
+          ...client,
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+          getClient: Effect.succeed({
+            listRoots: () => Effect.die("unused"),
+            createMessage: () => Effect.die("unused"),
+            elicit: (request) =>
+              Effect.sync(() => {
+                questions.push(request.message);
+                return action === "accept"
+                  ? { action: "accept" as const, content: {} }
+                  : { action: "decline" as const };
+              }),
+          }),
+        }),
+      );
+    expect((yield* answered("decline")).isError).toBe(true);
+    expect(calls).toEqual([]);
+    expect((yield* answered("accept")).isError).toBe(false);
+    expect(calls).toMatchObject([{ operation: "sendFile", input: { path: file } }]);
+    // The person sees the whole path and where it goes.
+    expect(questions[0]).toContain(file);
+    expect(questions[0]).toContain("+972501234567");
   }).pipe(Effect.provide(layerRestricted)),
 );
 

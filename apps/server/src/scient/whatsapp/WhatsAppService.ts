@@ -2,6 +2,7 @@ import type {
   WhatsAppChat,
   WhatsAppContact,
   WhatsAppError,
+  WhatsAppGroup,
   WhatsAppMessage,
   WhatsAppSendResult,
   WhatsAppStatus,
@@ -81,16 +82,20 @@ export class WhatsAppService extends Context.Service<
       readonly query: string;
       readonly limit: number;
     }) => Effect.Effect<ReadonlyArray<WhatsAppContact>, WhatsAppToolError>;
+    /** One group the account is in, with its members. `chat` is the group's JID. */
+    readonly group: (chat: string) => Effect.Effect<WhatsAppGroup, WhatsAppToolError>;
     /** One text message to one chat, paced by the running connection. Never a list of recipients. */
     readonly sendText: (input: {
       readonly to: string;
       readonly text: string;
       readonly replyTo?: string | undefined;
+      /** People tagged in the text, which has `@` and each one's number. */
+      readonly mentions?: ReadonlyArray<string> | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     /**
      * One file from this computer to one chat, with an optional caption, paced like a text.
      * Photos, videos and audio WhatsApp shows inline go as such unless `asDocument`; every other
-     * file goes as a document. Up to 100 MB.
+     * file goes as a document, and so does any over 100 MB. Up to 2 GB.
      */
     readonly sendFile: (input: {
       readonly to: string;
@@ -99,6 +104,7 @@ export class WhatsAppService extends Context.Service<
       readonly replyTo?: string | undefined;
       readonly asDocument?: boolean | undefined;
       readonly voiceNote?: boolean | undefined;
+      readonly sticker?: boolean | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     /**
      * Owner-initiated requests and replies through the same connection. Absent where the service can't offer it.
