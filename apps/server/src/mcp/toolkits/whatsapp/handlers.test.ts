@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type WhatsAppStatus, WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,7 @@ import * as McpServer from "effect/ai/McpServer";
 import * as ServerConfig from "../../../config.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../../../scient/whatsapp/WhatsAppTalk.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -32,7 +33,24 @@ const client = McpSchema.McpServerClient.of({
 });
 
 const calls: Array<{ readonly operation: string; readonly input: unknown }> = [];
+const scientAccount = {
+  status: Effect.succeed({
+    state: { _tag: "Linked", account: "+222", connection: "connected" },
+    deviceName: "x",
+    platformSupported: true,
+  }),
+  sendText: (input: unknown) => {
+    calls.push({ operation: "scient", input });
+    return Effect.succeed({ messageId: "S", to: "77@lid" });
+  },
+} as unknown as NonNullable<WhatsAppService["Service"]["scient"]>;
 const layerWhatsAppMock = Layer.mock(WhatsAppService)({
+  scient: scientAccount,
+  status: Effect.succeed({
+    state: { _tag: "Linked", account: "+111", connection: "connected" },
+    deviceName: "x",
+    platformSupported: true,
+  }),
   forward: (input) => {
     calls.push({ operation: "forward", input });
     return Effect.succeed({ messageId: "F", to: input.to });
@@ -64,14 +82,55 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
   },
   sendFile: (input) => {
     calls.push({ operation: "sendFile", input });
-    return Effect.succeed({ messageId: "F1", to: "972501234567@s.whatsapp.net" });
+    return /missing|lost/u.test(input.path)
+      ? Effect.fail(
+          new WhatsAppToolError({
+            code: input.path.includes("lost") ? "send-uncertain" : "invalid-input",
+            message: "Can't read it.",
+          }),
+        )
+      : Effect.succeed({
+          messageId: `F${calls.length}`,
+          to: "972501234567@s.whatsapp.net",
+        });
+  },
+});
+
+const layerTalkMock = Layer.mock(WhatsAppTalk)({
+  command: (input, caller) => {
+    calls.push({ operation: caller ?? "", input });
+    return Effect.succeed({
+      enabled: true,
+      notify: true,
+      chats: [],
+      threads: [
+        {
+          id: ThreadId.make("t"),
+          title: "Notes",
+          project: "Thesis",
+          projectId: ProjectId.make("p"),
+          agent: "a",
+          permissions: "Full access",
+        },
+      ],
+      conversations: [
+        {
+          chat: "123456789@g.us",
+          name: "Lab",
+          kind: "group",
+          threadId: ThreadId.make("t"),
+          linked: true,
+          people: [{ jid: "77@lid", name: "Dana" }],
+        },
+      ],
+    });
   },
 });
 
 const layerTest = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-test-" })),
   Layer.provide(NodeServices.layer),
 );
@@ -98,15 +157,22 @@ const callAs = (
   scope: McpInvocationContext.McpInvocationScope,
   name: string,
   args: Record<string, unknown>,
+  from: McpSchema.McpServerClient["Service"] = client,
 ) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    return yield* server
-      .callTool({ name, arguments: args })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
+    return yield* server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, from),
+      Effect.provideService(
+        McpSchema.McpRequestContext,
+        McpSchema.McpRequestContext.of({
+          clientId: from.clientId,
+          protocolVersion: from.protocolVersion,
+          clientCapabilities: from.clientCapabilities,
+        }),
+      ),
+    );
   });
 
 const call = (
@@ -137,6 +203,7 @@ const actions = {
   whatsapp_delete: target,
   whatsapp_forward: { ...target, to: "123456789@s.whatsapp.net" },
   whatsapp_chat_state: { chat: target.chat, action: "pin" },
+  whatsapp_pin: { ...target, for: "7d" },
   whatsapp_history: { chat: target.chat },
 };
 
@@ -163,10 +230,71 @@ it.effect(
         { operation: "delete", input: target },
         { operation: "forward", input: actions.whatsapp_forward },
         { operation: "changeChat", input: actions.whatsapp_chat_state },
+        { operation: "pin", input: actions.whatsapp_pin },
         { operation: "history", input: target.chat },
         { operation: "sendFile", input: { path: "/tmp/audio.ogg", voiceNote: true } },
       ]);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("connects this thread by default and changes only the settings it was given", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const chat = target.chat;
+    const list = yield* call("whatsapp_connection", { action: "list" });
+    expect(list.structuredContent).toEqual({
+      enabled: true,
+      connections: [
+        {
+          chat,
+          name: "Lab",
+          threadId: "t",
+          thread: "Notes (Thesis)",
+          connected: true,
+          answers: "mention",
+          people: ["77@lid"],
+        },
+      ],
+    });
+    yield* call("whatsapp_connection", { action: "connect", chat });
+    yield* call("whatsapp_connection", { action: "update", chat, answers: "always", people: [] });
+    yield* call("whatsapp_connection", { action: "update", chat, follow: true });
+    yield* call("whatsapp_connection", { action: "disconnect", chat });
+    expect((yield* call("whatsapp_connection", { action: "connect" })).isError).toBe(true);
+    expect(calls.map((c) => c.input)).toEqual([
+      { action: "inspect" },
+      { action: "connect", chat, threadId },
+      { action: "chat", chat, answers: "always", people: [] },
+      { action: "chat", chat, watch: threadId },
+      { action: "disconnect", chat },
+    ]);
+    // The bridge learns which thread asks, to refuse someone else's request.
+    expect(calls.every((c) => c.operation === threadId)).toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends a location or a contact card alone, and tags people only in a text", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const to = target.chat;
+    const location = { latitude: 32.1, longitude: 34.8, name: "Lab" };
+    const contact = { name: "Dana", phones: ["+972501234567"] };
+    yield* call("whatsapp_send", { to, location });
+    yield* call("whatsapp_send", { to, contact });
+    yield* call("whatsapp_send", { to, text: "@77 hi", mentions: ["77@lid"] });
+    for (const mixed of [
+      { location, text: "here" },
+      { location, contact },
+      { file: "/a.png", text: "@77", mentions: ["77@lid"] },
+      { sticker: true, text: "hi" },
+    ])
+      expect((yield* call("whatsapp_send", { to, ...mixed })).isError).toBe(true);
+    expect(calls).toMatchObject([
+      { operation: "location", input: { chat: to, ...location } },
+      { operation: "contact", input: { chat: to, ...contact } },
+      { operation: "sendText", input: { to, text: "@77 hi", mentions: ["77@lid"] } },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("sends to one recipient only", () =>
@@ -177,6 +305,20 @@ it.effect("sends to one recipient only", () =>
       expect(refused).toBeInstanceOf(McpSchema.InvalidParams);
     }
     expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends from the user's number unless told to use Scient's", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    yield* call("whatsapp_send", { to: "77@lid", text: "hi" });
+    const result = yield* call("whatsapp_send", { to: "77@lid", text: "hi", account: "scient" });
+    expect(calls.map((c) => c.operation)).toEqual(["sendText", "scient"]);
+    expect(result.structuredContent).toMatchObject({ messageId: "S", from: "+222" });
+    expect((yield* call("whatsapp_status", {})).structuredContent).toMatchObject({
+      account: "+111",
+      scient: { account: "+222" },
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -205,6 +347,44 @@ it.effect("sends one file with its caption, and refuses a send with neither", ()
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("sends several files in order and says which were left when one fails", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const result = yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: ["/a.png", "/b.png", "/missing.png", "/d.png"],
+      text: "The charts",
+      replyTo: "Q",
+    });
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toEqual({
+      messageId: "F1",
+      to: "972501234567@s.whatsapp.net",
+      messageIds: ["F1", "F2"],
+      notSent: {
+        files: ["/missing.png", "/d.png"],
+        reason: "invalid-input: Can't read it.",
+      },
+    });
+    // Only the first carries the caption and the quote, and nothing follows the failure.
+    expect(calls.map((c) => c.input)).toMatchObject([
+      { path: "/a.png", caption: "The charts", replyTo: "Q" },
+      { path: "/b.png" },
+      { path: "/missing.png" },
+    ]);
+    expect(calls[1]?.input).not.toHaveProperty("caption");
+    // A file that may have arrived is never listed as left out.
+    const lost = yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: ["/a.png", "/lost.png", "/d.png"],
+    });
+    expect(lost.structuredContent).toMatchObject({
+      unconfirmed: "/lost.png",
+      notSent: { files: ["/d.png"] },
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(
@@ -221,21 +401,53 @@ const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
       ),
     ).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
   ),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-test-" })),
   Layer.provide(NodeServices.layer),
 );
 
-it.effect("sends a file only for a conversation with full access", () =>
+it.effect("asks before sending a file from a conversation below full access", () =>
   Effect.gen(function* () {
     calls.length = 0;
-    const refused = yield* call("whatsapp_send", {
-      to: "+972501234567",
-      file: "/Users/me/.ssh/id_ed25519",
-    });
+    const file = "/Users/me/.ssh/id_ed25519";
+    const send = { to: "+972501234567", file };
+    // This client can't ask anyone, so nothing goes.
+    const refused = yield* call("whatsapp_send", send);
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("can't ask the user");
     yield* call("whatsapp_send", { to: "+972501234567", text: "hi" });
-    expect(JSON.stringify(refused)).toContain("full access");
     expect(calls.map((c) => c.operation)).toEqual(["sendText"]);
+
+    calls.length = 0;
+    const questions: string[] = [];
+    const answered = (action: "accept" | "decline") =>
+      callAs(
+        threadScope(["whatsapp"]),
+        "whatsapp_send",
+        send,
+        McpSchema.McpServerClient.of({
+          ...client,
+          clientCapabilities: new McpSchema.ClientCapabilities({ elicitation: {} }),
+          getClient: Effect.succeed({
+            listRoots: () => Effect.die("unused"),
+            createMessage: () => Effect.die("unused"),
+            elicit: (request) =>
+              Effect.sync(() => {
+                questions.push(request.message);
+                return action === "accept"
+                  ? { action: "accept" as const, content: {} }
+                  : { action: "decline" as const };
+              }),
+          }),
+        }),
+      );
+    expect((yield* answered("decline")).isError).toBe(true);
+    expect(calls).toEqual([]);
+    expect((yield* answered("accept")).isError).toBe(false);
+    expect(calls).toMatchObject([{ operation: "sendFile", input: { path: file } }]);
+    // The person sees the whole path and where it goes.
+    expect(questions[0]).toContain(file);
+    expect(questions[0]).toContain("+972501234567");
   }).pipe(Effect.provide(layerRestricted)),
 );
 
@@ -257,7 +469,7 @@ const layerLinked = McpHttpServer.layerWhatsAppToolkit.pipe(
   ),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-linked-" })),
   Layer.provide(NodeServices.layer),
 );

@@ -91,6 +91,7 @@ import { OverleafSync } from "../scient/overleaf/OverleafSync.ts";
 import { OfficeStore } from "../scient/office/OfficeStore.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../scient/whatsapp/WhatsAppTalk.ts";
 // SCIENT-FORK:END
 
 // Registration only stores tool definitions, so the handlers' services are never called.
@@ -167,6 +168,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(OverleafSync)({}),
   Layer.mock(OfficeStore)({}),
   Layer.mock(WhatsAppService)({}),
+  Layer.mock(WhatsAppTalk)({}),
   Layer.mock(ScientServerSettings)({
     committedCustomModels: () => ({ revision: 0, connections: [] }),
   }),

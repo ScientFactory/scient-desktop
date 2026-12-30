@@ -347,6 +347,7 @@ import {
 } from "../scient/sidebar/SidebarNewThreadRow";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
+import { handleWhatsAppMenuAction, whatsAppMenuItem } from "../scient/extensions/whatsAppMenu";
 import { favoriteMenuItem, handleFavoriteMenuAction } from "../scient/sidebar/favoriteMenu";
 import {
   handleOpenInNewWindowMenuAction,
@@ -3981,6 +3982,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 sectionMenu: sectionMenuFor([thread]),
                 openInNewWindow: openInNewWindowMenuItem(messages),
                 browserProfileMenu,
+                whatsAppMenu: whatsAppMenuItem(threadRef, messages),
                 favoriteMenu: favoriteMenuItem(favoriteThreadKeys.has(threadKey), messages),
                 // SCIENT-FORK:END
                 confirmsDelete: confirmThreadDelete,
@@ -4001,6 +4003,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (await handleSectionMenuAction(clicked.value, [threadRef], position)) return;
         if (handleConversationExportMenuAction(clicked.value, threadRef)) return;
         if (handleShareLinkMenuAction(clicked.value, threadRef)) return;
+        if (handleWhatsAppMenuAction(clicked.value, threadRef)) return;
         if (handleOpenInNewWindowMenuAction(clicked.value, threadRef)) return;
         if (await handleBrowserProfileMenuAction(clicked.value, threadRef)) return;
         if (handleFavoriteMenuAction(clicked.value, [threadRef])) return;

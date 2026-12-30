@@ -124,6 +124,9 @@ const buttonVariants = cva(
           "border-transparent bg-secondary text-secondary-foreground [:active,[data-pressed]]:bg-secondary/80 [:hover,[data-pressed]]:bg-secondary/90",
         selected:
           "border-transparent bg-accent/60 text-foreground [:hover,[data-pressed]]:bg-accent",
+        // SCIENT-FORK:START — an always gray action that darkens under the pointer.
+        soft: "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent bg-foreground/5 text-foreground [:hover,[data-pressed]]:bg-foreground/10",
+        // SCIENT-FORK:END
         "selected-strong":
           "[--control-icon-color:currentColor] border-foreground/40 bg-foreground/20 text-foreground font-semibold inset-shadow-[0_1px_2px_--theme(--color-black/16%)] [:hover,[data-pressed]]:bg-foreground/25 dark:bg-foreground/25 dark:[:hover,[data-pressed]]:bg-foreground/30",
         "warning-outline":

@@ -81,6 +81,28 @@ it.effect(
         assert.equal((yield* again.lookup("phone-a"))?.threadId, thread);
         assert.equal(yield* fs.readFileString(file), "Personal preferences");
         assert.isUndefined(yield* again.lookup("phone-b"));
+        const settings = {
+          storeId: "store",
+          checkpoint: "1",
+          chat: "phone-a",
+          self: "phone-a",
+          since: 1,
+          notify: false,
+          threadId: thread,
+          seen: [],
+          sent: [],
+          jobs: [],
+          answered: [],
+        };
+        yield* home.setOff("phone-a", settings);
+        assert.isTrue(yield* again.isOff("phone-a"));
+        assert.deepEqual(yield* again.stateBefore("phone-a"), settings);
+        assert.isFalse(yield* again.isOff("phone-b"));
+        yield* again.setOff("phone-a");
+        assert.isTrue(yield* home.isOff("phone-a"));
+        assert.isUndefined(yield* home.stateBefore("phone-a"));
+        yield* again.clearOff("phone-a");
+        assert.isFalse(yield* home.isOff("phone-a"));
         assert.notEqual(yield* again.ensure("phone-b"), id);
         const config = yield* ServerConfig.ServerConfig;
         const managed = path.join(config.baseDir, "projects");
@@ -128,9 +150,9 @@ Remove guidance comments as they are replaced by meaningful project content.
         );
         yield* fs.writeFileString(path.join(root, "LESSONS.md"), "My lessons");
         yield* fs.remove(path.join(root, "MEMORY.md"));
-        yield* home.upgrade("phone-a", unrelated.id);
+        yield* home.upgrade("phone-b");
         assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
-        yield* home.upgrade("phone-a", id);
+        yield* home.upgrade("phone-a");
         assert.include(yield* fs.readFileString(project), "from your phone");
         assert.equal(yield* fs.readFileString(file), "Personal preferences");
         assert.equal(yield* fs.readFileString(path.join(root, "LESSONS.md")), "My lessons");
@@ -139,7 +161,7 @@ Remove guidance comments as they are replaced by meaningful project content.
           "scient_project_list",
         );
         yield* fs.remove(path.join(root, "MEMORY.md"));
-        yield* home.upgrade("phone-a", id);
+        yield* home.upgrade("phone-a");
         assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
         const before = yield* fs.readDirectory(managed);
         const failure = new ProjectInvalidError({ projectId: id, detail: "test failure" });

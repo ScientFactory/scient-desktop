@@ -281,6 +281,7 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "whatsapp_messages",
   "whatsapp_chats",
   "whatsapp_contacts",
+  "whatsapp_group",
   "scient_compute_run",
   // Running a project file is as much a run as a snippet; before this only its failures counted.
   "scient_compute_run_file",

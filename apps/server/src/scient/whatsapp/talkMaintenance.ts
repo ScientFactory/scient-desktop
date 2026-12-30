@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fingerprints protect edits and suppress duplicate reviews.
 import * as NodeCrypto from "node:crypto";
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WhatsAppError } from "@t3tools/contracts/scient/whatsapp";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
 import { safeNote, type Note, type TalkMemory } from "./talkMemory.ts";
-import type { Destination, TalkThreads } from "./talkThreads.ts";
+import { destination, type TalkThreads } from "./talkThreads.ts";
 
 export const day = 86_400_000;
 export const Maintenance = Schema.Struct({
@@ -77,7 +77,7 @@ const decision = Schema.fromJsonString(
 );
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 type Entry = { file: FileName; line: number; text: string };
-type Scope = { id: string; route: Destination; chat: string };
+type Scope = { id: string; threadId: ThreadId; chat: string };
 export const makeMaintenance = Effect.gen(function* () {
   const workspace = yield* WorkspaceFileSystem;
   const generator = yield* TextGeneration;
@@ -91,13 +91,11 @@ export const makeMaintenance = Effect.gen(function* () {
   ) {
     const seen = new Map<Signal, Set<string>>();
     const updates: { id: string; notes: readonly Note[] }[] = [];
-    for (const { route, id, chat } of scopes) {
+    for (const { threadId, id, chat } of scopes) {
       const notes = yield* memory.read(id);
       if (!notes.length) continue;
-      const shell = yield* threads
-        .select(route.threadId)
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (!shell || shell.projectId !== route.projectId || shell.worktreePath) continue;
+      const shell = yield* threads.select(threadId).pipe(Effect.orElseSucceed(() => undefined));
+      if (!shell) continue;
       for (const note of notes) {
         if (!note.signal || note.pinned) continue;
         const chats = seen.get(note.signal) ?? new Set<string>();
@@ -109,7 +107,7 @@ export const makeMaintenance = Effect.gen(function* () {
         .filter((n) => n.kind === "follow-up" && !n.pinned)
         .map((n) => RunId.make(n.source));
       if (!ids.length) continue;
-      const status = yield* threads.delegationStatus(route, ids);
+      const status = yield* threads.delegationStatus(destination(shell), ids);
       const revised = notes.map((n) => {
         if (n.kind !== "follow-up" || n.pinned) return n;
         const value = status.get(n.source);

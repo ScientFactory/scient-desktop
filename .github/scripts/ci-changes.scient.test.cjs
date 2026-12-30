@@ -210,6 +210,8 @@ test("the Ghostty rebuild skips shared files that it does not read, and nothing 
     "pnpm-lock.yaml",
     "package.json",
     "apps/web/package.json",
+    "scient-extensions-seams.json",
+    "third-party-licenses.config.json",
     ".github/scripts/ci-changes.cjs",
   ];
   assert.equal(decide(shared, packages, false).outputs.rust, true);
