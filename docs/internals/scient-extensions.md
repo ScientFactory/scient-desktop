@@ -67,7 +67,20 @@ store, else none. Each route's state comes from the agent's own inventory:
 Account app routes are `connected` or a step away (`connect`, `sign-in`).
 Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
-inventory yet is `checking`. "Works with" lists the agents that have the service
+inventory yet is `checking`, and `unavailable` once nothing more is waited for.
+A page that scans the inventory waits for its scan. Pages opened without
+`loadProviderInventory` (Discover, categories, a store's full list) scan nothing:
+the server reads each agent when the change feed is subscribed and reports only
+what it read, so a failed read is silent. There `useAgentCheckWaits` gives each
+agent that lacks its plugins or its servers one wait in `agentCheckWaits`, from
+when it first shows up that way, for 40 seconds (`AGENT_CHECK_WAIT_MS`, above the
+server's longest read). **Check again** starts a new wait, which its own failure
+ends at once; a check that answers without the missing field leaves it to end at
+its time. A wait that ended shows `unavailable` until the agent reports, and an
+agent that reported is forgotten. An account route that is `unavailable` keeps a
+link to its ChatGPT or claude.ai page: the account's apps are unknown, not absent.
+The page does not run a check of its own on opening: that would repeat the
+server's read on every first visit. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
 The Discover row's **Connect**, the same whether or not an agent has the service, opens
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,
@@ -164,7 +177,7 @@ access.
   or registry entry, Scient plugin, provider plugin and provider MCP server. The
   header carries the entry's identity and its primary action (Add, Remove,
   Uninstall, or who manages it). Below it, cards:
-  - **Connection** (connectors) — status with Sign in or Reconnect, Test, the
+  - **Connection** (connectors) — status with Sign in (Sign in again in its menu), Test, the
     Use with agents switch, Agents (all agents or selected agents) and
     Projects (all projects or selected projects). A connector's
     optional `agents` list is stored on its record; delivery skips other agents
@@ -282,9 +295,12 @@ vendor MCP endpoint (https)
 
 ### Persistent state
 
-`<stateDir>/scient-extensions.json` (versioned schema, formats 2–4,
+`<stateDir>/scient-extensions.json` (versioned schema, formats 2–5,
 atomic write; unreadable entries preserved and written back; a failed load
-never overwrites the file). The reader refuses a file over 4 MiB, so every
+never overwrites the file). The file is written in the oldest format that keeps
+what it holds, so an older build refuses a file it would misread: 3 once a
+connector names its agents, 4 with account labels or project choices, 5 with
+extra request headers. The reader refuses a file over 4 MiB, so every
 write is checked first: a change whose complete encoded file (preserved
 entries included) would exceed 4 MiB fails with `limit-reached` and nothing
 changes, and a format-1 migration that would exceed it is kept in memory
@@ -368,7 +384,45 @@ backed by the credential port, following MCP authorization 2025-11-25:
    sign-in on the existing connector. Its name, projects and agents stay in
    place. Startup and Undo also repair older records marked as missing a key
    despite having no configured credential.
+   A service may answer the handshake without sign-in and still refuse a tool
+   call or a stream. The probe then says nothing about its sign-in, so the
+   refused answer's `WWW-Authenticate` hints are saved with the connector
+   (`auth.challenge`, empty when it gave none) and every sign-in starts from
+   them; with none, sign-in starts from the service's own address. Without a
+   saved challenge an open probe means no sign-in is needed. Rules:
+   - Only the address that was asked: `ConnectorOutbound` marks an answer that
+     a followed redirect brought (`cameAfterRedirect`), and such an answer
+     still asks for sign-in but leaves no challenge. A saved move drops it.
+   - Hints go on to discovery and into the sign-in page's address, so one
+     that repeats a header marked as a key, plain or encoded, is dropped
+     before it is stored, and again when a header save marks a key. An issuer
+     may grant the scope it was asked for, so the scopes a sign-in is shown
+     with (`auth.scopes`) drop such a scope too, at the callback and at a
+     header save.
+   - While a challenge is kept, an open handshake does not connect it again,
+     whatever a header save changes: a save never compares typed values with
+     saved ones. The summary says `refusedCall` while it has no sign-in, and
+     the person's **Try without sign-in** (`ConnectorUpdateInput.withoutSignIn`,
+     alone in its update) checks the handshake once and, if it still asks for
+     no sign-in, uses the connector without one. No call is repeated.
+   - An open probe's answer is applied only to the record that was probed
+     (same revision, address and sign-in state), so a sign-in, a header change
+     or a move that lands during the probe is never undone by it.
+   - Sign in follows hints only while the connector is still the record it
+     probed. It checks revision and address before discovery starts and again
+     before it returns the sign-in page's address; overtaken, it says the
+     connector changed and drops only that sign-in.
+   - Connecting without sign-in (Try without sign-in, an open probe at Sign
+     in, the check after a header save) is saved under the lifecycle lock a
+     callback saves its grant under, and voids every sign-in begun before it:
+     one still starting, a pending callback, and a callback already
+     exchanging its code (`ConnectorOAuthFlows.voidConnector`). A refusal
+     after that asks anew.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
+   When neither exists and the sign-in can't start, the error says the service
+   has no sign-in Scient can find and names the other routes (a request header,
+   or adding it again with an API key): a 401 with no metadata is usually a
+   server that takes a key.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and
    is enabled only once a Scient-controlled HTTPS client metadata document is
@@ -404,7 +458,15 @@ client, so the callback is always reachable without a desktop-side relay. The
 `state` is the only authority on the callback; the PKCE verifier never leaves
 the server, so a leaked code is useless. DCR registrations are stored per
 `(issuer, redirect_uri)` and re-registered when the origin changes (this avoids
-Synara's port-change breakage).
+Synara's port-change breakage). A registration is reused, and a new one kept,
+only when the metadata names as issuer the server it was fetched for (RFC 8414
+§3.3, ignoring a trailing slash). The service chooses that server, and the SDK
+does not compare the two, so a claimed issuer alone would send one server's
+client secret to another server's token endpoint. A server whose metadata
+names another issuer, or that publishes none (its token endpoint is then only
+guessed from its origin), still signs in, with a new registration each time.
+Both are compatibility exceptions: RFC 8414 asks for exact equality and for
+mismatched metadata to be rejected.
 
 ### Outbound safety
 
@@ -445,8 +507,9 @@ uses one policy:
   new address needs a new sign-in, so its token never goes there.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
   upstream exchanges per connector. A full connector answers busy instead
-  of queueing. The hosted request scope owns the permit until the body ends
-  or the request is cancelled, even before the first body read.
+  of queueing. The request scope owns the permit, for a hosted service and a
+  local program alike, until the body ends or the request is cancelled, even
+  before the first body read.
 - A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
   upstream body bytes, before headers too. A GET stream has a 30-minute lease,
   then ends so the client reconnects. Any other request keeps a 5-minute
@@ -547,9 +610,21 @@ address, its probe and its test, never to a sign-in server. The record keeps the
 values are one connector-owned vault entry (`kind: "header"`), deleted with the connector.
 Those marked as keys join the redaction set. `credentialFor` merges them under the sign-in
 or key, so an extra header never replaces it, and a refreshed sign-in's retry sends them again.
-`Authorization` is always the key: Add moves it there. No redirect carries them. Changing them
+`Authorization` is always the key: Add moves it there. A name is an HTTP token of at most 64
+characters (`CONNECTOR_HEADER_NAME` in the contract): the forms, the contract and the runtime
+apply that one rule, so a form refuses a name before it sends anything. No redirect carries
+them. Changing them
 cuts running calls and sessions, since they can name another tenant; it is saved on its own,
-never with other changes. A connector that has them is never taken for a duplicate of another
+never with other changes. Saved values are read only for a header sent without a value, so
+unreadable ones can still be replaced. After the save a connector that it left not connected is
+checked once with the new headers, unless the record has changed since (a call may use them
+before the check, and its refusal stands): a key connector as Test does, which connects it when the
+service answers or records the refusal again, and one that never signed in by its handshake,
+which connects it without a sign-in if the headers open it (not one whose call was refused:
+see Try without sign-in above). The save stands either way, and
+a check that could not be made becomes the connector's error, for both kinds: a timeout, a
+busy or non-MCP answer, or a move (its new address is left out when it repeats a header key).
+A connector that has them is never taken for a duplicate of another
 connection to its address. State with headers has format 5, which older builds refuse to load
 or write, so none drops them.
 
@@ -780,9 +855,16 @@ Streamable HTTP:
   replace files atomically under the host's lock. A revision check fences
   delayed replies after invalidation. Entries expire after four hours or a
   shorter server TTL. A changed launch, list change notice, startup failure,
-  Restart, setup edit, Turn off or Remove invalidates discovery. When the
+  Restart, setup edit, Turn off or Remove invalidates discovery. A program that
+  stopped or could not start invalidates it without the change notice: a chat
+  answered from memory starts no copy until its own next request. Only the digest
+  of each list stays on disk, until a list is saved over it or the connector is
+  cleared, and those chats stay on record, so a later tool change or Restart
+  still advances the revision and reaches them, also after a start that failed
+  in between. When the
   saved list is unusable, the program starts and its real list is compared with
-  the old one: only a different list counts as a tool change.
+  the old one: only a different list counts as a tool change, and the order of
+  the tools does not.
 - **Start with every chat** in Edit setup sets `local.startWithEveryChat`.
   When absent it defaults to the manifest's
   `_meta["com.scientfactory.scient"].startWithEveryChat`, otherwise false.
@@ -801,7 +883,13 @@ Streamable HTTP:
   list is kept for the agent's next `tools/list`. The program can negotiate an
   older supported MCP version on stdio. On a miss every other agent, including Test, waits for the real handshake.
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
-  minute) stop the process tree. Copies set to start with every chat skip the idle sweep. Up to 8 processes per connector and 32 total
+  minute) stop the process tree. Copies set to start with every chat skip the idle sweep.
+  A revoked provider session stops every copy its agent opened, those included
+  and all together (`endProviderSession`, from the session registry's `onRevoke`),
+  and a request of that session still on its way opens nothing (the host
+  remembers the last 4,096 ended sessions); an expired one stops none, since it
+  can be revived. A request whose own session was closed while it waited in the
+  host starts nothing. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server
@@ -894,7 +982,8 @@ on Scient's Node) instead of the program: it lists the manifest's declared tools
 and answers every call with what is missing and to call `scient_connector_setup`.
 `extensions.connectors.update` with `localSetup` (the page's Edit setup) and the
 agent tool `scient_connector_setup` save answers and keys and restart the
-connector. The agent's next request in the same session reaches the newly
+connector. A setting sent empty is cleared; one left out is kept. The agent's
+next request in the same session reaches the newly
 configured program. `scient_connector_setup` saves plain answers the agent
 collected in chat; each missing key goes through `scient_account_add`'s private
 secret card, or links a matching saved key without one; `replaceKeys` asks again for
@@ -1489,7 +1578,12 @@ characters, no `--` or `..`), a wrongly typed field, or (from 1.1.0) a malformed
 Unknown fields, and 1.1.0 fields in a 1.0.0 manifest, are reported and ignored.
 A component file whose `$schema` names another version than `plugin.json`'s
 (§10.1), or that is malformed, turns off only that component. A bad server, hook
-event or handler is skipped. Every non-fatal problem is shown on the plugin's
+event or handler is skipped. So is a server whose name is blank: the spec does not
+rule it out, but a connector and the name agents call it by need one. The installed
+copy keeps the package's `mcp.json` as it is, and a build before this skip reads the
+blank key as a server and can then not list Extensions: remove such a plugin before
+going back to that build. Every
+non-fatal problem is shown on the plugin's
 page as a note, sent as `AgentPluginNote` data that the page words in the reader's
 language. The spec limits neither the size of `plugin.json` nor the number of
 servers, so only the package limits below apply. Servers follow the spec's rules:
@@ -1576,7 +1670,25 @@ plugin page.
 Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
 definition. An update keeps a connector whose key is unchanged, with its
 sign-in; this also carries a hosted connector across the move from a
-`scient.plugin.json` bundle to an Agent Plugins package of the same id.
+`scient.plugin.json` bundle to an Agent Plugins package of the same id. A stdio
+server whose definition changed keeps its connector by name, as an edit of the
+installed copy does: the id, on/off state, agents, projects and the name agents
+know stay, and `followPlugin` gives it the new launch. A hosted server is its
+address, so one that moves under the same name (or a server that changes type)
+gets a new connector. Known limit: that connector has a new connector's settings
+(on, for every agent and project), whatever the person chose for the old one, and
+a project's choice of account for the old address does not cover the new one.
+Carrying those over exactly needs one write in `ConnectorRuntime.addFromPlugin`
+that reads the old record, applies `choicesAfterMove` and makes the new one.
+The connectors an update drops are passed as `retiring`: they do not count
+against the connector limit while the new ones are made, and keep their server
+names until they are removed, so a name never says two connectors if that removal
+fails. The new connector of a server that moved under the label `Acme` is
+therefore `acme_2`, and stays so. Only a plugin replaced by a different one
+passes its connectors as `replacing`, which frees their names as well. `retiring`
+holds only when the dropped connectors are sure to be removed: while an unreadable
+record pauses cleanup (Reconciliation) they stay, turned off, so nothing is
+passed and they keep their places too.
 
 ### Earlier `scient.plugin.json` bundles
 
@@ -1607,6 +1719,14 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   hooks only. Desktop never passes the package as `--plugin-dir`.
 - Before reusing an idle owner, the adapter compares its launch snapshot with
   current roots, digests and data paths, including an initially empty set.
+  Each comparison reads the agent's `agentPlugins` again. After a restart a
+  session can start before the first check of the agent; the provider status
+  cache restores `agentPlugins` with the version it was read from, and a session
+  that started without it is replaced once the check reports hook support. The
+  driver starts from the same saved status, so a first runtime-info read that fails
+  keeps what that version reported, and working hooks are not taken away. Support
+  is tied to a known version: saved or read while the version was unknown, it is
+  neither restored nor remembered, because two unknown versions need not be one build.
   The existing replacement path waits for active and background work to finish.
   Independent native installations remain under the provider's control.
 - Hook events are kept by format. A provider row's `hookEvents` are those in Claude
@@ -1621,7 +1741,14 @@ hosted HTTPS connectors. Their records omit `format` and refer to
 
 A provider plugin with a local Agent Plugins package offers **Add to Scient**.
 The install RPC resolves `{ instanceId, pluginId, cwd? }` through the provider's
-listing and uses the same installer. When Scient has the package already, the button is
+listing and uses the same installer. Codex's listing rows carry no folder, so its
+folder comes from `listPluginRoots` for the same instance, workspace and id. The
+contents RPC reads `agentPlugin` for the page from that same folder, listed fresh
+so a version upgraded outside Scient is the one compared
+(`PluginContents.ts`), not from Codex's store, which answers for the machine and
+finds no folder for a cached package without skills. When the store does not list
+the plugin, as for one installed in a workspace only, the folder's contents are
+shown. When Scient has the package already, the button is
 **Update in Scient**, shown only if the agent's copy has a newer version. **Scient copy**
 describes the installed copy's switch. An online entry without a folder cannot be copied.
 
@@ -1675,7 +1802,11 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **State.** Installed plugins are recorded in `<stateDir>/scient-plugins.json`
   (versioned, atomic write, unreadable entries preserved and written back; an
   unreadable file is never overwritten and pauses changes), including the
-  connectors each plugin created. Ownership of a connector is dropped only when
+  connectors each plugin created. Every record is encoded with its schema before a
+  write, so a record the next start could not read fails the change with
+  `invalid-input` and nothing is saved. A record with a blank `publisher`, which a
+  build before that check saved for a blank author name, loads as "Not stated".
+  Ownership of a connector is dropped only when
   a complete connector inventory (no `state-unreadable` or
   `connector-record-unreadable` diagnostic) confirms it is gone; while the
   connector store is degraded ownership is kept, and changes to a plugin's own
@@ -1696,9 +1827,14 @@ text generation keeps refusing to run while global hooks or MCP config exist
   The `scient` name and `scient.` prefix are reserved.
 - **Lifecycle.** Every change is serialized and, once past read-only
   validation, runs uninterruptibly to completion. Reinstalling keeps owned
-  connectors whose key is unchanged, including their sign-in and enabled state.
+  connectors whose key is unchanged, and those of stdio servers whose definition
+  changed, including their sign-in and enabled state.
   New connectors are added before commit. Dropped ones lose their grant at
-  commit and reconciliation removes them afterwards. A server Scient cannot add
+  commit and reconciliation removes them afterwards. That removal, and the one a
+  failed install makes of what it added, is the plugin's (`removedBy: "plugin"`):
+  nothing is kept for Undo, neither a `removed` entry nor a local connector's
+  history record, since Undo could only bring back a connector the plugin no longer
+  owns. Removing the plugin keeps none either. A server Scient cannot add
   becomes a diagnostic and the rest installs. If a step fails, added connectors
   are rolled back and the new folder is removed. Revoking (disabling a
   plugin, or reinstalling a disabled one) happens before the record commits;
@@ -1720,9 +1856,15 @@ text generation keeps refusing to run while global hooks or MCP config exist
 - **Reconciliation.** At startup and before every change, plugin-sourced
   connectors are converged on the committed records: connectors no record owns
   (left by a crash or a failed rollback) are removed; connectors of a disabled
-  or unverified plugin are disabled; while the state file or any record is
-  unreadable, ownership is unknown and plugin connectors are disabled rather
-  than removed. Staging folders, unreferenced copies (of packages only at startup)
+  or unverified plugin are disabled; while the state file is unreadable,
+  ownership is unknown and plugin connectors are disabled rather than removed.
+  An unreadable record that shows whose it is makes only that plugin's connectors,
+  folders and data unknown, and cleanup goes on for the others. It shows that when
+  its id is a plugin id, its `directory` and `dataDirectory` carry that id, and the
+  connectors it lists are that plugin's. Any other unreadable record pauses cleanup
+  for all, and so does a readable one whose folders carry another id: a damaged id
+  must not give up the record's own copy, data and connectors.
+  Staging folders, unreferenced copies (of packages only at startup)
   and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
   finish is reported as a diagnostic and retried on the next change; the
   connector stays denied meanwhile by grant-time eligibility.

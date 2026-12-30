@@ -98,7 +98,7 @@ describe("Oh My Pi session cursor", () => {
     }),
   );
 
-  it.effect("refuses changed workspace, home/profile, protocol, and major version", () =>
+  it.effect("refuses changed scope, protocol, and unqualified major upgrades", () =>
     Effect.gen(function* () {
       const current = identity();
       const cursor = makeOmpSessionCursor({
@@ -117,7 +117,9 @@ describe("Oh My Pi session cursor", () => {
         }).pipe(Effect.flip);
 
       expect(ompMajorCompatible("18.2.8", "18.9.0")).toBe(true);
-      expect(ompMajorCompatible("18.2.8", "19.0.0")).toBe(false);
+      expect(ompMajorCompatible("18.2.8", "19.0.0")).toBe(true);
+      expect(ompMajorCompatible("19.8.16", "18.22.2")).toBe(false);
+      expect(ompMajorCompatible("19.8.16", "20.0.0")).toBe(false);
       // A product that resumes earlier releases' sessions goes forward across any major, never back.
       expect(ompMajorCompatible("18.22.0", "19.0.1", true)).toBe(true);
       expect(ompMajorCompatible("18.22.0", "23.4.0", true)).toBe(true);
@@ -128,7 +130,7 @@ describe("Oh My Pi session cursor", () => {
       );
       expect(yield* reject(identity({ profileIdentity: "work" }))).toContain("home or profile");
       expect(yield* reject(current, 1)).toContain("protocol");
-      expect(yield* reject(current, 2, "19.0.0")).toContain("major");
+      expect(yield* reject(current, 2, "20.0.0")).toContain("major");
     }),
   );
 

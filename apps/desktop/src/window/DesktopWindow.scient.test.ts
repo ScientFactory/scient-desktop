@@ -46,6 +46,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
+import { ActivationWindow } from "../scient/multiWindow/appWindows.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
@@ -103,8 +104,12 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     session,
     getURL: vi.fn(() => ""),
     getZoomFactor: vi.fn(() => 1),
+    getZoomLevel: vi.fn(() => 0),
+    setZoomLevel: vi.fn(),
+    setIgnoreMenuShortcuts: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isLoadingMainFrame: vi.fn(() => false),
+    mainFrame: { isDestroyed: () => false, visibilityState: "visible" },
     on: vi.fn(),
     once: vi.fn(),
     openDevTools: vi.fn(),
@@ -274,6 +279,7 @@ const makeHarness = Effect.fnUntraced(function* (
         Layer.mock(PreviewManager.PreviewManager)({
           getBrowserSession: () => Effect.succeed({} as Electron.Session),
           setMainWindow: () => Effect.void,
+          reapplyZoom: () => Effect.void,
           prepareWebview: () => Effect.void,
           isBrowserPartition: (partition) => partition.startsWith("persist:scient-next-preview-"),
         }),
@@ -465,6 +471,57 @@ describe("DesktopWindow.openNewWindow", () => {
           [new URL("#/settings/general", mainUrl).href],
         );
         assert.strictEqual(Option.getOrThrow(yield* Ref.get(harness.mainWindow)), added.window);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("pop-out input follows its opener after another app window gets focus", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, undefined, { platform: "linux" });
+      const [first, other, popout] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        first.emitContents("did-create-window", popout.window, { frameName: "t3-thread-popout:1" });
+        assert.isTrue(yield* windows.openNewWindow());
+        const preventDefault = vi.fn();
+        popout.emitContents(
+          "before-input-event",
+          { preventDefault },
+          {
+            type: "keyDown",
+            key: "w",
+            control: true,
+            isAutoRepeat: true,
+          },
+        );
+        assert.equal(preventDefault.mock.calls.length, 1);
+        assert.deepEqual(
+          vi.mocked(popout.window.webContents.setIgnoreMenuShortcuts).mock.lastCall,
+          [true],
+        );
+        popout.emitContents("zoom-changed", {}, "in");
+        yield* Effect.yieldNow;
+        assert.deepEqual(vi.mocked(first.window.webContents.setZoomLevel).mock.lastCall, [0.5]);
+        assert.equal(vi.mocked(other.window.webContents.setZoomLevel).mock.calls.length, 0);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("notification activation waits for the requesting window's first paint", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const [first, other] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        assert.isTrue(yield* windows.openNewWindow());
+        other.listener("ready-to-show")();
+        yield* Ref.set(harness.revealed, []);
+        yield* windows.activate.pipe(Effect.provideService(ActivationWindow, first.window));
+        assert.deepEqual(yield* Ref.get(harness.revealed), []);
+        first.listener("ready-to-show")();
+        assert.deepEqual(yield* Ref.get(harness.revealed), [first.window]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -119,6 +119,11 @@ allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` can
 plain HTTP addresses: they go through Scient Connect, or a Tailscale HTTPS address if you turned
 one on.
 
+During a Scient Connect outage, direct routes discovered through Connect can keep working for up
+to a day if both devices support this, you stay signed in and the host's tunnel stays up.
+Otherwise those routes stop working within an hour. To see why a connection failed, open the
+machine in **Settings → Environments** and choose **Details** or **What went wrong** on mobile.
+
 Every connection still has to sign in, and only private addresses are answered. Direct
 connections use plain HTTP, though: a sign-in copied from one is useless to anyone else, but
 someone who can watch the network could read what is sent. On a network you do not trust, turn
@@ -133,6 +138,10 @@ Sharing & access** shows how many are in use, and says so when a new computer
 doesn't fit. To free a place, select **Manage tunnels**, then **Deregister** a
 computer you no longer use, and turn Scient Connect on again.
 
+Your other devices remove that computer the next time they check your account.
+Connections you added separately stay available. Restarting the computer does not
+add it back. Link it again to reconnect.
+
 Scient Connect runs on macOS (Apple Silicon and Intel), Windows (x64, and ARM on
 Windows 11, which runs the x64 tunnel program) and Linux (x64 and arm64). A
 network that blocks GitHub downloads stops the first setup; **Sharing &
@@ -143,6 +152,12 @@ A computer is reachable only while Scient runs on it: the desktop app,
 [background service](background-service.md), which keeps it reachable with no
 app open. `scient up` (or `scient connect`) on that computer sets up Scient
 Connect and the service together, on macOS, Windows and Linux.
+
+To keep agents and remote connections running when you close the last window, turn on
+**Settings → General → Keep Scient running in the background** and restart Scient.
+On Windows and Linux, use the tray icon to reopen or quit. If your Linux desktop has
+no tray, closing the last window quits Scient. Choose **Turn on notifications** beside
+the setting if you want alerts while the window is hidden.
 
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
@@ -174,14 +189,25 @@ Run `scient connect request status` to check progress or
 
 ### Name your environments
 
-Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
+Environments use their machine's name. On mobile, open the machine in **Settings → Environments**
+and tap its name to rename it or its icon to change the icon. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
 
 ### Review connected devices
 
-With several environments connected, open **Settings → Sharing & access → Clients**.
-Each device appears once. Open it to see when it last connected to each
-environment. Revoking it applies to the connected environments you can manage.
-Check the result for any environment that still needs attention.
+**Settings → Sharing & access** covers every connected environment. Each device
+appears once, with when it last connected to each environment, followed by the
+pairing links still open. Pick one environment at the top to see only that one,
+and what belongs to that computer, such as network access, its MCP address and
+its cloud copy.
+
+Open a device to revoke it on the connected environments you can manage. Check
+the result for any environment that still needs attention. **Sign out all other
+clients** signs out every client except this one, ends unused pairing links, and
+breaks the links other machines have to these environments.
+
+The switches below the list, such as **Require approval for new devices**,
+change every environment shown that allows it. While environments differ, a
+switch says **Mixed**; turning it on turns it on everywhere.
 
 ### Approve new devices
 
@@ -200,11 +226,11 @@ headless host, run `scient auth connect-device list` and then
 and the device asks again when it retries. Deny keeps that device out until its
 request expires.
 
-Each device is approved once. Revoke it from **Scient Connect devices** in the same
-settings page, or with `scient auth connect-device revoke <code>`. With approval on,
+Each device is approved once. Revoke it from **Clients** on the same settings
+page, or with `scient auth connect-device revoke <code>`. With approval on,
 it has to ask again. With approval off, it can connect again on its own, so
 revoking in the app offers to turn approval on first. Devices that connected through
-Scient Connect while approval was off stay approved and appear in that list for you to
+Scient Connect while approval was off stay approved and appear in **Clients** for you to
 review. A device that has not connected since you updated Scient asks for approval like
 a new one. Older apps cannot show the code, so update them before you turn approval on.
 
@@ -286,8 +312,8 @@ refused**; pair that address again with **Add route** to use it.
 
 On web and desktop, select the route count under the machine's name in
 **Settings → Environments** to see its routes. Drag a route to change the order,
-or remove it. On mobile, open the machine under **Settings → Environments** and
-choose **Edit**.
+or remove it. On mobile, open the machine under **Settings → Environments**.
+Hold a route to drag it or tap it for actions.
 
 Open **Permissions** next to **Routes** in web or desktop, or **Your permissions**
 in the mobile route details, to see what your current connection can do on that
@@ -451,6 +477,10 @@ whichever connection you reach it through.
 
 ## Browser on a remote environment
 
+A streamed tab cannot use passkeys on the device you are viewing it from. If no key
+answers, sign-in or registration times out after about 30 seconds. Choose a different
+sign-in method or open the site in your own browser.
+
 Browser tabs belong to the environment, so you and your agents see the same
 tabs from any device. The desktop app shows its own environment's tabs
 directly. Every other device, and the desktop app for other environments,
@@ -595,6 +625,16 @@ pairing code itself; otherwise paste one from that machine's
 From a terminal, use
 `scient environment link <address> --pairing-code <code> --access <mode>`.
 
+To link over plain HTTP on a trusted local network, enter the machine’s private IPv4
+address in the 10.x, 172.16–31.x or 192.168.x range. The link uses plain HTTP only when
+that is the only route offered. If HTTPS, Tailscale or Scient Connect is offered too,
+the link uses that route and never falls back to plain HTTP. To switch an existing
+encrypted link to HTTP, forget the link first.
+
+Plain HTTP sends credentials without encryption. If your server uses a proxy, put the
+exact address in `NO_PROXY` to keep the credentials out of the proxy. A network range
+such as `192.168.0.0/16` does not work here.
+
 To link many machines at once, choose **Link several…** (it appears once this
 app has two other machines saved). Tick the machines, pick one access level for
 all of them, and confirm once. A machine can be ticked when this app is
@@ -733,7 +773,7 @@ A **No project** thread continues in its own new folder under **No project** on 
 
 A thread in a Git checkout continues in a new worktree of the project with the same repository. After any move, the copy here becomes read-only with a way to open it there.
 
-If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
+If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Review comments, terminal excerpts and page annotations come along when Scient is up to date on both machines. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
 
 If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A Git repository needs at least one commit to move.
 
@@ -761,8 +801,8 @@ this device only. A computer linked through Scient Connect stays on your
 account until you turn Scient Connect off on it, or remove it from your account
 in **Settings → Sharing & access**; that also deletes its tunnel.
 
-When the app connects to more than one environment, choose one at the top of the
-page. A desktop app with **Local environment** off can manage a background
+When the app connects to more than one environment, choose one at the top of
+**Settings → Sharing & access**. A desktop app with **Local environment** off can manage a background
 service on the same machine this way.
 
 A session with an open connection stays listed after its access credential

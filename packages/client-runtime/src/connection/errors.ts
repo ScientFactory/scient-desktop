@@ -322,6 +322,7 @@ export function mapRemoteEnvironmentError(
     case "ScientWordExportError":
     // SCIENT-FORK:START
     case "ScientOverleafOperationError":
+    case "OfficeSaveError":
       // SCIENT-FORK:END
       return new ConnectionBlockedError({ reason: "configuration", detail: error.message });
     case "EnvironmentRequestInvalidError":

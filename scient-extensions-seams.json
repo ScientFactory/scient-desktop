@@ -1,8 +1,13 @@
 {
   "schemaVersion": 2,
   "owner": "ScientFactory",
-  "ownedRoots": ["apps/server/src/scient/extensions", "apps/web/src/scient/extensions"],
+  "ownedRoots": [
+    "apps/mobile/src/features/settings/extensions",
+    "apps/server/src/scient/extensions",
+    "apps/web/src/scient/extensions"
+  ],
   "ownedFiles": [
+    "packages/client-runtime/src/scientExtensions.ts",
     "apps/server/scripts/connector-skills-pilot.ts",
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
@@ -86,6 +91,21 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/mobile/src/Stack.tsx",
+      "anchor": "screen: SettingsExtensionsRouteScreen,",
+      "purpose": "Register connector list and detail pages for a saved environment."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx",
+      "anchor": "navigation.navigate(\"SettingsExtensions\"",
+      "purpose": "Open Extensions for this environment."
+    },
+    {
+      "path": "packages/client-runtime/package.json",
+      "anchor": "./scient-extensions",
+      "purpose": "Share connector status and agent eligibility with mobile."
+    },
     {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "useHookSwitchBannerItem",
@@ -213,8 +233,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "/settings/extensions",
-      "purpose": "Link Settings → Extensions from the maintained Settings shell."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Extensions among them, into the maintained Settings navigation."
     },
     {
       "path": "apps/server/src/mcp/toolkits/environment/tools.ts",
@@ -280,6 +300,11 @@
       "path": "packages/provider-cursor/src/server/adapter.ts",
       "anchor": "session.connectors",
       "purpose": "Deliver connectors to Cursor as additional mcpServers entries."
+    },
+    {
+      "path": "packages/provider-copilot/src/server/adapter.ts",
+      "anchor": "mcp?.connectors, // SCIENT-FORK",
+      "purpose": "Deliver connectors to GitHub Copilot as additional MCP servers."
     },
     {
       "path": "packages/provider-muse/src/server/adapter.ts",
@@ -362,6 +387,11 @@
       "purpose": "Register the manual refresh script for the claude.ai connectors Scient links to."
     },
     {
+      "path": "apps/server/src/provider/acp/AntigravityAcpSupport.ts",
+      "anchor": "connectorMcpServers: [...connectors.values()]",
+      "purpose": "Keep connector identity on the same thread-scoped server objects Antigravity receives, including when several threads share a process."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts",
       "anchor": "watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery)",
       "purpose": "Hand the session's delivered connector names to the Antigravity outcome watcher, so a tool server that stopped a turn is attributed to Scient, a connector or the user."
@@ -428,6 +458,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/extensions",
+      "purpose": "Give the Extensions page its Settings navigation icon."
+    },
     {
       "path": "evals/mcp-tool-use/cases/accounts.ndjson",
       "anchor": "account-explicit-signin",
@@ -539,6 +574,16 @@
       "purpose": "Read Extensions connector summaries as read-only Accounts rows linked to their owning Settings page."
     },
     {
+      "path": "apps/web/src/scient/accounts/ConnectionReview.tsx",
+      "anchor": "ManageConnectorsLink",
+      "purpose": "Read connector summaries on the selected host and open the existing Extensions repair action."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountContinuity.ts",
+      "anchor": "connectionRepairs",
+      "purpose": "List enabled connectors that need sign-in or a key, excluding requests already shown in Needs you."
+    },
+    {
       "path": "apps/server/src/scient/accounts/mailboxCodeSource.ts",
       "anchor": "runtime.callForCodes",
       "purpose": "Read sign-in codes from a connected mailbox the person allowed in Accounts, through the connector runtime's own call."
@@ -557,6 +602,11 @@
       "path": "apps/server/src/scient/accounts/AccountsConnectorCredentials.ts",
       "anchor": "AccountsConnectorCredentials.readOwned",
       "purpose": "Keep the Extensions credential port on the Accounts encrypted-envelope implementation."
+    },
+    {
+      "path": "apps/server/src/scient/sources/linkPreview.ts",
+      "anchor": "from \"../extensions/connectors/ConnectorOutbound.ts\"",
+      "purpose": "Link previews reuse the Extensions public-address check for page and thumbnail requests."
     },
     {
       "path": "apps/server/src/scient/accounts/agent/request.ts",
@@ -732,6 +782,36 @@
       "path": "apps/web/src/scient/accounts/AccountDialog.tsx",
       "anchor": "import { extensionsInventory } from \"~/scient/extensions/extensionsState\";",
       "purpose": "The key editor names the connectors bound to the key it edits."
+    },
+    {
+      "path": "apps/server/src/scient/accounts/taskPinRules.ts",
+      "anchor": "connectorIsSomeoneElse",
+      "purpose": "Refuse a pinned scheduled task a connector the person put with another account."
+    },
+    {
+      "path": "packages/shared/src/scientAccountIdentity.ts",
+      "anchor": "IdentityConnector",
+      "purpose": "Read which account a connector signs in to, from its public summary."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/ServicesDialog.tsx",
+      "anchor": "updateConnector",
+      "purpose": "Show each account's connectors, with their switch, linked to their Extensions page."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountServicesView.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "List connectors as ways into the account they sign in to."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/accountSorting.ts",
+      "anchor": "ConnectorSummary",
+      "purpose": "Let the person say which account a connector is."
+    },
+    {
+      "path": "apps/web/src/scient/accounts/useAgentsAccess.ts",
+      "anchor": "updateConnector",
+      "purpose": "Turn an account's connectors off for agents with its other ways, and back on Undo."
     }
   ]
 }

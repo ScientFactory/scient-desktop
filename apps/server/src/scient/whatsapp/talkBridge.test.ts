@@ -198,7 +198,7 @@ const fixture = Effect.gen(function* () {
     stop: () =>
       Effect.sync(() => {
         data.stops++;
-        return "Stop requested.";
+        return "Stop requested." as const;
       }),
     cancel: () =>
       Effect.sync(() => {

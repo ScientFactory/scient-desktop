@@ -1,4 +1,5 @@
 import type {
+  DetailFocus,
   DesktopAccountsBridge,
   DesktopCapturedSignIn,
   DesktopHujiIdTyped,
@@ -12,6 +13,13 @@ export function makeDesktopAccountsBridge(
 ): DesktopAccountsBridge {
   return {
     originBoundFill: true,
+    onDetailFocus: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, message: DetailFocus) =>
+        listener(message);
+      ipc.on(Channels.DETAIL_FOCUS, handler);
+      return () => ipc.removeListener(Channels.DETAIL_FOCUS, handler);
+    },
+    insertDetail: (input) => ipc.invoke(Channels.INSERT_DETAIL, input),
     importBrowserPasswords: (input) => ipc.invoke(Channels.IMPORT_BROWSER_PASSWORDS, input),
     existingChromeExtension: () => ipc.invoke(Channels.EXISTING_CHROME_EXTENSION),
     prepareChromeExtension: () => ipc.invoke(Channels.PREPARE_CHROME_EXTENSION),

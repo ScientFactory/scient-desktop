@@ -22,13 +22,25 @@ import {
   DIALOG_SURFACE_CLASS,
 } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
-import { closeOpenPopups } from "~/components/ui/open-popups";
+import {
+  closeOpenPopups,
+  PopupActionsProvider,
+  renderWithCloseOnBack,
+  usePopupActionsRef,
+} from "~/components/ui/open-popups";
 // SCIENT-FORK: a dialog opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 import { Kbd, KbdGroup } from "./kbd";
 import { usePortalContainer } from "./portal-container";
 
-const CommandDialog = CommandDialogPrimitive.Root;
+function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
+  return (
+    <PopupActionsProvider value={actionsRef}>
+      <CommandDialogPrimitive.Root {...props} actionsRef={actionsRef} />
+    </PopupActionsProvider>
+  );
+}
 
 function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
   return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
@@ -74,16 +86,25 @@ function CommandDialogViewport({ className, ...props }: CommandDialogPrimitive.V
 const POPUP =
   '[data-open]:is([data-slot="menu-popup"],[data-slot="select-popup"],[data-slot="popover-popup"],[data-slot="combobox-popup"])';
 const canFocus = (el: HTMLElement | null): el is HTMLElement =>
-  !!(el && el !== document.body && !el.closest(":disabled,[inert]")) &&
+  !!(el && el !== el.ownerDocument.body && !el.closest(":disabled,[inert]")) &&
   el.checkVisibility({ visibilityProperty: true });
 // Rendered inside the portal, so it mounts each time the palette opens.
-function CloseOpenPopups({ triggerRef }: { triggerRef: React.RefObject<HTMLElement | null> }) {
+function CloseOpenPopups({
+  ownerDocument,
+  triggerRef,
+}: {
+  ownerDocument: Document;
+  triggerRef: React.RefObject<HTMLElement | null>;
+}) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- capture the open popup trigger before focus moves or popups close
   useLayoutEffect(() => {
-    const byId = (el: Element) => document.getElementById(el.getAttribute("aria-controls") ?? "");
-    const open = [...document.querySelectorAll<HTMLElement>("[data-popup-open][aria-controls]")];
+    const byId = (el: Element) =>
+      ownerDocument.getElementById(el.getAttribute("aria-controls") ?? "");
+    const open = [
+      ...ownerDocument.querySelectorAll<HTMLElement>("[data-popup-open][aria-controls]"),
+    ];
     triggerRef.current = open.find((el) => !el.closest(POPUP) && byId(el)?.closest(POPUP)) ?? null;
-  }, [triggerRef]);
+  }, [ownerDocument, triggerRef]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- popups opened before the palette would stay drawn above it
   useEffect(closeOpenPopups, []);
   return null;
@@ -102,6 +123,7 @@ function CommandDialogPopup({
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const ownerDocument = usePortalContainer()?.ownerDocument ?? document;
   // A popup open under the palette had focus, and that element is hidden once the popup closes,
   // so fall back to the popup's trigger.
   const resolveFinalFocus: CommandDialogPrimitive.Popup.Props["finalFocus"] = (closeType) => {
@@ -109,12 +131,12 @@ function CommandDialogPopup({
     if (next === false || next === undefined) return false;
     // A function makes the return explicit, which drops Base UI's check that focus has not
     // already moved elsewhere; keep that check for the default.
-    const active = document.activeElement;
+    const active = ownerDocument.activeElement;
     if (
       next === true &&
       typeof finalFocus !== "function" &&
       active &&
-      active !== document.body &&
+      active !== ownerDocument.body &&
       !popupRef.current?.contains(active)
     )
       return false;
@@ -128,7 +150,7 @@ function CommandDialogPopup({
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
       {...usePortalInterfaceProps()}
     >
-      <CloseOpenPopups triggerRef={triggerRef} />
+      <CloseOpenPopups ownerDocument={ownerDocument} triggerRef={triggerRef} />
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
@@ -150,6 +172,7 @@ function CommandDialogPopup({
           )}
           data-slot="command-dialog-popup"
           data-padding={padding}
+          render={renderWithCloseOnBack}
           {...props}
         >
           {children}

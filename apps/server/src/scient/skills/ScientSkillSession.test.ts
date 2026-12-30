@@ -164,9 +164,24 @@ describe("Scient skill session planning", () => {
         const skill = turn.skillScope.skills.find(({ name }) => name === "prepare-workspace");
         expect(skill).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });
         const release = turn.skillScope.releases.get(skill!.releaseKey)!;
+        expect(release.version).toBe("0.1.4");
+        expect(release.instructions).toContain("Reuse the existing overview");
+        expect(release.instructions).toContain("Keep course or dataset details local");
+        expect(release.instructions).toContain("Use the project-memory skill");
         for (const guide of ["references/study.md", "references/research.md"]) {
           expect(release.instructions).toContain(`(${guide})`);
           expect(readSkillResource(release, guide)?.length).toBeGreaterThan(0);
+          expect(turn.runtimeInstruction).not.toContain(guide);
+        }
+        // The starter AGENTS.md names project-memory, so it must be offered in every context.
+        expect(turn.runtimeInstruction).toContain("- project-memory:");
+        const memory = turn.skillScope.skills.find(({ name }) => name === "project-memory");
+        expect(memory).toMatchObject({ activationScope: "user", invocationPolicy: "automatic" });
+        const memoryRelease = turn.skillScope.releases.get(memory!.releaseKey)!;
+        expect(memoryRelease.instructions).toContain("reason from first principles");
+        for (const guide of ["references/progress.md", "references/memory.md"]) {
+          expect(memoryRelease.instructions).toContain(`(${guide})`);
+          expect(readSkillResource(memoryRelease, guide)?.length).toBeGreaterThan(0);
           expect(turn.runtimeInstruction).not.toContain(guide);
         }
       }

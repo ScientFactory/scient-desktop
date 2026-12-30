@@ -1,5 +1,8 @@
+// SCIENT-FORK: bounded local send outcomes.
+import type { Receipt } from "../../scient/voice/dictationMeasure";
+import { sent } from "../../scient/analytics/responsiveness";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -23,6 +26,7 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   acknowledgeQueueSubmission,
+  isRejectedSubmission,
   retireRejectedQueueSubmission,
   composerSubmissionMatchesDraft,
 } from "../../scient/threadQueue/submission";
@@ -108,6 +112,7 @@ import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   beginBackgroundDraftSubmissionByRef,
+  canRestoreFailedComposerDraft,
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
   markPromotedDraftThreadByRef,
@@ -115,6 +120,8 @@ import {
   checkoutPullRequestUrlToLink,
   composerDraftHasUserContent,
   composerTargetKey,
+  isFollowUpDraft,
+  markFollowUpDraft,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -599,7 +606,12 @@ export function useComposerSend(input: ComposerSendInput) {
       image: ComposerImageAttachment | null;
     },
     // SCIENT-FORK:START — explicit steer bypasses normal server admission; targetAgent skips room routing.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => {
     e?.preventDefault();
@@ -870,6 +882,7 @@ export function useComposerSend(input: ComposerSendInput) {
         setThreadError(activeThread.id, capabilities.fileBlockReason);
         return;
       }
+      const targetAtSend = composerRef.current?.getAttachmentTargetKey();
       const sendsDraft = hasSendableContent && !sendCtx.answeringPendingUserInput;
       // SCIENT-FORK: bare `/side` opens an empty side chat without a model; a prompt needs one.
       if (hasSendableContent && sendCtx.needsModelSetup) {
@@ -878,6 +891,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       sendInFlightRef.current = true;
       if (capabilities.supportsAttachmentUploads) startDraftAttachmentUploads(snapshot.attachments);
+      const wasFollowUpDraft = sendsDraft && isFollowUpDraft(composerDraftTarget);
       // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
       if (sendsDraft) {
         clearComposerDraftContent(composerDraftTarget, { sent: true }); // SCIENT-FORK: side chat send.
@@ -928,8 +942,13 @@ export function useComposerSend(input: ComposerSendInput) {
           releaseDraftAttachments(snapshot.attachments);
         }
         // A restore clones the images first, so the sent previews can go either way.
-        if (!startedOk)
+        if (!startedOk) {
+          const hadNewDraft = composerDraftHasUserContent(
+            useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+          );
           restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+          if (wasFollowUpDraft && !hadNewDraft) markFollowUpDraft(composerDraftTarget);
+        }
         for (const image of snapshot.images) {
           if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
         }
@@ -943,7 +962,18 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       // Answering a question, the composer shows the answer, which lives apart from this draft.
       if (startedOk && currentRouteThreadKeyRef.current === routeThreadKey) {
-        if (!sendCtx.answeringPendingUserInput && promptRef.current === promptAtSend) {
+        if (sendCtx.answeringPendingUserInput) {
+          const composer = composerRef.current;
+          if (
+            composer &&
+            composer.getAttachmentTargetKey() === targetAtSend &&
+            promptRef.current === promptAtSend
+          ) {
+            composer.clearPendingAnswer();
+          }
+          return;
+        }
+        if (promptRef.current === promptAtSend) {
           setComposerDraftPrompt(composerDraftTarget, "");
           promptRef.current = "";
         }
@@ -1267,9 +1297,11 @@ export function useComposerSend(input: ComposerSendInput) {
                   createdAt: new Date().toISOString(),
                 },
                 clearDraft: () => {
+                  const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
                   clearComposerDraftContent(composerDraftTarget);
                   if (replyTo)
                     useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
+                  if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
                   writeToEditor("");
                 },
                 onUpdate: (submission) => {
@@ -1636,7 +1668,10 @@ export function useComposerSend(input: ComposerSendInput) {
         const unadmittedDraft: { restore: ((interrupted: boolean) => void) | null } = {
           restore: null,
         };
-        const messageSent = Promise.withResolvers<void>();
+        let markMessageSent!: () => void;
+        const messageSent = new Promise<void>((resolve) => {
+          markMessageSent = resolve;
+        });
         // SCIENT-FORK:START — the attempt runs as one settled unit: anything thrown fails it, and the
         // release below still runs, like the finally it replaces.
         const sendAttempt = await settlePromise(async () => {
@@ -1854,28 +1889,28 @@ export function useComposerSend(input: ComposerSendInput) {
           // SCIENT-FORK:START — the draft clears as the message shows, like upstream.
           if (directPrompt === null) {
             optimisticBlobPreviews.track(optimisticMessage);
+            const wasFollowUpDraft = isFollowUpDraft(composerDraftTarget);
+            options?.admission?.("cleared");
             clearComposerDraftContent(composerDraftTarget, {
               sent: true,
-              keepSavedUntil: messageSent.promise,
+              keepSavedUntil: messageSent,
             });
             writeToEditor("");
             draftClearedForSend = true;
-            const composerHasDraft = () =>
-              composerDraftHasUserContent(
-                useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-              );
             const putDraftBack = () => {
               restoreComposerDraft(composerDraftTarget, sendSnapshot);
+              if (wasFollowUpDraft) markFollowUpDraft(composerDraftTarget);
               const cursor = collapseExpandedComposerCursor(
                 messageTextForSend,
                 messageTextForSend.length,
               );
               writeToEditor(messageTextForSend, { cursor, detectTrigger: true });
+              options?.admission?.("restored");
             };
             unadmittedDraft.restore = (interrupted) => {
               // A restored draft clones its images, so the sent copies are no longer used.
               optimisticBlobPreviews.release(optimisticMessage);
-              if (!composerHasDraft()) {
+              if (canRestoreFailedComposerDraft(composerDraftTarget)) {
                 putDraftBack();
                 return;
               }
@@ -1896,7 +1931,10 @@ export function useComposerSend(input: ComposerSendInput) {
                     children: m(msg("Restore message")),
                     // Reads only state that outlives this composer, so it still works after a remount.
                     onClick: () => {
-                      if (sendInFlightRef.current || composerHasDraft()) {
+                      if (
+                        sendInFlightRef.current ||
+                        !canRestoreFailedComposerDraft(composerDraftTarget)
+                      ) {
                         toastManager.update(recoveryToastId, {
                           description: m(
                             msg("Send, stash or clear that conversation's current draft first."),
@@ -2132,7 +2170,7 @@ export function useComposerSend(input: ComposerSendInput) {
                 ...(bootstrap ? { bootstrap } : {}),
                 createdAt: messageCreatedAt,
                 waitForSession: true,
-                onSent: messageSent.resolve,
+                onSent: markMessageSent,
               },
             };
             assertCurrentDraft();
@@ -2153,6 +2191,10 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
                 : undefined;
             // SCIENT-FORK:START
+            options?.admission?.("attempted");
+            const acknowledge = isCurrentRouteThread()
+              ? sent(environmentId, routeThreadKey, messageIdForSend)
+              : undefined;
             const launch = startThreadTurn(preparedPacket);
             // SCIENT-FORK:END
             const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
@@ -2191,6 +2233,12 @@ export function useComposerSend(input: ComposerSendInput) {
                   )
                 : null;
             if (startResult._tag === "Failure" && !streamed) {
+              acknowledge?.("failed");
+              options?.admission?.(
+                isRejectedSubmission(commandIdForSend, squashAtomCommandFailure(startResult))
+                  ? "rejected"
+                  : "unconfirmed",
+              );
               failure = startResult;
               // A durably rejected identity would refuse this draft forever; a new one can be
               // admitted once the user resolves the cause.
@@ -2209,16 +2257,13 @@ export function useComposerSend(input: ComposerSendInput) {
               // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;
-              if (isSkillReloadCommand(trimmed)) {
-                void refreshProviders({
-                  environmentId,
-                  input: {
-                    instanceId: ctxSelectedModelSelection.instanceId,
-                    cwd: activeThread.worktreePath ?? activeProject?.workspaceRoot,
-                    fresh: true,
-                  },
-                });
-              }
+              const skillRefresh = skillReloadRefresh({
+                prompt: trimmed,
+                environmentId,
+                instanceId: ctxSelectedModelSelection.instanceId,
+                cwd: activeThread.worktreePath ?? activeProject?.workspaceRoot,
+              });
+              if (skillRefresh) void refreshProviders(skillRefresh);
               if (checkoutPullRequestUrl) {
                 linkCheckoutPullRequest(
                   scopeThreadRef(activeThread.environmentId, threadIdForSend),
@@ -2235,6 +2280,8 @@ export function useComposerSend(input: ComposerSendInput) {
                 startResult._tag === "Success"
                   ? "queued" in startResult.value && startResult.value.queued === true
                   : streamed?.queued === true;
+              acknowledge?.(queued ? "queued" : "accepted");
+              options?.admission?.(queued ? "queued" : "accepted");
               if (draftClearedForSend) flushComposerDraftPersistence();
               if (submissionId) {
                 try {
@@ -2377,7 +2424,7 @@ export function useComposerSend(input: ComposerSendInput) {
           );
           if (!sendQueuesBehindSetup) resetLocalDispatch();
         }
-        messageSent.resolve();
+        markMessageSent();
         // Release only this settled attempt. Its durable identity handles an
         // ambiguous response; navigation does not manufacture another send.
         if (composerSendGenerationRef.current === sendGeneration) {
@@ -2405,8 +2452,31 @@ export function useComposerSend(input: ComposerSendInput) {
     onError: setThreadError,
   });
   // SCIENT-FORK:END
+  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
+  // Auto balance can move a draft to another machine, and so to another key, while it stays open.
+  const isStillOpen = () => currentRouteThreadKeyRef.current !== null;
   const reportDraftChangedBeforeSend = () => {
-    if (currentRouteThreadKeyRef.current !== routeThreadKey || !activeThread) return;
+    const draft = draftId && useComposerDraftStore.getState().getDraftSession(draftId);
+    // A second send can start the thread while the first one still waits.
+    if (!draft || draft.promotedTo) return;
+    if (!isStillOpen() || !activeThread) {
+      toastManager.add({
+        id: notSentToastId,
+        ...stackedThreadToast({
+          type: "warning",
+          title: m(msg("Message not sent")),
+          description: m(msg("Your new draft was kept.")),
+          timeout: 0,
+          actionProps: {
+            children: m(msg("Open draft")),
+            onClick: () => {
+              void navigate({ to: "/draft/$draftId", params: { draftId } });
+            },
+          },
+        }),
+      });
+      return;
+    }
     setThreadError(
       activeThread.id,
       m(msg("Draft changed while preparing this message. Review it and send again.")),
@@ -2443,12 +2513,13 @@ export function useComposerSend(input: ComposerSendInput) {
     if (refresh === null) return onSend(...args);
     const { result, draftReady } = await waitBeforeSend(refresh);
     if (!draftReady) return;
-    if (result === "changed") return reportDraftChangedBeforeSend();
+    if (result === "changed" || !isStillOpen()) return reportDraftChangedBeforeSend();
     if (result) return onSendLatest(...args);
   };
   const sendWithEnvironmentRefreshLatest = useStableCallback(sendWithEnvironmentRefresh);
   const onSendWithRouting = async (...args: Parameters<typeof onSend>) => {
     args[0]?.preventDefault();
+    toastManager.close(notSentToastId);
     // SCIENT-FORK:START — only a plain new message is for people.
     const roomSendCtx = composerRef.current?.getSendContext();
     const roomAppliesNow = postToRoom.appliesNow();
@@ -2488,8 +2559,16 @@ export function useComposerSend(input: ComposerSendInput) {
     if (workspaceDefault === null) return sendWithEnvironmentRefresh(...args);
     const { result, draftReady, sameRoute } = await waitBeforeSend(workspaceDefault);
     if (result === "moved") reportDraftChangedBeforeSend();
-    if (result === false || result === "moved" || !draftReady || !sameRoute) return;
+    if (result === false || result === "moved" || !draftReady) return;
+    if (!sameRoute) return reportDraftChangedBeforeSend();
     return sendWithEnvironmentRefreshLatest(...args);
   };
-  return { onSend: onSendWithRouting };
+  // SCIENT-FORK:START — setup, room posts and fan-out aren't single turn acknowledgements.
+  const withReceipt = (...args: Parameters<typeof onSend>) => {
+    const receipt = args[4]?.admission;
+    const result = onSendWithRouting(...args);
+    return receipt ? result.finally(() => receipt("settled")) : result;
+  };
+  return { onSend: withReceipt };
+  // SCIENT-FORK:END
 }

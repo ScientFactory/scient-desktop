@@ -71,9 +71,9 @@ competing save queues for one file.
 
 The current document coordinator retries failed saves and normally keeps the
 person's text after a conflicting outside change, offering the other version
-back. A conflicting restored session draft asks **Keep my draft** or **Use the
-file**. These rules do not make every intermediate field or recovery state
-restart-safe. [Saving workspace files](scient-file-saving.md) owns publication,
+back. A conflicting draft that was restored, or waited for another window, asks
+**Keep my draft** or **Use the file**. These rules do not make every intermediate
+field or recovery state restart-safe. [Saving workspace files](scient-file-saving.md) owns publication,
 history, notices, retry behavior and filesystem limits.
 
 Two important divisions remain:

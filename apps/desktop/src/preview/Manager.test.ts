@@ -1,4 +1,11 @@
 import * as NodeEvents from "node:events";
+// SCIENT-FORK:START — Windows: a junction and the host's own paths for the tests on real files.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's FileSystem cannot make a junction.
+import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the product joins download paths with node:path.
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+// SCIENT-FORK:END
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -11,6 +18,8 @@ import type {
 } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+// SCIENT-FORK
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Cause from "effect/Cause";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +39,8 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+// SCIENT-FORK
+import * as BrowserDownloads from "../scient/browser/BrowserDownloads.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
@@ -155,11 +166,15 @@ const layerBrowserSession = Layer.succeed(
   }),
 );
 
+// SCIENT-FORK: a person's downloads arrive in a real folder here.
+const scientStateDir = NodePath.join(NodeOS.tmpdir(), `scient-manager-test-${process.pid}`);
 const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
   Layer.succeed(
     DesktopEnvironment.DesktopEnvironment,
     DesktopEnvironment.DesktopEnvironment.of({
       browserArtifactsDir,
+      // SCIENT-FORK
+      stateDir: scientStateDir,
       dirname: "/tmp/t3/desktop",
       path: {
         join: (...parts: ReadonlyArray<string>) => parts.join("/"),
@@ -202,6 +217,8 @@ const managerLayer = (
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
+    // SCIENT-FORK
+    Layer.provideMerge(BrowserDownloads.layer),
     Layer.provideMerge(layerBrowserSession),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({
@@ -223,7 +240,9 @@ const managerLayer = (
         ? layerFileSystem
         : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
     ),
-    Layer.provideMerge(Path.layer),
+    // SCIENT-FORK — real files need the host's own paths (Path.layer is POSIX-only, so "C:\\…" is
+    // not absolute to it); the stubs use POSIX paths on every platform.
+    Layer.provideMerge(artifacts === undefined ? Path.layer : NodeServices.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
   );
@@ -266,7 +285,12 @@ type TestDisplayMediaHandler = (
 
 interface TestHostWebContents {
   readonly id: number;
-  readonly mainFrame: { readonly frameTreeNodeId: number };
+  readonly mainFrame: {
+    readonly frameTreeNodeId: number;
+    readonly isDestroyed: () => boolean;
+    visibilityState: string;
+  };
+  readonly send: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => void>>;
   readonly executeJavaScript: ReturnType<typeof vi.fn>;
   readonly isDestroyed: () => boolean;
   readonly session: {
@@ -283,9 +307,10 @@ const makeTestHostWebContents = (): TestHostWebContents => {
   let handler: TestDisplayMediaHandler | undefined;
   return {
     id: 7,
-    mainFrame: { frameTreeNodeId: 7 },
+    mainFrame: { frameTreeNodeId: 7, isDestroyed: () => false, visibilityState: "visible" },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    send: vi.fn(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
         handler = next;
@@ -405,7 +430,7 @@ const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"
       host,
       grants,
       destroy: (id: number) => destroyedIds.add(id),
-      takeGrant: (frame = host.mainFrame) =>
+      takeGrant: (frame: { readonly frameTreeNodeId: number } = host.mainFrame) =>
         host.displayMediaHandler()?.({ frame }, (value) => {
           grants.push(value);
         }),
@@ -1546,6 +1571,45 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("closes DevTools when the close arrives before they finish opening", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(50);
+        const events = new NodeEvents.EventEmitter();
+        let state = "closed" as "closed" | "opening" | "open";
+        // Electron reports DevTools closed until "devtools-opened", but a close cancels the opening.
+        Object.assign(guest.wc, {
+          on: events.on.bind(events),
+          once: events.once.bind(events),
+          off: events.off.bind(events),
+          isDevToolsOpened: () => state === "open",
+          devToolsWebContents: { executeJavaScript: async () => undefined },
+          openDevTools: () => {
+            state = "opening";
+          },
+          closeDevTools: () => {
+            if (state === "closed") return;
+            state = "closed";
+            events.emit("devtools-closed");
+          },
+        });
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_devtools_opening");
+        yield* manager.registerWebview("tab_devtools_opening", 50);
+
+        yield* manager.openDevTools("tab_devtools_opening");
+        yield* manager.closeDevTools("tab_devtools_opening");
+        if (state === "opening") {
+          state = "open";
+          events.emit("devtools-opened");
+        }
+        yield* Effect.yieldNow;
+
+        expect(state, "DevTools should not stay open after a close").toBe("closed");
+      }),
+    ),
+  );
+
   effectIt.effect(
     "releases a Chromium-detached debugger session without reattaching before destroy",
     () =>
@@ -1695,7 +1759,9 @@ describe("PreviewManager", () => {
           yield* manager.setMainWindow({
             isDestroyed: () => false,
             once: vi.fn(),
-            webContents: { setBackgroundThrottling: hostThrottling },
+            webContents: Object.assign(makeTestHostWebContents(), {
+              setBackgroundThrottling: hostThrottling,
+            }),
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
           const two = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1764,7 +1830,7 @@ describe("PreviewManager", () => {
         yield* manager.setMainWindow({
           isDestroyed: () => false,
           once: vi.fn(),
-          webContents: { setBackgroundThrottling },
+          webContents: Object.assign(host, { setBackgroundThrottling }),
         } as never);
 
         yield* manager.startRecording("tab_capture_throttling_1");
@@ -1829,10 +1895,12 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
-        const windowThrottling = vi.fn<(enabled: boolean) => void>();
-        const mainWebContents = Object.assign(makeTestHostWebContents(), {
-          setBackgroundThrottling: windowThrottling,
+        const mainWebContents = makeTestHostWebContents();
+        mainWebContents.mainFrame.visibilityState = "hidden";
+        const windowThrottling = vi.fn((enabled: boolean) => {
+          mainWebContents.mainFrame.visibilityState = enabled ? "hidden" : "visible";
         });
+        Object.assign(mainWebContents, { setBackgroundThrottling: windowThrottling });
         // SCIENT-FORK:START — A screenshot of a hidden tab comes from Electron's capture.
         const capture = Promise.withResolvers<TestCapturedPreviewImage>();
         const contents = Object.assign(
@@ -1898,12 +1966,16 @@ describe("PreviewManager", () => {
         expect(yield* Queue.take(capturing)).toBe(true);
         // A locked or covered window paints a guest it had hidden only while unthrottled.
         expect(windowThrottling.mock.calls).toEqual([[false]]);
+        // That makes its page read as visible, so the page hears first that it is still hidden.
+        expect(mainWebContents.send.mock.calls).toEqual([["desktop:window-hidden-state", true]]);
+        expect(mainWebContents.send).toHaveBeenCalledBefore(windowThrottling);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
         // SCIENT-FORK: Electron's capture answers once the client draws the guest.
         capture.resolve({ ...makeStillImage(), isEmpty: () => false } as TestCapturedPreviewImage);
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(mainWebContents.send).toHaveBeenCalledTimes(1);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
         // Navigating kept the size, so the next change is the next size.
         yield* viewerSize({ width: 1000, height: 700 });
@@ -2974,30 +3046,40 @@ describe("PreviewManager", () => {
       ),
     );
 
-    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+    // SCIENT-FORK:START — two tests, so the half that needs no symlink right runs on Windows.
+    effectIt.effect.skipIf(!symlinksSupported)(
+      "refuses a saved capture replaced by a symlink",
+      () =>
+        withArtifactManager((manager, dir, fs) =>
+          Effect.gen(function* () {
+            // The link points at the saved file itself, so only refusing the link can reject it.
+            const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+            yield* fs.rename(linked.path, `${dir}/saved-capture`);
+            yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+            expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
+    );
+
+    effectIt.effect("refuses another file reached through a replaced artifact folder", () =>
       withArtifactManager((manager, dir, fs) =>
         Effect.gen(function* () {
           const outside = `${dir}/outside`;
           yield* fs.makeDirectory(outside);
-          // The link points at the saved file itself, so only refusing the link can reject it.
-          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
-          yield* fs.rename(linked.path, `${dir}/saved-capture`);
-          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
-          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
-            _tag: "PreviewArtifactUnavailableError",
-          });
-
           const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
-          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
-          yield* fs.writeFileString(`${outside}/${name}`, "secret");
+          yield* fs.writeFileString(`${outside}/${NodePath.basename(moved.path)}`, "secret");
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
-          yield* fs.symlink(outside, `${dir}/artifacts`);
+          // A junction on Windows, where a plain account may not create symlinks.
+          yield* Effect.promise(() => NodeFSP.symlink(outside, `${dir}/artifacts`, "junction"));
           expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
         }),
       ),
     );
+    // SCIENT-FORK:END
 
     effectIt.effect(
       "rejects captures over the requested limit or the app ceiling before reading",
@@ -3103,6 +3185,9 @@ describe("PreviewManager", () => {
           const item = {
             setSavePath: vi.fn(),
             once: vi.fn(),
+            // SCIENT-FORK
+            on: vi.fn(),
+            getTotalBytes: vi.fn(() => 0),
             getSavePath: vi.fn(() => `/srv/downloads/${guid}`),
             getFilename: vi.fn(() => "report.pdf"),
             // SCIENT-FORK
@@ -3126,7 +3211,10 @@ describe("PreviewManager", () => {
         // Chrome's PDF viewer saves from a frame the guest preload never sees,
         // so a download with no recent agent input must count as the person's.
         const personal = download("person-report");
-        expect(personal.setSavePath).toHaveBeenCalledWith("/srv/downloads/person-report");
+        // Playwright deletes its folder with the tab, so a person's file arrives in Scient's own.
+        expect(personal.setSavePath).toHaveBeenCalledWith(
+          expect.stringContaining(NodePath.join(scientStateDir, "browser-downloads")),
+        );
         expect(personal.once).toHaveBeenCalledWith("done", expect.any(Function));
 
         yield* command({
@@ -3147,7 +3235,9 @@ describe("PreviewManager", () => {
         );
         // SCIENT-FORK:END
         const agents = download("agent-report");
-        expect(agents.setSavePath).toHaveBeenCalledWith("/srv/downloads/agent-report");
+        expect(agents.setSavePath).toHaveBeenCalledWith(
+          NodePath.join("/srv/downloads", "agent-report"),
+        );
         expect(agents.once).not.toHaveBeenCalled();
       }),
     ),
@@ -3195,11 +3285,12 @@ describe("PreviewManager", () => {
         const writeExit = yield* Effect.exit(manager.copyArtifactToClipboard(artifactPath));
         expect(Exit.isFailure(writeExit)).toBe(true);
         if (Exit.isSuccess(writeExit)) return;
-        expect(Option.getOrThrow(Cause.findErrorOption(writeExit.cause))).toMatchObject({
+        const failure = Option.getOrThrow(Cause.findErrorOption(writeExit.cause));
+        expect(failure).toMatchObject({
           _tag: "PreviewOperationError",
           operation: "copyArtifactToClipboard.write",
           artifactPath,
-          cause: writeCause,
+          cause: { _tag: "ClipboardWriteError", cause: writeCause },
         });
       }),
     ),

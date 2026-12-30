@@ -35,6 +35,7 @@ const {
 vi.mock("electron", () => ({
   app: {
     on: vi.fn(),
+    once: vi.fn(),
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,
@@ -124,11 +125,12 @@ describe("DesktopPreReadyPlatform", () => {
         yield* Layer.build(
           DesktopPreReadyPlatform.layer.pipe(
             Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
             Layer.provide(
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
-                T3CODE_HOME: " /home/alice/.t3-desktop ",
+                T3CODE_HOME: " ~/.t3-desktop ",
               }),
             ),
             // SCIENT-FORK:START desktop-state-isolation
@@ -145,6 +147,7 @@ describe("DesktopPreReadyPlatform", () => {
         // SCIENT-FORK:START desktop-state-isolation
         assert.notInclude(identity.handler ?? "", "T3CODE_HOME");
         assert.include(identity.desktopEntry ?? "", "Name=Scient");
+        assert.include(identity.desktopEntry ?? "", "StartupNotify=true");
         assert.include(
           identity.desktopEntry ?? "",
           "MimeType=x-scheme-handler/scient;application/vnd.scient.conversation+zip;",
@@ -230,5 +233,26 @@ describe("DesktopPreReadyPlatform", () => {
         }),
       ),
     );
+  });
+
+  it.effect("ignores a relative XDG_DATA_HOME for the Linux desktop entry", () => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(Layer.succeed(HostProcess.HomeDirectory, "/home/alice")),
+            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "data" })),
+          ),
+        );
+        const entryPath = writeFileSyncMock.mock.calls.find(([path]) =>
+          path.endsWith(".desktop"),
+        )?.[0];
+        assert.equal(entryPath, "/home/alice/.local/share/applications/scient.desktop");
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 });

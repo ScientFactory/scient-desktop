@@ -322,6 +322,8 @@ function makeTransport(input?: { active?: boolean }) {
         removeRoute: () => Effect.die("Unexpected route removal"),
         reorderRoutes: () => Effect.die("Unexpected route reorder"),
         removeRelayEnvironments: () => Effect.die("Unexpected removal"),
+        dropUnlisted: () => Effect.die("Unexpected removal"),
+        unlisted: Effect.succeed([]),
         retryNow: () => Effect.void,
         setEnabled: () => Effect.die("Unexpected toggle"),
         setPinned: () => Effect.die("Unexpected environment pin"),

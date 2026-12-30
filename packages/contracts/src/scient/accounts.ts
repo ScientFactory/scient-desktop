@@ -157,7 +157,7 @@ export const AccountSecretSummary = Schema.Struct({
   hint: Schema.optional(Schema.String.check(Schema.isMaxLength(4))),
   /** Password or HUJI setup (on hujiKey): when this method last worked. A new value starts without it. */
   verifiedAt: Schema.optional(IsoDateTime),
-  /** Password change time. Unknown for undated imports. */
+  /** When a password, or a key Scient holds, last changed. Unknown for undated imports. */
   changedAt: Schema.optional(IsoDateTime),
   passwordOrigin: Schema.optional(Schema.Literals(["import", "scient"])),
   /** Passwords only: when a newer password replaced the one kept for recovery. */
@@ -488,6 +488,8 @@ export const AccountSignIn = Schema.Struct({
    * which says nothing about the sign-in. Older builds show it as a check that couldn't tell.
    */
   unreachable: Schema.optional(Schema.Literal(true)),
+  /** A first negative Google answer. Its timestamp survives a server restart. */
+  googlePending: Schema.optional(Schema.Literal(true)),
 });
 export type AccountSignIn = typeof AccountSignIn.Type;
 
@@ -924,6 +926,71 @@ export const AccountTarget = Schema.Union([
   Schema.Struct({ type: Schema.Literal("profile"), profileId: BrowserProfileId }),
 ]);
 export type AccountTarget = typeof AccountTarget.Type;
+
+/** One way into an account: a saved row, or a connector by its `ConnectorId`. */
+export const AccountWayRef = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("account"), accountId: AccountId }),
+  Schema.Struct({ type: Schema.Literal("connector"), connectorId: TrimmedNonEmptyString }),
+]);
+export type AccountWayRef = typeof AccountWayRef.Type;
+
+/**
+ * Ways the person said are one account, or one they said is none of the others'. `as`: what the
+ * way was then (`wayMark`); once it no longer is, it stays shown there but confirms nothing.
+ * `services`: where the account's sign-ins were then, for a connector left without them.
+ */
+export const AccountSet = Schema.Struct({
+  ways: Schema.Array(
+    Schema.Struct({
+      way: AccountWayRef,
+      as: Schema.String.check(Schema.isMaxLength(4096)),
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  services: Schema.optional(Schema.Array(Schema.String.check(Schema.isMaxLength(253)))),
+});
+export type AccountSet = typeof AccountSet.Type;
+
+/**
+ * Takes `ways` out of the sets they are in, then adds `sets`: sorting, and its Undo. `was`: the
+ * sets this changes as the person saw them; sorted again since, it is a conflict.
+ */
+export const AccountsSortInput = Schema.Struct({
+  ways: Schema.Array(AccountWayRef).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  sets: Schema.Array(AccountSet).check(Schema.isMaxLength(200)),
+  was: Schema.Array(AccountSet).check(Schema.isMaxLength(200)),
+});
+export type AccountsSortInput = typeof AccountsSortInput.Type;
+
+/** A scheduled task that runs as one account, as Accounts and the task show it. */
+export const AccountTaskPin = Schema.Struct({
+  scheduledTaskId: TrimmedNonEmptyString,
+  /** Absent when it can't be read or the row is someone else's now: blocked until pinned again. */
+  accountId: Schema.optional(AccountId),
+  /** It may use any confirmed way into the account; otherwise only this row. */
+  anyWay: Schema.Boolean,
+  /** Who it runs as, and how, as this server reads it: names the pin an edit or an Undo saw. */
+  mark: Schema.String,
+  /** Another computer's sign-in: the task can't run here. */
+  environmentId: Schema.optional(TrimmedNonEmptyString),
+  waiting: Schema.optional(IsoDateTime),
+});
+export type AccountTaskPin = typeof AccountTaskPin.Type;
+
+/**
+ * `accountId: null` unpins. `only`: that row alone, not any confirmed way into its account. `was`:
+ * the `mark` of the pin this replaces, null for none; refused once it is another.
+ */
+export const AccountsPinTaskInput = Schema.Struct({
+  scheduledTaskId: TrimmedNonEmptyString,
+  accountId: Schema.NullOr(AccountId),
+  only: Schema.optional(Schema.Boolean),
+  was: Schema.NullOr(Schema.String),
+  /** Who the sign-in was when the person chose it (`choiceMark`). None: it stays who it runs as. */
+  as: Schema.optional(Schema.String),
+  /** Undo of an unpin: the `mark` it had, refused when the sign-in is by now someone else's. */
+  undo: Schema.optional(Schema.String),
+});
+export type AccountsPinTaskInput = typeof AccountsPinTaskInput.Type;
 
 export const AccountUseAction = Schema.Literals([
   "sign-in",
@@ -1988,8 +2055,11 @@ export const GOOGLE_SITE = "google.com";
 /** The Google accounts a browser profile holds, as Google reports them. */
 export const AccountGoogleSessions = Schema.Struct({
   profileId: BrowserProfileId,
-  sessions: Schema.Array(
-    Schema.Struct({ email: Schema.String.check(Schema.isMaxLength(256)), valid: Schema.Boolean }),
+  // null is an inconclusive check. An empty array is a definite answer with no addresses.
+  sessions: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({ email: Schema.String.check(Schema.isMaxLength(256)), valid: Schema.Boolean }),
+    ),
   ),
 });
 export type AccountGoogleSessions = typeof AccountGoogleSessions.Type;
@@ -2037,7 +2107,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 13;
+export const ACCOUNTS_PROTOCOL = 14;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2080,6 +2150,11 @@ export const ACCOUNTS_PROTOCOL_11 = 11;
 export const ACCOUNTS_PROTOCOL_12 = 12;
 /** Per-connection university browsing profiles. */
 export const ACCOUNTS_PROTOCOL_13 = 13;
+/**
+ * 14: the account a way in belongs to (`accounts.sort`, `accountSets`), the account a scheduled
+ * task runs as (`accounts.pinTask`, `taskPins`), and Undo of a changed access (`allowedProjects`).
+ */
+export const ACCOUNTS_PROTOCOL_14 = 14;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2141,6 +2216,9 @@ export const AccountsSnapshot = Schema.Struct({
   accounts: Schema.Array(AccountSummary),
   profiles: Schema.Array(BrowserProfileRecord),
   profileChoices: Schema.optional(BrowserProfileChoices),
+  /** What the person said about which ways in are one account (`scientAccountIdentity`). */
+  accountSets: Schema.optional(Schema.Array(AccountSet)),
+  taskPins: Schema.optional(Schema.Array(AccountTaskPin)),
   codeSources: Schema.optional(AccountCodeSources),
   /**
    * "Renew sign-ins automatically", on unless the person turned it off. Absent from a server that
@@ -2371,6 +2449,8 @@ export const AccountSetControlsInput = Schema.Struct({
   /** For a grouped login, check the exact copy shown before changing access. */
   updatedAt: Schema.optional(IsoDateTime),
   access: Schema.optional(AccountAccess),
+  /** With `access`: the projects where Ask counts as Allowed, put back by Undo. Otherwise none. */
+  allowedProjects: Schema.optional(Schema.Array(ProjectId)),
   permission: Schema.optional(AccountPermission),
   visibility: Schema.optional(AccountVisibility),
   scope: Schema.optional(GrantScope),
@@ -2379,6 +2459,9 @@ export const AccountSetControlsInput = Schema.Struct({
   verificationCheckbox: Schema.optional(Schema.Boolean),
 });
 export type AccountSetControlsInput = typeof AccountSetControlsInput.Type;
+/** The saved row's version after the change, for an Undo of exactly it. */
+export const AccountSetControlsResult = Schema.Struct({ updatedAt: Schema.optional(IsoDateTime) });
+export type AccountSetControlsResult = typeof AccountSetControlsResult.Type;
 
 export const AccountsSetAgentAccessInput = Schema.Struct({ enabled: Schema.Boolean });
 
@@ -2949,3 +3032,113 @@ export const AccountBrowserSessions = Schema.Array(
   }),
 );
 export type AccountBrowserSessions = typeof AccountBrowserSessions.Type;
+
+// One value may belong to several cards. A card, login or browser link never grants access.
+export const DetailKind = Schema.Literals([
+  "name",
+  "email",
+  "phone",
+  "address",
+  "text",
+  "id",
+  "private",
+  "signature",
+]);
+export type DetailKind = typeof DetailKind.Type;
+export function privateDetail(kind: DetailKind) {
+  return kind === "id" || kind === "signature" || kind === "private";
+}
+const Caption = TrimmedNonEmptyString.check(Schema.isMaxLength(100));
+export const DetailFields = Schema.Struct({
+  kind: DetailKind,
+  label: Caption,
+  cards: Schema.Array(Caption).check(Schema.isMaxLength(32)),
+  purpose: Schema.String.check(Schema.isMaxLength(320)),
+  accounts: Schema.Array(AccountId).check(Schema.isMaxLength(64)),
+  profiles: Schema.Array(BrowserProfileId).check(Schema.isMaxLength(64)),
+  projects: Schema.Array(ProjectId).check(Schema.isMaxLength(128)),
+});
+export type DetailFields = typeof DetailFields.Type;
+export const DetailSummary = Schema.Struct({
+  id: Caption,
+  version: Caption,
+  ...DetailFields.fields,
+});
+export type DetailSummary = typeof DetailSummary.Type;
+const DetailValue = Schema.RedactedFromValue(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(360000)),
+);
+const DetailPlace = Schema.Struct({
+  task: Schema.optional(Schema.String.check(Schema.isMaxLength(240))),
+  projectId: Schema.optional(ProjectId),
+  origin: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  profileId: BrowserProfileId,
+  label: Schema.String.check(Schema.isMaxLength(240)),
+  kind: DetailKind,
+});
+export type DetailPlace = typeof DetailPlace.Type;
+export const PersonalDetailsInput = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("suggest"), place: DetailPlace }),
+  Schema.Struct({
+    action: Schema.Literal("renameCard"),
+    from: Caption,
+    to: Schema.String.check(Schema.isMaxLength(100)),
+    revision: Caption,
+  }),
+  Schema.Struct({ action: Schema.Literal("forget"), id: Caption, revision: Caption }),
+  Schema.Struct({
+    action: Schema.Literal("remember"),
+    place: DetailPlace,
+    id: Caption,
+    revision: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("release"),
+    tabId: PreviewTabId,
+    token: Caption,
+  }),
+  Schema.Struct({
+    action: Schema.Literal("insert"),
+    tabId: PreviewTabId,
+    target: Schema.Struct({
+      runtime: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
+      origin: DetailPlace.fields.origin,
+      profileId: BrowserProfileId,
+      kind: DetailKind,
+      review: Schema.Boolean,
+    }),
+    projectId: Schema.optional(ProjectId),
+    token: Caption,
+    id: Caption,
+    revision: Caption,
+  }),
+  Schema.Struct({ action: Schema.Literal("list") }),
+  Schema.Struct({
+    action: Schema.Literal("save"),
+    revision: Caption,
+    id: Schema.optional(Caption),
+    version: Schema.optional(Caption),
+    fields: DetailFields,
+    value: Schema.optional(DetailValue),
+  }),
+  Schema.Struct({ action: Schema.Literal("remove"), revision: Caption, id: Caption }),
+  Schema.Struct({
+    action: Schema.Literal("show"),
+    revision: Caption,
+    id: Caption,
+    version: Schema.optional(Caption),
+  }),
+]);
+export type PersonalDetailsInput = typeof PersonalDetailsInput.Type;
+export const PersonalDetailsResult = Schema.Struct({
+  remembered: Schema.optional(Schema.Array(Caption)),
+  // Bound to the original field. Only the local desktop can open this delivery.
+  delivery: Schema.optional(
+    Schema.RedactedFromValue(Schema.String.check(Schema.isMaxLength(500000))),
+  ),
+  preferred: Schema.optional(Caption),
+  revision: Caption,
+  items: Schema.Array(DetailSummary),
+  value: Schema.optional(DetailValue),
+});
+export type PersonalDetailsResult = typeof PersonalDetailsResult.Type;

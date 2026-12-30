@@ -242,6 +242,38 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));
   });
 
+  it("keeps typing and Undo at the new caret when a click leaves coloured text", async () => {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");
+    const { editor } = mounted;
+    const { view } = editor;
+    const end = view.state.selection.head;
+    editor.commands.setTextSelection(view.state.doc.content.size - 1);
+    editor.commands.splitBlock();
+    const original = view.state.doc;
+    for (const empty of [false, true]) {
+      editor.commands.setTextSelection({ from: end - 2, to: end });
+      view.dispatch(closeHistory(view.state.tr));
+      // Move only the native caret just before insertion, ahead of selectionchange.
+      const target = empty ? view.dom.lastElementChild! : view.dom.firstElementChild!.lastChild!;
+      const offset = empty ? 0 : 2;
+      const caret = view.posAtDOM(target, offset);
+      view.dom.addEventListener(
+        "keydown",
+        () => document.getSelection()!.collapse(target, offset),
+        { capture: true, once: true },
+      );
+      await userEvent.keyboard("Z");
+      expect(view.state.doc.textContent).toBe(empty ? "A ab z.Z" : "A ab zZ.");
+      expect(editor.commands.undo()).toBe(true);
+      expect(view.state.doc.toString()).toBe(original.toString());
+      expect(view.state.selection.head).toBe(caret);
+    }
+    await userEvent.keyboard("Q");
+    expect(view.state.doc.firstChild?.toString()).toBe(original.firstChild?.toString());
+    expect(view.state.doc.lastChild?.textContent).toBe("Q");
+  });
+
   it("keeps typing in a wrapper emptied by deletion until Save", async () => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await mountAt(colored(String.raw`A \textcolor{red}{ab} z.`), "ab");

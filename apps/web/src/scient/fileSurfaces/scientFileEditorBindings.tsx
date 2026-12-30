@@ -15,18 +15,17 @@ import {
   type RefObject,
 } from "react";
 
+import { normalizeLineBreaks } from "@pierre/diffs";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
 import type { MathInputController } from "~/scient/math/input/controller";
-import {
-  sourceMathController,
-  sourceMathOwnsEvent,
-  sourcePosition,
-} from "~/scient/math/input/sourceAdapter";
+import { sourceMathController, sourceMathOwnsEvent } from "~/scient/math/input/sourceAdapter";
 import { installLatexFileCompletion } from "~/scient/latex/latexFileCompletion";
 import { bibliographyPaths } from "~/scient/latex/latexAuthoringModel";
 import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSuggestions";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import {
+  diffSourceLines,
+  diffSourceStrings,
   normalizedEditsFromSourcePatches,
   sourceStringChange,
   SourceText,
@@ -35,7 +34,10 @@ import {
 import {
   pierreForm,
   pierreLineEnding,
+  pierrePosition,
   pierreText,
+  sourceEditHistoryOptions,
+  sourceOffsetOfPierrePosition,
 } from "~/scient/markdownEditor/host/sourceLineEndings";
 
 import {
@@ -43,6 +45,90 @@ import {
   SCIENT_FILE_UNSAFE_CSS,
   type FilePostRender,
 } from "./StaticTextFileSurface";
+import { useReviewEditor } from "./useReviewEditor";
+
+const sourceSurfaces = new WeakMap<
+  object,
+  {
+    surface: HTMLElement;
+    gesture: ReturnType<typeof useReviewEditor>;
+  }
+>();
+
+export function focusFileEditorFromPanel<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  revealLine: number | null,
+) {
+  if (editor.getViewState().selections?.length) {
+    editor.focus({ preventScroll: true });
+    return;
+  }
+  // A previous caret may have been dismissed since the last interaction.
+  const gesture = sourceSurfaces.get(editor)?.gesture;
+  if (gesture) gesture.current = null;
+  editor.focus({ preventScroll: true, lineNumber: revealLine ?? "first-visible" });
+}
+
+/** A review choice can unmount its own button. Restore only an actual
+ * caret, since focusing an empty selection can type at the file start. */
+export function focusSourceCaret<Annotation>(editor: Editor<"file", Annotation, undefined> | null) {
+  if (!editor?.getFile() || !editor.getViewState().selections?.length) return false;
+  const binding = sourceSurfaces.get(editor);
+  const host = binding?.surface.querySelector("diffs-container");
+  if (!host || binding?.gesture.current?.deref() !== host) return false;
+  const input = host.shadowRoot?.querySelector<HTMLElement>(
+    '[data-content][contenteditable="true"]',
+  );
+  if (!input?.isConnected) return false;
+  // Pierre places the selection now but can defer focus until the next frame.
+  // The review button disappears in this event, before the next key arrives.
+  editor.focus({ preventScroll: true });
+  input.focus({ preventScroll: true });
+  return host.shadowRoot?.activeElement === input;
+}
+
+// The disk version and the draft can change adjacent lines. One coarse
+// replacement moves a caret on the first line into the last. Refine small,
+// line-aligned changes so Pierre maps each caret through its own edit.
+function diskEdits(patch: ReturnType<typeof diffSourceLines>[number]) {
+  const before = patch.removed.split(/(?<=\n)/u, 65);
+  if (before.length < 2 || before.length > 64) return [patch];
+  const after = patch.replacement.split(/(?<=\n)/u, 65);
+  if (before.length !== after.length) return [patch];
+  let offset = patch.start;
+  return before.flatMap((line, index) => {
+    const start = offset;
+    offset += line.length;
+    return diffSourceStrings(line, after[index]!).map((edit) => ({
+      ...edit,
+      start: start + edit.start,
+      end: start + edit.end,
+    }));
+  });
+}
+
+// With no line-by-line match, the end of a replacement may be in a
+// different paragraph. Anchor a single caret inside it to the last common
+// prefix. Leave ranges, multiple cursors and unaffected lines to Pierre.
+function diskCaret(
+  selections: readonly EditorSelection[] | undefined,
+  shown: string,
+  patches: ReturnType<typeof diffSourceLines>,
+) {
+  if (selections?.length !== 1) return null;
+  const { start, end } = selections[0]!;
+  if (start.line !== end.line || start.character !== end.character) return null;
+  const offset = sourceOffsetOfPierrePosition(SourceText.from(shown), start);
+  if (offset === null) return null;
+  let delta = 0;
+  for (const patch of patches) {
+    if (offset < patch.start) break;
+    if (offset < patch.end && (/[\r\n]/u.test(patch.removed) || /[\r\n]/u.test(patch.replacement)))
+      return patch.start + delta;
+    delta += patch.replacement.length - patch.removed.length;
+  }
+  return null;
+}
 
 /**
  * Scient behaviour of the inherited workspace file editor: external document
@@ -58,6 +144,9 @@ export function useScientFileEditorBindings<Annotation>({
   surfaceRef,
   externalPersistence,
   externalBindings,
+  sharesHistory,
+  dropsUndo,
+  isReplaying,
   applyingExternal,
   editorSelectionFrameRef,
   reportEditorSelectionRef,
@@ -67,6 +156,7 @@ export function useScientFileEditorBindings<Annotation>({
   viewActive = true,
   projectedSource,
   shownSource,
+  onShown,
   onCompositionSettled,
 }: {
   editor: Editor<"file", Annotation, undefined> | null;
@@ -78,8 +168,13 @@ export function useScientFileEditorBindings<Annotation>({
   externalPersistence: MarkdownPersistenceLease | undefined;
   externalBindings: MutableRefObject<{
     externalPersistence: MarkdownPersistenceLease | undefined;
-    onExternalVersionApplied: ((version: number) => void) | undefined;
   }>;
+  /** Undo and redo belong to a history shared with another view, not to this editor. */
+  sharesHistory: boolean;
+  /** Undo that no longer fits a newer version is dropped: no other view can take the writer on. */
+  dropsUndo: boolean;
+  /** Whether the change being made is this view's own Undo or Redo, replayed by another view. */
+  isReplaying?: (() => boolean) | undefined;
   applyingExternal: MutableRefObject<boolean>;
   editorSelectionFrameRef: MutableRefObject<number | null>;
   reportEditorSelectionRef: MutableRefObject<() => void>;
@@ -96,43 +191,110 @@ export function useScientFileEditorBindings<Annotation>({
   projectedSource?: MutableRefObject<string | null>;
   /** The exact source the editor shows, when it can differ from Pierre's one-ending text. */
   shownSource?: () => string;
+  /** The editor now shows `source`, accepted at `version`: its next edits are read against both. */
+  onShown: (source: string, version: number) => void;
   onCompositionSettled?: () => void;
 }) {
+  const markShown = useStableCallback(onShown);
+  const readShownSource = useStableCallback(() => shownSource?.() ?? editor?.getText() ?? "");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editor stops recording its own undo once the history is shared
+  useLayoutEffect(() => {
+    if (sharesHistory) editor?.setOptions({ externalHistory: true });
+  }, [editor, sharesHistory]);
+  // Takes the newer version that waits for the composition in this editor to end.
+  const takeHeldVersion = useRef<(() => void) | null>(null);
+  const replayedVersion = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notes which document version this view's own Undo or Redo made
+  useLayoutEffect(
+    () =>
+      isReplaying
+        ? externalPersistence?.subscribe(() => {
+            if (isReplaying())
+              replayedVersion.current = externalPersistence.getSnapshot().editVersion;
+          })
+        : undefined,
+    [externalPersistence, isReplaying],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
   useLayoutEffect(() => {
-    if (editor !== null && outsideSource !== null) {
+    takeHeldVersion.current = null;
+    if (editor === null || outsideSource === null) return;
+    if (externalPersistence === undefined) {
       moveEditorToSource(editor, outsideSource, applyingExternal);
+      return;
     }
-  }, [applyingExternal, editor, outsideSource]);
-  const reportExternalVersion = useStableCallback((version: number) =>
-    externalBindings.current.onExternalVersionApplied?.(version),
-  );
-  const readShownSource = useStableCallback(() => shownSource?.() ?? editor?.getText() ?? "");
+    const take = () => {
+      takeHeldVersion.current = null;
+      const { draftSource, editVersion, recoverySource } = externalPersistence.getSnapshot();
+      // A newer version is on its way to this view.
+      if (draftSource !== outsideSource) return;
+      // Changing the text now would drop what is being composed.
+      if (editor.isComposing) {
+        takeHeldVersion.current = take;
+        return;
+      }
+      const shown = readShownSource();
+      const changes = diffSourceLines(shown, outsideSource);
+      const choosingDisk = recoverySource === shown;
+      const patches = choosingDisk ? changes.flatMap(diskEdits) : changes;
+      const anchor = choosingDisk
+        ? diskCaret(editor.getViewState().selections, shown, patches)
+        : null;
+      const prepare = () => prepareShownSourceEdits(editor, shown, shown, patches);
+      // A discarded draft must not be reachable through the old native undo stack.
+      const prepared =
+        dropsUndo && !sharesHistory ? prepareWithoutUndo(editor, prepare) : prepare();
+      if (prepared === null) return;
+      applyShownSource({ applyingExternal, projectedSource }, outsideSource, prepared);
+      markShown(outsideSource, editVersion);
+      const offset =
+        replayedVersion.current === editVersion
+          ? sourceEditHistoryOptions(patches).selectionAfter?.head
+          : anchor;
+      if (offset == null) return;
+      const caret = pierrePosition(SourceText.from(outsideSource), offset);
+      editor.setViewState({ selections: [{ start: caret, end: caret, direction: 0 }] });
+    };
+    take();
+  }, [
+    applyingExternal,
+    dropsUndo,
+    sharesHistory,
+    editor,
+    externalPersistence,
+    markShown,
+    outsideSource,
+    projectedSource,
+    readShownSource,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection applier with the editor persistence layer until unmount
   useLayoutEffect(
     () =>
       viewActive
         ? externalPersistence?.registerExternalProjection((update) => {
             if (!editor || !editor.getFile() || editor.isComposing) return "defer";
-            const prepared = prepareShownSourceEdits(
-              editor,
-              readShownSource(),
-              update.previousSource,
-              update.patches,
-            );
+            const shown = readShownSource();
+            const prepare = () =>
+              prepareShownSourceEdits(editor, shown, update.previousSource, update.patches);
+            const prepared =
+              prepare() ??
+              (dropsUndo && !sharesHistory && shown === update.previousSource
+                ? prepareWithoutUndo(editor, prepare)
+                : null);
             if (!prepared) return null;
-            return () =>
-              applyShownSource({ applyingExternal, projectedSource }, update.source, () => {
-                prepared();
-                reportExternalVersion(update.editVersion);
-              });
+            return () => {
+              applyShownSource({ applyingExternal, projectedSource }, update.source, prepared);
+              markShown(update.source, update.editVersion);
+            };
           })
         : undefined,
     [
       applyingExternal,
+      dropsUndo,
       editor,
       externalPersistence,
-      reportExternalVersion,
+      markShown,
+      sharesHistory,
       viewActive,
       projectedSource,
       readShownSource,
@@ -154,6 +316,18 @@ export function useScientFileEditorBindings<Annotation>({
   useLayoutEffect(() => {
     mathEditable.current = !editingBlocked;
   });
+  // Any session with a version choice can be focused automatically on entry.
+  const gesture = useReviewEditor(surfaceRef, externalPersistence !== undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind review focus to this editor's mounted input
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!editor || !surface || !externalPersistence || !viewActive || editingBlocked) return;
+    sourceSurfaces.set(editor, { surface, gesture });
+    return () => {
+      sourceSurfaces.delete(editor);
+    };
+  }, [editor, surfaceRef, externalPersistence, viewActive, editingBlocked, gesture]);
+
   const canEditMath = useStableCallback(() => mathEditable.current);
   const mathInput = (() => {
     const format = /\.tex$/iu.test(relativePath)
@@ -218,9 +392,12 @@ export function useScientFileEditorBindings<Annotation>({
 
   return {
     mathInput,
+    /** Whether a newer version waits for the composition in this editor to end. */
+    isHolding: () => takeHeldVersion.current !== null,
     onCompositionEnd: () =>
       queueMicrotask(() => {
         externalBindings.current.externalPersistence?.resumeExternalUpdates();
+        takeHeldVersion.current?.();
         onCompositionSettled?.();
       }),
     onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
@@ -254,33 +431,62 @@ export function prepareShownSourceEdits<Annotation>(
 ) {
   if (shown !== previousSource) return null;
   const displayed = editor.getText();
-  if (displayed === previousSource)
+  const ending = pierreLineEnding(displayed);
+  const previous = SourceText.from(previousSource);
+  const next = previous
+    .apply(
+      patches.map((patch) => ({ ...patch, removed: previousSource.slice(patch.start, patch.end) })),
+    )
+    .toString();
+  const nextEnding = pierreLineEnding(next);
+  const hasBreaks = /[\r\n]/u;
+  if (
+    displayed === previousSource &&
+    next === pierreForm(next) &&
+    (nextEnding === ending || !hasBreaks.test(displayed) || !hasBreaks.test(next))
+  )
     return editor.prepareExternalEdits(
       previousSource,
       patches.map((patch) => ({ start: patch.start, end: patch.end, text: patch.replacement })),
     );
-  // Pierre shows a mixed-ending source in one ending, the first one: map through the normalized
-  // text. Pierre takes the first ending of what it is given, so when the edits change that one,
-  // every shown line changes with it.
-  const ending = pierreLineEnding(displayed);
-  const previous = SourceText.from(previousSource);
-  const exact = patches.map((patch) => ({
-    ...patch,
-    removed: previousSource.slice(patch.start, patch.end),
-  }));
-  const next = previous.apply(exact).toString();
-  if (/[\r\n]/u.test(next) && pierreLineEnding(next) !== ending)
-    return editor.prepareExternalEdits(displayed, [minimalSourceEdit(displayed, pierreForm(next))]);
-  const normalized = normalizedEditsFromSourcePatches(previous, exact);
+  // Pierre shows a source in one ending, its first: map through the normalized text. Line breaks
+  // that change only their ending are no edit there, and would carry off a caret between them.
+  const text = normalizeLineBreaks(displayed);
   const display = SourceText.from(displayed);
-  return editor.prepareExternalEdits(
-    displayed,
-    normalized.map((edit) => ({
-      start: display.sourceOffset(edit.start),
-      end: display.sourceOffset(edit.end),
-      text: pierreText(edit.text, ending),
+  const edits = normalizedEditsFromSourcePatches(
+    previous,
+    patches.map((patch) => ({ ...patch, removed: previousSource.slice(patch.start, patch.end) })),
+  ).flatMap((edit) =>
+    diffSourceLines(text.slice(edit.start, edit.end), edit.text).map((part) => ({
+      start: display.sourceOffset(edit.start + part.start),
+      end: display.sourceOffset(edit.start + part.end),
+      text: pierreText(part.replacement, ending),
     })),
   );
+  const prepared = editor.prepareExternalEdits(displayed, edits);
+  if (prepared === null || nextEnding === ending || !hasBreaks.test(next)) return prepared;
+  return () => {
+    prepared();
+    adoptLineEnding(editor, nextEnding);
+  };
+}
+
+/**
+ * Has the editor write `ending`, with its selection and scroll as they are. Not when its own undo
+ * reaches into the text: it then keeps the ending it has, and its edits still map to the source.
+ */
+function adoptLineEnding<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  ending: string,
+) {
+  const displayed = editor.getText();
+  const adopted = pierreText(displayed, ending);
+  if (adopted === displayed) return;
+  const prepared = editor.prepareExternalEdits(displayed, [minimalSourceEdit(displayed, adopted)]);
+  if (prepared === null) return;
+  const view = editor.getViewState();
+  prepared();
+  editor.setViewState(view);
 }
 
 /** The smallest edit from one source to another, so a caret elsewhere stays where it is. */
@@ -290,8 +496,9 @@ export function minimalSourceEdit(previous: string, current: string) {
 }
 
 /**
- * Moves an editor to a source as the smallest edit, which keeps your place. It stays out of your
- * undo history where that history can be rebased around it, and joins it where it cannot.
+ * Moves an editor to a source as the smallest edit, which keeps your place.
+ * It never joins your undo history, where undoing it would save the older text over the newer file:
+ * your own edits are rebased around it, or dropped where they cannot be.
  */
 export function moveEditorToSource<Annotation>(
   editor: Editor<"file", Annotation, undefined>,
@@ -299,17 +506,35 @@ export function moveEditorToSource<Annotation>(
   applyingExternal: MutableRefObject<boolean>,
 ) {
   const previous = editor.getText();
-  if (previous === source || editor.isComposing) return;
-  const { start, end, text } = minimalSourceEdit(previous, source);
-  const prepared = editor.prepareExternalEdits(previous, [{ start, end, text }]);
-  applyShownSource({ applyingExternal }, source, () => {
-    if (prepared !== null) {
-      prepared();
-      return;
+  if (editor.isComposing || normalizeLineBreaks(previous) === normalizeLineBreaks(source)) return;
+  // The editor keeps its own line ending, whatever the source has: endings are no part of the edit.
+  const shown = pierreText(source, pierreLineEnding(previous));
+  const edit = minimalSourceEdit(previous, shown);
+  const prepare = () => editor.prepareExternalEdits(previous, [edit]);
+  const prepared = prepare() ?? prepareWithoutUndo(editor, prepare);
+  if (prepared !== null) applyShownSource({ applyingExternal }, source, prepared);
+}
+
+/**
+ * An outside edit your own undo could not be rebased around: without a history to rebase, Pierre
+ * takes it, and clears what it had recorded only as it is applied. Your next edits are recorded
+ * again. Null, with your undo kept, when Pierre refuses the edit for another reason.
+ */
+export function prepareWithoutUndo<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  prepare: () => (() => void) | null,
+): (() => void) | null {
+  const withoutHistory = <Result,>(run: () => Result): Result => {
+    editor.setOptions({ externalHistory: true });
+    try {
+      return run();
+    } finally {
+      editor.setOptions({ externalHistory: false });
     }
-    const range = { start: sourcePosition(previous, start), end: sourcePosition(previous, end) };
-    editor.applyEdits([{ range, newText: text }]);
-  });
+  };
+  // Pierre applies an edit only in the history setting it was prepared in.
+  const apply = withoutHistory(prepare);
+  return apply && (() => withoutHistory(apply));
 }
 
 /**

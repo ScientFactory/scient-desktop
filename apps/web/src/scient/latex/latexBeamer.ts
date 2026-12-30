@@ -1233,6 +1233,14 @@ function lockWalk(nodes: readonly JSONContent[], wrappers = true) {
 function textCrossesLock(before: readonly string[], after: readonly string[]): boolean {
   const changes = before.map((old, index) => {
     const next = after[index] ?? "";
+    // Compare a lone atom as a unit. A changed subscript in its JSON is
+    // not prose that moved across a wrapper into a neighbouring word.
+    if (
+      old !== next &&
+      /^\uFFFC[^\uFFFC]*\uFFFC$/u.test(old) &&
+      /^\uFFFC[^\uFFFC]*\uFFFC$/u.test(next)
+    )
+      return { removed: old, inserted: next };
     let start = 0;
     while (start < old.length && start < next.length && old[start] === next[start]) start++;
     let end = 0;
@@ -1606,8 +1614,24 @@ const wrapperKind = (type: string, attrs: object) => {
  * its block read before it (none: no `run`): ProseMirror joins text with equal marks, so two
  * equal commands would become one wherever what stood between them is deleted.
  */
+function printedTitleWrapper(source: string, at: number) {
+  const prefix = "\\texorpdfstring{";
+  if (!source.startsWith(prefix, at)) return null;
+  const printed = latexSourceArgument(source, at + prefix.length - 1);
+  if (!printed || source[printed.end] !== "{") return null;
+  const bookmark = latexSourceArgument(source, printed.end);
+  if (!bookmark || /[\\{}%$#\r\n]/u.test(bookmark.value)) return null;
+  return {
+    body: { ...printed, end: bookmark.end },
+    attrs: { command: "texorpdfstring", prefix, suffix: source.slice(printed.to, bookmark.end) },
+  };
+}
+
 export function latexInlineWrapper(source: string, at: number, runs: LatexWrapperRuns) {
-  const wrapper = latexInlineColor(source, at) ?? latexBeamerInlineWrapper(source, at);
+  const wrapper =
+    latexInlineColor(source, at) ??
+    printedTitleWrapper(source, at) ??
+    latexBeamerInlineWrapper(source, at);
   if (!wrapper) return null;
   // An empty wrapper counts too: it stands in the text as its empty piece.
   const kind = wrapperKind(latexInlineWrapperMark(wrapper.attrs), wrapper.attrs);
@@ -1773,6 +1797,8 @@ export function latexInlineWrapperSource(
   if (mark.type !== LATEX_BEAMER_MARK) return latexColorMarkSource(mark.attrs, text);
   const prefix = String(mark.attrs?.prefix ?? "");
   const suffix = String(mark.attrs?.suffix ?? "}");
+  if (prefix === "\\texorpdfstring{")
+    return /^\}\{[^\\{}%$#\r\n]*\}$/u.test(suffix) ? prefix + text + suffix : null;
   return /^\\[A-Za-z]+[^{}]*\{$/u.test(prefix) && /^\}(?:\s*<[^<>{}\r\n]*>)?$/u.test(suffix)
     ? `${prefix}${text}${suffix}`
     : null;

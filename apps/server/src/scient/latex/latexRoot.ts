@@ -5,6 +5,8 @@
  * Decisions are pure — callers supply the file's contents.
  */
 
+import { maskLatexSavedVerbatim } from "@scientfactory/scient-document/latex";
+
 const MAGIC_ROOT_PATTERN = /^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$/imu;
 const DOCUMENTCLASS_PATTERN = /^[^%\r\n]*\\documentclass\b/mu;
 const MAGIC_COMMENT_SCAN_LIMIT = 4_000;
@@ -42,7 +44,8 @@ export function resolveLatexRoot(input: {
   readonly relativePath: string;
   readonly contents: string;
 }): LatexRootResolution {
-  const head = input.contents.slice(0, MAGIC_COMMENT_SCAN_LIMIT);
+  const source = maskLatexSavedVerbatim(input.contents);
+  const head = source.slice(0, MAGIC_COMMENT_SCAN_LIMIT);
   const magic = MAGIC_ROOT_PATTERN.exec(head);
   if (magic?.[1] !== undefined) {
     const target = magic[1].replace(/^["']|["']$/gu, "");
@@ -51,7 +54,7 @@ export function resolveLatexRoot(input: {
       return { rootRelativePath, reason: "magic-comment" };
     }
   }
-  if (DOCUMENTCLASS_PATTERN.test(input.contents)) {
+  if (DOCUMENTCLASS_PATTERN.test(source)) {
     return {
       rootRelativePath: input.relativePath.replaceAll("\\", "/"),
       reason: "documentclass",

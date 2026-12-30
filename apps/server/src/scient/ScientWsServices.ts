@@ -16,6 +16,7 @@ import * as DataTables from "./data/DataTables.ts";
 import { ScientificRunServices } from "./analysis/ScientificRunServices.ts";
 import * as DataViews from "./data/DataViews.ts";
 import * as NotebookStore from "./notebook/NotebookStore.ts";
+import * as OfficeStore from "./office/OfficeStore.ts";
 import { ConversationExportService } from "./conversationExport/ConversationExportService.ts";
 import { EditorFlush } from "./editorFlush/EditorFlush.ts";
 import * as ProviderConnectionManager from "./providerLifecycle/ProviderConnectionManager.ts";
@@ -51,6 +52,7 @@ export const captureScientWsServices = Effect.gen(function* () {
   const dataTables = yield* DataTables.DataTables;
   const dataViews = yield* DataViews.DataViews;
   const notebooks = yield* NotebookStore.NotebookStore;
+  const office = yield* OfficeStore.OfficeStore;
   const scientificRuns = yield* ScientificRunServices;
   const conversationExports = yield* ConversationExportService;
   const editorFlush = yield* EditorFlush;
@@ -82,6 +84,7 @@ export const captureScientWsServices = Effect.gen(function* () {
     Layer.succeed(DataTables.DataTables, dataTables),
     Layer.succeed(DataViews.DataViews, dataViews),
     Layer.succeed(NotebookStore.NotebookStore, notebooks),
+    Layer.succeed(OfficeStore.OfficeStore, office),
     Layer.succeed(ScientificRunServices, scientificRuns),
     Layer.succeed(ConversationExportService, conversationExports),
     Layer.succeed(EditorFlush, editorFlush),

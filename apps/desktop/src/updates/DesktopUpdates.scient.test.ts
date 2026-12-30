@@ -166,8 +166,83 @@ describe("DesktopUpdates outcomes", () => {
       ).pipe(Effect.provide(harness.layer));
     });
 
+    it.effect(
+      "attributes a retained download to the offering mirror when both rechecks fail",
+      () => {
+        const { harness, outcomes, layer } = recordingHarness({
+          ...realFeeds,
+          metered: true,
+          checkForUpdates: failCheck(missingFeed),
+          downloadUpdate: Effect.fail(
+            new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+              channel: "latest",
+              cause: new Error("net::ERR_CONNECTION_RESET"),
+            }),
+          ),
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            assert.isFalse((yield* updates.download).completed);
+            assert.deepEqual(harness.feedUrls().at(-1), github);
+            assert.deepEqual(
+              outcomes("download").map(({ outcome, sourceKind }) => [outcome, sourceKind]),
+              [
+                ["started", "scient_mirror"],
+                ["failed", "scient_mirror"],
+              ],
+            );
+            // A failed cached mirror download must also move the next check to GitHub.
+            const before = harness.checkCount();
+            yield* updates.check("menu");
+            assert.equal(harness.checkCount() - before, 1);
+            assert.equal(outcomes("check").at(-1)?.sourceKind, "github");
+          }),
+        ).pipe(Effect.provide(layer));
+      },
+    );
+
+    it.effect(
+      "keeps the archive's source after failed rechecks and another provider's offer",
+      () => {
+        const { harness, outcomes, layer } = recordingHarness({
+          ...realFeeds,
+          metered: true,
+          checkForUpdates: failCheck(missingFeed),
+          downloadUpdate: Effect.suspend(() => {
+            harness.emit("update-downloaded", { version: "1.2.4" });
+            return flushCallbacks;
+          }),
+        });
+        return Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            assert.isTrue((yield* updates.download).completed);
+            assert.deepEqual(harness.feedUrls().at(-1), github);
+            assert.include(outcomes("download").at(-1), {
+              outcome: "completed",
+              sourceKind: "scient_mirror",
+            });
+            harness.emit("update-available", { version: "1.2.4" });
+            yield* flushCallbacks;
+            yield* updates.noteAutomaticInstallSkipped("work-running");
+            assert.include(outcomes("install").at(-1), {
+              outcome: "skipped",
+              sourceKind: "scient_mirror",
+            });
+          }),
+        ).pipe(Effect.provide(layer));
+      },
+    );
+
     it.effect("updates from GitHub for the rest of the run after a mirror download fails", () => {
-      const { harness, layer } = recordingHarness({
+      const { harness, outcomes, layer } = recordingHarness({
         ...realFeeds,
         downloadUpdate: Effect.fail(
           new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
@@ -188,6 +263,19 @@ describe("DesktopUpdates outcomes", () => {
           yield* updates.check("menu");
           assert.equal(harness.checkCount() - before, 1);
           assert.deepEqual(harness.feedUrls().at(-1), github);
+          assert.deepEqual(
+            outcomes("check")
+              .slice(-2)
+              .map((event) => event.sourceKind),
+            ["github", "github"],
+          );
+          // The new GitHub offer automatically retries even if the version is unchanged.
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          assert.deepEqual(
+            outcomes("download").map((event) => event.sourceKind),
+            ["scient_mirror", "scient_mirror", "github", "github"],
+          );
           // A track switch keeps the run on GitHub.
           yield* updates.setChannel("beta");
           assert.deepEqual(harness.feedUrls().at(-1), { ...github, repo: "scient-desktop-beta" });
@@ -217,6 +305,107 @@ it.effect("a late download cannot replace the currently offered release", () => 
       assert.equal(harness.quitAndInstalls(), 0);
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+});
+
+it.effect("separates waiting for progress, a transfer change and the wait after progress", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.gen(function* () {
+      yield* TestClock.adjust("4 seconds");
+      harness.emit("download-progress", { percent: 40, total: 10, transferred: 4, delta: 4 });
+      yield* flushCallbacks;
+      yield* TestClock.adjust("10 seconds");
+      harness.emit("download-progress", { percent: 100, total: 80, transferred: 80, delta: 80 });
+      yield* flushCallbacks;
+      yield* TestClock.adjust("2 seconds");
+    }),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      const downloads = outcomes("download");
+      assert.deepEqual(
+        downloads.map((fact) => fact.outcome),
+        ["started", "completed"],
+      );
+      assert.notProperty(downloads[0]!, "progressPattern");
+      assert.include(downloads[1], {
+        progressPattern: "total-changed",
+        firstProgressBucket: "4-8s",
+        longestProgressGapBucket: "8-15s",
+        progressToEndBucket: "2-4s",
+        downloadElapsedBucket: "15-30s",
+      });
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("reports a long pause even when a resumed download has no counter reset", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.gen(function* () {
+      for (const [wait, transferred] of [
+        [1, 10],
+        [63, 20],
+        [1, 30],
+      ] as const) {
+        yield* TestClock.adjust(`${wait} seconds`);
+        harness.emit("download-progress", {
+          percent: transferred,
+          total: 30,
+          transferred,
+          delta: 10,
+        });
+        yield* flushCallbacks;
+      }
+    }),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      assert.include(
+        outcomes("download").find((fact) => fact.outcome === "completed"),
+        {
+          progressPattern: "no-change-observed",
+          firstProgressBucket: "under-2s",
+          longestProgressGapBucket: "1-3m",
+          progressToEndBucket: "under-2s",
+        },
+      );
+    }),
+  ).pipe(Effect.provide(layer));
+});
+
+it.effect("keeps an early failure distinct from a reported transfer", () => {
+  const { harness, layer, outcomes } = recordingHarness({
+    downloadUpdate: Effect.fail(
+      new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+        channel: "latest",
+        cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+      }),
+    ),
+  });
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      harness.emit("update-available", { version: "1.2.4" });
+      yield* flushCallbacks;
+      yield* updates.download;
+      const failure = outcomes("download").find((fact) => fact.outcome === "failed");
+      assert.exists(failure);
+      assert.equal(failure.progressPattern, "no-reports");
+      assert.notProperty(failure, "firstProgressBucket");
+      assert.notProperty(failure, "longestProgressGapBucket");
+      assert.notProperty(failure, "progressToEndBucket");
+    }),
+  ).pipe(Effect.provide(layer));
 });
 
 it.effect("a completion cannot overtake a progress broadcast that is still in flight", () =>
@@ -1403,6 +1592,133 @@ describe("DesktopUpdates install at launch", () => {
       .pipe(Effect.forkChild);
     return { fiber, requestShutdown: Deferred.succeed(shutdown, undefined) };
   });
+
+  it.effect("a slow Mac Quit leaves the verified update for one longer launch attempt", () => {
+    const first = recordingHarness({ platform: "darwin", prepareUpdate: () => Effect.never });
+    return Effect.gen(function* () {
+      const record = yield* Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { changes } = yield* updates.subscribe;
+        first.harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE });
+        yield* Stream.runHead(changes);
+        const quit = yield* updates
+          .installPrepared("1.2.4", {
+            automatic: { reason: "quit", safe: Effect.succeed(true) },
+          })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        assert.isTrue((yield* Fiber.join(quit)).accepted);
+        assert.equal(first.harness.quitAndInstalls(), 0);
+        assert.equal(first.harness.installRecords.size, 0);
+        const record = first.harness.readyRecord();
+        assert.isDefined(record);
+        return record;
+      }).pipe(Effect.scoped, Effect.provide(first.layer));
+
+      const second = launch({
+        platform: "darwin",
+        readyRecord: record,
+        // On Intel, even a cache hit can spend over 15 seconds hashing and copying the ZIP.
+        downloadUpdate: Effect.sleep("25 seconds").pipe(
+          Effect.map(() =>
+            second.harness.emit("update-downloaded", { version: "1.2.4", downloadedFile: ARCHIVE }),
+          ),
+        ),
+        prepareUpdate: () => Effect.sleep("86 seconds"),
+      });
+      yield* Effect.gen(function* () {
+        const { fiber } = yield* startLaunch;
+        yield* TestClock.adjust("105 seconds");
+        assert.isTrue(yield* (yield* DesktopUpdates.DesktopUpdates).isActionActive);
+        assert.equal(second.harness.quitAndInstalls(), 0);
+        yield* TestClock.adjust("8 seconds");
+        assert.equal(yield* Fiber.join(fiber), "handed-off");
+        assert.deepEqual(second.harness.relaunches, [true]);
+        assert.isTrue(JSON.parse(second.harness.readyRecord() ?? "{}").launchAttempted);
+      }).pipe(Effect.scoped, Effect.provide(second.layer));
+    });
+  });
+
+  it.effect.each(["timeout", "link", "quit", "windows", "transfer"] as const)(
+    "a slow archive check releases startup on %s without spending the install attempt",
+    (reason) => {
+      const { harness, layer } = launch({
+        platform: reason === "windows" ? "win32" : "darwin",
+        downloadUpdate: Effect.never,
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const stop = yield* Deferred.make<void>();
+          let opened = false;
+          const fiber = yield* updates
+            .installReadyUpdateAtLaunch({
+              onAttempt: Effect.void,
+              shutdown: { awaitRequest: Deferred.await(stop), isRequested: Deferred.isDone(stop) },
+              activationPending: Effect.sync(() => opened),
+            })
+            .pipe(Effect.forkChild);
+          yield* TestClock.adjust("2 seconds");
+          if (reason === "link") opened = true;
+          if (reason === "quit") yield* Deferred.succeed(stop, undefined);
+          if (reason === "transfer") harness.emit("download-progress", { percent: 25 });
+          if (reason === "timeout") {
+            yield* TestClock.adjust("42 seconds");
+            assert.isUndefined(fiber.pollUnsafe());
+            yield* TestClock.adjust("2 seconds");
+          } else {
+            yield* TestClock.adjust(
+              reason === "windows" || reason === "transfer" ? "14 seconds" : "1 second",
+            );
+          }
+          assert.isDefined(fiber.pollUnsafe());
+          assert.equal(yield* Fiber.join(fiber), "skipped");
+          assert.isUndefined(JSON.parse(harness.readyRecord() ?? "{}").launchAttempted);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect.each(["timeout", "quit", "link"] as const)(
+    "a slow Mac launch preparation yields to %s and never restarts later",
+    (reason) => {
+      const preparing = gate();
+      let opened = false;
+      const { harness, layer } = launch({
+        platform: "darwin",
+        prepareUpdate: () => preparing.wait.pipe(Effect.asVoid),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          const stop = yield* Deferred.make<void>();
+          const fiber = yield* updates
+            .installReadyUpdateAtLaunch({
+              onAttempt: Effect.void,
+              shutdown: { awaitRequest: Deferred.await(stop), isRequested: Deferred.isDone(stop) },
+              activationPending: Effect.sync(() => opened),
+            })
+            .pipe(Effect.forkChild);
+          yield* TestClock.adjust("85 seconds");
+          assert.isTrue(yield* updates.isActionActive);
+          if (reason === "quit") yield* Deferred.succeed(stop, undefined);
+          if (reason === "link") opened = true;
+          yield* TestClock.adjust(reason === "timeout" ? "36 seconds" : "1 second");
+          assert.isFalse(yield* updates.isActionActive);
+          assert.equal(yield* Fiber.join(fiber), "skipped");
+          preparing.open();
+          yield* TestClock.adjust("1 second");
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.equal(harness.installRecords.size, 0);
+          assert.isTrue(JSON.parse(harness.readyRecord() ?? "{}").launchAttempted);
+        }),
+      ).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("a shutdown while the update prepares stops it, and leaves `quitting` set", () => {
     const preparing = gate();

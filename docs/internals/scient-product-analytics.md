@@ -373,6 +373,74 @@ is exported. Missing/evicted starts emit unavailable usage
 rather than attributing an unproven interval. Terminal failures/stops can consume
 tokens but usage remains Product-class, separate from Essential failures.
 
+### Conversation and fork continuity
+
+For builds with these fields, `provider.turn.sent`, `provider.turn.completed`,
+`provider.turn.failed` and `provider.turn.stopped` carry a `conversationRef` and
+a `runRef`. On a send, `submissionKind` separates the initial admission from a
+steer on a run already in progress. Admission can precede execution.
+Workspace preparation can retry under the same run ID. The observer deduplicates
+terminal events by run ID, so this path cannot establish a separate retry outcome. A different
+provider session or compaction can still belong to the same Scient conversation.
+A fork has a different conversation reference and carries its direct
+`parentConversationRef` where known. Follow those edges for nested forks.
+Side chats and delegated work do not establish a Scient fork edge.
+
+The observer hashes the local thread ID in memory. The analytics worker uses
+a separate random local key and the installation identity to produce a
+128-bit pseudonym before queuing the event on disk. The same installation
+can link events across restarts. Treat these links as persistent diagnostic
+metadata. No raw thread IDs, titles, messages or fork contents are added.
+Apply the existing availability, delivery and retention rules. Review this
+expanded event linkage and the feedback disclosure before rollout.
+
+`thread.created` counts listed, original threads and imports separately. Exclude
+delegation, moves and side chats. A new thread need never receive a turn.
+`thread.fork.failed` records an observed provisioning failure once per target
+during observation. The same worktree can later become ready. The observer
+only sees committed events, so it cannot count a rejected fork command.
+`thread.fork.completed` includes both references once setup is observed ready.
+Local forks can be ready at creation. Pending worktrees wait for readiness.
+A later turn can establish parentage even if the observer missed creation.
+Missing events, earlier versions, delivery loss and retention can leave gaps.
+A successful run alone does not establish that the person continued the same
+task or that their context was preserved. Evaluate an attached error only
+against the exact installation and failed run reference described in the
+[feedback contract](../../infra/scient-feedback/README.md).
+
+#### Turn, step and context evidence
+
+A terminal run records the last executing provider and selected model. A steer
+can restart the run on another provider. `provider.turn.usage` carries the same
+`runRef` when available so a private lookup can show the individual steps,
+including retries and child work. Sum tokens from one grain only. The provider
+step model key can fall back to the selection. `selectedEffort` comes from
+known model option values. Only an explicit root observation sets
+`observedEffort`. Both are closed categories. Missing means unknown.
+
+`contextBefore` and `contextLast` are ranges of reported used tokens divided
+by a positive context window at start and the last root measurement. They can
+be absent or stale. A context limit can come from a known failure code or
+a weaker local match on the terminal provider error. Only the category
+`code` or `message` leaves the computer. No error text is added.
+
+A standalone compaction command is manual, idle or automated. A compaction
+item on a normal prompt is provider-managed. Track its last status once
+per item, including provider items whose own node belongs to the root.
+A command without a matching item has unobserved compaction status even
+when the enclosing turn succeeds. No item does not rule out hidden compaction.
+
+The handoff strategy describes the plan. Only a consumed native fork or a
+matching delivery receipt on the current run establishes native, inline or
+injected delivery. A prepared or pending handoff alone cannot show delivery.
+Reported fork position is the source run ordinal in ranges when available.
+A merge-back alone does not establish a provider switch. Counts and elapsed
+times cover only the observed window, excluding missed history and other
+installations. A subsequent completed user turn is evidence of continued
+activity. It cannot establish that the reply preserved the right context.
+
+### Provider activity
+
 Existing provider discovery/readiness events mean observed ready, not a current
 signed-in account inventory. V2 `provider.turn.sent` measures a live,
 committed run admission (including queued work) or a new accepted steering
@@ -389,9 +457,10 @@ An unavailable watermark fails closed.
 The event subscription waits for the first valid watermark and can initialize
 after a later successful boundary; the fail-closed sentinel never becomes a
 permanent upstream stream cursor.
-The observer does not read message text or
-attachments; unknown input presence is omitted and attachment count stays
-`unknown`, rather than claiming an empty prompt. Existing explicit input
+Submission tracking does not read message bodies. The context observer checks
+the local command predicate on user messages (exact `/compact` and no attachments).
+It retains only the trigger category and initiator. Submission input presence
+is omitted when unknown and the attachment count stays `unknown`. Existing explicit input
 booleans and attachment buckets from older producers remain accepted.
 
 `provider.turn.usage` also carries who started the turn: `createdBy`,
@@ -757,8 +826,13 @@ features the way T3's `FeatureUsage` records T3's:
   (`toolCalls` − `toolFailures` − `toolCancelled`) / `toolCalls`; its failures' codes stay on
   the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
   calls from outside clients (no calling thread) are not counted, and a turn that ends after a
-  server restart loses the calls before it. Tool names are Scient's own registered tools. Each
-  thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
+  server restart loses the calls before it. Turn summaries and `mcp.tool.invoked` use the same
+  tool names. Thread launch, send, send with attachments, transfer, queue and pending request
+  keep their upstream `t3_*` identifiers even though agents call them as `scient_*`.
+  Earlier builds omitted successful launches and attachment sends from handoffs and used
+  `scient_*` names for their failures and turn counts. Account for this change when comparing
+  activity across versions.
+  Each thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
   short one, and only a host that collects analytics keeps them. An MCP call names its thread
   but not its run, so each call reads its thread's run generation when it starts: the generation
   moves when a working run ends or another replaces it, not when a run starts after an idle spell.
@@ -1393,9 +1467,30 @@ one whose end was not reported, and any administrator's feed, where electron-upd
 several ranges at once and report none of them. A failed whole package's size runs to its last
 report. Reports come about once a second, so up to about a second of data can be missing before a
 failure or a fallback. Block maps are not counted.
+`sourceKind` can change within a check: the start names the first provider tried, and the
+result names the final one. A download uses the provider that offered the update, even after
+a failed recheck. Installation uses the source captured at download completion, omitting
+it when no source is known in this process.
 An `apply` outcome omits `sourceKind`: the install record does not retain the previous
 process's feed. Its `attemptRef` links to the original handoff instead of guessing from
 the new process's configured feed.
+
+Completed and failed downloads also carry `downloadElapsedBucket` from the start of the transfer
+attempt to its outcome, on a monotonic clock. This uses the startup intervals below so a 5 s
+attempt and a 55 s one are distinguishable; the historical `durationBucket` is unchanged.
+`firstProgressBucket` runs from the same start to the first valid progress report, and
+`progressToEndBucket` from the last valid report to the outcome. Reports can be delayed: these
+are neither time to first network byte nor verification time. `longestProgressGapBucket` is the
+longest interval between consecutive valid reports, absent with fewer than two reports. It can
+include sleep or delayed delivery, not just a network stall. Interrupted downloads can have a
+start but no outcome, so these distributions describe only completed and failed attempts.
+`progressPattern` describes only what the reports showed: `no-change-observed` (no observed
+change of total or backwards counter, even if a stalled download resumed in place),
+`total-changed`, `counter-reset` (backwards at the same total), `both`, or `no-reports`. The last
+omits all progress intervals. A change of total followed by a full download can indicate a
+fallback; no reports can mean a cache hit, unsupported reporting or an early failure. Do not
+count either as a confirmed cause. Compare completed and failed attempts separately by version,
+package and source, and count missing observations separately from fast ones.
 
 `app.update.summary` is sent at launch, when the status settles somewhere new (a check or a
 restart's preparation in progress is not a change, and a daily summary due during a
@@ -1451,6 +1546,11 @@ analytics is off for that launch) and the same delivery to one backend.
   The desktop takes the restart's ready time before startup timing writes its journal.
 - `backendReadyBucket` and `windowShownBucket`: the primary backend's first readiness and the
   first main window shown; a stage the launch never reached is absent.
+- `restoreBucket` and `windowToReadyBucket`: time remaining until the usable workspace
+  after the first backend readiness or window show, respectively. These are measured before
+  rounding and can overlap; do not add them or infer CPU time. If readiness came first or the
+  milestone was missing, that interval is absent. Compare each distribution by launch kind,
+  version and platform, with the number of reporting installations alongside the launch count.
 - `restartReadyBucket`: after an update restart, from Restart now in the old version to the usable
   workspace in the new one. It comes from the update restart measurement (`DesktopRestartTiming`),
   so it covers saving, preparing, quitting, installing and starting on every platform. Each version
@@ -1479,8 +1579,9 @@ under 2 s, while a first open that the operating system scans or reads from a co
 update restart, can take minutes, so the slow end keeps its own steps. The event is sent with its time floored to the hour (`exportedOccurredAtMs` in the contract):
 it shares a session with `app.session.started`, whose exact time would otherwise give a
 millisecond interval. A launch that never reaches readiness (quit or crashed first, a remote-only
-primary, or a first screen such as Settings) records nothing, so this event does not count
-launches. Neither does `app.session.started`: it marks each backend analytics session
+primary, or staying on Settings) records nothing. Visiting a readiness screen later can include
+the person's time in Settings or with the window closed, so these intervals are not pure startup
+work. This event does not count all launches. Neither does `app.session.started`: it marks each backend analytics session
 (`ScientAnalytics.ts`), so a desktop process that exits before its backend starts analytics adds
 none, and a backend restart within one launch adds another.
 
@@ -1735,3 +1836,61 @@ Successful agent sends and explicit reads now count alongside failures in
 `mcp.tool.invoked`. Successful status polls remain excluded. Counts from older
 clients cannot measure successful usage. No phone number, conversation identifier,
 group name, content or attachment is collected by these events.
+
+## Personal details and autofill
+
+Three product-consent `feature.used` summaries cover different parts of the flow. Use the feature property to separate them from general RPC and tool counts. Browser observations retain the consent context from focus. An absent context suppresses collection. A development build may send nothing.
+
+| Feature                     | What to measure                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts.personal_details` | Ordinary save, suggest and remember operations. Mixed lists, owner reveals, removals, handoffs and private operations stay out of these summaries.                                           |
+| `accounts.detail_lookup`    | Ordinary project lookups by field, keyword, chosen ID or browse. Inspect none, ambiguous and unique results by basis. A unique browse result can be metadata only.                           |
+| `accounts.autofill`         | Ordinary field detection, no match, offered, dismissed, selected, filled, failed, edited and remembered. Compare by platform, broad kind, required state, candidate count and ranking basis. |
+
+Protected fields emit no browser observation. The event normalizer also drops older protected and manual-result events. Test private approvals with local synthetic fixtures. Do not derive protected-item ownership from usage data.
+
+For a single release and interval, count offers per detected field and selections per offer. Separate first-choice selections from alternatives within each basis. Compare the selected basis with the top basis. Split ambiguous and conflicting suggestions out before measuring first-choice uptake. Count fills per ordinary selection. Review edits after fills as a possible indication of a mismatch. A user may simply be refining a correct answer. These ratios count events, not unique people or matched sessions. Filter to eligible product-consent clients before interpreting adoption.
+
+Offer speed includes lookup and ranking. Fill speed starts at the final click. Fast is under 100 ms, normal is under 500 ms and slow is the rest. Inspect stale, invalid, changed, bridge, timeout, unknown receipt, hidden, vault, recording, release and preference outcomes separately. A preference failure can follow a successful fill. An expired suggestion is a dismissal or cancellation. Custom text without a saved label match does not enter the browser funnel. Rapid focus changes and app exits can interrupt a funnel. A filled event verifies short-term retention, never form submission, downstream acceptance or semantic correctness. Confirm accuracy separately with labelled synthetic forms and review corrections.
+
+The closed event schemas discard arbitrary fields and restrict categories. Never attach a typed or saved value, raw task, field label, account, site, origin, profile, tab, token, screenshot, image, exception text or document to these events. Keep analytics failures independent of the fill. Contract tests use sentinel data to verify filtering.
+
+## Work observations
+
+Revision 12 accepts additive product events. The closed `work.observed` event uses the existing run reference and, when supplied by the domain, a similarly derived continuation or delivery parent reference. No thread, user, project, file, input, content or search value is added. The live observer retains up to 2,048 active or waiting runs with up to 256 direct app-owned children per run. Unobserved admissions are skipped. Turning off collection clears correlations. Losing the process, missing data or hitting a bound can prevent observing closure.
+
+- `terminal` reports the run result including pre-start cancellations. A direct origin requires an explicit web or mobile user message without a recognized system marker. Queued and steering flags are evidence observed during the run. `afterInterruption` is a new direct request within two minutes of a started interruption. It does not identify who interrupted the run. `redirect` is a later observed reassignment of that same pre-start cancelled message within ten minutes.
+- `overlap` counts other live threads at start. Provider changes compare successive observed starts in the same thread. First progress and gaps use assistant content or selected tool updates. Gaps include both ends and can include user waits. Children are direct and app-owned only. Truncation suppresses counts. `drained` records the first observed finish of a cohort pending at termination. It can include failures and says nothing about a user's satisfaction.
+- `startup` and `shutdown` report committed reconciliation counts. They can overlap with turn events. They do not count crashes. A separate `work.observed` event with signal `event_loop_stall` records delays of at least five seconds, process RSS and the main database file size in MiB when available. T3 Full-tier events stay excluded. No WAL or file path is sent.
+- `attention` reports batches of twenty actual window ticks, scheduled every 15 seconds, with nested counts of visible, focused and recent trusted keyboard, wheel or pointer input within a minute. Fully hidden batches are suppressed. Sleep and throttling can drop samples. Windows can overlap. No keys or coordinates are read. `navigation` counts a sidebar action to a different thread. Search fields report a first nonempty edit after focus or clearing as `feature.used`, independently of RPC fetches.
+- `voice` reports mounted composer insertions and local dispatch within 30 minutes of the last insertion on the same draft, with an edit flag expressed in the result. It cannot show which words survived. `document` covers the first Markdown write result and changes of outcome per retained transport, including autosaves, and the PDF copy dialog outcome. Download start and completed save are distinct. These UI signals require a current collection context.
+- `mcp.turn.summary.toolRecovered` counts failures followed by a success of that same tool within the same turn. The overflow bucket uses `otherToolRecovered`. A missing array is unknown. No inference about whether the tasks were the same is warranted.
+
+- Delegation reports include a separate one-way task reference and, if known, the parent run reference. They support counting repeated reports without collecting thread identifiers or assuming every repeat is an error.
+- Compute figure actions report opening, pinning, opening interactively and initiating a download. `agent_artifact` requires a local agent-origin marker. Other origins are grouped as `artifact`. No artifact name, path, URL, content or identifier is included. Counts are actions and cannot be read as a unique adoption rate.
+
+### Dictation, responsiveness and delivery checks
+
+These additions use the existing revision 12 `work.observed` envelope on enabled installations. The UI sends reports in the original environment's collection context. The server checks it again. All new fields pass through a closed normalizer. Models contribute size categories. The language is a setting, never a guess from speech. The execution host contributes a memory tier. Hardware measurements for a linked environment describe that host, which may differ from the client and from the microphone device.
+
+**Dictation.** A visible mounted control can report exposure. An activation can lead to setup, cancellation or a microphone request. Permission denial, missing devices, busy devices, unsupported capture and unknown errors are distinct. Track endings and unmounts can interrupt recording. A second request on the same control within 60 seconds is a retry candidate. A clip can be a deliberate addition. The PCM check samples every sixteenth frame of a 24 kHz clip. Quiet means RMS below 100 PCM16 units and clipping means at least 1% of sampled amplitudes reach 32700. These are level warnings. Speech presence and intelligibility remain unknown.
+
+The recording clock ends at stop. The next clock starts there and includes the final audio flush, vocabulary preparation, transcription, optional correction and delivery. A stored draft has different evidence from a mounted insertion. Local speech reports its own wait, load, inference, acceleration and CPU retry measurements on explicit-model jobs. The category `other` covers the catalog cloud path. Spell changes compare the returned text to the renderer's local spelling pass, so changes already made in the engine are invisible.
+
+An ordinary mounted composer tracks only offsets and totals for up to 32 clips. A range crossed by an edit, an unobserved length mismatch or a very long prompt makes edit effort unknown. Edits before or after a dictated range count as mixed typing. Punctuation-only changes are separate. Minor lexical changes affect up to 20% of original UTF-16 units cumulatively. Repeated edits count repeatedly. An expired or unmounted draft can lose attribution. The attribution window is 30 minutes from the latest insertion. Accepted and queued require command or streamed admission. Only a matching durable rejection proves rejection. A dispatch without a matching turn request is counted separately as blocked. Ambiguous command responses remain unconfirmed. A restored draft can be credited on a successful retry. No audio, transcript, vocabulary, per-keystroke event, device label, model identifier or draft identifier enters these summaries.
+
+**Responsiveness.** Measure the first visible ready composer in each renderer and explicit sidebar switches after two animation frames. Sample input paint at most once per 30 seconds. Command round trip includes server processing. First visible requires an assistant element for the corresponding run in the viewport. Match keys stay in a bounded renderer map for up to two minutes. Queued turns, missing rows, a hidden window or navigation can censor a wait. Record first paint independently of collection status arrival and omit the duration when the renderer starts hidden. Report disconnection and reconnection together once the same context is available again. Gaps of a minute or more omit duration because the computer may have slept. A permanent disconnection or server restart can leave no report.
+
+Workspace launch reports separate time to backend request, backend wait and time from backend readiness to a usable workspace when these milestones exist. Database setup time is separate and may overlap. Compare five-minute server samples with long event-loop delays. Use process CPU relative to one core, system free memory, database file size and metadata read latency as context. Compare late foreground timers with the number of active thread shells at regular samples. Neither a timer delay nor a slow file stat isolates the cause.
+
+**Delivery.** Before enqueue, each live terminal observation for a started run or failure increments its session counter for that outcome. A cumulative checkpoint is attempted after 25 additional eligible endings, on the next periodic machine sample and on orderly shutdown when dirty. Compare only sessions with a delivered start. Deduplicate sequence numbers and count through the most recent checkpoint. Separately reconcile individual terminal observations and provider outcomes by installation and run reference. Missing whole sessions, failures before local observation and tail loss after the last checkpoint remain possible. Nothing here backfills past records.
+
+#### Offline accuracy benchmark
+
+Use only a specifically consented set of reference pairs and an installed native speech model. From the Desktop checkout run
+
+```sh
+node apps/server/scripts/benchmark-dictation.mjs --consented MODEL WAV REFERENCE.txt
+```
+
+Supply more WAV and UTF-8 text pairs in the same order on each machine. Use 16 kHz mono PCM16, up to three minutes per clip. Run the same model, corpus and order per comparison. The runner reads explicit inputs only. It reports model load, elapsed time, real-time factor and word errors for first and warm passes. The first pass includes one first inference. Scoring lowercases NFC text, separates words on punctuation and counts substitutions, deletions and insertions. Word segmentation is limited for languages without spaces. This is a local model benchmark. No automatic correction, server queue or microphone is involved. No analytics client is initialized.

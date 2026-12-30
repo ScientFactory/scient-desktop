@@ -7,6 +7,9 @@ import { installUnreadAnswerBadge } from "../scient/answerAttention/ipc.ts";
 // SCIENT-FORK:START — spelling dictionaries follow the language being written.
 import { noteSpellingSample } from "../scient/spelling/ipc.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { installBrowserDownloadsIpc } from "../scient/browser/downloadsIpc.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {
   openNewWindow,
@@ -71,6 +74,8 @@ import { localDriveFolder } from "../scient/localDrive.ts";
 import { LOCAL_DRIVE_FOLDER } from "./channels.ts";
 import * as DriveSchema from "effect/Schema";
 // SCIENT-FORK:END
+import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
+import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -132,6 +137,7 @@ import {
   pasteAsText,
   reloadMainWindow,
   probeRemoteEditors,
+  flushLocalStorage,
   revealWindow,
   allowThreadPopout,
   revealThreadPopout,
@@ -142,7 +148,6 @@ import {
   pickThemeFiles,
   setTheme,
   syncHtmlFullscreen,
-  showContextMenu,
 } from "./methods/window.ts";
 import {
   acknowledgeSnapShot,
@@ -194,6 +199,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* installAutomaticUpdates;
   yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
+  yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).register;
+  yield* ipc.handle(ThreadNotificationsIpc.show);
+  yield* ipc.handle(ThreadNotificationsIpc.close);
+  yield* ipc.handle(ThreadNotificationsIpc.setReady);
   yield* PreviewIpc.installPreviewEventForwarding();
 
   // SCIENT-FORK:START — spelling dictionaries follow the language being written.
@@ -296,7 +305,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(pickThemeFiles);
   yield* ipc.handle(setTheme);
   yield* ipc.handle(copyPngToClipboard);
-  yield* ipc.handle(showContextMenu);
   yield* ipc.handle(openExternal);
   yield* ipc.handle(readMedia);
   yield* ipc.handle(takeWslImagePaste);
@@ -316,6 +324,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(reloadMainWindow);
+  yield* ipc.handle(flushLocalStorage);
   yield* ipc.handle(revealWindow);
   // SCIENT-FORK:START — several app windows share one desktop process.
   yield* ipc.handle(openNewWindow);
@@ -347,6 +356,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(VoiceIpc.requestMicrophoneAccess);
   // SCIENT-FORK:START — Scient Accounts: install handlers beside the voice bridge.
   yield* installAccountsIpc();
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — Scient Browser: the downloads list.
+  yield* installBrowserDownloadsIpc();
   // SCIENT-FORK:END
 
   for (const previewMethod of PreviewIpc.methods) {

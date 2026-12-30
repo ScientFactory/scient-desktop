@@ -687,6 +687,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const scient = ScientServerSettings.of({
     ...customModelsTestMethods,
     committedCustomModels: () => Ref.getUnsafe(currentSettingsRef).customModels,
+    readLibraryKeys: getSettings.pipe(Effect.map(({ scientSources }) => scientSources.keys)),
     removeProjectSettingsOverrides: Effect.fn("serverSettings.removeProjectSettingsOverrides")(
       (projectIds: ReadonlyArray<ProjectId>) =>
         updateTestSettings((currentSettings) =>
@@ -855,6 +856,7 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 type ServerSettingsFileReport =
+  | { readonly _tag: "Unreadable"; readonly settingsPath: string; readonly reason: string }
   | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }
   | {
       readonly _tag: "SkippedProviderInstances";
@@ -862,14 +864,18 @@ type ServerSettingsFileReport =
       readonly skippedProviderInstanceIds: ReadonlyArray<string>;
     };
 
-/** Why the server rejected the settings file or skipped invalid providerInstances keys on load. */
+/** Report read errors, rejected settings and skipped provider instances. A missing file is normal. */
 export const readServerSettingsFileReport = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  if (Option.isNone(raw)) return Option.none<ServerSettingsFileReport>();
-  const { failure, skippedProviderInstances } = decodeSettingsFile(raw.value, managed);
+  const raw = yield* Effect.result(fs.readFileString(settingsPath));
+  if (raw._tag === "Failure") {
+    const reason = raw.failure.reason._tag;
+    if (reason === "NotFound") return Option.none<ServerSettingsFileReport>();
+    return Option.some<ServerSettingsFileReport>({ _tag: "Unreadable", settingsPath, reason });
+  }
+  const { failure, skippedProviderInstances } = decodeSettingsFile(raw.success, managed);
   if (failure !== undefined) {
     const squashed = Cause.squash(failure);
     return Option.some<ServerSettingsFileReport>({
@@ -2638,21 +2644,23 @@ const make = Effect.gen(function* () {
   });
 
   // SCIENT-FORK:START — Scient's settings capabilities share the cache, writer and committed catalog.
+  // `getSettings` answers defaults for a file that does not read; these say it did not.
+  const readableSettings = Cache.get(settingsCache, cacheKey).pipe(
+    Effect.flatMap(({ settings, parseFailure }) =>
+      Option.match(parseFailure, {
+        onNone: () => Effect.succeed(settings),
+        onSome: (cause) =>
+          Effect.fail(new ServerSettingsError({ settingsPath, operation: "read-file", cause })),
+      }),
+    ),
+  );
   const scient = ScientServerSettings.of({
     ...makeCustomModelSettingsMethods({
       secretStore: customModelSecrets,
       modelReasoning,
       writeSemaphore,
       getSettingsFromCache,
-      readCustomModels: Cache.get(settingsCache, cacheKey).pipe(
-        Effect.flatMap(({ settings, parseFailure }) =>
-          Option.match(parseFailure, {
-            onNone: () => Effect.succeed(settings.customModels),
-            onSome: (cause) =>
-              Effect.fail(new ServerSettingsError({ settingsPath, operation: "read-file", cause })),
-          }),
-        ),
-      ),
+      readCustomModels: readableSettings.pipe(Effect.map(({ customModels }) => customModels)),
       normalizeServerSettings,
       writeSettingsAtomically: writeCachedSettings,
       cacheSettings,
@@ -2664,6 +2672,9 @@ const make = Effect.gen(function* () {
         ),
       committedCustomModels,
     }),
+    readLibraryKeys: readableSettings.pipe(
+      Effect.map((settings) => toEffective(settings).scientSources.keys),
+    ),
     removeProjectSettingsOverrides: Effect.fn("serverSettings.removeProjectSettingsOverrides")(
       function* (projectIds: ReadonlyArray<ProjectId>) {
         return yield* updateAndPersistSettings({}, (current) =>

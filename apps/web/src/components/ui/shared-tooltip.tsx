@@ -26,6 +26,7 @@ import {
   Tooltip,
   TooltipPopup,
   TooltipTrigger,
+  setAriaDescribedBy,
   type TooltipVariant,
   useTooltipHoldPositionOnExit,
   useTooltipScrollTracker,
@@ -56,14 +57,14 @@ interface SharedTooltipContent {
   readonly className?: string;
   // SCIENT-FORK: the trigger's surface `dir` and `lang`; the popup renders at the app root.
   readonly interfaceProps?: PortalInterfaceProps | undefined;
+  /** Its text is there to be copied: a press in the popup or a selection keeps it open. */
+  readonly selectable?: boolean;
 }
 
 interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
   readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
-  /** Jump to the new anchor instead of sliding there from the previous one. */
-  readonly instant: boolean;
 }
 
 interface HoveredTrigger {
@@ -111,23 +112,6 @@ export function resolvePopupSide(popup: HTMLElement, fallback: PopupSide): SafeP
   return towardRight ? "right" : "left";
 }
 // SCIENT-FORK:END
-
-function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) {
-  const tokens = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-  const next = present
-    ? tokens.includes(id)
-      ? tokens
-      : [...tokens, id]
-    : tokens.filter((token) => token !== id);
-  if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
-  else element.removeAttribute("aria-describedby");
-}
-
-// Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
-// the row under the pointer, stealing its hover; only like tooltips, as in a toolbar, glide.
-function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
-  return a.side === b.side && a.align === b.align && a.variant === b.variant;
-}
 
 function createPositionAnchor(anchor: HTMLElement) {
   let rect: DOMRect | undefined;
@@ -179,8 +163,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     safePolygon.current = null;
     active.stop();
   };
+  // Closing removes the text, and with it the selection someone is about to copy.
+  const holdsSelection = () => {
+    if (!current.current?.selectable) return false;
+    const popup = popupRef.current;
+    const selection = popup?.ownerDocument.getSelection();
+    return selection?.isCollapsed === false && popup?.contains(selection.anchorNode) === true;
+  };
   const closeNow = (anchor: HTMLElement) => {
     clearTimer();
+    if (holdsSelection()) return;
     if (current.current?.anchor !== anchor || !current.current.open) return;
     lastClosedAt.current = performance.now();
     current.current.positionAnchor?.freeze();
@@ -203,17 +195,15 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
-        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
-      // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
+      // SCIENT-FORK: Keep the first fade. Placement is always immediate in TooltipPositioner.
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
-      const open = current.current?.open === true;
+      const open = current.current?.open === true && !holdsSelection();
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
       if (immediate || open || reopen) {
         commit(next);
@@ -254,6 +244,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       current.current.positionAnchor?.freeze();
       clearTimer();
       timer.current = setTimeout(() => {
+        if (holdsSelection()) return;
         if (current.current?.open) lastClosedAt.current = performance.now();
         if (current.current) commit({ ...current.current, open: false });
       }, CLOSE_GRACE_MS);
@@ -350,12 +341,14 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       },
       hide,
       blur(anchor, next) {
+        const intoPopup = next instanceof Node && popupRef.current?.contains(next) === true;
+        if (intoPopup && current.current?.selectable) return;
         // A menu moves focus to the item under the pointer, which blurs the trigger it just left.
         const guard = safePolygon.current;
         if (
           guard?.anchor === anchor &&
           next instanceof Node &&
-          (guard.pending?.contains(next) || popupRef.current?.contains(next))
+          (guard.pending?.contains(next) || intoPopup)
         ) {
           return;
         }
@@ -413,7 +406,9 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         <Tooltip
           open={state.open}
           onOpenChange={(open) => {
-            if (!open) api.hide(state.anchor);
+            if (open) return;
+            if (state.selectable) api.dismiss(state.anchor);
+            else api.hide(state.anchor);
           }}
         >
           <TooltipPopup
@@ -425,7 +420,6 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             sideOffset={state.sideOffset ?? 4}
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
-            instantPosition={state.instant}
             interfaceProps={state.interfaceProps}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
@@ -513,6 +507,8 @@ export function useSharedTooltip(
     // Capture runs outer triggers first, so a nested trigger still wins as it did on pointerenter.
     onPointerMoveCapture: (event) => {
       if (!awaitingPointerMove.current || event.pointerType === "touch") return;
+      // Dragging out of a selectable popup must not open the next trigger's.
+      if (content.selectable && event.buttons !== 0) return;
       awaitingPointerMove.current = false;
       const trigger = event.currentTarget;
       anchorRef.current = trigger;
@@ -594,6 +590,7 @@ export function SharedTooltipTrigger({
   holdPositionOnExit = false,
   variant,
   className,
+  selectable = false,
   disabled,
 }: {
   render: ReactElement;
@@ -606,6 +603,7 @@ export function SharedTooltipTrigger({
   holdPositionOnExit?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
+  selectable?: boolean;
   disabled?: boolean | undefined;
 }) {
   const inactive = disabled ?? renderedDisabled(render);
@@ -616,6 +614,7 @@ export function SharedTooltipTrigger({
       side,
       collisionAvoidance,
       holdPositionOnExit,
+      selectable,
       ...(align ? { align } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),

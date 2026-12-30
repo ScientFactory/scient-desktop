@@ -553,13 +553,21 @@ it.effect("reads history estimates on a reader and sees pending items inside a w
         yield* store.apply(
           turnItemUpdatedEvent("event:estimate:item", makeDynamicToolItem(threadId, id, NOW)),
         );
-        const pending = yield* store.getNativeHistoryEstimates(threadId);
-        expect(pending.map((item) => item.id)).toEqual([id]);
+        const pending = yield* store.sumNativeHistoryEstimates(threadId, (item) => {
+          expect(item.id).toEqual(id);
+          return 1;
+        });
+        expect(pending).toBe(1);
       }),
     );
     const { queries, trace } = traceSqlRouting();
-    const committed = yield* store.getNativeHistoryEstimates(threadId).pipe(trace);
-    expect(committed.map((item) => item.id)).toEqual([id]);
+    const committed = yield* store
+      .sumNativeHistoryEstimates(threadId, (item) => {
+        expect(item.id).toEqual(id);
+        return 1;
+      })
+      .pipe(trace);
+    expect(committed).toBe(1);
     expect(new Set(queries.map((query) => query.connection))).toEqual(new Set(["reader"]));
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
 );

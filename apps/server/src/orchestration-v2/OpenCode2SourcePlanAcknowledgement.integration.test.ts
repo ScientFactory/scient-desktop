@@ -54,6 +54,7 @@ const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
+  { action: "browser", resource: "*", effect: "deny" },
   { action: "automation_create", resource: "*", effect: "deny" },
   { action: "automation_update", resource: "*", effect: "deny" },
   { action: "automation_pause", resource: "*", effect: "deny" },
@@ -287,7 +288,7 @@ it.effect.each(
     const { sink, thread, run, attempt, root, providerThread, plan, now } = yield* seed();
     const projection = yield* ProjectionStore.ProjectionStoreV2;
     const events = yield* EventStore.EventStoreV2;
-    const offeredId = `msg_t3_turn_${SESSION}:${attempt.id}`;
+    const offeredId = `msg_t3_turn_${SESSION}:${attempt.id}:${DateTime.toEpochMillis(now)}`;
     // Deliberately no session.execution.* or assistant/tool events: only the
     // typed HTTP response can establish acceptance in these scenarios.
     const runtime = yield* openCode2ReplayRuntime([

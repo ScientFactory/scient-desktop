@@ -15,9 +15,12 @@ import {
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { userEvent } from "vite-plus/test/browser";
+
 import { act, render } from "../../test/render";
 import "../index.css";
 import { readLocalApi } from "../localApi";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { toastManager } from "./ui/toast";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -157,6 +160,7 @@ function setMathRenderingEnabled(mathRenderingEnabled: boolean) {
 import ChatMarkdown from "./ChatMarkdown";
 import { MarkdownFindContext } from "./chat/markdownFindContext";
 import { collectThreadFindRanges, useThreadFindHighlights } from "./chat/threadFindHighlights";
+import { getLink } from "../scient/links/linkData";
 
 function setup() {
   setMathRenderingEnabled(false);
@@ -226,6 +230,31 @@ it("tints each matched formula once and shows the selected formula's source", as
   await highlights.unmount();
   await screen.rerender(reply(false));
   expect(screen.container.querySelector("[data-thread-find-math]")).toBeNull();
+});
+
+it("keeps the fade off on recent remounts but does not retain every previously shown stream", async () => {
+  // Exercise the byte budget without mounting thousands of rows.
+  const suffix = "x".repeat(40_000);
+  const reply = (index: number, text = "Answer") => (
+    <ChatMarkdown
+      key={index}
+      cwd={undefined}
+      text={text}
+      streamingId={`remount-${index}-${suffix}`}
+      isStreaming
+    />
+  );
+  await using screen = await render(reply(0));
+  const fading = () =>
+    screen.container.querySelector(".chat-markdown")?.hasAttribute("data-streaming");
+  expect(fading()).toBe(true);
+  for (let i = 1; i <= 4; i++) await screen.rerender(reply(i));
+  await screen.rerender(reply(3));
+  expect(fading()).toBe(false);
+  await screen.rerender(reply(3, "Answer continues"));
+  expect(fading()).toBe(true);
+  await screen.rerender(reply(0));
+  expect(fading()).toBe(true);
 });
 
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
@@ -352,5 +381,76 @@ describe("ChatMarkdown workspace file opens", () => {
 
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+  });
+
+  // regression: #63956 a Windows host finds a file under any case, in a folder `git -C` named too
+  it("opens the workspace's file under another case before one where git -C ran", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) =>
+          path.startsWith("C:\\other") ? { kind: "file" } : null,
+        ),
+      }),
+    );
+    workspaceSearch.mockResolvedValue(
+      AsyncResult.success({ entries: [{ path: "packages/app/SRC/utils.ts", kind: "file" }] }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`src/utils.ts`", {
+      cwd: "C:\\chat",
+      threadRef: fileOpeningThread,
+      agentDirectories: () => ({ worked: [], git: () => ["C:\\other"] }),
+    });
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["packages/app/SRC/utils.ts", undefined]);
+  });
+});
+
+describe("ChatMarkdown web link previews", () => {
+  it("shows a page's card on hover, or only its address when link previews are off", async () => {
+    setup();
+    const url = "https://example.org/report";
+    const { environmentId } = fileOpeningThread;
+    await getLink(environmentId, url, false, async () => ({
+      title: "Annual report",
+      kind: "",
+      description: "",
+      details: [],
+      doi: "",
+      image: false,
+      thumbnail: "",
+      cacheMs: 60_000,
+    }));
+    const settings = getClientSettings();
+    using _restored = { [Symbol.dispose]: () => __setClientSettingsForTests(settings) };
+    const card = () => document.querySelector("[data-scient-link-preview]");
+    const hoverLink = async (linkPreviewsEnabled: boolean) => {
+      __setClientSettingsForTests({ ...settings, linkPreviewsEnabled });
+      const screen = await render(
+        <SharedTooltipProvider>
+          <ChatMarkdown
+            cwd="/tmp/project"
+            text={`[report](${url}) and text`}
+            threadRef={fileOpeningThread}
+          />
+        </SharedTooltipProvider>,
+      );
+      await userEvent.hover(screen.container.querySelector("a")!);
+      return screen;
+    };
+    {
+      await using _on = await hoverLink(true);
+      await vi.waitFor(() => expect(card()?.textContent).toContain("Annual report"));
+    }
+    await using _off = await hoverLink(false);
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(url),
+      { timeout: 2500 },
+    );
+    expect(card()).toBeNull();
   });
 });

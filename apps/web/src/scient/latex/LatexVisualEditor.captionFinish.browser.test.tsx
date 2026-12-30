@@ -1,6 +1,7 @@
 import "../../index.css";
 import "./scient-latex.css";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vitest/browser";
 import { mountVisual } from "./latexVisualBrowser.testkit";
 import { stubLatexReadingFonts } from "./latexVisualTestOwner";
 import { batch, composing, typing } from "./latexCdpInput.testkit";
@@ -64,6 +65,55 @@ it.each([
     expect(visual.finishEditing!()).toBe(true);
   },
 );
+
+// A blank line ends \caption's argument in the build. One line break is a space there.
+it("a second Enter in a caption is refused, and the text typed after it is kept", async () => {
+  using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+  const source = document_(
+    "\\begin{table}\n\\caption{Signal}\n\\begin{tabular}{l}\nAlpha \\\\\n\\end{tabular}\n\\end{table}",
+  );
+  const { visual, field } = await open("caption-enter", source, "Table caption", 3);
+  await using _visual = visual;
+  await userEvent.keyboard("{Enter}{Enter}");
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  await userEvent.keyboard("Z");
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZnal"));
+  expect(field.value).toBe("Sig\nZnal");
+  // Pasted text holding a blank line would end the argument too.
+  const copied = document.body.appendChild(document.createElement("textarea"));
+  using _copied = { [Symbol.dispose]: () => copied.remove() };
+  copied.value = "one\n\ntwo";
+  copied.select();
+  await userEvent.copy();
+  field.focus();
+  await userEvent.paste();
+  await expect
+    .poll(() => visual.container.textContent)
+    .toContain("This edit is unavailable in Visual");
+  expect(field.value).toBe("Sig\nZnal");
+  // So would taking out the only word between two line ends, however it goes.
+  field.setSelectionRange(5, 5);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZ\nnal"));
+  const composition = (text: string) => ({
+    method: "Input.imeSetComposition" as const,
+    event: { text, selectionStart: text.length, selectionEnd: text.length },
+  });
+  for (const remove of [
+    () => userEvent.keyboard("{Delete}"),
+    () => userEvent.cut(),
+    () => batch([composition("x"), composition("")]),
+  ]) {
+    field.setSelectionRange(4, 5);
+    await remove();
+    expect(field.value).toBe("Sig\nZ\nnal");
+  }
+  field.setSelectionRange(5, 5);
+  await userEvent.keyboard("Y");
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZY\nnal"));
+});
 
 it("text the editor did not take stays unfinished", async () => {
   using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };

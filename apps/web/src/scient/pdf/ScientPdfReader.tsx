@@ -423,18 +423,29 @@ function LoadedScientPdfReader(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the reader root as a PDF shortcut host until unmount
   useEffect(() => {
     const root = rootRef.current;
-    return root
-      ? attachShortcutHost(root, "pdf", {
-          execute: (command) => keyboardAction.current(command),
-          accepts: (event, command) =>
-            command === "pdf.find" ||
-            !(
-              event.target instanceof Element &&
-              event.target.closest("input,textarea,[contenteditable='true']")
-            ),
-        })
-      : undefined;
-  }, []);
+    if (!root) return;
+    // A chat PDF opens with focus on a header button outside the reader. Only
+    // Find extends beyond the reader, and the file tree has its own search.
+    const host =
+      props.source._tag === "attachment-pdf"
+        ? (root.closest<HTMLElement>('[role="dialog"], [data-preview-panel-mode]') ?? root)
+        : root;
+    return attachShortcutHost(host, "pdf", {
+      execute: (command) => keyboardAction.current(command),
+      accepts: (event, command) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return false;
+        if (!root.contains(target)) {
+          return (
+            command === "pdf.find" &&
+            !target.closest("[data-file-browser-panel]") &&
+            root.checkVisibility()
+          );
+        }
+        return command === "pdf.find" || !target.closest("input,textarea,[contenteditable='true']");
+      },
+    });
+  }, [props.source._tag]);
   useHostedReaderShortcuts(keyboardAction);
   const reader = useScientPdfReader({
     documentKey: props.documentKey,
@@ -748,6 +759,7 @@ function LoadedScientPdfReader(props: {
         pageCount={state.pageCount}
         scale={state.scale}
         sidebarOpen={sidebar !== "closed"}
+        sidebarPane={rootRef}
         searchOpen={searchOpen}
         onPage={reader.goToPage}
         focusDocument={() => {
@@ -769,7 +781,8 @@ function LoadedScientPdfReader(props: {
         search={{
           query: searchQuery,
           current: state.findCount.current,
-          total: state.findCount.total,
+          total: state.findPhase === "found" ? state.findCount.total : 0,
+          pending: state.findPhase === "pending",
           notFound: state.findPhase === "not-found",
           // Said only when a search finds nothing, never over the page.
           notFoundNote: searchNotFoundNote(state, gt),

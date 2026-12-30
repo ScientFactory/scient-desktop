@@ -6,23 +6,23 @@
   "officialDefaultBranch": "main",
   "updateMode": "thin-fork-merge",
   "candidateStatus": "active-public-desktop",
-  "integrationBase": "07972e481983581b43f4036485981a8e95c46e80",
-  "reviewedThrough": "07972e481983581b43f4036485981a8e95c46e80",
-  "reviewedAt": "2026-12-24",
-  "reviewRecord": "docs/internals/t3-upstream-sync-20261224-07972e48198.md",
+  "integrationBase": "b5bd152def9492fca495f3869467b7ff9db4fca1",
+  "reviewedThrough": "b5bd152def9492fca495f3869467b7ff9db4fca1",
+  "reviewedAt": "2026-12-30",
+  "reviewRecord": "docs/internals/t3-upstream-sync-20261230-b5bd152def9.md",
   "verifiedBaseline": "a2ca89aa10f13a2222e08afd98c66285121d5ba2",
   "observedOfficialTipAtBootstrap": "a2ca89aa10f13a2222e08afd98c66285121d5ba2",
   "observedOfficialTagAtBootstrap": "v0.0.32-nightly.20260806.1012",
   "bootstrapBranch": "agent/d4-bootstrap-20260806",
   "bootstrapMerge": "3e8f7bc0e18be4a42c23b021e68bf30e3690bc4d",
   "bootstrapRecord": "docs/internals/scient-next-d4-bootstrap.md",
-  "lastRefreshBase": "0a7e7ae2694727b9a79caf54e5cfbe267eb1ddf6",
-  "lastRefreshPreviousOfficialTip": "56f3548f94f4a778788d3d99eefe83f340db9295",
-  "lastRefreshOfficialTip": "07972e481983581b43f4036485981a8e95c46e80",
+  "lastRefreshBase": "ba88ffb05744fecadec2b3aaab3248c9816d1955",
+  "lastRefreshPreviousOfficialTip": "e90402d94a61df5e6acc55b696880f258803380a",
+  "lastRefreshOfficialTip": "b5bd152def9492fca495f3869467b7ff9db4fca1",
   "lastRefreshOfficialTag": null,
-  "lastRefreshRangeCount": 285,
-  "lastRefreshMerge": "7733362bcaf620a977ec7fdf4c2ac1a68e325eae",
-  "lastRefreshBranch": "codex/t3-sync-07972e48198-20261224",
+  "lastRefreshRangeCount": 322,
+  "lastRefreshMerge": "cec4a404d76e32018cfd75c059c143af11d1b90d",
+  "lastRefreshBranch": "codex/t3-sync-b5bd152def9-20261230",
   "historicalExceptions": [
     {
       "id": "t3-pr-5822-projectless-threads",
@@ -43,5 +43,5 @@
       "replacementMerge": null
     }
   ],
-  "lastRefreshVerifiedAt": "2026-12-24T03:10:44Z"
+  "lastRefreshVerifiedAt": "2026-12-29T02:51:04Z"
 }

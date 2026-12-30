@@ -53,6 +53,7 @@ export const SCIENT_SKILL_DELIVERY = {
   cursor: "mcp",
   droid: "mcp",
   fx: "mcp",
+  githubCopilot: "mcp",
   kiro: "mcp",
   muse: "mcp",
   opencode: "mcp",

@@ -1,16 +1,22 @@
+import { heldKeys, recordGesture, retireHeldKey, type HeldKey } from "./equationCheckpoint";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import {
+  assembledRevision,
   adoptPersistedVisualDraft,
   checkpointVisualDraft,
   flushVisualDraft,
+  flushVisualDraftForSource,
   holdPersistedVisualDraft,
   isProjectDraft,
   type ProjectDraft,
   type VisualCheckpoint,
+  readStartupVisualDraft,
   readPersistedVisualDraft,
   releasePersistedVisualDraft,
   removePersistedVisualDraft,
   storeVisualDraftInFreeSlot,
+  visualDraftMatchesSource,
 } from "./visualDrafts";
 import {
   discardTypingDraft,
@@ -46,6 +52,7 @@ export interface LatexVisualRecovery {
 
 export interface ProjectRecovery {
   readonly checkpoint: (snapshot: { id: string; source: string }) => VisualCheckpoint | null;
+  readonly paths?: readonly string[];
   /** Match the open files themselves, even when an include hides a change. */
   readonly matches: (draft: ProjectDraft) => boolean;
   readonly compare: (draft: ProjectDraft) => string | null;
@@ -193,18 +200,6 @@ const serialize = (entry: ParkedEntry) =>
     project: entry.project,
   });
 
-// Whole-source records (including older versions) use the same revision
-// vector as compact ones. A book can reopen with just its root remaining.
-function assembledRevision(revision: string | null): boolean {
-  if (!revision?.startsWith("[[")) return false;
-  try {
-    const files: unknown = JSON.parse(revision);
-    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
-  } catch {
-    return false;
-  }
-}
-
 function offered(
   entry: ParkedEntry,
   identity: string,
@@ -236,19 +231,70 @@ function offered(
   };
 }
 
-function readParked(key: string): { entry: ParkedEntry; identity: string }[] {
+function readQueue(key: string) {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(parkedKey(key)) ?? "[]");
-    if (!Array.isArray(stored)) return [];
-    return stored.filter(isParkedEntry).map((entry) => ({ entry, identity: serialize(entry) }));
+    const raw = localStorage.getItem(parkedKey(key));
+    const decoded: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(decoded)) return null;
+    const records: readonly unknown[] = decoded;
+    const entries = records.flatMap((entry, index) =>
+      isParkedEntry(entry) ? [{ entry, index, identity: serialize(entry) }] : [],
+    );
+    return { raw, count: records.length, entries };
   } catch {
-    return [];
+    return null;
   }
 }
 
-function writeParked(key: string, identities: readonly string[]): boolean {
+function readParked(key: string) {
+  return readQueue(key)?.entries ?? [];
+}
+
+/** Slice the values of an already validated JSON array without re-encoding them. */
+function parkedRecordText(raw: string): string[] {
+  const records: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  // Consume escapes before looking for quotes, including escaped backslashes.
+  for (const token of raw.matchAll(/\\.|["{},[\]]/g)) {
+    const kind = token[0];
+    if (kind === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (kind === "[" || kind === "{") {
+      if (depth === 0) start = token.index + 1;
+      depth++;
+    } else if (kind === "]" || kind === "}") {
+      depth--;
+      if (depth === 0) {
+        records.push(raw.slice(start, token.index));
+        break;
+      }
+    } else if (kind === "," && depth === 1) {
+      records.push(raw.slice(start, token.index));
+      start = token.index + 1;
+    }
+  }
+  return records;
+}
+
+function writeParked(
+  key: string,
+  queue: NonNullable<ReturnType<typeof readQueue>>,
+  change: { prepend?: string; remove?: readonly (string | undefined)[] },
+): boolean {
   try {
-    const value = identities.length === 0 ? null : `[${identities.join(",")}]`;
+    const records = queue.raw === null || queue.count === 0 ? [] : parkedRecordText(queue.raw);
+    if (records.length !== queue.count) return false;
+    const removed = new Set(
+      queue.entries
+        .filter(({ identity }) => change.remove?.includes(identity))
+        .map(({ index }) => index),
+    );
+    const remaining = records.filter((_, index) => !removed.has(index));
+    if (change.prepend !== undefined) remaining.unshift(change.prepend);
+    const value = remaining.length === 0 ? null : `[${remaining.join(",")}]`;
+    if (localStorage.getItem(parkedKey(key)) !== queue.raw) return false;
     if (value === null) localStorage.removeItem(parkedKey(key));
     else localStorage.setItem(parkedKey(key), value);
     return localStorage.getItem(parkedKey(key)) === value;
@@ -260,7 +306,9 @@ function writeParked(key: string, identities: readonly string[]): boolean {
 /** Newest first. False when the entry could not be stored, so its original must be kept. */
 function park(key: string, entry: ParkedEntry): boolean {
   const identity = serialize(entry);
-  const existing = readParked(key);
+  const queue = readQueue(key);
+  if (!queue) return false;
+  const existing = queue.entries;
   // The same recovered source is offered once, whatever revision each copy was based on.
   if (
     existing.some(
@@ -269,7 +317,7 @@ function park(key: string, entry: ParkedEntry): boolean {
     )
   )
     return true;
-  return writeParked(key, [identity, ...existing.map((item) => item.identity)]);
+  return writeParked(key, queue, { prepend: identity });
 }
 
 /** A typing snapshot holds editor content over an older source; recover it as source when possible. */
@@ -335,10 +383,14 @@ export function readStartupRecovery(
       else unparkedTyping = offered(entry, LIVE_TYPING + identity, false);
     }
   }
-  const draft = readPersistedVisualDraft(key);
-  const accepted =
-    draft?.source === null ? current.project?.matches(draft) : draft?.source === current.source;
-  if (draft && accepted) adoptPersistedVisualDraft(key, draft);
+  const incoming = {
+    source: current.source,
+    matchesProject: current.project?.matches,
+    projectPaths: current.project?.paths,
+  };
+  const draft = readStartupVisualDraft(key, incoming);
+  const accepted = draft && visualDraftMatchesSource(draft, incoming);
+  if (draft && accepted) adoptPersistedVisualDraft(key, current.source, draft);
   if (draft && !accepted) {
     const entry: ParkedEntry = {
       origin: "source",
@@ -348,8 +400,9 @@ export function readStartupRecovery(
       baseRevision: draft.baseRevision,
       snapshot: null,
     };
-    if (park(key, entry)) removePersistedVisualDraft(key, draft);
-    else {
+    if (park(key, entry)) {
+      if (removePersistedVisualDraft(key, draft)) flushVisualDraftForSource(key, incoming);
+    } else {
       // Offered from its slot, which this window's checkpoints must not replace.
       holdPersistedVisualDraft(key, draft);
       unparkedSource = offered(entry, LIVE_SOURCE + JSON.stringify(draft), false, current.project);
@@ -492,11 +545,12 @@ export function parkUnappliedInput(
   text: string,
   interactionId: string,
   previous: LatexVisualRecovery | null,
+  sequence?: number,
 ): LatexVisualRecovery {
   return parkUnconvertedInput(
     key,
     text,
-    JSON.stringify({ kind: "raw-input", interactionId }),
+    JSON.stringify({ kind: "raw-input", interactionId, sequence }),
     previous,
   );
 }
@@ -510,12 +564,13 @@ export function parkUnconvertedInput(
 ): LatexVisualRecovery {
   const entry: ParkedEntry = { origin: "typing", source: null, text, baseRevision: null, snapshot };
   const identity = serialize(entry);
-  const remaining = readParked(key)
-    .map((item) => item.identity)
-    .filter((item) => item !== identity && item !== previous?.identity);
-  if (!writeParked(key, [identity, ...remaining])) {
+  const queue = readQueue(key);
+  if (
+    !queue ||
+    !writeParked(key, queue, { prepend: identity, remove: [identity, previous?.identity] })
+  ) {
     window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
-    return offered(entry, UNSTORED + serialize(entry), false);
+    return offered(entry, UNSTORED + identity, false);
   }
   return offered(entry, identity, true);
 }
@@ -567,12 +622,10 @@ export function removeRecovery(key: string, recovery: LatexVisualRecovery): bool
     }
   }
   if (recovery.parked) {
-    const identities = readParked(key).map((item) => item.identity);
-    if (!identities.includes(recovery.identity)) return true;
-    return writeParked(
-      key,
-      identities.filter((identity) => identity !== recovery.identity),
-    );
+    const queue = readQueue(key);
+    if (!queue) return false;
+    if (!queue.entries.some(({ identity }) => identity === recovery.identity)) return true;
+    return writeParked(key, queue, { remove: [recovery.identity] });
   }
   if (recovery.identity.startsWith(UNSTORED)) return true;
   if (recovery.identity.startsWith(LIVE_TYPING))
@@ -596,7 +649,7 @@ export function journalAppliedRecovery(
   const inSourceSlot = !recovery.parked && recovery.identity.startsWith(LIVE_SOURCE);
   if (inSourceSlot) {
     if (recovery.baseRevision !== null)
-      adoptPersistedVisualDraft(key, {
+      adoptPersistedVisualDraft(key, recovery.source, {
         source: recovery.source,
         baseRevision: recovery.baseRevision,
       });
@@ -683,4 +736,90 @@ export function compareRecoveredSource(current: string, recovered: string): Reco
   }
   if (open) differences.push(open);
   return differences;
+}
+
+export function heldIdentity(key: string, offer: LatexVisualRecovery): HeldKey | undefined {
+  if (offer.source !== null) return;
+  try {
+    const entry = JSON.parse(
+      offer.identity.startsWith(UNSTORED) ? offer.identity.slice(UNSTORED.length) : offer.identity,
+    );
+    if (!isParkedEntry(entry) || !entry.snapshot || entry.text !== offer.text) return;
+    const { kind, interactionId, sequence } = JSON.parse(entry.snapshot);
+    if (kind === "raw-input" && typeof interactionId === "string" && Number.isSafeInteger(sequence))
+      return { key, id: interactionId, sequence, text: entry.text };
+  } catch {
+    /* Legacy offers have no durable gesture identity. */
+  }
+}
+
+// A disk choice or rename separates the gesture from the working text.
+// Keep it available to copy even if the original editor has closed.
+export function offerDetachedInput(row: HeldKey) {
+  const held = parkUnappliedInput(row.key, row.text, row.id, null, row.sequence);
+  window.dispatchEvent(
+    new CustomEvent("scient-latex-held-input", { detail: { key: row.key, held } }),
+  );
+}
+
+export async function restoreHeldKeys(key: string, leases?: readonly MarkdownPersistenceLease[]) {
+  if (typeof indexedDB === "undefined") return;
+  for (const row of await heldKeys(key)) {
+    const { accepted } = row;
+    const prior = readParked(key).find(
+      ({ entry, identity }) => heldIdentity(key, offered(entry, identity, true))?.id === row.id,
+    );
+    const previous = prior && offered(prior.entry, prior.identity, true);
+    const old = previous && heldIdentity(key, previous);
+    // A different window can park a newer version while the database read is pending.
+    if (
+      old &&
+      (old.sequence > row.sequence || (old.sequence === row.sequence && old.text !== row.text))
+    )
+      continue;
+    const owner = accepted && leases?.find((lease) => lease.target.relativePath === accepted.path);
+    const state = owner?.getSnapshot();
+    if (
+      accepted &&
+      state &&
+      !state.conflict &&
+      !state.currentMissing &&
+      state.baselineSource === accepted.source
+    ) {
+      if (previous && !removeRecovery(key, previous)) throw new Error("Held input changed");
+      if (!(await retireHeldKey(row))) throw new Error("Equation checkpoint changed");
+      continue;
+    }
+    // A restored working copy can contain the edit before it reaches disk.
+    // Resume its existing sequence, never offer a second copy or retire early.
+    if (accepted && owner && state && state.draftSource === accepted.source) {
+      if (previous && !removeRecovery(key, previous)) throw new Error("Held input changed");
+      const writer = recordGesture(
+        key,
+        row,
+        (failed) => {
+          if (failed)
+            window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+        },
+        offerDetachedInput,
+      );
+      void writer.accepted(owner, accepted.source);
+      continue;
+    }
+    if (old?.sequence === row.sequence) continue;
+    const held = parkUnappliedInput(key, row.text, row.id, previous ?? null, row.sequence);
+    if (!held.parked) throw new Error("Equation checkpoint could not be shown");
+  }
+}
+
+// A stale bar must not dismiss newer committed text for the same gesture.
+export async function discardHeldKey(key: string, shown: LatexVisualRecovery) {
+  const row = heldIdentity(key, shown);
+  if (!row) return false;
+  const stored = (await heldKeys(key)).find((item) => item.id === row.id);
+  if (stored && (stored.sequence !== row.sequence || stored.text !== row.text)) return false;
+  if (!removeRecovery(key, shown)) return false;
+  if (!stored || (await retireHeldKey(row))) return true;
+  await restoreHeldKeys(key);
+  return false;
 }

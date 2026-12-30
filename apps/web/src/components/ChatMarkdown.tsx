@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { Link } from "@tanstack/react-router";
 // SCIENT-FORK:START — Scient's inline-colour code (scient/**). Kept first so the
@@ -12,7 +13,6 @@ import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
   isMarkdownFileLinkLabel,
-  isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
   extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
@@ -24,7 +24,7 @@ import {
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isAbsolutePath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { SOURCE_CONTROL_MEDIA_ASSET } from "@t3tools/contracts/assets";
@@ -76,7 +76,7 @@ import {
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
-import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { AttachedImagesContext, HostImageUrlContext } from "./chat/hostImageUrl";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -113,6 +113,7 @@ import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink
 // SCIENT-FORK:START — a streaming answer is revealed line by line (
 // chat/useStreamingBlockEntrance.ts).
 import { useStreamingBlockEntrance } from "./chat/useStreamingBlockEntrance";
+import { LRUCache } from "../lib/lruCache";
 // SCIENT-FORK:END
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
@@ -156,12 +157,10 @@ import { useClientSettings } from "../hooks/useSettings";
 import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 // SCIENT-FORK:START — file links use the canonical workspace-file lookup key.
 import {
-  markdownLinkLookupKey,
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
-  rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
 // SCIENT-FORK:END
@@ -277,14 +276,19 @@ import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
-import { createMarkdownRenderer, type MarkdownParseOptions } from "./chat/markdownRenderer";
+import {
+  authoredMarkdownLinkSource,
+  createMarkdownRenderer,
+  recordMarkdownLinkSources,
+  type MarkdownParseOptions,
+} from "./chat/markdownRenderer";
 import type { MarkdownExtensions } from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -305,11 +309,15 @@ import {
   resolvePanelFilePath,
   threadPanelRoot,
 } from "./chat/ChatMarkdownMedia";
+// SCIENT-FORK: public link cards.
+import { WebLinkPreview } from "~/scient/links/WebLinkPreview";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
-import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
+import { markdownUrlTransform } from "./chat/markdownUrlTransform";
+import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -331,6 +339,11 @@ interface ChatMarkdownProps {
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
+  /**
+   * A tree that is already parsed and sanitized, with its URLs transformed; positions in it are
+   * offsets into `text`. The options that change how `text` parses do nothing then.
+   */
+  tree?: HastRoot | undefined;
   cwd: string | undefined;
   // SCIENT-FORK:START — file links resolve against the editable workspace root.
   /** Root whose descendants belong to the editable workspace; null keeps resolved links external. */
@@ -338,9 +351,15 @@ interface ChatMarkdownProps {
   // SCIENT-FORK:END
   /**
    * Groups of folders the agent's files can be in, searched in order, each the latest first: where
-   * it worked before writing `text`, then its delegates' worktrees. Read when a link opens.
+   * it worked before writing `text`, then its delegates' worktrees. `git` holds the folders
+   * `git -C` named, tried only once the workspace has no file for the link. Read when a link opens.
    */
-  agentDirectories?: (() => ReadonlyArray<AgentDirectoryGroup>) | undefined;
+  agentDirectories?:
+    | (() => {
+        readonly worked: ReadonlyArray<AgentDirectoryGroup>;
+        readonly git?: AgentDirectoryGroup;
+      })
+    | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   projectId?: ProjectId | undefined;
@@ -399,7 +418,9 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
-const shownStreamingIds = new Set<string>();
+// SCIENT-FORK:START — ChatMarkdown only needs recent remounts, not a window's entire history.
+const shownStreamingIds = new LRUCache<boolean>(1_024, 256 * 1024);
+// SCIENT-FORK:END
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -540,40 +561,8 @@ type MarkdownComponents = {
   >;
 };
 
-// react-markdown's defaultUrlTransform: relative URLs, and absolute ones with a safe protocol.
-const SAFE_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/i;
-function safeUrl(value: string): string {
-  const colon = value.indexOf(":");
-  const before = (character: string) => {
-    const at = value.indexOf(character);
-    return at !== -1 && colon > at;
-  };
-  return colon === -1 ||
-    before("/") ||
-    before("?") ||
-    before("#") ||
-    SAFE_PROTOCOL.test(value.slice(0, colon))
-    ? value
-    : "";
-}
-
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
   parseThreadLinkHref(href, threadLinkOrigins(environmentId));
-
-function markdownUrlTransform(href: string) {
-  // SCIENT-FORK:START — quotes from Markdown files are citations too.
-  if (parseComposerCitationHref(href)) return href;
-  // SCIENT-FORK:END
-  // SCIENT-FORK:START — Scient Accounts: an agent's link to a row it saved.
-  if (parseAccountLinkHref(href)) return href;
-  // SCIENT-FORK:END
-  if (parseComposerContextHref(href)) return href;
-  if (parseThreadLinkHref(href)) return href;
-  if (isWindowsDrivePathHref(href)) return href;
-  if (isLocalEditorFileHref(href)) return href;
-  if (parseMarkdownSandboxFileLink(href)) return href;
-  return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
-}
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
 
@@ -816,8 +805,23 @@ function fileLinkSourcesKey(
   return JSON.stringify([hrefList, spanList]);
 }
 
-function resolveFileLinkSources(
-  key: string,
+/** As fileLinkSourcesKey, for text that is already parsed. */
+function treeFileLinkSourcesKey(tree: HastRoot, base: MarkdownLinkBase): string {
+  const hrefs = new Set<string>();
+  const spans = new Set<string>();
+  for (const node of markdownFileChips(tree, base).keys()) {
+    if (node.tagName === "code") spans.add(hastPlainTextDeep(node).trim());
+    else {
+      const href = node.properties.href ?? chatMarkdownImageSource(node.properties)?.authoredSrc;
+      hrefs.add(normalizeMarkdownLinkHrefKey(String(href)));
+    }
+  }
+  return JSON.stringify([[...hrefs], [...spans]]);
+}
+
+/** The folder suffixes that tell files with one name apart, as a string that compares by value. */
+function fileLinkParentSuffixesKey(
+  sourcesKey: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
@@ -825,47 +829,39 @@ function resolveFileLinkSources(
   workspaceRoot: string | null | undefined,
   // SCIENT-FORK:END
   windowsDrivePaths: boolean | undefined,
-) {
-  const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
-  const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
-  for (const href of hrefs) {
-    // SCIENT-FORK:START — looked up by the link's key (markdown-links.ts).
-    const lookupKey = markdownLinkLookupKey(href);
-    if (markdownFileLinkMetaByHref.has(lookupKey)) continue;
-    const meta = resolveMarkdownFileLinkMeta(
-      href,
-      cwd,
-      imageBaseDir ?? cwd,
-      homeDirectory,
-      workspaceRoot,
-    );
-    if (meta) markdownFileLinkMetaByHref.set(lookupKey, meta);
-    // SCIENT-FORK:END
-  }
-  const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
-  for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(
-      span,
-      cwd,
-      imageBaseDir ?? cwd,
-      homeDirectory,
-      workspaceRoot,
-    );
-    if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
-  }
-  const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
-    ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
-    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
-    ...[...inlineCodeFileLinkMetaByText.values()].flatMap((meta) =>
-      windowsDrivePaths === false && isWindowsDrivePath(meta.filePath) ? [] : [meta.filePath],
+): string {
+  const [hrefs, spans] = JSON.parse(sourcesKey) as [string[], string[]];
+  const suffixes = buildFileLinkParentSuffixByPath([
+    ...hrefs.flatMap(
+      (href) =>
+        resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory, workspaceRoot)
+          ?.filePath ?? [],
     ),
+    // Inline `C:\x` that MarkdownCode keeps as code is not a chip, so it takes no part in naming.
+    ...spans.flatMap((span) => {
+      const meta = resolveInlineCodeFileLinkMeta(
+        span,
+        cwd,
+        imageBaseDir ?? cwd,
+        homeDirectory,
+        workspaceRoot,
+      );
+      return !meta || (windowsDrivePaths === false && isWindowsDrivePath(meta.filePath))
+        ? []
+        : [meta.filePath];
+    }),
   ]);
-  return { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath };
+  return JSON.stringify([...suffixes]);
+}
+
+function parseFileLinkParentSuffixes(key: string): ReadonlyMap<string, string> {
+  return new Map(JSON.parse(key) as Array<[string, string]>);
 }
 
 function useChatMarkdownState(
   {
     text,
+    tree,
     inline = false,
     cwd,
     // SCIENT-FORK:START — file links resolve against the editable workspace root.
@@ -1009,7 +1005,7 @@ function useChatMarkdownState(
           ? (path) =>
               useRightPanelStore
                 .getState()
-                .openFile(threadRef, resolvePanelFilePath(threadRef, path, cwd))
+                .openFile(threadRef, resolvePanelFilePath(threadRef, projectPanelPath(path), cwd))
           : undefined,
       });
     void resolvePreview().then(
@@ -1095,7 +1091,7 @@ function useChatMarkdownState(
     (resolvedStreamingBlocks !== null
       ? getPrefixTextFlags(resolvedStreamingBlocks.finished).mayHaveIssueLink ||
         mayContainStandaloneIssueLink(resolvedStreamingBlocks.tail)
-      : mayContainStandaloneIssueLink(text));
+      : mayContainStandaloneIssueLink(tree ? hastUrls(tree).join("\n") : text));
   const issueTrackers =
     useEnvironmentQuery(
       hasStandaloneIssueLink && environmentId !== null
@@ -1162,22 +1158,18 @@ function useChatMarkdownState(
     });
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
-  // Keyed by the file links found, not the text, so streamed text that adds none keeps the
-  // renderer context, and every block reading it, unchanged.
-  // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
+  // SCIENT-FORK: public link cards. Read once here, not by every link.
+  const linkPreviewsEnabled = useClientSettings((settings) => settings.linkPreviewsEnabled);
+  // Keyed by the suffixes, not the text or its links, so streamed text keeps the renderer context,
+  // and every block reading it, unchanged until a second file with the same name appears.
+  // A template literal marks a key as a string, so the compiler memoizes on its value.
   const fileLinksKey = sourceControlContent
     ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-      `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
-  const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(
-      fileLinksKey,
-      cwd,
-      imageBaseDir,
-      homeDirectory,
-      fileLinkWorkspaceRoot,
-      windowsDrivePaths,
-    );
+      `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
+  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+  const parentSuffixesKey = `${fileLinkParentSuffixesKey(fileLinksKey, cwd, imageBaseDir, homeDirectory, fileLinkWorkspaceRoot, windowsDrivePaths)}`;
+  const fileLinkParentSuffixByPath = parseFileLinkParentSuffixes(parentSuffixesKey);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1336,24 +1328,31 @@ function useChatMarkdownState(
     }
     if (!agentDirectories) return caseInsensitiveMatch();
     // An unresolved project lookup falls back to the agent's working directories.
-    const groups = agentDirectories().map(
-      (group) => () =>
-        Promise.resolve()
-          .then(group)
-          .then(
-            (roots) => roots.filter((root) => root !== cwd),
-            () => [],
-          ),
-    );
+    const directories = agentDirectories();
+    const beyondWorkspace = (group: AgentDirectoryGroup) => () =>
+      Promise.resolve()
+        .then(group)
+        .then(
+          (roots) => roots.filter((root) => root !== cwd),
+          () => [],
+        );
     const literalFile = async (roots: ReadonlyArray<string>) => {
       const paths = roots.map((root) => resolveWorkspaceFilePath(exactPath, root));
       const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
       if (metadata._tag !== "Success") return null;
       return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
     };
+    const findIn = (groups: ReadonlyArray<AgentDirectoryGroup>) =>
+      findAgentReplyFile(
+        workspaceRelativePath,
+        groups.map(beyondWorkspace),
+        literalFile,
+        searchRoot,
+      );
     return (
-      (await findAgentReplyFile(workspaceRelativePath, groups, literalFile, searchRoot)) ??
-      caseInsensitiveMatch()
+      (await findIn(directories.worked)) ??
+      caseInsensitiveMatch() ??
+      (directories.git ? findIn([directories.git]) : null)
     );
   };
   // SCIENT-FORK:START — every file link asks the environment what it means
@@ -1431,11 +1430,12 @@ function useChatMarkdownState(
         ? canPreviewMedia
           ? null
           : homeRelativePath
-        : (fileLinkMeta.workspaceRelativePath ??
-          (!canPreviewMedia && isAbsolutePath(fileLinkMeta.filePath)
+        : // SCIENT-FORK:END
+          fileLinkMeta.workspaceRelativePath !== null
+          ? projectPanelPath(fileLinkMeta.workspaceRelativePath)
+          : !canPreviewMedia && isHostPath(fileLinkMeta.filePath)
             ? fileLinkMeta.filePath
-            : null));
-    // SCIENT-FORK:END
+            : null;
 
     return (
       <MarkdownFileLink
@@ -1566,12 +1566,10 @@ function useChatMarkdownState(
     imageBaseDir,
     mediaSizes,
     workspaceMutationId,
-    inlineCodeFileLinkMetaByText,
     inline,
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
-    markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1599,6 +1597,7 @@ function useChatMarkdownState(
     fileLinkWorkspaceRoot,
     imageCaptions,
     resolvedContentDirection,
+    linkPreviewsEnabled,
     // SCIENT-FORK:END
   }))();
   return {
@@ -1620,6 +1619,8 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+// Bumps only when a reused pre-parsed tree (e.g. FileMarkdownPreview) updates authored link syntax.
+const ChatMarkdownLinkRevisionContext = React.createContext(0);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1663,7 +1664,6 @@ function MarkdownCode({
     cwd,
     homeDirectory,
     imageBaseDir,
-    inlineCodeFileLinkMetaByText,
     fileLinkChip,
     fileLinkWorkspaceRoot,
     sourceControlContent,
@@ -1688,17 +1688,13 @@ function MarkdownCode({
   // SCIENT-FORK:END
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
-    const fileLinkMeta =
-      inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-      // SCIENT-FORK:START — file links resolve against the editable workspace root.
-      resolveInlineCodeFileLinkMeta(
-        codeText,
-        cwd,
-        imageBaseDir ?? cwd,
-        homeDirectory,
-        fileLinkWorkspaceRoot,
-      );
-    // SCIENT-FORK:END
+    const fileLinkMeta = resolveInlineCodeFileLinkMeta(
+      codeText.trim(),
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+      fileLinkWorkspaceRoot,
+    );
     // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays code instead of a chip that opens nothing.
     if (
@@ -1858,7 +1854,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       environmentId,
       homeDirectory,
       imageBaseDir,
-      markdownFileLinkMetaByHref,
       sourceControlContent,
       threadRef,
       openMarkdownMedia,
@@ -1882,10 +1877,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
       renderContextReference,
       // SCIENT-FORK:START — file links resolve against the editable workspace root.
       fileLinkWorkspaceRoot,
+      linkPreviewsEnabled,
       // SCIENT-FORK:END
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
-    const text = use(ChatMarkdownTextContext);
     // SCIENT-FORK:START — quotes from Markdown files are citations too; a document quote stays a
     // link chip with its hover card.
     const citation = href ? parseComposerCitationHref(href) : null;
@@ -1924,12 +1919,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
         );
       }
     }
+    const contextReference = href ? parseComposerContextHref(href) : null;
+    // Only these embeds depend on the text around them. Reading it for every link would render
+    // each one again, and scan the whole message, on every streamed update.
+    const text = citation || contextReference ? use(ChatMarkdownTextContext) : "";
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
-    const leading = before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
-    const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
+    // Functions, as most links are not cards and `text` can be long.
+    const leadsBlock = () =>
+      before !== undefined && CITATION_LEADS_BLOCK.test(text.slice(0, before));
+    const endsBlock = () => after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
-      return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+      return (
+        <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
+      );
     }
     // SCIENT-FORK:START — Scient Accounts: an agent's link to a row it saved opens it in Accounts.
     if (href && parseAccountLinkHref(href))
@@ -1952,11 +1955,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label ?? gt`Thread`}</span>
       );
     }
-    const contextReference = href ? parseComposerContextHref(href) : null;
     if (contextReference) {
       const label = hastPlainTextDeep(node) || contextReference.contextId;
       return renderContextReference ? (
-        renderContextReference({ ...contextReference, label, leading, trailing })
+        renderContextReference({
+          ...contextReference,
+          label,
+          leading: leadsBlock(),
+          trailing: endsBlock(),
+        })
       ) : (
         <span>{label}</span>
       );
@@ -1983,18 +1990,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
       (parseMarkdownFileLink(normalizedHref) || isLocalEditorFileHref(normalizedHref))
     )
       return children;
-    // SCIENT-FORK:START — links are looked up by their lookup key and resolve against the
-    // editable workspace root.
+    // SCIENT-FORK:START — links resolve against the editable workspace root.
     const fileLinkMeta =
       !sourceControlContent && normalizedHref
-        ? (markdownFileLinkMetaByHref.get(markdownLinkLookupKey(normalizedHref)) ??
-          resolveMarkdownFileLinkMeta(
+        ? resolveMarkdownFileLinkMeta(
             normalizedHref,
             cwd,
             imageBaseDir ?? cwd,
             homeDirectory,
             fileLinkWorkspaceRoot,
-          ))
+          )
         : null;
     // SCIENT-FORK:END
     if (!fileLinkMeta) {
@@ -2288,13 +2293,36 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (issuePreviewTarget !== null) {
         return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
+      // SCIENT-FORK:START — WebLinkPreview preserves upstream navigation and copy handling.
+      if (linkPreviewsEnabled && hasText && !isPullRequestAutolink) {
+        return (
+          <WebLinkPreview
+            key={href}
+            link={link}
+            href={href}
+            environmentId={environmentId}
+            threadRef={threadRef}
+            onWatch={
+              canOpenInPreview
+                ? () => {
+                    void openExternalLinkInPreview(href).then((result) => {
+                      if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+                      if (!isBrowserSettingsReadError(squashAtomCommandFailure(result)))
+                        void openExternalLink(href);
+                    });
+                  }
+                : undefined
+            }
+          />
+        );
+      }
+      // SCIENT-FORK:END
       return <SharedTooltipTrigger render={link} label={href} />;
     }
 
     const label = nodeToPlainText(children);
-    const start = node?.position?.start.offset;
-    const end = node?.position?.end.offset;
-    const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
+    use(ChatMarkdownLinkRevisionContext);
+    const source = authoredMarkdownLinkSource(node);
     const copyMarkdown =
       source.startsWith("[") && source.includes("](")
         ? source
@@ -2352,6 +2380,29 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const copyMarkdown = markdownImageCopy(altText, srcString, authoredTitle);
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
+    const attachedImages = use(AttachedImagesContext);
+    if (attachedImages && srcString.startsWith("attachment:")) {
+      const authoredName = srcString.slice("attachment:".length);
+      const name = attachedImages.has(authoredName)
+        ? authoredName
+        : safeDecodeURIComponent(authoredName);
+      const attachedSrc = attachedImages.get(name);
+      if (!attachedSrc) return altText;
+      return (
+        <ChatMarkdownImage
+          key={name}
+          src={attachedSrc}
+          alt={altText}
+          copyMarkdown={copyMarkdown}
+          standalone={standalone}
+          className={className}
+          style={authoredSizeStyle}
+          imageProps={imageProps}
+          actionsSource={{ kind: "image", name: altText || name, src: attachedSrc }}
+          onImageExpand={imageExpand}
+        />
+      );
+    }
     const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
     const mediaKind = mediaKindFromPath(classifiedSrc);
     if (sourceControlContent && imageSource._tag === "WorkspaceFile") {
@@ -2641,7 +2692,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // SCIENT-FORK:START — rich fences (Mermaid, Plotly, Vega) render once they close, even
     // mid-stream; unfinished source stays readable while its renderer loads. An empty fence
     // has nothing to draw, so it stays a plain code block.
-    const fenceMeta = extractPreCodeMeta(node);
+    const fenceMeta = extractPreCodeMeta(node, text);
     const fenceTitle = extractFenceTitle(fenceMeta);
     const richFenceKind =
       codeBlock.code.trim().length > 0 ? resolveScientRichFenceKind(language) : null;
@@ -2691,7 +2742,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             className={codeBlock.className}
             code={codeBlock.code}
             themeName={diffThemeName}
-            isStreaming={isStreaming}
+            isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
           />
         </Suspense>
       </RenderErrorBoundary>
@@ -2887,10 +2938,10 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   if (cached) return cached;
   const {
     cwd,
+    fileLinkWorkspaceRoot,
     headingLevelOffset,
     homeDirectory,
     imageBaseDir,
-    inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
     sourceControlContent,
@@ -2898,13 +2949,13 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
-    // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
     islandInputs: [
       skills,
       sourceControlContent,
       cwd,
       imageBaseDir ?? cwd,
       homeDirectory,
+      fileLinkWorkspaceRoot,
       onTaskListChange !== undefined,
     ],
     isIsland: (node) => {
@@ -2926,11 +2977,15 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           if (isScientMathCodeClassName(hastClassName(node))) return true;
           // SCIENT-FORK:END
           if (sourceControlContent || node.properties.dataInlineCode == null) return false;
-          const codeText = hastPlainTextDeep(node);
+          const codeText = hastPlainTextDeep(node).trim();
           return (
-            (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
-              null ||
+            resolveInlineCodeFileLinkMeta(
+              codeText,
+              cwd,
+              imageBaseDir ?? cwd,
+              homeDirectory,
+              fileLinkWorkspaceRoot,
+            ) != null ||
             // SCIENT-FORK:START — an exact CSS colour shows its swatch.
             resolveInlineCssColor(codeText) !== null
             // SCIENT-FORK:END
@@ -2995,8 +3050,14 @@ const MarkdownSource = memo(function MarkdownSource({
   const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
-    if (cache) render.remember(entry);
-  }, [render, entry, cache]);
+    if (cache) {
+      render.remember(entry);
+      render.release(entry);
+      return;
+    }
+    render.retain(text, offset, entry);
+    return () => render.release(entry);
+  }, [render, entry, cache, text, offset]);
   const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
@@ -3047,6 +3108,7 @@ function getFinishedMarkdownElements(
 
 function ChatMarkdown({
   text,
+  tree,
   className,
   inline = false,
   lineBreaks = false,
@@ -3066,10 +3128,14 @@ function ChatMarkdown({
   const [remounted] = useState(
     () => streamingId !== undefined && shownStreamingIds.has(streamingId),
   );
+  // SCIENT-FORK:START — only live remounts need to refresh ChatMarkdown's fade history.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) {
+      shownStreamingIds.set(streamingId, true, 8 + streamingId.length * 2);
+    }
   }, [isStreaming, streamingId]);
+  // SCIENT-FORK:END
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
   const canSplitStreamingBlocks =
@@ -3086,7 +3152,7 @@ function ChatMarkdown({
     localMediaPreview,
     closeLocalMediaPreview,
   } = useChatMarkdownState(
-    { text, inline, ...props },
+    { text, tree, inline, ...props },
     canSplitStreamingBlocks ? streamingBlocks : undefined,
   );
   const searching = use(MarkdownFindContext);
@@ -3119,28 +3185,36 @@ function ChatMarkdown({
     },
     // SCIENT-FORK:END
   });
-  const sources =
-    streamingBlocks === null
-      ? [
-          <MarkdownSource
-            key={0}
-            text={text}
-            offset={0}
-            markdown={markdown}
-            cache={!props.isStreaming}
-          />,
-        ]
-      : [
-          ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
-          <MarkdownSource
-            key={streamingBlocks.finished.length}
-            text={streamingBlocks.tail}
-            offset={streamingBlocks.finishedLength}
-            markdown={markdown}
-            // Every block before the last is finished, so its parse can be reused.
-            cache={!props.isStreaming}
-          />,
-        ];
+  const linkRevision = tree ? recordMarkdownLinkSources(tree, text) : 0;
+  const sources = tree ? (
+    <ChatMarkdownTextContext value={text}>
+      <ChatMarkdownLinkRevisionContext value={linkRevision}>
+        {renderHastWithIslands(tree, markdownIslandOptions(componentState))}
+      </ChatMarkdownLinkRevisionContext>
+    </ChatMarkdownTextContext>
+  ) : streamingBlocks === null ? (
+    [
+      <MarkdownSource
+        key={0}
+        text={text}
+        offset={0}
+        markdown={markdown}
+        cache={!props.isStreaming}
+      />,
+    ]
+  ) : (
+    [
+      ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
+      <MarkdownSource
+        key={streamingBlocks.finished.length}
+        text={streamingBlocks.tail}
+        offset={streamingBlocks.finishedLength}
+        markdown={markdown}
+        // Every block before the last is finished, so its parse can be reused.
+        cache={!props.isStreaming}
+      />,
+    ]
+  );
 
   return (
     <Root

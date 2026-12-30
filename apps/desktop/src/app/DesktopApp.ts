@@ -16,11 +16,10 @@ import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import { configureSpelling } from "../scient/spelling/ipc.ts";
+// SCIENT-FORK: local Windows startup trace.
+import { WindowsStartup } from "../scient/startupTiming/WindowsStartup.ts";
 // SCIENT-FORK:START — standing dev app controller channel
 import * as DevLaunchControl from "../scient/devLaunch/DevLaunchControl.ts";
-// SCIENT-FORK:END
-// SCIENT-FORK:START — Scient keeps running in the background.
-import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK: an update an earlier run downloaded installs at launch.
 import { installAtLaunch } from "../scient/automaticUpdates/installAtLaunch.ts";
@@ -52,6 +51,7 @@ import * as DesktopRestartTiming from "./DesktopRestartTiming.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
+import * as DesktopTray from "../window/DesktopTray.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -214,6 +214,8 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
         if (flags === startedWith || (yield* Ref.get(state.quitting))) return;
         startedWith = flags;
+        // A backend that refused an owned home stays stopped while the user answers the prompt.
+        if (!(yield* backend.snapshot).desiredRunning) return;
         yield* logBootstrapInfo("restarting backend for changed T3CODE_FEATURE_FLAGS");
         yield* backend.stop();
         yield* backend.start;
@@ -248,6 +250,8 @@ const startLocalBackend = Effect.gen(function* () {
   // SCIENT-FORK:END
   yield* installDesktopIpcHandlers();
   yield* logBootstrapInfo("bootstrap ipc handlers registered");
+  // SCIENT-FORK: local Windows startup trace.
+  yield* (yield* WindowsStartup).mark("ipc-ready");
 
   if (!settings.localEnvironmentEnabled) {
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
@@ -264,22 +268,33 @@ const startLocalBackend = Effect.gen(function* () {
   // SCIENT-FORK:END
 
   yield* DesktopBackendPool.recoverLocalBackend;
-  // SCIENT-FORK: only treat WSL-only as active when this build and host can actually run WSL.
-  const wslOnlyPrimaryActive =
-    settings.wslOnly === true &&
-    settings.wslBackendEnabled === true &&
+  // The backend configuration falls back to Windows, and so to this home, when WSL is unavailable.
+  const wslOwnsHome =
+    settings.wslOnly &&
+    settings.wslBackendEnabled &&
     (yield* (yield* DesktopWslEnvironment.DesktopWslEnvironment).isAvailable);
   // A backend started while another server holds this home's lock can only exit with code 78.
-  if (!wslOnlyPrimaryActive && !(yield* DesktopHomeOwner.awaitHomeAvailable())) {
+  if (!wslOwnsHome && !(yield* DesktopHomeOwner.awaitHomeAvailable())) {
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
     yield* logBootstrapWarning("bootstrap found another server owning the Scient home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      // SCIENT-FORK: Scient branding.
-      m(DesktopHomeOwner.HOME_OWNED_TITLE),
-      DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
-    );
+    yield* (yield* DesktopApplicationMenu.DesktopApplicationMenu).applySavedLanguage;
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    if (Option.isSome(owner) && owner.value.serviceManaged) {
+      const { response } = yield* dialog.showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt());
+      if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+        // bootstrap reads the setting again and opens the window without a local backend.
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* logBootstrapInfo("bootstrap turned off local environment for the running service");
+        return false;
+      }
+    } else {
+      yield* dialog.showErrorBox(
+        m(DesktopHomeOwner.HOME_OWNED_TITLE), // SCIENT-FORK
+        DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
+      );
+    }
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
@@ -315,9 +330,11 @@ const startLocalBackend = Effect.gen(function* () {
   if (yield* Ref.get(state.quitting)) {
     return false;
   }
-  if (wslOnlyPrimaryActive) {
+  if (wslOwnsHome) {
     yield* desktopWindow.showConnectingSplash;
   }
+  // SCIENT-FORK: a start request is not the backend's first successful readiness response.
+  yield* (yield* WindowsStartup).mark("backend-requested");
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
@@ -336,13 +353,14 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
+  const tray = yield* DesktopTray.DesktopTray;
   const appActivation = yield* DesktopAppActivation.DesktopAppActivation;
   const settings = yield* desktopSettings.get;
   if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
     return;
   }
 
-  // Register capture shortcuts concurrently so window creation does not wait on OS shortcut APIs.
+  // Register capture shortcuts and tray concurrently so window creation does not wait on OS APIs.
   const snapShotInitFiber = yield* Effect.forkScoped(snapShot.initialize, {
     startImmediately: true,
   });
@@ -351,6 +369,9 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     Effect.tap(() => logBootstrapInfo("desktop app control socket ready")),
     Effect.catch((error) => logStartupError("desktop app control socket unavailable", { error })),
   );
+  yield* Effect.forkScoped(tray.initialize, {
+    startImmediately: true,
+  });
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
   const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
@@ -406,7 +427,12 @@ const startup = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
+  // SCIENT-FORK:START — time the real shell gate, including discovery on an uncached launch.
+  const windowsStartup = yield* WindowsStartup;
+  yield* windowsStartup.mark("shell-start");
   yield* shellEnvironment.installIntoProcess;
+  yield* windowsStartup.mark("shell-ready");
+  // SCIENT-FORK:END
   const hasCommandLinePasswordStore =
     preReadyElectronOptions.linuxPasswordStoreCommandLine !== null;
   const linuxElectronOptions =
@@ -468,6 +494,8 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
+  // SCIENT-FORK: local Windows startup trace.
+  yield* windowsStartup.mark("electron-ready");
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {
@@ -483,9 +511,6 @@ const startup = Effect.gen(function* () {
   // SCIENT-FORK:END
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
-  // SCIENT-FORK:START — Scient keeps running in the background: the Windows/Linux tray icon.
-  yield* (yield* DesktopBackgroundRunning.DesktopBackgroundRunning).start;
-  // SCIENT-FORK:END
   // Resolve the saved frontend alongside the backend so the first window usually loads it.
   const frontendStarted = yield* Effect.forkScoped(
     (yield* DesktopCustomFrontend.DesktopCustomFrontend).start,
@@ -514,10 +539,12 @@ const scopedProgram = Effect.scoped(
 
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
+    const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
     yield* Effect.addFinalizer(() =>
       // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
       stopAllPoolInstances().pipe(
+        Effect.andThen(serverExposure.disableRetiredTailscaleServe),
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),

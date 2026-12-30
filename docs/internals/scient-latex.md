@@ -4,6 +4,23 @@ The [source-derived writing canvas](scient-latex-visual.md) describes Visual mod
 source ownership, approximate-preview boundary, supported subset, and remaining
 qualification boundaries.
 
+Workspace text reads, revision-checked updates and guarded renames use a
+1 MiB limit. A file over the limit is read as a truncated prefix. Even a
+truncated read can carry a revision. Check `truncated` before using the
+contents or revision for editing. A short read or a change in size,
+modification time or change time during a read makes the server read the file
+again, up to three more times. If it is still changing then, a LaTeX,
+Markdown or `.bib` file fails to read, and the next change notice reads it
+again: those are edited where the author's text wins over the file, so a
+partial text must never become their baseline. Any other file is returned as
+it was last read, so a log that a job keeps writing can be viewed. It is not
+marked truncated, which would close an editor's save session over a draft; its
+revision is of the bytes read, and a save against it is refused unless the
+file holds exactly those bytes. The recovery journal budgets each manuscript snapshot separately
+so that the baseline, current draft and pending publication can coexist.
+A failed checkpoint still blocks publication. The separate saved-content comparison can still read
+up to 8 MiB. That comparison does not grant permission to overwrite a file.
+
 Status: Scient-owned server and desktop feature. A build runs entirely on the
 local server against the shared PDF foundation; the only network requests this
 lane ever makes belong to the distribution Scient installs — the optional
@@ -44,7 +61,8 @@ inherited T3 code:
 | `apps/server/src/ws.ts`                                   | `subscribeDocumentBindingChanges`          | Carry the shared document store's binding-change hints over the existing RPC transport.                                                                                                                      |
 | `apps/web/src/components/ChatView.tsx`                    | `openFile(..., line)`                      | Open diagnostics and inverse-SyncTeX results at their reported source line through the inherited right-panel store.                                                                                          |
 | `apps/web/src/components/files/filePreviewMode.ts`        | `isLatexPreviewFile`                       | Recognize LaTeX sources in the inherited file preview mode selection.                                                                                                                                        |
-| `apps/web/src/components/files/FilePreviewPanel.tsx`      | `export function EditableFileSurface`      | Mount the additive LaTeX build surface in the inherited file viewer, and export the panel's editable file surface so the LaTeX split view reuses it instead of forking the editor and its save coordination. |
+| `apps/web/src/components/files/LargeFilePreview.tsx`      | `!isLatexPreviewFile(props.name)`          | Skip full-document syntax highlighting in the large LaTeX reader while keeping the shared text preview.                                                                                                      |
+| `apps/web/src/components/files/FilePreviewPanel.tsx`      | `export function EditableFileEditor`       | Mount the additive LaTeX build surface in the inherited file viewer, and export the panel's editable file surface so the LaTeX split view reuses it instead of forking the editor and its save coordination. |
 | `packages/client-runtime/src/rpc/client.ts`               | `subscribeDocumentBindingChanges`          | Classify the binding-change method as a subscription in the inherited transport client.                                                                                                                      |
 | `packages/contracts/src/desktopBootstrap.ts`              | `syncTexNavigatorPath`                     | Carry the helper path over the existing desktop bootstrap boundary.                                                                                                                                          |
 | `packages/contracts/src/environmentHttp.ts`               | `scientLatex`                              | Register the LaTeX endpoint group in the shared environment HTTP API.                                                                                                                                        |
@@ -100,6 +118,37 @@ no permission to reapply a write. Older successful creates and mount device-ID
 changes therefore do not require recovery before another document can resolve
 or compile. Unfinished, ambiguous, or unattributed journals retain their recovery
 checks. Each fresh save still verifies the current binding and source revision.
+
+A paper can read files outside its workspace (`\input{../shared/macros}`), which are known
+only once the engine has run. LaTeX builds, PDF exports and SyncTeX navigation use the
+same record of these reads. Scient rejects a build if a relevant save occurs between
+the initial preamble scan and the end of compilation, including package installation
+and retries. Later relevant saves make the PDF stale and stop its export. Other
+exporters without a record of their inputs still count every save.
+
+The LaTeX tool compares the PDF write receipt with the current workspace state
+before reporting success. If a relevant save overtook the write, the file can already
+be on disk. The tool reports `partial-publication` and skips opening it. Rebuild
+before using that copy.
+
+| What the run left behind                                                                                                        | Changes outside the workspace that count                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| A complete record                                                                                                               | Any save into a folder it read from, and any file added, moved or deleted in any project. Edits to other existing files don't count. |
+| Missing or incomplete recorder, missing or unreadable latexmk database, unidentified input folder, or a XeLaTeX or LuaLaTeX run | Every save in any project.                                                                                                           |
+
+- Added, moved and deleted files count everywhere because a paper can look for a file that
+  isn't there (`\IfFileExists`, or the extensions `\includegraphics` tries), and no engine
+  records that.
+- The recorder must name the compiled root even above the evidence limit.
+  For latexmk, its database (`.fdb_latexmk`) must also name the root. This is
+  the only record of what BibTeX and Biber read.
+  An empty, incomplete or unrecognized database triggers the same fallback as a
+  missing one. Neither record reliably lists fonts XeLaTeX loads by path or files
+  Lua reads directly. These engines therefore count every save. Tectonic uses
+  its own dependency record.
+- A folder or fallback once learned stays for every document in the workspace, even when a
+  later build no longer needs it. A restart forgets all of it, and also leaves every earlier
+  PDF stale until it is rebuilt.
 
 **Logical document key.** Every build, status, and cancel call resolves to
 `latex:<sha256-of-normalized-workspace-root>:<root-relative-path>`, capped at 1,024
@@ -818,7 +867,10 @@ SHA-256 before compiling, validates the source version contract, strips POSIX
 binaries, runs a version smoke test, and writes a
 per-file SHA-256/size provenance receipt beside both licenses. Desktop and
 remote-server builds re-verify that receipt and target before copying it. The
-server resolves only a receipt-verified bundled path; production never falls
+staging script makes the CLI report each inverse result's own input filename.
+Its receipt records that capability. Older verified helpers can still resolve
+single-result clicks, and the server declines multiple results from them.
+The server resolves only a receipt-verified bundled path; production never falls
 back to an arbitrary `synctex` on `PATH`. Windows ships its native helper as a
 desktop resource and Linux x64 inside the WSL server sidecar. Remote server
 assets carry every released platform key.
@@ -856,8 +908,11 @@ changes, so a delayed answer cannot reveal coordinates from an older source.
 
 Inverse search starts with a plain PDF double-click while Split is open;
 ordinary clicks retain PDF selection behavior. The reader preserves native selection, converts the pointer's
-page position back to top-left big points, asks `synctex edit`, and selects the
-first returned candidate whose input is contained in the workspace. Source-only
+page position back to top-left big points and asks `synctex edit` for candidates.
+The server ignores paths outside the workspace. It uses the first location when
+all in-workspace candidates resolve to one verified source file. If they span
+multiple files or the only target is auxiliary input such as a style file, it
+declines the jump and keeps the current document open. Source-only
 and PDF-only modes never switch layout implicitly. The result carries the compiled
 target source revision. The source pane waits for authoritative target loading and
 session admission before revealing its reported line, and refuses changed, pending,

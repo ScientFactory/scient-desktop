@@ -231,6 +231,7 @@ function startWithMissingWorktree(
         layerWorktreeLocation(),
         layerNoTaskFolders,
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees,
           createWorktree,
           listLocalBranchNames,
@@ -384,6 +385,7 @@ const layerRestoreLeaseTest = () =>
         } as never),
         layerWorktreeLocation(),
         Layer.mock(GitWorkflow.GitWorkflowService)({
+          findSavedWorktreeHead: () => Effect.succeed(null),
           pruneWorktrees: () => Effect.void,
           createWorktree: restoreLeaseCreateWorktree,
           listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -478,6 +480,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readLink: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readLink",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               readFileString: (target: string) =>
                 Effect.fail(
                   PlatformError.systemError({
@@ -494,6 +505,7 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               createWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
@@ -1758,6 +1770,7 @@ function makeLocalCommandHarness(input: {
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
               repositoryRoot: () => Effect.succeed(null),
+              findSavedWorktreeHead: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -1802,7 +1815,7 @@ function makeLocalCommandHarness(input: {
                       }),
                     ),
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
-          getNativeHistoryEstimates: () => Effect.succeed([]),
+          sumNativeHistoryEstimates: () => Effect.succeed(0),
           getContextHistoryCandidates,
           getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>
@@ -1816,6 +1829,7 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          holdForTurnStart: (_, effect) => effect,
           forgetLoadedProviderThread: () => Effect.void,
           get: () =>
             Effect.succeed(

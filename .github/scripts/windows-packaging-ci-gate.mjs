@@ -3,6 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
+import {
+  SHARED_BUILD_CONFIG,
+  SHARED_GATE_SCRIPTS,
+  SHARED_TOOLCHAIN_CONFIG,
+} from "./ci-gate-inputs.mjs";
 import { testGatePasses } from "./compute-ci-gate.mjs";
 import {
   lockfileAffectsImporters,
@@ -92,6 +97,8 @@ const WINDOWS_SCRIPT_PREFIXES = [
 
 // Shared workspace modules in the desktop builder's import graph.
 const WINDOWS_BUILDER_INPUTS = new Set([
+  // Read by the license list generator, which the builder imports.
+  "apps/server/src/device/deviceToolVersions.json",
   "packages/shared/src/HostProcess.ts",
   "packages/shared/src/directoryEntries.ts",
   "packages/shared/src/logging.ts",
@@ -106,6 +113,39 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/shell.ts",
 ]);
 
+// Source that reaches the installer only inside the bundles, which the shorter proof builds,
+// installs and launches until the workspace is usable. A word such as "install", "update",
+// "permission" or "native" in its names is about plugins, documents, agent approvals or
+// provider sessions.
+const BUNDLED_ONLY_SOURCE =
+  /^(?:apps\/web|packages\/(?:contracts|client-runtime)|apps\/server\/src\/(?:orchestration-v2|scient\/extensions))\//;
+
+/**
+ * Whether a shared package's manifest only gained `exports` entries. The desktop builder resolves
+ * its own imports through that map, so every existing entry must stay as it was, and a pattern
+ * entry, which a new one could take a path from, counts as a change. So does an added or removed
+ * manifest, or one that cannot be read.
+ */
+function onlyAddsExports(path, context) {
+  if (!/^packages\/[^/]+\/package\.json$/.test(path)) return false;
+  try {
+    const [base, head] = [context.base, context.head].map((rev) => {
+      const { exports, ...rest } = JSON.parse(readGitBlob(rev, path, context.cwd));
+      return { exports: Object.entries(exports), rest: JSON.stringify(rest) };
+    });
+    const after = new Map(head.exports);
+    return (
+      base.rest === head.rest &&
+      base.exports.every(
+        ([name, target]) =>
+          !name.includes("*") && JSON.stringify(target) === JSON.stringify(after.get(name)),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 // Only ordinary packaged source qualifies for the shorter proof, which still builds, verifies,
 // installs and launches the app. Build inputs, copied trees and unfamiliar paths keep the full
 // installer fixtures when they accompany a runtime edit. A path that needs no Windows packaging
@@ -115,9 +155,12 @@ export function windowsPackagingTier(paths, context = null) {
     if (WINDOWS_BUILDER_INPUTS.has(path)) return "full";
     if (!needsWindowsPackaging([path], context)) continue;
     if (path.startsWith(".github/")) return "full";
+    // The shorter proof packages the app and checks its license list.
+    if (path.startsWith("third-party-licenses")) continue;
     if (cannotAffectPackaging(path)) continue;
     // Test stories; nothing packaged imports them.
     if (path.startsWith("apps/server/stories/")) continue;
+    if (onlyAddsExports(path, context)) continue;
     if (
       // JSON and Markdown here are bundled data: translations, manifests, snapshots, skills.
       !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css|json|md)$/.test(
@@ -125,11 +168,12 @@ export function windowsPackagingTier(paths, context = null) {
       ) ||
       // Source that the installer fixtures exercise. The desktop builder's own imports are
       // WINDOWS_BUILDER_INPUTS, so names such as LatexBuildService or releaseNotes are not.
-      /(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
-        path,
-      ) ||
-      // Whole words only: "acl" is also inside "wacli".
-      /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path) ||
+      (!BUNDLED_ONLY_SOURCE.test(path) &&
+        (/(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
+          path,
+        ) ||
+          // Whole words only: "acl" is also inside "wacli".
+          /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path))) ||
       /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
     )
       return "full";
@@ -139,6 +183,9 @@ export function windowsPackagingTier(paths, context = null) {
 
 export function needsWindowsPackaging(paths, context = null) {
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
+    ...SHARED_BUILD_CONFIG,
+    ...SHARED_TOOLCHAIN_CONFIG,
     ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/windows-packaging.yml",
@@ -148,17 +195,10 @@ export function needsWindowsPackaging(paths, context = null) {
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     ".github/scripts/wait-for-job.sh",
-    ".npmrc",
-    ".pnpmfile.cjs",
-    ".node-version",
-    ".nvmrc",
     "t3.json",
-    "tsconfig.base.json",
-    "pnpm-workspace.yaml",
-    "vite.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
+    // Packaging fails when a staged package has no notice.
+    "third-party-licenses.config.json",
   ]);
   const prefixes = [
     ...WINDOWS_SCRIPT_PREFIXES,
@@ -168,6 +208,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "packages/",
     "native/",
     "patches/",
+    "third-party-licenses/",
   ];
   for (const path of paths) {
     if (exact.has(path)) return true;
@@ -272,25 +313,19 @@ function remoteServerWorkspaceDirs(rev, cwd) {
 }
 
 const REMOTE_SERVER_INPUTS = new Set([
+  ...SHARED_GATE_SCRIPTS,
+  ...SHARED_BUILD_CONFIG,
+  ...SHARED_TOOLCHAIN_CONFIG,
   ".github/actions/setup-ci-deps/action.yml",
   ".github/workflows/ci.yml",
   ".github/workflows/remote-server-packaging.yml",
   ".github/workflows/release.yml",
   ".github/scripts/windows-packaging-ci-gate.mjs",
   ".github/scripts/windows-packaging-ci-gate.test.mjs",
-  ".github/scripts/lockfile-impact.mjs",
-  ".npmrc",
-  ".pnpmfile.cjs",
-  ".node-version",
-  ".nvmrc",
   "t3.json",
-  "tsconfig.base.json",
-  "pnpm-workspace.yaml",
-  "vite.config.ts",
   // vite.config.ts imports the lint allowlists.
   "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
   "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
-  "infra/task-cache/src/remoteCache.ts",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/package.json",
   // .pnpmfile.cjs reads apps/mobile/package.json during filtered pnpm install.
@@ -368,6 +403,9 @@ export function needsRemoteServerPackaging(paths, context = null) {
 /** Linux assembly/native/probe changes need an AppImage; ordinary renderer edits do not. */
 export function needsLinuxPackaging(paths, context = null) {
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
+    ...SHARED_BUILD_CONFIG,
+    ...SHARED_TOOLCHAIN_CONFIG,
     ".github/scripts/linux-packaging-probe.test.mjs",
     ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
@@ -375,18 +413,11 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     "apps/server/src/config.ts",
     "apps/server/src/overleaf-packaging-probe.ts",
-    "pnpm-workspace.yaml",
-    ".npmrc",
-    ".pnpmfile.cjs",
-    ".node-version",
-    ".nvmrc",
-    "vite.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
+    // Read by the license list generator, which the desktop builder imports.
+    "apps/server/src/device/deviceToolVersions.json",
     "t3.json",
-    "tsconfig.base.json",
   ]);
   const prefixes = [
     ".github/actions/setup-apt-mirrors/",

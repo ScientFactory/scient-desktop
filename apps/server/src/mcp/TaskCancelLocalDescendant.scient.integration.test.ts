@@ -175,6 +175,7 @@ it.effect("task_cancel stops a task that delegated its own task", () =>
       Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
       Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
       Layer.provideMerge(layerOrchestration),
+      Layer.provide(SqlitePersistence.layerMemory),
       Layer.provide(
         Layer.mergeAll(
           layerAdapters,

@@ -1,10 +1,11 @@
+import "~/index.css";
 import { act, render } from "../../../test/render";
 
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ScientPdfReader } from "./ScientPdfReader";
-import { workspacePdfSource } from "./pdfSource";
+import { attachmentPdfSource, workspacePdfSource } from "./pdfSource";
 import {
   DEFAULT_KEYBOARD_PREFERENCES,
   KEYBOARD_PREFERENCES_KEY,
@@ -101,7 +102,7 @@ function key(value: string, init: KeyboardEventInit = {}) {
   });
 }
 
-function mountReader(resources: DisposableStack) {
+function mountReader(resources: DisposableStack, attachment = false) {
   const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
   resources.defer(() => platform.mockRestore());
   resources.defer(() => reloadKeyboardPreferences());
@@ -118,7 +119,25 @@ function mountReader(resources: DisposableStack) {
   const container = document.createElement("div");
   container.style.cssText = "position: relative; width: 600px; height: 400px; display: flex;";
   // The source and resolver are supplied directly to the reader.
-  return render(<ScientPdfReader source={source} resolver={resolver} />, {
+  const content = attachment ? (
+    <div role="dialog" style={{ width: "100%" }}>
+      <button type="button">Close</button>
+      <div data-file-browser-panel>
+        <button type="button">Files</button>
+      </div>
+      <ScientPdfReader
+        source={attachmentPdfSource({
+          environmentId: EnvironmentId.make("keyboard-test"),
+          fileName: "draft.pdf",
+          locator: { _tag: "draft", threadId: "thread-1", fileContextId: "file:local-1" },
+        })}
+        resolver={resolver}
+      />
+    </div>
+  ) : (
+    <ScientPdfReader source={source} resolver={resolver} />
+  );
+  return render(content, {
     container,
     router: false,
   });
@@ -198,15 +217,57 @@ it("pages the focused PDF with Space and Shift+Space instead of typing into the 
   expect(typedToComposer).toEqual([false, false, false, false]);
 });
 
-it("goes to the previous match with Shift+Enter and the next with Enter", async () => {
+it("steps matches from the PDF search landmark with Enter or the find shortcuts", async () => {
   using resources = new DisposableStack();
   await using screen = await mountReader(resources);
 
-  const search = screen.getByRole("textbox", { name: /^Search / });
+  // Chat yields its branch shortcut to a focused search landmark.
+  const search = screen.getByRole("search", { name: "Search PDF" }).getByRole("textbox");
   await search.fill("budget");
   await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(true);
   await userEvent.keyboard("{Enter}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(false);
-  expect(reader.findAgain).toHaveBeenCalledTimes(2);
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Shift>}g{/Shift}{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(true);
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(false);
+  expect(reader.findAgain).toHaveBeenCalledTimes(4);
+});
+
+it("finds from the chat PDF header and hides stale matches while the next query loads", async () => {
+  using resources = new DisposableStack();
+  const previous = { findPhase: reader.state.findPhase, findCount: reader.state.findCount };
+  resources.defer(() => Object.assign(reader.state, previous));
+  reader.state.findPhase = "pending";
+  reader.state.findCount = { current: 1, total: 4 };
+  await using screen = await mountReader(resources, true);
+  const [close, files] = screen.container.querySelectorAll("button");
+  const treeFind = key("f", { ctrlKey: true });
+  files!.dispatchEvent(treeFind);
+  expect(treeFind.defaultPrevented).toBe(false);
+  close!.focus();
+  const find = key("f", { ctrlKey: true });
+  await act(() => close!.dispatchEvent(find));
+  expect(find.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(
+    screen.container.querySelector('input[aria-label="Search PDF"]'),
+  );
+  const input = screen.container.querySelector('input[aria-label="Search PDF"]')!;
+  const checkRow = (status: string, disabled: boolean) => {
+    expect(screen.container.querySelector(".scient-reader-search-count")?.textContent).toBe(status);
+    const next = screen.container.querySelector<HTMLButtonElement>('[aria-label="Next result"]')!;
+    expect(next.disabled).toBe(disabled);
+    const field = input.getBoundingClientRect();
+    const arrow = next.getBoundingClientRect();
+    expect(arrow.top).toBeLessThan(field.bottom);
+    expect(arrow.bottom).toBeGreaterThan(field.top);
+  };
+  await userEvent.keyboard("southern");
+  checkRow("Searching…", true);
+  reader.state.findPhase = "found";
+  reader.state.findCount = { current: 123, total: 456 };
+  await userEvent.keyboard("{Backspace}");
+  checkRow("123/456", false);
 });

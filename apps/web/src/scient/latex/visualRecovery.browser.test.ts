@@ -1,3 +1,4 @@
+import { refuseProjectFiles } from "./visualDraftQuota.testkit";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -125,6 +126,62 @@ function withoutRoomToPark<T>(run: () => T): T {
 }
 
 describe("recovery when a document opens", () => {
+  test("does not park an older assembly when its dirty files are unchanged in the successor", () => {
+    const key = "advanced-project-checkpoint";
+    using _cleanup = { [Symbol.dispose]: () => clearVisualDraft(key) };
+    const root = { path: "root.tex", source: "Root draft.", baseRevision: "r1" };
+    const chapter = { path: "chapter.tex", source: "Chapter draft.", baseRevision: "c1" };
+    const book = tex("Unchanged text. ".repeat(30));
+    const before = book + root.source;
+    const after = before + chapter.source;
+    const previous = checkpointVisualDraft(key, before, "r1", [root])!;
+    expect(flushVisualDraft(key)).toBe(true);
+    checkpointVisualDraft(key, after, "r1", [root, chapter], {
+      source: before,
+      matchesProject: (draft) =>
+        draft.files.every((file) => file.path === root.path && file.source === root.source),
+      retainsFile: (path) => path === root.path || path === chapter.path,
+    });
+    expect(
+      readVisualDraftForSource(key, before, previous, {
+        source: after,
+        matchesProject: (draft) =>
+          draft.files.every((file) =>
+            [root, chapter].some(
+              (current) => current.path === file.path && current.source === file.source,
+            ),
+          ),
+      }),
+    ).toBeNull();
+    expect(readVisualDraft(key)).toMatchObject({ source: null, files: [root, chapter] });
+  });
+
+  test("keeps a whole-project copy on a different include graph with identical assembled text", () => {
+    const key = "changed-whole-project-graph";
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        clearVisualDraft(key);
+        localStorage.removeItem(`scient:latex-visual-draft:recovered:${key}`);
+      },
+    };
+    const source = tex("Shared chapter.");
+    const baseRevision = JSON.stringify([
+      ["root.tex", "r1"],
+      ["a.tex", "a1"],
+    ]);
+    localStorage.setItem(
+      `scient:latex-visual-draft:source:${key}`,
+      JSON.stringify({ source, baseRevision }),
+    );
+    const paths = ["root.tex", "b.tex"];
+    expect(confirmVisualDraft(key, source, undefined, paths)).toBe(false);
+    const recovery = readStartupRecovery(key, {
+      source,
+      project: { paths, checkpoint: () => null, matches: () => false, compare: () => null },
+    }).recovery;
+    expect(recovery).toMatchObject({ source, project: true, parked: true });
+  });
+
   test("keeps two large projects recoverable without serializing their unchanged chapters", () => {
     const unchanged = "Ordinary text. ".repeat(185000);
     const keys = ["book-a", "book-b"];
@@ -151,19 +208,30 @@ describe("recovery when a document opens", () => {
 
   test("retains the last project on failure and never overwrites or confirms a competing chapter", () => {
     const book = (source: string) => tex("Other chapter. ".repeat(20) + source);
-    const checkpoint = (source: string) =>
-      checkpointVisualDraft(KEY, book(source), "r1", [
-        { path: "chapter.tex", source, baseRevision: "c1" },
-      ]);
+    const checkpoint = (source: string, previous: string, previousAssembly = book(previous)) =>
+      checkpointVisualDraft(
+        KEY,
+        book(source),
+        "r1",
+        [{ path: "chapter.tex", source, baseRevision: "c1" }],
+        {
+          source: previousAssembly,
+          matchesProject: (draft) =>
+            draft.files.every((file) => file.path === "chapter.tex" && file.source === previous),
+          retainsFile: (path) => path === "chapter.tex",
+        },
+      );
+    using quota = refuseProjectFiles(SOURCE);
     checkpointVisualDraft(KEY, "Tiny.", "r1", [
       { path: "chapter.tex", source: "Tiny.", baseRevision: "c1" },
     ]);
     expect(flushVisualDraft(KEY)).toBe(true);
     expect(readVisualDraft(KEY)?.source).toBe("Tiny.");
-    checkpoint("First");
+    quota.mockRestore();
+    checkpoint("First", "Tiny.", "Tiny.");
     expect(flushVisualDraft(KEY)).toBe(true);
     const first = localStorage.getItem(SOURCE)!;
-    const draft = checkpoint("Second")!;
+    const draft = checkpoint("Second", "First")!;
     const warn = vi.fn();
     window.addEventListener("scient-latex-recovery-error", warn);
     try {
@@ -219,13 +287,17 @@ describe("recovery when a document opens", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  test("offers the newest work first and keeps the rest", () => {
+  test("offers the newest work first and keeps the rest, also beside an entry it cannot read", () => {
     typing(tex("Base"), "Typed later");
     storeCheckpoint("Source copy", "r1");
     const { recovery } = openFile();
     expect(parked()).toHaveLength(2);
     expect(recovery).toMatchObject({ origin: "source", source: tex("Source copy") });
-    removeRecovery(KEY, recovery!);
+    // Damaged storage: the entry stays as stored and the others can still be discarded.
+    localStorage.setItem(PARKED, JSON.stringify([null, ...parked()]));
+    expect(removeRecovery(KEY, recovery!)).toBe(true);
+    expect(parked()).toHaveLength(2);
+    expect(parked()).toContain(null);
     expect(readStoredRecovery(KEY)).toMatchObject({ origin: "typing", source: tex("Typed later") });
   });
 
@@ -699,9 +771,7 @@ describe("the check made when recovered work is applied", () => {
       ["root.tex", "r1"],
       ["chapter.tex", "c1"],
     ]);
-    checkpointVisualDraft(KEY, "Book", revision, [
-      { path: "chapter.tex", source: "Book", baseRevision: "c1" },
-    ]);
+    checkpointVisualDraft(KEY, "Book", revision);
     expect(flushVisualDraft(KEY)).toBe(true);
     const offered = readStartupRecovery(KEY, { source: "Root" }).recovery!;
     expect(offered.source).toBe("Book");

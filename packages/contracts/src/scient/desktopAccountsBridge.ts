@@ -107,6 +107,12 @@ export interface DesktopLoginForm {
   readonly userEdited: boolean;
   readonly hasPassword: boolean;
   readonly hasValues: boolean;
+  /**
+   * The username the page itself put beside an empty password box, as Microsoft's password step
+   * does, where that form plainly signs one person in and nobody typed there: only that login's
+   * password may go in (`DesktopSignInFill.usernameExpected`). Absent on older desktops.
+   */
+  readonly prefilledUsername?: string;
   /** The page's username box, then its second one: what each accepts. */
   readonly boxes: ReadonlyArray<DesktopLoginBox>;
   /** The page also offers something to keep: a 2FA setup's key. Absent from older desktops. */
@@ -166,6 +172,11 @@ export interface DesktopSignInFill {
   /** Submit a complete sign-in after filling it. */
   readonly submit?: boolean;
   readonly username?: string;
+  /**
+   * In place of `username`: the page's own (`DesktopLoginForm.prefilledUsername`), left as it is.
+   * Only the password goes in, and only while that form still stands and holds exactly this.
+   */
+  readonly usernameExpected?: string;
   /** Another saved username for the page's second box: an email beside an ID, or the reverse. */
   readonly otherUsername?: string;
   readonly password?: string;
@@ -336,7 +347,38 @@ export type DesktopChromeSetup =
   | { readonly status: "ready"; readonly folder: string }
   | { readonly status: "missing" | "outdated" | "invalid" | "failed" };
 
+export type DetailFocus = {
+  tabId: string;
+  origin: string;
+  profileId: string;
+  token: string;
+  event: "focus" | "dismiss" | "edited";
+  field?: {
+    kind: import("./accounts.ts").DetailKind;
+    /** This label occurs more than once in its section. Never reuse a field preference. */
+    ambiguous?: boolean;
+    label: string;
+    type: string;
+    autocomplete: string;
+    task: string;
+    required: boolean;
+    x: number;
+    y: number;
+    bottom: number;
+    width: number;
+    height: number;
+  };
+};
 export interface DesktopAccountsBridge {
+  readonly onDetailFocus?: (listener: (message: DetailFocus) => void) => () => void;
+  readonly insertDetail?: (
+    input: Pick<DetailFocus, "tabId" | "origin" | "profileId" | "token"> & {
+      delivery: string;
+      review: boolean;
+    },
+  ) => Promise<
+    { preview: string } | "stale" | "invalid" | "changed" | "filled" | "unknown" | "timeout"
+  >;
   /** Set only when fill enforces expectedOrigin in the native guest before applying values. */
   readonly originBoundFill?: true;
   /**

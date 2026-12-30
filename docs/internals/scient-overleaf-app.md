@@ -35,9 +35,9 @@ is deleted on either side).
 Hooks in upstream files, each between `SCIENT-FORK` markers: `FileBrowserPanel.tsx` (Connect
 button, right-click **Connect to ▸ Overleaf…**, row marks, icon sprite), `FilePreviewPanel.tsx`
 (the chip), `CommandPalette.tsx` (palette items, Add project ▸ Overleaf project), `ProjectSettingsPanel.tsx`
-(settings), the settings registry (`settingsSearch.ts`, `SettingsSidebarNav.tsx`: the Synced folders
-page, beside Source Control, drawn by `scient/settings/SyncedFoldersSettings.tsx` and scoped to one
-computer in `settingsPageScopes.ts`), `__root.tsx` (the new-project dialog's host). Scient-owned files changed in place: the right-panel
+(settings), the settings registry (`settingsSearch.ts`: the Synced folders
+page, beside Source Control, drawn by `scient/settings/SyncedFoldersSettings.tsx`, with its nav icon
+in `settingsNavigationIcons.tsx`, and scoped to one computer in `settingsPageScopes.ts`), `__root.tsx` (the new-project dialog's host). Scient-owned files changed in place: the right-panel
 surface list, content and icon, `ScientFileVersionHistory.tsx`, `ScientLatexSurface.tsx`
 (conflict notice), `FileBrowserToolbarActions.tsx` and `useScientLazyWorkspaceTree.ts`.
 
@@ -288,8 +288,8 @@ undo says "Nothing was put back"; one needing attention says so.
 `overleafConflictBlocks` reads `<<<<<<< Scient` … `=======` … `>>>>>>> Overleaf` blocks, the labels
 `OverleafRepository` gives its merge sides (Git adds `:<path>` to a label after a rename; a
 `|||||||` base section, if the user's Git config asks for one, is dropped from both sides). The
-LaTeX surface shows "This file has N Overleaf conflicts to settle" in place of the build status
-while any remain.
+LaTeX surface shows "This file has N Overleaf conflicts to settle" in the problem band under its
+header row while any remain.
 
 In Source, `OverleafConflictActions` sits in the file editor's surface (a marked hook in
 `FilePreviewPanel`'s `EditableFileEditor`, so Markdown and BibTeX get it too). It measures the

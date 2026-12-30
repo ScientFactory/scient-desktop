@@ -1,5 +1,7 @@
 # Kiro
 
+For automatic titles, commit messages, branch names and pull request descriptions, choose another provider in **Settings → Threads → Text generation model**. Kiro can run conversations only.
+
 Scient runs the [Kiro CLI](https://kiro.dev/docs/cli/) as an agent, using your own Kiro account,
 custom agents, steering, hooks, and MCP configuration.
 
@@ -13,7 +15,7 @@ custom agents, steering, hooks, and MCP configuration.
    `KIRO_API_KEY` in the Kiro provider's environment variables.
 3. Open **Settings → Providers**, enable Kiro, and refresh it.
 
-If `kiro-cli` is not on the server's `PATH`, set its **Binary path**. On macOS and Linux, the
+If `kiro-cli` is not on the server's `PATH`, set its **Command**. On macOS and Linux, the
 installer usually puts it in `~/.local/bin`. Scient starts Kiro's CLI V3 engine, so a Kiro CLI
 that cannot run V3 will not start.
 

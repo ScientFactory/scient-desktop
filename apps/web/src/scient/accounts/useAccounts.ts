@@ -49,6 +49,7 @@ export function useAccountCommand<A, E, I>(
     | {
         ok: false;
         conflict?: boolean;
+        unavailable?: boolean;
         resetHujiSetup?: boolean;
         hujiTrialStop?: HujiTrialStop;
         invalidInput?: boolean;
@@ -85,6 +86,7 @@ export function useAccountCommand<A, E, I>(
         ? { hujiTrialStop: error.hujiTrialStop }
         : {}),
       resetHujiSetup: isAccountsError(error) && error.resetHujiSetup === true,
+      unavailable: isAccountsError(error) && error.reason === "unavailable",
       conflict: isAccountsError(error) && error.reason === "conflict",
     };
   };

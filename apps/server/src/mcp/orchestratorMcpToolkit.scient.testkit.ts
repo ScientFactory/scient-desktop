@@ -1,3 +1,4 @@
+import { LaunchNotices } from "./LaunchNotices.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.scient.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -21,7 +22,7 @@ import {
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadReadPage,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
 } from "@t3tools/contracts/orchestratorMcp";
@@ -162,7 +163,7 @@ export const decodeThreadInterruptResult = Schema.decodeUnknownEffect(
 );
 export const decodeThreadSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 export const decodeThreadWaitResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadWaitResult);
-export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+export const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadPage);
 const decodeDelegateTaskResult = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTaskResult);
 /** Delegation in these scenarios always runs its child locally. */
 export const decodeLocalDelegateTaskResult = (input: unknown) =>
@@ -945,6 +946,7 @@ const makeLayerTest = (state: FixtureState) => {
   ).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(layerOrchestration),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(credentialRegistryLayer),
     Layer.provide(state.layerRegistry),
     Layer.provide(layerProviderRegistry),
@@ -953,6 +955,7 @@ const makeLayerTest = (state: FixtureState) => {
     Layer.provide(layerGit),
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(LaunchNotices)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
     Layer.provide([
@@ -1216,7 +1219,9 @@ const makeHandle = (
       );
     const taskStatus = (taskId: string, threadId: ThreadId = parentThreadId) =>
       callerScopeFor(threadId).pipe(
-        Effect.flatMap((scope) => invokeAs(scope, "task_status", { taskId })),
+        Effect.flatMap((scope) =>
+          invokeAs({ ...scope, afterResponseSent: (work) => work }, "task_status", { taskId }),
+        ),
       );
 
     const taskFromDispatch = (result: DispatchResult) => {

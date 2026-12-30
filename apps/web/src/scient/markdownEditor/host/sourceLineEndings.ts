@@ -1,11 +1,12 @@
 import {
   DocumentSourcePatchError,
+  normalizedEditsFromSourcePatches,
   normalizeSourceLineBreaks,
   sourcePatchesFromNormalizedEdits,
   type DocumentChangeOptions,
   type DocumentSelection,
   type DocumentSourcePatch,
-  type SourceText,
+  SourceText,
 } from "@scientfactory/scient-document";
 
 /**
@@ -80,6 +81,25 @@ export function sourceOffsetOfPierrePosition(
   const next = position.line + 1 < text.lineCount ? text.lineStart(position.line + 1) : text.length;
   const contentEnd = next - text.lineEndingOf(position.line).length;
   return start + position.character > contentEnd ? null : start + position.character;
+}
+
+/**
+ * Edits planned on `shown`, for the newer `current`. Null when more than its line endings changed:
+ * where the text belongs is then not known.
+ */
+export function carrySourcePatches(
+  patches: ReadonlyArray<DocumentSourcePatch>,
+  shown: string,
+  current: string,
+): ReadonlyArray<DocumentSourcePatch> | null {
+  if (normalizeSourceLineBreaks(shown) !== normalizeSourceLineBreaks(current)) return null;
+  return sourcePatchesFromNormalizedEdits(
+    SourceText.from(current),
+    normalizedEditsFromSourcePatches(
+      SourceText.from(shown),
+      patches.map((patch) => ({ ...patch, removed: shown.slice(patch.start, patch.end) })),
+    ),
+  );
 }
 
 /**

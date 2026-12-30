@@ -9,17 +9,19 @@ function isWordCharacter(value: string | undefined): boolean {
 
 /**
  * Literal (never regex) case/whole-word aware matching for the rich Markdown
- * document search surface.
+ * document search surface, from `start` on.
  */
 export function markdownTextMatches(
   text: string,
   query: string,
   caseSensitive: boolean,
   wholeWord: boolean,
+  start = 0,
 ): ReadonlyArray<ScientMarkdownTextMatch> {
   if (query.length === 0) return [];
   const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const expression = new RegExp(escapedQuery, caseSensitive ? "gu" : "giu");
+  expression.lastIndex = start;
   const matches: Array<ScientMarkdownTextMatch> = [];
   for (const match of text.matchAll(expression)) {
     const from = match.index;

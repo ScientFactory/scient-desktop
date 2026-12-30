@@ -40,6 +40,7 @@ vi.mock("./useVoiceRecorder.ts", () => ({
   useVoiceRecorder: (_options: UseVoiceRecorderOptions) => recorder,
 }));
 vi.mock("../analytics/client.ts", () => ({
+  useScientAnalyticsView: vi.fn(),
   useRecordScientAnalytics: () => analytics,
   useBeginVoiceAnalytics: () => () => analytics,
 }));
@@ -106,7 +107,7 @@ it.each(["find", "menu", "drawer", "suggestions"] as const)(
       const shortcut = {
         keybindings: [],
         terminalOpen: false,
-        modelPickerOpen: false,
+        isModelPickerOpen: () => false,
         menuOpen: open && layer === "suggestions",
       };
       return (

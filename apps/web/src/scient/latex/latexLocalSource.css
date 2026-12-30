@@ -1,0 +1,180 @@
+/* A bounded sibling of the document viewport. The active tool scrolls
+   independently. Its contents never determine paper size or dock height. */
+.scient-latex-workspace-dock:not([hidden]) {
+  flex: 0 1 min(40%, 20rem);
+  min-height: 0;
+  min-width: 0;
+  background: var(--background);
+  border-top: 1px solid var(--border);
+}
+.scient-latex-dock-tool {
+  box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
+  max-width: 64rem;
+  margin-inline: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding: 8px;
+  overflow-wrap: anywhere;
+}
+.scient-local-panel {
+  padding: 12px;
+  color: var(--foreground);
+  font-size: 13px;
+}
+.scient-local-panel :is(header, footer),
+.scient-local-parameters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scient-local-panel header span {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.scient-local-panel footer {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.scient-local-panel button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scient-reference-return,
+.scient-local-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 26px;
+  height: 26px;
+  padding: 4px;
+  border-radius: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.scient-local-panel button:hover,
+.scient-reference-return:hover,
+.scient-local-action:hover,
+.scient-local-action[aria-expanded="true"] {
+  background: var(--muted);
+}
+.scient-local-panel button.scient-local-apply {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.scient-local-content {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-block: 10px;
+}
+.scient-local-content > * {
+  min-width: 0;
+  height: 8rem;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+.scient-local-content textarea,
+.scient-local-parameters input {
+  font: 13px/1.5 var(--font-mono, monospace);
+  resize: none;
+  background: var(--muted);
+}
+.scient-local-parameters {
+  max-height: 9rem;
+  overflow: auto;
+}
+.scient-local-parameters input:invalid,
+.scient-local-parameters input[aria-invalid="true"] {
+  outline: 1px solid var(--destructive);
+}
+.scient-local-parameters input {
+  padding: 3px 6px;
+  width: 6em;
+  margin-inline-start: 6px;
+}
+.scient-local-preview small {
+  color: var(--muted-foreground);
+}
+.scient-local-preview pre,
+.scient-local-sketch pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scient-local-preview:has(> div:empty)::after {
+  content: "—";
+}
+.scient-local-sketch [data-panel-sketch] + pre {
+  display: none;
+}
+@container scient-document-footer (width < 480px) {
+  .scient-reference-return > span:last-child {
+    display: none;
+  }
+}
+.scient-latex-visual-workspace :is([data-local-drawing], [data-source-piece-chip]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.scient-latex-visual-workspace .scient-latex-source-piece > [data-source-piece-chip] {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@container scient-writing (width < 560px) {
+  .scient-local-content {
+    grid-template-columns: 1fr;
+  }
+  .scient-local-content > * {
+    height: 5rem;
+  }
+  .scient-local-preview:has([data-panel-sketch]) {
+    height: 7.5rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scient-local-panel {
+    animation: scient-local-in 0.12s ease-out;
+  }
+}
+@keyframes scient-local-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.scient-local-preview [data-panel-sketch] svg {
+  max-height: 5rem;
+  margin-inline: auto;
+}
+.scient-local-preview [data-source-fallback] {
+  font-family: monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.scient-latex-visual-workspace [data-source-piece-chip][data-literal-table] {
+  display: inline-block;
+  max-width: 100%;
+  max-height: 3.1em;
+  overflow: auto;
+  vertical-align: middle;
+  font: 12px/1.4 var(--font-mono, monospace);
+}

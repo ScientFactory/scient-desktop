@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -45,6 +46,10 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
 ) {
   override get message(): string {
     return `Another Scient process, usually a running server, owns ${this.stateDir}, and this CLI would change its database schema. Use the \`scient\` that matches the running server, or stop that server, then retry. The database was not changed.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -241,38 +246,7 @@ export const layerFromPath = makeLayerFromPath((_dbPath, filesystemPaths) =>
   makeLayerSetup(runMigrations(), filesystemPaths),
 );
 
-// SCIENT-FORK:START — only tests open memory databases, many in one process. Each after the first
-// starts from the first one's migrated image, taken before anything else could write to it.
-// Setup still runs, and finds no migration to do.
-let migratedImage: Uint8Array | undefined;
-// In Node's DatabaseSync, but not yet in @types/node.
-type WithImage = {
-  readonly serialize: () => Uint8Array;
-  readonly deserialize: (image: Uint8Array) => void;
-};
-
-export const layerMemory = Layer.unwrap(
-  Effect.sync(() => {
-    let keepImage = () => {};
-    return Layer.effectDiscard(Effect.sync(() => keepImage())).pipe(
-      Layer.provideMerge(layerSetup),
-      Layer.provideMerge(
-        NodeSqliteClient.layer({
-          filename: ":memory:",
-          onOpen: (opened) => {
-            const db = opened as typeof opened & WithImage;
-            if (migratedImage) db.deserialize(migratedImage);
-            else
-              keepImage = () => {
-                migratedImage ??= db.serialize();
-              };
-          },
-        }),
-      ),
-    );
-  }),
-);
-// SCIENT-FORK:END
+export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,

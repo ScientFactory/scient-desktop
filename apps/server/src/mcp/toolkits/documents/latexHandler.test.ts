@@ -363,7 +363,7 @@ function makeBuildService(options: {
   const initializeEvidence = Effect.fn(function* (cwd: string) {
     if (current.state !== "succeeded") return;
     const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-    evidenceEpoch = yield* workspace.getMutationEpoch({ cwd });
+    evidenceEpoch = yield* workspace.getMutationEpoch({ cwd, scope: "declared" });
   });
   return { service, resolveDocument, requestBuild, status, cancel, initializeEvidence };
 }
@@ -560,6 +560,45 @@ describe("Scient LaTeX build handler", () => {
         });
         expect(yield* Effect.promise(() => NodeFSP.readFile(outputPath, "utf8"))).toBe("outside D");
       }),
+  );
+
+  it.effect("reports a written PDF as stale if a save overtakes its receipt", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.promise(() => fixture("scient-latex-receipt-"));
+      yield* Effect.promise(() => writeTex(root));
+      const builds = makeBuildService({
+        initial: snapshot({ state: "succeeded", descriptor: source }),
+      });
+      const { context, broker } = yield* makeContext(root, builds);
+      const publish = buildScientLatexForInvocation(defaultInput).pipe(
+        Effect.updateService(WorkspaceFileSystem.WorkspaceFileSystem, (files) => ({
+          ...files,
+          writeBinaryFile: (input) =>
+            files
+              .writeBinaryFile(input)
+              .pipe(
+                Effect.tap(() =>
+                  files
+                    .writeFile({ cwd: root, relativePath: "main.tex", contents: "Revised" })
+                    .pipe(Effect.orDie),
+                ),
+              ),
+        })),
+      );
+      const result = yield* runBuild(publish, context).pipe(Effect.result);
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(NodePath.join(root, defaultInput.outputPath))),
+      ).toEqual(Buffer.from(pdfBytes));
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          code: "partial-publication",
+          publishedSource: source,
+          outputPath: defaultInput.outputPath,
+        },
+      });
+      expect(broker.invoke).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect("builds an included source from its unique static document root", () =>

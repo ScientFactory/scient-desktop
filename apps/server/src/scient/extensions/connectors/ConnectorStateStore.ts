@@ -47,6 +47,16 @@ export const ConnectorAuthRecord = Schema.Union([
     usesOwnClient: Schema.Boolean,
     issuer: Schema.optional(TrimmedNonEmptyString),
     scopes: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+    /**
+     * What a refused request said about signing in (its `WWW-Authenticate` hints), for a service
+     * whose handshake asks for no sign-in. Sign-in starts from it, since the handshake can't say.
+     */
+    challenge: Schema.optional(
+      Schema.Struct({
+        resourceMetadata: Schema.optional(TrimmedNonEmptyString),
+        scope: Schema.optional(TrimmedNonEmptyString),
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("credential"),
@@ -136,6 +146,8 @@ export const ConnectorRecord = Schema.Struct({
   movedFromSettings: Schema.optionalKey(Schema.Boolean),
   /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+  /** See `ConnectorSummary.toolsRevision`. */
+  toolsRevision: Schema.optional(NonNegativeInt),
   /** Projects whose sessions receive this connector; an empty list means none. */
   availability: GrantScope,
   /** Agents whose sessions receive it; absent means every agent. */

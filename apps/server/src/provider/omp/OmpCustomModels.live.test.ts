@@ -32,6 +32,7 @@ import {
   ompLiveInstance,
   ompQualifyBinary,
   ompQualifyLogsDir,
+  ompQualifyModel,
   ompQualifyTarget,
 } from "./OmpLive.testFixtures.ts";
 
@@ -54,7 +55,7 @@ const liveInstance = (root: string) =>
   ompLiveInstance(root, { blockEgress: true, baseEnv: { PATH: process.env.PATH ?? "" } });
 
 describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () => {
-  it.effect(
+  it.live(
     "loads a Scient custom model through an isolated OMP extension",
     () =>
       Effect.scoped(
@@ -65,6 +66,8 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
             Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
           );
           NodeFS.mkdirSync(root, { recursive: true });
+          // Ollama's OpenAI endpoint takes the model ID without the provider prefix.
+          const modelId = ompQualifyModel.replace(/^ollama\//u, "");
           const connection: ResolvedModelConnection = {
             id: "local-test",
             name: "Local test",
@@ -74,7 +77,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
             models: [
               {
                 id: "qualification-model",
-                modelId: "gemma4:12b-it-qat",
+                modelId,
                 name: "Qualification model",
                 configurationMode: "manual",
                 contextWindow: 262144,
@@ -128,7 +131,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
           });
           const models = yield* client.getModels();
           expect(models.models).toContainEqual(
-            expect.objectContaining({ provider: "scient_local-test", id: "gemma4:12b-it-qat" }),
+            expect.objectContaining({ provider: "scient_local-test", id: modelId }),
           );
           expect(client.assessModelConnections?.(models.models)).toContainEqual(
             expect.objectContaining({
@@ -146,7 +149,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
           const secondModel = {
             ...connection.models[0]!,
             id: "qualification-model-2",
-            modelId: "qwen3.6:35b-a3b",
+            modelId: `${modelId}-secondary`,
             name: "Second qualification model",
           };
           currentConnections = [{ ...connection, models: [...connection.models, secondModel] }];
@@ -154,7 +157,7 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
           expect((yield* client.getModels()).models).toContainEqual(
             expect.objectContaining({
               provider: "scient_local-test",
-              id: "qwen3.6:35b-a3b",
+              id: secondModel.modelId,
             }),
           );
           currentConnections = [connection];
@@ -170,15 +173,19 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
             sessionDir: NodePath.join(root, "session"),
           });
           expect((yield* client.getModels()).models).toContainEqual(
-            expect.objectContaining({ provider: "scient_local-test", id: "gemma4:12b-it-qat" }),
+            expect.objectContaining({ provider: "scient_local-test", id: modelId }),
           );
-          yield* client.setModel("scient_local-test", "gemma4:12b-it-qat");
+          yield* client.setModel("scient_local-test", modelId);
           expect((yield* client.getState()).model).toMatchObject({
             provider: "scient_local-test",
-            id: "gemma4:12b-it-qat",
+            id: modelId,
           });
+          yield* client.setThinkingLevel("off");
           const completed = yield* watchRpcTextTurn(client.events);
-          yield* client.prompt({ message: "Reply with exactly CUSTOM_MODEL_OK." });
+          yield* client.prompt({
+            message:
+              "Reply with only this literal text, no punctuation, formatting, or emoji: CUSTOM_MODEL_OK",
+          });
           expect((yield* completed.pipe(Effect.timeout("60 seconds"))).trim()).toBe(
             "CUSTOM_MODEL_OK",
           );

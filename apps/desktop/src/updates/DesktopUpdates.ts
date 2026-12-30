@@ -26,6 +26,8 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -111,11 +113,13 @@ function autoDownloadRetryDelay(failures: number): Duration.Duration {
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 // SCIENT-FORK:START — Quit must not hold the app open while native preparation stalls.
 const QUIT_PREPARE_TIMEOUT = "5 seconds";
-// A launch install holds the start of the app, so each wait is short; past one, the app starts
-// as usual and the update keeps waiting for Quit, inactivity or a click.
+// Keep feed and transfer deadlines separate from local work. On Intel even a cache hit
+// can take over 15 seconds: electron-updater hashes the ZIP and copies it for the next diff.
 const LAUNCH_CHECK_TIMEOUT = Duration.seconds(10);
 const LAUNCH_READY_TIMEOUT = Duration.seconds(15);
+const MAC_CACHED_READY_TIMEOUT = Duration.seconds(45);
 const LAUNCH_PREPARE_TIMEOUT = "45 seconds";
+const MAC_LAUNCH_PREPARE_TIMEOUT = "2 minutes";
 const LAUNCH_RECORD_TIMEOUT = Duration.seconds(5);
 const READY_RENAME_RETRY = Duration.millis(100);
 const LAUNCH_READY_POLL = Duration.millis(250);
@@ -219,6 +223,11 @@ type DesktopUpdateReadyRecord = typeof DesktopUpdateReadyRecord.Type;
 const decodeReadyRecord = Schema.decodeUnknownEffect(DesktopUpdateReadyRecord);
 const encodeReadyRecord = Schema.encodeEffect(DesktopUpdateReadyRecord);
 // SCIENT-FORK:END
+
+// Squirrel.Mac's staged install request. Its other fields must survive the rewrite.
+const SquirrelInstallState = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSquirrelInstallState = Schema.decodeUnknownEffect(SquirrelInstallState);
+const encodeSquirrelInstallState = Schema.encodeEffect(SquirrelInstallState);
 
 // A null retry time means both attempts were used. Only an explicit retry can try again.
 const DownloadAttempts = Schema.fromJsonString(
@@ -518,13 +527,47 @@ function shouldBroadcastDownloadProgress(
   return nextStep !== previousStep || nextPercent === 100;
 }
 
+// Distribution packages can unpack a .deb with its package-type marker intact.
+// Ask dpkg about the running binary before enabling update checks or downloads.
+const dpkgOwnsExecutable = Effect.fn("desktop.updates.dpkgOwnsExecutable")(
+  function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const executable = yield* HostProcess.ExecutablePath;
+
+    // Startup waits for this, and --search scans the files of every installed package.
+    const packageFiles = yield* fileSystem
+      .readFileString("/var/lib/dpkg/info/scient-next.list")
+      .pipe(Effect.orElseSucceed(() => ""));
+    const executableName = executable.slice(executable.lastIndexOf("/"));
+    for (const file of packageFiles.split("\n")) {
+      if (!file.endsWith(executableName)) continue;
+      // dpkg records the path before symlinks such as a relocated /opt; execPath is resolved.
+      const resolved = yield* fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file));
+      if (resolved === executable) return true;
+    }
+
+    const code = yield* spawner.exitCode(
+      // --search treats its arguments as patterns, even without a shell.
+      ChildProcess.make("dpkg", ["--search", executable.replace(/[\\*?[]/g, "\\$&")], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        forceKillAfter: "1 second",
+      }),
+    );
+    return code === 0;
+  },
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => false),
+);
+
 function getAutoUpdateDisabledReason(args: {
   policy: DesktopUpdatePolicy.UpdatePolicy;
   isDevelopment: boolean;
   isPackaged: boolean;
   platform: NodeJS.Platform;
-  appImage?: string | undefined;
-  isDebPackage: boolean;
+  canInstallLinuxPackage: boolean;
   manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
@@ -546,8 +589,7 @@ function getAutoUpdateDisabledReason(args: {
     return "Automatic updates are disabled by the T3CODE_DISABLE_AUTO_UPDATE setting.";
   }
   if (args.manualInstall) return null;
-  if (args.platform === "linux" && !args.appImage && !args.isDebPackage) {
-    // SCIENT-FORK: Scient ships no .deb.
+  if (args.platform === "linux" && !args.canInstallLinuxPackage) {
     return m(
       msg(
         "If you extracted an AppImage, point your shortcut to the original AppImage. If you used a package manager, update through it.",
@@ -657,6 +699,18 @@ export const make = Effect.gen(function* () {
     Ref.get(updateStateRef).pipe(Effect.flatMap(broadcast)),
   );
 
+  // Later polls can select another provider even while the old archive stays ready.
+  const downloadedSourceRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
+    undefined,
+  );
+  const setStateLocked = (state: DesktopUpdateState) =>
+    Ref.set(updateStateRef, state).pipe(
+      Effect.andThen(
+        state.downloadedVersion === null ? Ref.set(downloadedSourceRef, undefined) : Effect.void,
+      ),
+      Effect.andThen(PubSub.publish(stateChanges, state)),
+    );
+
   const updateState = (
     f: (state: DesktopUpdateState) => DesktopUpdateState,
   ): Effect.Effect<DesktopUpdateState> =>
@@ -665,8 +719,7 @@ export const make = Effect.gen(function* () {
         const current = yield* Ref.get(updateStateRef);
         const next = f(current);
         if (next === current) return current;
-        yield* Ref.set(updateStateRef, next);
-        yield* PubSub.publish(stateChanges, next);
+        yield* setStateLocked(next);
         yield* broadcast(next);
         return next;
       }),
@@ -689,7 +742,7 @@ export const make = Effect.gen(function* () {
     );
 
   // electron-updater uses this marker to install .deb updates with dpkg.
-  const isDebPackage =
+  const hasDebMarker =
     environment.platform === "linux" && environment.isPackaged
       ? yield* fileSystem
           .readFileString(environment.path.join(environment.resourcesPath, "package-type"))
@@ -698,6 +751,10 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => false),
           )
       : false;
+
+  const canInstallLinuxPackage = hasDebMarker
+    ? yield* dpkgOwnsExecutable()
+    : Option.isSome(config.appImagePath);
 
   // SCIENT-FORK:START — the update an earlier run or this one finished downloading.
   const readyRecordPath = environment.path.join(
@@ -820,14 +877,24 @@ export const make = Effect.gen(function* () {
   const updateSourceKindRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
     policy.feedUrl === undefined ? undefined : "administrator",
   );
+  // electron-updater retains the provider of the last offer even when a later check
+  // selected a different feed and failed. Only a new offer replaces that provider.
+  const offeredSourceRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
+    undefined,
+  );
+  const downloadSource = Effect.gen(function* () {
+    return (yield* Ref.get(offeredSourceRef)) ?? (yield* Ref.get(updateSourceKindRef));
+  });
   const outcomes = yield* DesktopUpdateOutcomes.make({
     facts: yield* Effect.serviceOption(DesktopUpdateFacts.DesktopUpdateFacts),
     packageKind: DesktopUpdateOutcomes.updatePackageKind({
       platform: environment.platform,
       appImage: Option.isSome(config.appImagePath),
-      debPackage: isDebPackage,
+      debPackage: hasDebMarker,
     }),
     sourceKind: Ref.get(updateSourceKindRef),
+    downloadSource,
+    installSource: Ref.get(downloadedSourceRef),
     policyOff: policy.mode === "off",
     readySince: (version) =>
       Ref.get(readyRecordRef).pipe(
@@ -898,7 +965,7 @@ export const make = Effect.gen(function* () {
   // A download the mirror failed leaves the next checks and downloads to GitHub.
   const skipMirrorAfterDownloadFailure = Effect.gen(function* () {
     if (Option.isNone(yield* mirrorChannel)) return;
-    if ((yield* Ref.get(updateSourceKindRef)) !== "scient_mirror") return;
+    if ((yield* downloadSource) !== "scient_mirror") return;
     yield* Ref.set(mirrorSkippedRef, true);
     yield* Ref.set(gitHubCheckOwedRef, true);
     yield* logUpdaterWarning("update mirror download failed; using GitHub for this run");
@@ -923,7 +990,7 @@ export const make = Effect.gen(function* () {
     (mockUpdates || officialFeed) &&
     environment.platform === "linux" &&
     environment.isPackaged &&
-    !isDebPackage &&
+    !hasDebMarker &&
     Option.isNone(config.appImagePath) &&
     policy.message === null &&
     policy.feedUrl === undefined &&
@@ -941,8 +1008,7 @@ export const make = Effect.gen(function* () {
         isDevelopment: environment.isDevelopment,
         isPackaged: environment.isPackaged,
         platform: environment.platform,
-        appImage: Option.getOrUndefined(config.appImagePath),
-        isDebPackage,
+        canInstallLinuxPackage,
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
@@ -1053,8 +1119,8 @@ export const make = Effect.gen(function* () {
     }
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    // An older build can lack migrations this one ran. Only checks for a track switch may offer
+    // one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
@@ -1108,10 +1174,18 @@ export const make = Effect.gen(function* () {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
-      // SCIENT-FORK: one outcome per check.
-      yield* outcomes.checkStarted(reason);
+      // SCIENT-FORK: a previous fallback is not necessarily where this check starts.
+      const initialSource = Option.isSome(yield* mirrorChannel)
+        ? (yield* Ref.get(mirrorSkippedRef))
+          ? "github"
+          : "scient_mirror"
+        : yield* Ref.get(updateSourceKindRef);
+      yield* outcomes.checkStarted(reason, initialSource);
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      // The release a guarded switch cleared stays on offer until this build leaves its track.
+      const switchPending =
+        state.channel !== runningChannel && Option.isSome(yield* Ref.get(releaseFloorRef));
+      return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         // SCIENT-FORK: the updater's events applied the check's result before it resolved.
@@ -1492,6 +1566,31 @@ export const make = Effect.gen(function* () {
     ),
     Effect.catch((error) =>
       logUpdaterWarning("Could not write the update-in-progress marker.", { errorTag: error._tag }),
+    ),
+  );
+  // Squirrel.Mac renames the .app to match the update's executable, which differs per channel and
+  // label, then relaunches from the old path and fails. Its installer rereads this file after quit.
+  const keepMacAppName = Effect.gen(function* () {
+    const statePath = environment.path.join(
+      environment.homeDirectory,
+      "Library/Caches",
+      `${environment.appUserModelId}.ShipIt`,
+      "ShipItState.plist",
+    );
+    const tempPath = `${statePath}.t3.tmp`;
+    const state = yield* fileSystem
+      .readFileString(statePath)
+      .pipe(Effect.flatMap(decodeSquirrelInstallState));
+    const contents = yield* encodeSquirrelInstallState({ ...state, useUpdateBundleName: false });
+    yield* fileSystem
+      .writeFileString(tempPath, contents)
+      .pipe(
+        Effect.andThen(fileSystem.rename(tempPath, statePath)),
+        Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      );
+  }).pipe(
+    Effect.catch((error) =>
+      logUpdaterWarning("Could not keep the installed macOS app name.", { errorTag: error._tag }),
     ),
   );
   const removeUpdateInProgressMarker = fileSystem
@@ -1878,15 +1977,26 @@ export const make = Effect.gen(function* () {
                 ),
               );
             } else {
-              // SCIENT-FORK: a launch install holds the app's start; it keeps a short wait.
-              const wait = prepare.pipe(
-                Effect.timeoutOption(
-                  automatic?.reason === "launch" ? LAUNCH_PREPARE_TIMEOUT : "5 minutes",
-                ),
-              );
+              // The ready record survives an unconfirmed Quit. Give its one launch attempt
+              // time to finish, but let a file or link open without waiting for Squirrel.
+              const atLaunch = automatic?.reason === "launch";
+              const macLaunch = atLaunch && environment.platform === "darwin";
+              const launchTimeout = macLaunch ? MAC_LAUNCH_PREPARE_TIMEOUT : LAUNCH_PREPARE_TIMEOUT;
+              const stop = Deferred.await(attempt.stop);
+              const stopWaiting = macLaunch
+                ? Effect.raceFirst(
+                    stop,
+                    automatic.safe.pipe(
+                      Effect.repeat({
+                        while: (safe) => safe,
+                        schedule: Schedule.spaced(LAUNCH_READY_POLL),
+                      }),
+                    ),
+                  )
+                : stop;
               const result = yield* Effect.raceFirst(
-                wait,
-                Deferred.await(attempt.stop).pipe(Effect.as(Option.none())),
+                prepare.pipe(Effect.timeoutOption(atLaunch ? launchTimeout : "5 minutes")),
+                stopWaiting.pipe(Effect.as(Option.none())),
               );
               if (Option.isNone(result)) {
                 if (yield* Deferred.isDone(attempt.stop)) {
@@ -2009,6 +2119,7 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(staging.error.value);
             return { accepted: true, completed: false, failed: true };
           }
+          if (environment.platform === "darwin") yield* keepMacAppName;
           yield* restartTiming.nativeHandoff;
           // SCIENT-FORK: the installer may end this process before anything else is recorded.
           yield* outcomes.installHandoff;
@@ -2049,10 +2160,11 @@ export const make = Effect.gen(function* () {
               function* (error) {
                 // SCIENT-FORK: one outcome per install, however many paths report its failure.
                 yield* outcomes.installFailed(error.cause);
-                yield* recoverFailedInstall(error.message);
+                const cause = describeUpdateErrorCause(error.cause);
+                yield* recoverFailedInstall(`${error.message} ${cause}`);
                 yield* logUpdaterError(error.message, {
                   errorTag: error._tag,
-                  cause: describeUpdateErrorCause(error.cause),
+                  cause,
                   channel: error.channel,
                   isSilent: error.isSilent,
                   isForceRunAfter: error.isForceRunAfter,
@@ -2139,8 +2251,7 @@ export const make = Effect.gen(function* () {
                 : ("refused" as const);
             }
             const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
-            yield* Ref.set(updateStateRef, nextState);
-            yield* PubSub.publish(stateChanges, nextState);
+            yield* setStateLocked(nextState);
             return "admitted" as const;
           }),
         ),
@@ -2270,7 +2381,8 @@ export const make = Effect.gen(function* () {
   const handleUpdateAvailable = Effect.fn("desktop.updates.handleUpdateAvailable")(function* (
     raw: unknown,
   ) {
-    // SCIENT-FORK: package sizes tell a full download from a differential one.
+    // SCIENT-FORK: track the provider and package sizes of the cached offer.
+    yield* Ref.set(offeredSourceRef, yield* Ref.get(updateSourceKindRef));
     yield* outcomes.updateOffered(raw);
     yield* decodeUpdateInfo(raw).pipe(
       Effect.flatMap(
@@ -2397,10 +2509,11 @@ export const make = Effect.gen(function* () {
     if (Option.isSome(activeAction) && activeAction.value === "install") {
       // SCIENT-FORK: installers report failure here; one outcome per install.
       yield* outcomes.installFailed(cause);
-      yield* recoverFailedInstall(error.message);
+      const reason = describeUpdateErrorCause(error.cause);
+      yield* recoverFailedInstall(`${error.message} ${reason}`);
       yield* logUpdaterError(error.message, {
         errorTag: error._tag,
-        cause: describeUpdateErrorCause(error.cause),
+        cause: reason,
         operation: error.operation,
       });
       return;
@@ -2450,8 +2563,7 @@ export const make = Effect.gen(function* () {
                 return "unchanged" as const;
               }
               const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
-              yield* Ref.set(updateStateRef, nextState);
-              yield* PubSub.publish(stateChanges, nextState);
+              yield* setStateLocked(nextState);
               return "updated" as const;
             }),
           );
@@ -2519,6 +2631,7 @@ export const make = Effect.gen(function* () {
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
           // SCIENT-FORK: before the state, so a summary of "downloaded" reads its first time.
           yield* rememberReady(info.version, info.downloadedFile);
+          yield* Ref.set(downloadedSourceRef, yield* downloadSource);
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
           // SCIENT-FORK: written after the state; electron-updater does not wait for this handler.
@@ -2530,17 +2643,30 @@ export const make = Effect.gen(function* () {
           return Effect.void;
         }
         const error = new DesktopUpdateEventHandlingError({ event: "update-downloaded", cause });
-        return logUpdaterWarning(error.message, {
-          errorTag: error._tag,
-          cause: describeUpdateErrorCause(error.cause),
-          event: error.event,
+        return Effect.gen(function* () {
+          const recovered = yield* stateMutex.withPermits(1)(
+            Effect.gen(function* () {
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status !== "downloading") return false;
+              yield* setStateLocked(
+                reduceDesktopUpdateStateOnDownloadFailure(state, error.message),
+              );
+              return true;
+            }),
+          );
+          if (recovered) yield* emitState;
+          yield* logUpdaterWarning(error.message, {
+            errorTag: error._tag,
+            cause: describeUpdateErrorCause(error.cause),
+            event: error.event,
+          });
         });
       }),
     );
   });
 
   // SCIENT-FORK:START — an update an earlier run downloaded installs at the next launch, before
-  // the backend starts: nothing runs then and no window holds work. Each wait is short, and any
+  // the backend starts: nothing runs then and no window holds work. Each wait is bounded, and any
   // doubt leaves the update to Quit, inactivity or a click, as before.
   const installReadyUpdateAtLaunch = Effect.fn("desktop.updates.installReadyUpdateAtLaunch")(
     function* (launch: LaunchInstallInputs) {
@@ -2615,8 +2741,10 @@ export const make = Effect.gen(function* () {
       if (!exit.value) return yield* skip("update-busy");
       // The background download takes the offer; a cached archive is only verified again.
       const awaitReady = Effect.gen(function* () {
-        const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(LAUNCH_READY_TIMEOUT);
+        const startedAt = yield* Clock.currentTimeMillis;
+        const macCache = environment.platform === "darwin" && archive !== undefined;
         while (true) {
+          if (yield* launch.activationPending) return Option.some(opened);
           const state = yield* Ref.get(updateStateRef);
           const downloaded = state.status === "downloaded" && state.downloadedVersion === version;
           // The download's reservation ends just after its archive is announced.
@@ -2627,11 +2755,15 @@ export const make = Effect.gen(function* () {
           if (offered !== null && compareSemverVersions(offered, version) > 0) {
             return Option.some("newer-offer" as const);
           }
+          const timeout =
+            macCache && (downloaded || (state.downloadPercent ?? 0) === 0)
+              ? MAC_CACHED_READY_TIMEOUT
+              : LAUNCH_READY_TIMEOUT;
           if (
             (!downloaded &&
               (offered !== version ||
                 (state.status !== "available" && state.status !== "downloading"))) ||
-            (yield* Clock.currentTimeMillis) >= deadline
+            (yield* Clock.currentTimeMillis) - startedAt >= Duration.toMillis(timeout)
           ) {
             return Option.some("not-ready" as const);
           }

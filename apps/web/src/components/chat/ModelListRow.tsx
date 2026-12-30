@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { modelCompanyLabel } from "../../scient/modelPicker/modelCompanyLabel";
@@ -21,6 +22,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   slug: string;
   name: string;
   subProvider?: string | undefined;
+  /** Off under a heading that already names the sub-provider. */
+  showSubProvider: boolean;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -36,6 +39,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   providerBadgeText?: string | undefined;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  notice?: string | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -75,10 +79,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="min-w-0 flex-1 text-start">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0 flex-1 whitespace-normal break-words text-sm font-normal leading-snug">
+          <div
+            className="line-clamp-2 min-w-0 text-sm font-normal leading-snug wrap-break-word"
+            // Names the row in full on hover only when it is cut off.
+            onPointerEnter={(event) => {
+              const name = event.currentTarget;
+              name.title = name.scrollHeight > name.clientHeight ? getDisplayModelName(model) : "";
+            }}
+          >
             {getDisplayModelName(model)}
             {/* The logo is decorative, so name the provider for screen readers. */}
-            <span className="sr-only">, {props.providerDisplayName}</span>
+            <span className="sr-only">
+              , {props.providerDisplayName}
+              {props.subProvider && !props.showSubProvider ? `, ${props.subProvider}` : null}
+            </span>
           </div>
           {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
           {props.showNewBadge ? (
@@ -114,9 +128,19 @@ export const ModelListRow = memo(function ModelListRow(props: {
             </Badge>
           ) : null}
         </div>
-        <div className="mt-0.5 break-words text-xs leading-snug text-muted-foreground/70">
-          {modelCompanyLabel(props)}
-        </div>
+        {props.showSubProvider || !props.subProvider ? (
+          <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
+            {modelCompanyLabel(props)}
+          </div>
+        ) : null}
+        {props.notice ? (
+          <div
+            className="mt-1 text-xs font-normal leading-snug text-muted-foreground wrap-break-word"
+            dir={textDirection(props.notice)}
+          >
+            {props.notice}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">

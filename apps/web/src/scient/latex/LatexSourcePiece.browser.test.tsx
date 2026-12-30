@@ -1,6 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -17,15 +16,18 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
 
 const environmentId = EnvironmentId.make("latex-source-piece");
 const SOURCE = String.raw`\documentclass{article}
 \usepackage{todonotes}
+\newcommand{\city}[1]{City #1}
 \begin{document}
 Alpha \todo{check this} beta.
+
+Visit \city{York} again.
 \end{document}
 `;
 let latest = SOURCE;
@@ -74,9 +76,12 @@ async function renderHarness(stack: AsyncDisposableStack) {
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
   const chip = page.getByRole("button", { name: String.raw`LaTeX source \todo{check this}` });
   await expect.element(chip).toBeVisible();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
+  // Not before it is initialized: opening then puts the caret at the start of the document.
+  const editor = await vi.waitFor(() => {
+    const mounted = readMountedLatexVisualTestEditor(container);
+    expect(mounted).not.toBeNull();
+    return mounted!;
+  });
   let piece = -1;
   editor.state.doc.descendants((node, position) => {
     if (node.type.name === "latexInlineCommand" && node.attrs.name === "source") piece = position;
@@ -91,7 +96,7 @@ it("opens a selected piece's source with Enter, cancels with Escape and applies 
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, piece)));
   editor.view.focus();
   await userEvent.keyboard("{Enter}");
-  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).toHaveFocus();
   await expect.element(field).toHaveValue(String.raw`\todo{check this}`);
 
@@ -115,6 +120,8 @@ it("opens a selected piece's source with Enter, cancels with Escape and applies 
       SOURCE.replace(String.raw`\todo{check this}`, String.raw`\todo[inline]{done}`),
     ),
   );
+  expect(editor.state.selection.empty).toBe(true);
+  expect(editor.view.hasFocus()).toBe(true);
 });
 
 it("selects a piece on the first Backspace and deletes exactly its source on the second", async () => {

@@ -15,11 +15,11 @@ import {
 
 const environmentId = EnvironmentId.make("resolution-test");
 
-function resolvedAt(path: string): ScientLatexResolveResult {
+function resolvedAt(path: string, root = path): ScientLatexResolveResult {
   return {
     _tag: "resolved",
     sourceRelativePath: path,
-    rootRelativePath: path,
+    rootRelativePath: root,
     reason: "self-document",
     candidates: [
       { rootRelativePath: path, evidence: ["self-document"], independentlyCompilable: true },
@@ -46,12 +46,12 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
   function Probe({
     _fixture,
     ...props
-  }: { path: string; movedFrom?: string } & { _fixture: _Fixture }) {
+  }: { path: string; movedFrom?: string; revision?: string } & { _fixture: _Fixture }) {
     const state = useLatexDocumentResolution({
       environmentId,
       workspaceRoot: "/w",
       sourceRelativePath: props.path,
-      sourceRevision: "r1",
+      sourceRevision: props.revision ?? "r1",
       ...(props.movedFrom === undefined ? {} : { movedFrom: props.movedFrom }),
     });
     useLayoutEffect(() => {
@@ -92,7 +92,7 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
     });
   });
 
-  it("retries failed discovery after recovery without changing the file revision", async () => {
+  it("retries failed discovery, and keeps an open document's root when a refresh fails", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -105,6 +105,7 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
       pending: false,
       result: null,
       error: "Workspace publication needs recovery.",
+      establishedRootRelativePath: null,
     });
     mocks.resolve.mockResolvedValueOnce(resolvedAt("paper.tex"));
     await act(async () => _fixture.seen.at(-1)!.retry());
@@ -117,6 +118,41 @@ describe("useLatexDocumentResolution across an in-place rename", () => {
       workspaceRoot: "/w",
       sourceRelativePath: "paper.tex",
     });
+
+    // A save refreshes the resolution. Its failure leaves nothing to build,
+    // and the open document keeps its root through the retry.
+    mocks.resolve.mockRejectedValueOnce(new Error("LaTeX sources changed."));
+    await act(
+      async () =>
+        await _fixture.root0.rerender(<Probe _fixture={_fixture} path="paper.tex" revision="r2" />),
+    );
+    const failed = { result: null, error: "LaTeX sources changed." };
+    expect(_fixture.seen.at(-1)).toMatchObject({
+      ...failed,
+      pending: false,
+      establishedRootRelativePath: "paper.tex",
+    });
+    let answer!: (value: ScientLatexResolveResult) => void;
+    mocks.resolve.mockReturnValueOnce(new Promise((done) => (answer = done)));
+    await act(async () => _fixture.seen.at(-1)!.retry());
+    expect(_fixture.seen.at(-1)).toMatchObject({
+      ...failed,
+      pending: true,
+      establishedRootRelativePath: "paper.tex",
+    });
+    await act(async () => answer(resolvedAt("paper.tex", "book.tex")));
+    expect(_fixture.seen.at(-1)).toMatchObject({
+      error: null,
+      result: { rootRelativePath: "book.tex" },
+      establishedRootRelativePath: null,
+    });
+
+    // Another file starts without it.
+    mocks.resolve.mockRejectedValueOnce(new Error("LaTeX sources changed."));
+    await act(
+      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} path="other.tex" />),
+    );
+    expect(_fixture.seen.at(-1)).toMatchObject({ ...failed, establishedRootRelativePath: null });
   });
 });
 

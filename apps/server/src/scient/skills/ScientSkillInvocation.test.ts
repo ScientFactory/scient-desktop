@@ -146,6 +146,47 @@ describe("turn-local Scient skill routing", () => {
     expect(result.runtimeInstruction).not.toContain("skill-00");
   });
 
+  it.each([
+    "/plugin:cmd X",
+    "  /server:prompt X",
+    "/mcp:my-server:check_files",
+    "/speckit.plan X",
+    "/ns:2fa X",
+    "/plugin: X",
+  ])("keeps the automatic catalog out of native command %s", (text) => {
+    const turn = prepareScientSkillTurn(text, skills, releases, {
+      ...mcpProjection,
+      catalogIndex: "full",
+    });
+    expect(turn.input).toBe(text);
+    expect(turn.runtimeInstruction).toBeUndefined();
+    expect(turn.catalogIndexIncluded).toBe(false);
+  });
+
+  it("keeps explicit skill instructions on a native command", () => {
+    const indexed = { ...mcpProjection, catalogIndex: "full" as const };
+    const selected = prepareScientSkillTurn("/plugin:cmd X", skills, releases, indexed, [
+      explicit.name,
+    ]);
+    expect(selected.catalogMode).toBe("selected");
+    expect(selected.input).toContain(`{"name":"${explicit.name}"}`);
+    expect(selected.input).not.toContain(automatic.description);
+  });
+
+  it("keeps the catalog for paths and grouped names", () => {
+    for (const text of [
+      "/tmp/file:notes",
+      "/plugin:cmd/file",
+      "/git/hello X",
+      "See /speckit.plan",
+    ]) {
+      expect(
+        prepareScientSkillTurn(text, skills, releases, { ...mcpProjection, catalogIndex: "full" })
+          .catalogIndexIncluded,
+      ).toBe(true);
+    }
+  });
+
   it("preserves ordinary text, native commands and promptless input exactly", () => {
     for (const input of [undefined, "", "/compact", "Review this workspace.", "בדוק את הפרויקט"]) {
       const result = prepareScientSkillTurn(input, skills, releases);

@@ -4,8 +4,9 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
-import { isEntrypoint } from "./entrypoint.ts";
+// SCIENT-FORK:START — journal covers are decoded in an isolated worker process.
 import { runJournalCoverWorker } from "./scient/sources/JournalCoverImageWorker.ts";
+// SCIENT-FORK:END
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
 async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
@@ -46,17 +47,13 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
 
 function ignoreOutputError(): void {}
 
-if (
-  isEntrypoint({
-    moduleUrl: import.meta.url,
-    entryPath: process.argv[1],
-    runtimeMain: import.meta.main,
-  })
-) {
+if (import.meta.main) {
+  // SCIENT-FORK:START — run the cover worker before booting the CLI.
   if (process.argv[2] === "__journal-cover-image") {
     await runJournalCoverWorker();
     process.exit(process.exitCode ?? 0);
   }
+  // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-global-process-runtime -- The bootstrap runs before the CLI runtime.
   if (process.platform === "linux") {
     // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and

@@ -97,7 +97,12 @@ export const setUpConnector = Effect.fn("AccountsAgent.connectorSetup")(function
   const missing: string[] = [];
   for (const { field, value, account } of local.setup) {
     if (!field.sensitive) {
-      if (field.required && value === undefined && settings[field.key] === undefined) {
+      // What it will have once saved: a setting sent empty is cleared, which leaves its default.
+      const sent = settings[field.key];
+      const answer = sent === undefined ? value : sent === "" ? field.default : sent;
+      const unanswered =
+        answer === undefined || answer === "" || (Array.isArray(answer) && answer.length === 0);
+      if (field.required && unanswered) {
         missing.push(`${field.title}: ask the user, then pass it in settings as "${field.key}"`);
       }
       continue;

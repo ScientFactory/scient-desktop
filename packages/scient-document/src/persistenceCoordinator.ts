@@ -187,10 +187,20 @@ export interface DocumentPersistenceOptions<
   readonly reconcile: ReconcileDocument<R>;
   /** When a change elsewhere can't be merged, save this text and offer the other one back. */
   readonly keepLocalOverConflicts?: boolean;
+  /**
+   * A save from an earlier session that is refused goes to the person whenever their text and the
+   * file differ, even if the file is back to what that save started from.
+   */
+  readonly reviewsReplayedSave?: boolean;
   readonly debounceMs?: number;
   readonly maxWaitMs?: number;
   readonly retryDelaysMs?: readonly number[];
   readonly prepareExternalUpdate?: PrepareDocumentExternalUpdate<R>;
+  /**
+   * A view holds input it has not handed over. A change elsewhere then waits
+   * for `resumeExternalUpdates` instead of replacing the document under it.
+   */
+  readonly holdsUnpublishedInput?: () => boolean;
   /**
    * Keep the change log, undo history and draft text index (default true).
    * Formats whose editors own their history turn this off: edits then pay for
@@ -234,7 +244,7 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   /** Includes a queued read waiting for reconnect or another owned operation. */
   readonly reading: boolean;
   readonly retrying: boolean;
-  /** A failed project write waits for the next edit or explicit save. */
+  /** A project flush stopped here: saving waits for the next edit or explicit save. */
   readonly savePaused: boolean;
   readonly error: unknown | null;
   /** Terminal mutation outcome; no watcher, equal read, or reconnect may dismiss it. */
@@ -248,7 +258,7 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   readonly recoverySource: string | null;
   /** `recoverySource` is what was on disk when this text was saved over it. */
   readonly recoveryFromElsewhere: boolean;
-  /** This text is a draft from an earlier session, and the file has changed since. */
+  /** This draft is from an earlier session or waited for another editor, and the file has changed. */
   readonly restoredDraft: boolean;
   readonly editingBlocked: boolean;
   /** The document's one history has a step to undo or redo. */
@@ -259,8 +269,17 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
 type ReadPurpose =
   | { readonly type: "freshness" }
   | { readonly type: "verify" }
-  | { readonly type: "local"; readonly expectedRevision: string }
-  | { readonly type: "disk"; readonly editVersion: number }
+  | {
+      readonly type: "local";
+      /** Hand over keystrokes typed during the read before saving the kept draft. */
+      readonly prepareDraft?: (() => boolean) | undefined;
+      readonly expectedRevision: string;
+    }
+  | {
+      readonly type: "disk";
+      readonly editVersion: number;
+      readonly expectedRevision?: string | undefined;
+    }
   | {
       readonly type: "retained";
       readonly recoveryId: string;
@@ -296,10 +315,12 @@ export class DocumentPersistenceCoordinator<
   private readonly waiters = new Set<(saved: boolean) => void>();
   /** Flushes waiting that end on a conflict rather than keep the local text over it. */
   private conflictStops = 0;
-  /** A flush ended on this conflict: it waits for the next ordinary save or the person. */
-  private conflictStopped = false;
-  /** Preparing a project stopped on this write. A timer or reconnect must not retry it. */
-  private stoppedWrite: { readonly error: unknown } | null = null;
+  /**
+   * A flush that stops on a conflict ended on one, or on this failure. Nothing is written until
+   * a local edit or an ordinary save, which `retry` is after a failure: reads, timers and
+   * reconnects don't count.
+   */
+  private stopped: { readonly error: unknown } | null = null;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
     null;
   private ambiguousIntent: DocumentSaveIntent | null = null;
@@ -312,7 +333,14 @@ export class DocumentPersistenceCoordinator<
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private dirtySince: number | null = null;
-  private retryCount = 0;
+  /**
+   * Failures of the save that is due, including of the read that checks the file before it goes
+   * again. Only a save that landed, nothing left to save, a reconnect or `retry` starts it over:
+   * a read that worked says nothing about the write.
+   */
+  private saveFailures = 0;
+  /** Failures in a row of a read that belongs to no save. */
+  private readFailures = 0;
   private readonly disconnectedError = new Error(
     "Connection unavailable; your local edits remain open.",
   );
@@ -323,17 +351,39 @@ export class DocumentPersistenceCoordinator<
   /** Where saves and reads go; replaced only by the holder of a rename. */
   private io: DocumentPersistenceIo<R>;
   private publicationUncertain = false;
-  /** A failed save is due again, so its shown error doesn't hold the next write. */
-  private savingAgain = false;
+  /**
+   * A save, or the check before it, failed and goes again, whatever its error shows. Ends
+   * when a write starts, nothing is left to save, or saving stops for the person (`publish`).
+   */
+  private saveDue = false;
   private keepingLocal = false;
-  /** Replaying a save from an earlier session, which is no one's action now either. */
-  private replayingEarlierSave = false;
+  /** The person's text was kept over the version now the baseline, and the save is still due. */
+  private replacesOther = false;
+  /**
+   * The text this document took over from a recovery copy, until it is saved or chosen here.
+   * `lost` once another editor has that copy: the text is then theirs to save, so it counts as
+   * the baseline, and only what was typed on it here is still unsaved.
+   */
+  private restored: { readonly source: string; readonly lost: boolean } | null = null;
+  /**
+   * Another editor held the recovery copy while this text was unsaved, or the person was asked
+   * about it and kept it. What is on disk may be newer, so a conflict asks the person. Ends when a
+   * save from here lands or nothing is left to save.
+   */
+  private waited = false;
+  /** The version on disk the person chose to keep this unsaved draft over. */
+  private keptOver: string | null = null;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
-  /** A save failed without saying what happened, so its bytes may be on disk. */
-  private attemptMayHaveLanded = false;
+  /**
+   * The last save that failed without saying what happened, so its bytes may be on disk. Only a
+   * later save that lands settles it: a read can run ahead of a save still on its way.
+   */
+  private mayHaveLanded: DocumentSaveIntent | null = null;
   private reconciliationCount = 0;
   private reconciliationDeferred = false;
+  /** The newer file that waits for input a view holds. */
+  private readBehindInput: DocumentPersistenceReadResult | null = null;
   private missingCreationHold = false;
   /** What the last failed read threw. Only another read can clear this failure. */
   private readFailure: unknown = null;
@@ -394,6 +444,12 @@ export class DocumentPersistenceCoordinator<
   resumeExternalUpdates(): void {
     if (!this.reconciliationDeferred || this.disposed) return;
     this.reconciliationDeferred = false;
+    const disk = this.readBehindInput;
+    this.readBehindInput = null;
+    // Someone who goes on typing holds input again before another read is back, so what waited is
+    // looked at now. The file is still read again before the next save.
+    if (disk !== null && this.externalUpdateHolds.size === 0 && this.renameHold === null)
+      this.acceptRead(disk, { type: "verify" });
     this.verificationNeeded = true;
     this.drive();
   }
@@ -405,6 +461,7 @@ export class DocumentPersistenceCoordinator<
     this.tracking = options.trackSourceChanges !== false;
     this.ambiguousIntent = options.initialPublication ?? null;
     this.publicationUncertain = this.ambiguousIntent !== null;
+    this.mayHaveLanded = this.ambiguousIntent;
     this.missingCreationHold =
       options.initialCurrentMissing === true && this.ambiguousIntent === null;
     const draftSource = options.draftSource ?? options.source;
@@ -446,14 +503,15 @@ export class DocumentPersistenceCoordinator<
       recoverySource: null,
       recoveryFromElsewhere: false,
       restoredDraft:
-        options.keepLocalOverConflicts === true && options.initialConflict !== undefined,
+        (options.keepLocalOverConflicts === true || options.reviewsReplayedSave === true) &&
+        options.initialConflict !== undefined,
       editingBlocked: false,
       canUndo: false,
       canRedo: false,
     };
     if (draftSource === options.source) this.baselineVersion = this.snapshot.editVersion;
-    this.replayingEarlierSave =
-      options.keepLocalOverConflicts === true && options.initialPublication !== undefined;
+    if (draftSource !== options.source || this.ambiguousIntent !== null)
+      this.restored = { source: draftSource, lost: false };
     if (this.snapshot.pending) this.scheduleDraft();
   }
 
@@ -522,9 +580,7 @@ export class DocumentPersistenceCoordinator<
     options: DocumentChangeOptions,
     kind: "edit" | "undo" | "redo",
   ): { readonly version: number; readonly change: DocumentSourceChange | null } {
-    this.replayingEarlierSave = false;
-    this.conflictStopped = false;
-    const resume = this.resumeStoppedWrite();
+    this.releaseStop();
     const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
     if (patches === null) {
       // Untracked: the format's own editor keeps history; nothing to record.
@@ -544,14 +600,13 @@ export class DocumentPersistenceCoordinator<
     const version = this.snapshot.editVersion + 1;
     // Recorded before any observer runs, so an edit an observer makes cannot change it.
     const change = this.update({
-      ...(resume ? { error: null } : {}),
       draftSource: source,
       editVersion: this.snapshot.editVersion + 1,
       // Editing on means this text was kept; the other stays in the file's history.
       ...(this.snapshot.recoveryFromElsewhere
         ? { recoverySource: null, recoveryFromElsewhere: false }
         : {}),
-      restoredDraft: false,
+      restoredDraft: this.waited && this.snapshot.restoredDraft,
     });
     this.scheduleDraft();
     return { version, change };
@@ -710,10 +765,35 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
-  private resumeStoppedWrite(): boolean {
-    const stopped = this.stoppedWrite;
-    this.stoppedWrite = null;
-    return stopped !== null && this.snapshot.error === stopped.error;
+  /**
+   * Another editor has the recovery copy, so saves here wait for it. A draft that came from that
+   * copy is theirs to save: the next read follows the file, keeping only what was typed here.
+   */
+  yieldToOtherEditor(): void {
+    this.waited = this.snapshot.pending;
+    if (this.disposed || this.restored === null || this.restored.lost) return;
+    this.restored = { ...this.restored, lost: true };
+    this.baselineVersion = null;
+    // A save that came with the copy is theirs to settle too.
+    this.publicationUncertain = false;
+    if (this.ambiguousIntent === this.options.initialPublication) this.ambiguousIntent = null;
+    if (this.mayHaveLanded === this.options.initialPublication) this.mayHaveLanded = null;
+    // An error left from that conflict would stop the read.
+    this.update({ conflict: null, restoredDraft: false, error: null });
+    this.drive();
+  }
+
+  private endWait(): void {
+    this.waited = false;
+    this.keptOver = null;
+  }
+
+  private releaseStop(): void {
+    if (this.stopped === null) return;
+    if (this.snapshot.error === this.stopped.error)
+      this.snapshot = { ...this.snapshot, error: null };
+    this.stopped = null;
+    this.saveDue = true;
   }
 
   /**
@@ -721,9 +801,9 @@ export class DocumentPersistenceCoordinator<
    * Leave its draft and publication intent for the next ordinary save or edit.
    */
   flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
-    if (!options.stopOnConflict) {
-      this.conflictStopped = false;
-      if (this.resumeStoppedWrite()) this.update({ error: null });
+    if (!options.stopOnConflict && this.stopped !== null) {
+      this.releaseStop();
+      this.publish();
     }
     if (
       this.disposed ||
@@ -731,15 +811,15 @@ export class DocumentPersistenceCoordinator<
       this.conflictWaits ||
       this.snapshot.attention !== null ||
       this.missingCreationHold ||
-      (this.snapshot.error !== null && this.retryTimer === null)
+      this.stopped !== null ||
+      (this.snapshot.error !== null && !this.saveDue)
     ) {
       return Promise.resolve(false);
     }
     this.clearDebounce();
     // Saving by hand doesn't wait out the delay of a failed save.
-    if (this.retryTimer !== null) {
+    if (this.retryTimer !== null || this.snapshot.error !== null) {
       this.clearRetry();
-      this.savingAgain = true;
       this.update({ error: null });
     }
     if (options.stopOnConflict) this.conflictStops += 1;
@@ -749,7 +829,6 @@ export class DocumentPersistenceCoordinator<
           ? (saved) => {
               resolve(saved);
               this.conflictStops -= 1;
-              if (this.snapshot.conflict !== null) this.conflictStopped = true;
             }
           : resolve,
       );
@@ -774,6 +853,7 @@ export class DocumentPersistenceCoordinator<
       !this.connected
     )
       return Promise.resolve(false);
+    this.restored = null;
     this.missingCreationHold = false;
     this.verificationNeeded = false;
     this.update({ editVersion: this.snapshot.editVersion + 1 });
@@ -783,7 +863,8 @@ export class DocumentPersistenceCoordinator<
   retry(): Promise<boolean> {
     if (this.disposed || this.snapshot.conflict !== null || this.snapshot.attention !== null)
       return Promise.resolve(false);
-    this.retryCount = 0;
+    this.saveFailures = 0;
+    this.readFailures = 0;
     this.clearRetry();
     if (this.verificationNeeded) this.readRequest = { purpose: { type: "verify" } };
     this.update({ error: null });
@@ -858,7 +939,10 @@ export class DocumentPersistenceCoordinator<
     });
   }
 
-  async resolveWithLocal(expectedPresentedRevision: string): Promise<boolean> {
+  async resolveWithLocal(
+    expectedPresentedRevision: string,
+    prepareDraft?: () => boolean,
+  ): Promise<boolean> {
     if (
       this.disposed ||
       this.snapshot.attention !== null ||
@@ -866,17 +950,29 @@ export class DocumentPersistenceCoordinator<
     ) {
       return false;
     }
+    this.restored = null;
+    this.waited = false;
     const accepted = await this.requestRead({
       type: "local",
+      prepareDraft,
       expectedRevision: expectedPresentedRevision,
     });
     return accepted ? this.flushNow() : false;
   }
 
-  resolveWithDisk(): Promise<boolean> {
+  resolveWithDisk(expectedRevision?: string): Promise<boolean> {
     if (this.disposed || this.snapshot.attention !== null || this.snapshot.conflict === null)
       return Promise.resolve(false);
-    return this.requestRead({ type: "disk", editVersion: this.snapshot.editVersion });
+    if (
+      expectedRevision !== undefined &&
+      this.snapshot.conflict.externalRevision !== expectedRevision
+    )
+      return Promise.resolve(false);
+    return this.requestRead({
+      type: "disk",
+      editVersion: this.snapshot.editVersion,
+      expectedRevision,
+    });
   }
 
   restoreRecovery(): boolean {
@@ -892,15 +988,15 @@ export class DocumentPersistenceCoordinator<
   }
 
   /**
-   * A draft restored from an earlier session waits for the person, and stays in its checkpoint
-   * until then: it is no one's action now, and only they know which text they want.
+   * A draft restored from an earlier session, or that `waited`, stays in its checkpoint until the
+   * person chooses: it is no one's action now, and only they know which text they want.
    */
   private get conflictWaits(): boolean {
     return (
       this.snapshot.conflict !== null &&
       (!this.options.keepLocalOverConflicts ||
         this.conflictStops > 0 ||
-        this.conflictStopped ||
+        this.stopped !== null ||
         this.keepLocalRetry !== null ||
         this.snapshot.restoredDraft)
     );
@@ -909,7 +1005,18 @@ export class DocumentPersistenceCoordinator<
   /** Settles a restored draft: on with it, or back to the file with it offered for now. */
   resolveRestoredDraft(choice: "keep" | "file"): Promise<boolean> {
     if (!this.snapshot.restoredDraft) return Promise.resolve(false);
+    if (!this.options.keepLocalOverConflicts) {
+      const revision = this.snapshot.conflict?.externalRevision;
+      if (revision === undefined) return Promise.resolve(false);
+      return choice === "keep" ? this.resolveWithLocal(revision) : this.resolveWithDisk(revision);
+    }
     if (choice === "keep") {
+      this.restored = null;
+      // The choice is about the version shown; any other is asked about again.
+      this.waited = true;
+      this.keptOver = this.snapshot.conflict?.externalRevision ?? null;
+      if (this.keepLocalRetry !== null) clearTimeout(this.keepLocalRetry);
+      this.keepLocalRetry = null;
       this.update({ restoredDraft: false });
       return this.flushNow();
     }
@@ -923,27 +1030,33 @@ export class DocumentPersistenceCoordinator<
   /** The person's text wins. What it replaces is kept by the server and offered back here. */
   private keepLocalOverConflict(): void {
     const conflict = this.snapshot.conflict;
-    if (conflict !== null && this.replayingEarlierSave) {
-      this.replayingEarlierSave = false;
-      this.update({ restoredDraft: true });
-      return;
-    }
     if (
-      !this.options.keepLocalOverConflicts ||
+      (!this.options.keepLocalOverConflicts && !this.options.reviewsReplayedSave) ||
       conflict === null ||
-      this.conflictStops > 0 ||
-      this.conflictStopped ||
       this.snapshot.restoredDraft ||
-      this.keepingLocal ||
-      this.keepLocalRetry !== null
+      this.keepingLocal
     )
       return;
+    // A save replayed from an earlier session is no one's action now either.
+    if (
+      (this.waited && conflict.externalRevision !== this.keptOver) ||
+      (this.restored?.source === this.snapshot.draftSource &&
+        this.mayHaveLanded === this.options.initialPublication)
+    ) {
+      // The read that found the conflict worked, so any error left is from the save that stopped.
+      this.update({ restoredDraft: true, error: null });
+      return;
+    }
+    if (!this.options.keepLocalOverConflicts) return;
+    if (this.conflictStops > 0 || this.stopped !== null || this.keepLocalRetry !== null) return;
     this.keepingLocal = true;
-    void this.resolveWithLocal(conflict.externalRevision).then((saved) => {
+    const read = this.requestRead({ type: "local", expectedRevision: conflict.externalRevision });
+    void read.then((kept) => {
       this.keepingLocal = false;
       if (this.disposed) return;
-      if (saved) {
-        this.update({ recoverySource: conflict.externalSource, recoveryFromElsewhere: true });
+      if (kept) {
+        this.replacesOther = this.snapshot.draftSource !== this.snapshot.baselineSource;
+        void this.flushNow();
         return;
       }
       // Nothing was replaced. A file that can't be, for now, is said out loud and tried later.
@@ -981,16 +1094,17 @@ export class DocumentPersistenceCoordinator<
       this.disposed ||
       this.renameHold !== null ||
       this.externalUpdateHolds.size > 0 ||
-      this.snapshot.attentionMutationId !== mutationId ||
+      (this.snapshot.attention !== null && this.snapshot.attentionMutationId !== mutationId) ||
       this.snapshot.baselineRevision !== expectedRevision ||
-      this.snapshot.publicationIntent !== null ||
       this.writeOperation !== null ||
-      this.ambiguousIntent !== null ||
+      (this.ambiguousIntent !== null && this.ambiguousIntent === this.mayHaveLanded) ||
       this.readOperation !== null ||
       this.readRequest !== null
     )
       return null;
     this.clearRetry();
+    // Saves wait for the rename, so any since then was refused: the text goes out after it.
+    this.ambiguousIntent = null;
     return this.takeRenameHold();
   }
 
@@ -1043,6 +1157,8 @@ export class DocumentPersistenceCoordinator<
     if (this.disposed || this.renameHold === null || this.renameRelease !== renameRelease)
       return false;
     this.io = { ...io };
+    // A save sent to the old path can't land at the new one.
+    this.mayHaveLanded = null;
     return true;
   }
 
@@ -1069,13 +1185,13 @@ export class DocumentPersistenceCoordinator<
     this.connected = connected;
     if (connected) {
       this.requestedGeneration += 1;
-      // A failed save that was waiting goes now, instead of being forgotten.
-      if (this.retryTimer !== null && this.ambiguousIntent !== null) this.savingAgain = true;
+      this.saveFailures = 0;
+      this.readFailures = 0;
       this.clearRetry();
       if (
         this.snapshot.attention === null &&
         this.snapshot.error !== null &&
-        this.stoppedWrite === null &&
+        this.stopped === null &&
         this.classify(this.snapshot.error) === "disconnected"
       ) {
         this.update({ error: null });
@@ -1138,6 +1254,12 @@ export class DocumentPersistenceCoordinator<
   private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.snapshot.draftSource === this.snapshot.baselineSource) this.replacesOther = false;
+    if (this.restored !== null && this.snapshot.baselineSource !== previous.baselineSource)
+      this.restored =
+        previous.draftSource === this.restored.source
+          ? { ...this.restored, source: this.snapshot.draftSource }
+          : null;
     let change: DocumentSourceChange | null = null;
     if (!this.tracking) this.nextChange = null;
     else {
@@ -1199,6 +1321,13 @@ export class DocumentPersistenceCoordinator<
     return change;
   }
 
+  /** The version the save that just landed replaced, offered back to the person. */
+  private offerReplaced(): Partial<DocumentPersistenceSnapshot> {
+    if (!this.replacesOther) return {};
+    this.replacesOther = false;
+    return { recoverySource: this.snapshot.baselineSource, recoveryFromElsewhere: true };
+  }
+
   private publish(): void {
     const needsPublication =
       this.snapshot.draftSource !== this.snapshot.baselineSource ||
@@ -1208,11 +1337,28 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.currentMissing ||
       this.snapshot.attention !== null ||
       this.snapshot.authorizedCurrentReview !== null;
+    if (!needsPublication) {
+      this.saveFailures = 0;
+      if (this.saveDue || this.stopped !== null) this.snapshot = { ...this.snapshot, error: null };
+    }
+    // An ordinary save may already be keeping the local text; it isn't a stopping flush's to end.
+    if (this.conflictStops > 0 && this.snapshot.conflict !== null && !this.keepingLocal)
+      this.stopped ??= { error: null };
+    // Attention holds every save by itself, until the person's review sends the text on.
+    if (!needsPublication || this.snapshot.attention !== null) this.stopped = null;
+    if (
+      !needsPublication ||
+      this.snapshot.conflict !== null ||
+      this.snapshot.attention !== null ||
+      this.stopped !== null
+    )
+      this.saveDue = false;
     const pending =
       needsPublication ||
       this.renameHold !== null ||
       this.reconciliationDeferred ||
       this.externalUpdateHolds.size > 0;
+    if (!pending) this.endWait();
     this.snapshot = {
       ...this.snapshot,
       pending,
@@ -1221,10 +1367,10 @@ export class DocumentPersistenceCoordinator<
       editingBlocked: this.renameHold !== null,
       inFlight: this.writeOperation !== null,
       reading: this.readOperation !== null || this.readRequest !== null,
-      savePaused: this.stoppedWrite !== null && this.snapshot.error === this.stoppedWrite.error,
+      savePaused: this.stopped !== null,
       retrying:
         this.snapshot.attention === null &&
-        (this.retryTimer !== null || (!this.connected && needsPublication && !this.stoppedWrite)),
+        (this.retryTimer !== null || (!this.connected && needsPublication && !this.stopped)),
       transitionVersion: this.snapshot.transitionVersion + 1,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
@@ -1236,7 +1382,10 @@ export class DocumentPersistenceCoordinator<
           ? this.disconnectedError
           : !needsPublication && this.snapshot.error === this.disconnectedError
             ? null
-            : this.snapshot.error,
+            : // A read says nothing about the save that stopped, unless it leads to a question.
+              (this.snapshot.error ??
+              (this.snapshot.restoredDraft ? null : this.stopped?.error) ??
+              null),
     };
     this.announceChanges();
     for (const listener of this.listeners) {
@@ -1246,7 +1395,6 @@ export class DocumentPersistenceCoordinator<
         console.error("Document persistence observer failed:", error);
       }
     }
-    if (this.snapshot.conflict === null) this.conflictStopped = false;
     this.keepLocalOverConflict();
     this.settleWaiters();
   }
@@ -1301,7 +1449,7 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation !== null ||
       this.externalUpdateHolds.size > 0 ||
       this.readOperation !== null ||
-      this.snapshot.error !== null ||
+      (this.snapshot.error !== null && !this.saveDue) ||
       this.snapshot.attention !== null ||
       this.snapshot.conflict !== null ||
       this.missingCreationHold ||
@@ -1347,14 +1495,13 @@ export class DocumentPersistenceCoordinator<
       this.startRead(request);
       return;
     }
-    if (this.snapshot.conflict !== null || (this.snapshot.error !== null && !this.savingAgain))
-      return;
+    if (this.snapshot.conflict !== null || (this.snapshot.error !== null && !this.saveDue)) return;
     if (this.missingCreationHold) return;
-    if (this.verificationNeeded) {
+    if (this.verificationNeeded || this.restored?.lost) {
       this.startRead({ purpose: { type: "verify" } });
       return;
     }
-    if (this.debounceTimer !== null) return;
+    if (this.debounceTimer !== null || this.stopped !== null) return;
     if (this.ambiguousIntent !== null) {
       // A failed save never goes out over newer typing or an undo: see what landed first.
       if (!this.publicationUncertain && this.ambiguousIntent.source !== this.snapshot.draftSource)
@@ -1377,7 +1524,7 @@ export class DocumentPersistenceCoordinator<
 
   private startWrite(intent: DocumentSaveIntent): void {
     const id = this.nextOperationId++;
-    this.savingAgain = false;
+    this.saveDue = false;
     this.writeOperation = { id, intent };
     this.ambiguousIntent = intent;
     this.publish();
@@ -1391,12 +1538,13 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation = null;
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
-      this.attemptMayHaveLanded = false;
-      this.replayingEarlierSave = false;
+      this.mayHaveLanded = null;
+      this.endWait();
       this.reconciliationCount = 0;
-      this.retryCount = 0;
+      this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;
       this.update({
+        ...this.offerReplaced(),
         baselineSource: intent.source,
         baselineRevision: result.revision,
         confirmedEditVersion: Math.max(this.snapshot.confirmedEditVersion, intent.editVersion),
@@ -1407,13 +1555,17 @@ export class DocumentPersistenceCoordinator<
     } catch (error) {
       if (this.writeOperation?.id !== id) return;
       this.writeOperation = null;
+      this.saveDue = true;
       const kind = this.classify(error);
-      if (kind === "conflict") {
+      if (kind === "conflict" || this.restored?.lost) {
         this.publicationUncertain = false;
         this.verificationNeeded = true;
         this.update({ error: null });
         this.drive();
-      } else this.handleFailure(error, kind);
+      } else {
+        if (this.io.describeOutcome?.(error) !== "unchanged") this.mayHaveLanded = intent;
+        this.handleFailure(error, kind);
+      }
     }
   }
 
@@ -1432,7 +1584,6 @@ export class DocumentPersistenceCoordinator<
   }
 
   private startRead(request: ReadRequest): void {
-    this.savingAgain = false;
     const operation: ActiveRead = {
       id: this.nextOperationId++,
       request,
@@ -1453,6 +1604,17 @@ export class DocumentPersistenceCoordinator<
       }
       const disk = await this.io.read();
       if (this.readOperation?.id !== operation.id) return;
+      const purpose = operation.request.purpose;
+      // Keep the read active while handing over late keystrokes. The callback
+      // can change the draft and notify subscribers before we accept the read.
+      const refused =
+        purpose.type === "local" &&
+        disk.revision === purpose.expectedRevision &&
+        !disk.readOnly &&
+        !disk.truncated &&
+        !disk.publicationAttention &&
+        purpose.prepareDraft?.() === false;
+      if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
       if (
         this.externalUpdateHolds.size > 0 ||
@@ -1461,12 +1623,10 @@ export class DocumentPersistenceCoordinator<
         this.deferHeldRead(operation);
         return;
       }
-      const purpose = operation.request.purpose;
-      const protectedEditVersion =
-        purpose.type === "disk" ? purpose.editVersion : operation.editVersion;
       if (
-        (purpose.type === "freshness" || purpose.type === "disk") &&
-        protectedEditVersion !== this.snapshot.editVersion
+        refused ||
+        (purpose.type === "freshness" && operation.editVersion !== this.snapshot.editVersion) ||
+        (purpose.type === "disk" && purpose.editVersion !== this.snapshot.editVersion)
       ) {
         // A disk choice protects edits made after the click, including while
         // transient retries or newer watcher generations delayed that choice.
@@ -1485,17 +1645,18 @@ export class DocumentPersistenceCoordinator<
       }
       if (disk.truncated || disk.readOnly) {
         operation.request.resolve?.(false);
-        this.update({
-          error: new Error(
+        this.handleReadFailure(
+          new Error(
             disk.truncated
               ? "The file is too large to read completely; your local edits remain open."
               : "The file is now read-only; your local edits remain open.",
           ),
-        });
+          "terminal",
+        );
         return;
       }
       this.reconciledGeneration = operation.generation;
-      this.retryCount = 0;
+      this.readFailures = 0;
       const accepted = this.acceptRead(disk, purpose);
       operation.request.resolve?.(accepted);
       this.scheduleDraft();
@@ -1515,17 +1676,27 @@ export class DocumentPersistenceCoordinator<
         return;
       }
       const kind = this.classify(error);
-      if (this.canRetry(kind)) {
+      // Text typed since the last save is due too, though no save of it was tried yet.
+      const { draftSource, baselineSource, conflict, attention } = this.snapshot;
+      if (
+        kind === "transient" &&
+        operation.request.purpose.type !== "disk" &&
+        draftSource !== baselineSource &&
+        conflict === null &&
+        attention === null &&
+        this.stopped === null
+      )
+        this.saveDue = true;
+      const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
+      // The check before a save goes again is one of that save's tries.
+      const failures = this.saveDue ? this.saveFailures : this.readFailures;
+      const delay = delays[failures];
+      if (kind === "transient" && delay !== undefined) {
         this.readRequest ??= operation.request;
         this.clearDebounce();
-        const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
-        const delay = delays[this.retryCount] ?? 0;
-        this.retryCount += 1;
-        this.retryTimer = setTimeout(() => {
-          this.retryTimer = null;
-          this.publish();
-          this.drive();
-        }, delay);
+        if (this.saveDue) this.saveFailures += 1;
+        else this.readFailures += 1;
+        this.retryAfter(delay);
         this.publish();
       } else {
         operation.request.resolve?.(false);
@@ -1537,7 +1708,7 @@ export class DocumentPersistenceCoordinator<
           // A failed background refresh is not an unsaved edit. Leave its
           // generation unreconciled so the next hint/reconnect reads again.
           if (kind === "disconnected") this.connected = false;
-          this.retryCount = 0;
+          this.readFailures = 0;
           this.update({ error: null });
         } else {
           this.readFailure = error;
@@ -1715,7 +1886,11 @@ export class DocumentPersistenceCoordinator<
       });
       return false;
     }
-    if (purpose.type === "local" && disk.revision !== purpose.expectedRevision) {
+    if (
+      (purpose.type === "local" || purpose.type === "disk") &&
+      purpose.expectedRevision !== undefined &&
+      disk.revision !== purpose.expectedRevision
+    ) {
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
       this.missingCreationHold = false;
@@ -1724,6 +1899,14 @@ export class DocumentPersistenceCoordinator<
         currentMissing: false,
         error: null,
       });
+      return false;
+    }
+    // Keep includes later local edits. Use disk must never replace newer input.
+    if (
+      (purpose.type === "disk" || purpose.type === "local") &&
+      this.options.holdsUnpublishedInput?.()
+    ) {
+      this.publish();
       return false;
     }
     if (purpose.type === "disk") {
@@ -1740,6 +1923,7 @@ export class DocumentPersistenceCoordinator<
         editVersion: current.editVersion + 1,
         confirmedEditVersion: current.editVersion + 1,
         conflict: null,
+        restoredDraft: false,
         error: null,
       });
       return true;
@@ -1753,6 +1937,7 @@ export class DocumentPersistenceCoordinator<
         baselineRevision: disk.revision,
         currentMissing: false,
         conflict: null,
+        restoredDraft: false,
         error: null,
       });
       return true;
@@ -1781,24 +1966,57 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
-    const matchesAttempt = attempted !== null && disk.source === attempted.source;
-    const matchesBaseline = disk.source === current.baselineSource;
-    const clean = !current.pending;
+    if (
+      this.options.reviewsReplayedSave &&
+      attempted !== null &&
+      attempted === this.options.initialPublication &&
+      !matchesDraft
+    ) {
+      this.ambiguousIntent = null;
+      this.verificationNeeded = false;
+      this.update({
+        conflict: { externalSource: disk.source, externalRevision: disk.revision },
+        error: null,
+      });
+      return false;
+    }
+    // A refused save wrote nothing: the same text on disk is someone else's, and an undo of it
+    // leaves nothing unsaved, unless an earlier save may have landed.
+    const refused = attempted !== null && attempted !== this.mayHaveLanded;
+    const matchesAttempt = attempted !== null && !refused && disk.source === attempted.source;
+    const yielded = this.restored?.lost ? this.restored.source : null;
+    const baselineSource = yielded ?? current.baselineSource;
+    const matchesBaseline = disk.source === baselineSource;
+    const clean =
+      !current.pending ||
+      yielded === current.draftSource ||
+      (refused && this.mayHaveLanded === null && current.draftSource === current.baselineSource);
+    if (matchesAttempt) {
+      this.saveDue = false;
+      this.saveFailures = 0;
+    }
+    // A save still due shows its failure until it lands. A read that worked ends a read's own.
+    const failing = this.saveDue && current.error !== this.readFailure ? current.error : null;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
     // tell their undo from someone else's change.
     const canReconcile =
       !this.publicationUncertain &&
       this.reconciliationCount < 3 &&
-      !(this.attemptMayHaveLanded && attempted?.source !== current.draftSource);
-    this.ambiguousIntent = null;
-    this.verificationNeeded = false;
+      !(this.mayHaveLanded !== null && attempted?.source !== current.draftSource);
+    const settle = () => {
+      this.ambiguousIntent = null;
+      this.verificationNeeded = false;
+      if (yielded !== null) this.restored = null;
+    };
     if (matchesDraft || matchesAttempt || matchesBaseline) {
+      settle();
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
       if (!adopt && matchesAttempt && !matchesBaseline)
         this.confirmedBaselineVersion =
           attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
       this.update({
+        ...(matchesBaseline ? {} : this.offerReplaced()),
         baselineSource: disk.source,
         baselineRevision: disk.revision,
         ...(adopt ? { draftSource: disk.source } : {}),
@@ -1811,12 +2029,12 @@ export class DocumentPersistenceCoordinator<
             ? Math.max(current.confirmedEditVersion, attempted.editVersion)
             : current.confirmedEditVersion,
         conflict: null,
-        error: null,
+        error: failing,
       });
       return true;
     }
     if (canReconcile) {
-      const merged = this.reconcile(current.baselineSource, current.draftSource, disk.source);
+      const merged = this.reconcile(baselineSource, current.draftSource, disk.source);
       const mergedPatches =
         merged !== null && "patches" in merged && Array.isArray(merged.patches)
           ? (merged.patches as readonly DocumentSourcePatch[])
@@ -1841,6 +2059,7 @@ export class DocumentPersistenceCoordinator<
             return false;
           }
           if (prepared === "defer") {
+            if (this.options.holdsUnpublishedInput?.()) this.readBehindInput = disk;
             this.reconciliationDeferred = true;
             this.verificationNeeded = true;
             this.publish();
@@ -1866,15 +2085,22 @@ export class DocumentPersistenceCoordinator<
             } catch {
               exact = null;
             }
+            settle();
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
+              // If the merge needs no write, or the read found our earlier unanswered
+              // save, offer the displaced version now. A later save would otherwise
+              // offer our own text after the baseline moves to it.
+              ...(merged.source === disk.source || disk.source === this.mayHaveLanded?.source
+                ? this.offerReplaced()
+                : {}),
               baselineSource: disk.source,
               baselineRevision: disk.revision,
               draftSource: merged.source,
               editVersion: update.editVersion,
               ...(clean ? { confirmedEditVersion: update.editVersion } : {}),
               conflict: null,
-              error: null,
+              error: failing,
             });
             return true;
           }
@@ -1887,6 +2113,14 @@ export class DocumentPersistenceCoordinator<
       this.verificationNeeded = true;
       return false;
     }
+    if (clean && this.options.holdsUnpublishedInput?.()) {
+      this.readBehindInput = disk;
+      this.reconciliationDeferred = true;
+      this.verificationNeeded = true;
+      this.publish();
+      return false;
+    }
+    settle();
     if (clean) {
       // Preserve the established clean-refresh behavior when an incremental
       // projection is unavailable. No unpublished local content is discarded.
@@ -1945,18 +2179,13 @@ export class DocumentPersistenceCoordinator<
 
   private handleReadFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     // The check before saving again failed: the save still goes on trying.
-    if (this.ambiguousIntent !== null && !this.publicationUncertain) {
+    if (this.saveDue) {
       this.handleFailure(error, kind);
       return;
     }
     this.clearDebounce();
     if (kind === "disconnected") this.connected = false;
     this.update({ error });
-  }
-
-  private canRetry(kind: DocumentPersistenceFailureKind): boolean {
-    const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
-    return kind === "transient" && this.retryCount < delays.length;
   }
 
   /**
@@ -1966,12 +2195,11 @@ export class DocumentPersistenceCoordinator<
    */
   private handleFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     this.clearDebounce();
-    this.attemptMayHaveLanded = true;
     if (this.conflictStops > 0) {
       // End preparation now. Keep the same publication intent in case the response
       // was lost, so a later ordinary save can still verify what reached disk.
       if (kind === "disconnected") this.connected = false;
-      this.stoppedWrite = { error };
+      this.stopped = { error };
       this.update({ error });
       return;
     }
@@ -1981,21 +2209,24 @@ export class DocumentPersistenceCoordinator<
       return;
     }
     const delays = this.options.retryDelaysMs ?? SAVE_RETRY_DELAYS_MS;
-    const delay = delays[Math.min(this.retryCount, delays.length - 1)] ?? 0;
-    this.retryCount += 1;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      this.savingAgain = true;
-      this.publish();
-      this.drive();
-    }, delay);
-    if (kind !== "transient" || this.retryCount > QUIET_SAVE_RETRIES) this.update({ error });
+    const delay = delays[Math.min(this.saveFailures, delays.length - 1)] ?? 0;
+    this.saveFailures += 1;
+    this.retryAfter(delay);
+    if (kind !== "transient" || this.saveFailures > QUIET_SAVE_RETRIES) this.update({ error });
     else this.publish();
   }
 
   private clearDebounce(): void {
     if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
     this.debounceTimer = null;
+  }
+
+  private retryAfter(delay: number): void {
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.publish();
+      this.drive();
+    }, delay);
   }
 
   private clearRetry(): void {

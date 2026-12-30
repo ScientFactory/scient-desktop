@@ -932,6 +932,11 @@ function ConnectorDetail({
                   <T>Sign in again</T>
                 </MenuItem>
               ) : null}
+              {allowed.tryWithoutSignIn ? (
+                <MenuItem disabled={actions.locked} onClick={() => void actions.tryWithoutSignIn()}>
+                  <T>Try without sign-in</T>
+                </MenuItem>
+              ) : null}
               <MenuItem
                 disabled={actions.locked || !allowed.canTest}
                 onClick={() => void actions.test()}
@@ -1428,7 +1433,7 @@ function ServerDetail({
  * it only while "All agents" is set. The last chosen agent stays on; "Use with agents" turns the
  * connector off for everyone.
  */
-function AgentRows({
+export function AgentRows({
   connector,
   name,
   locked,

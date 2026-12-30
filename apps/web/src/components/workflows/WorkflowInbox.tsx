@@ -736,7 +736,7 @@ export function WorkflowInbox({
         const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
         if (choice !== undefined) {
           event.preventDefault();
-          void submit(selected, choice);
+          if (!event.repeat) void submit(selected, choice);
         }
       }
       return;
@@ -782,7 +782,7 @@ export function WorkflowInbox({
       const choice = ask.view.choices.find((candidate) => candidate.value === armed.choice);
       if (choice === undefined) return;
       event.preventDefault();
-      void submit(selected, choice);
+      if (!event.repeat) void submit(selected, choice);
     };
     const navigate = () => {
       if (key === "j" || key === "k") {

@@ -73,6 +73,8 @@ vi.mock("~/state/threads", () => ({
  */
 const server = vi.hoisted(() => ({
   sent: [] as Array<[string, unknown]>,
+  /** The login's username as the server has it now. */
+  username: "ada",
   passwords: [] as string[],
   otp: undefined as string | undefined,
   fills: 0,
@@ -109,7 +111,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
       const turn = server.fills++;
       const password = server.passwords[Math.min(turn, server.passwords.length - 1)]!;
       return AsyncResult.success({
-        username: "ada",
+        username: server.username,
         password,
         attempt: `attempt-${turn + 1}`,
         ...(server.otp ? { otp: server.otp } : {}),
@@ -250,6 +252,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   server.sent = [];
+  server.username = "ada";
   server.fills = 0;
   server.failed = false;
   server.otp = undefined;
@@ -427,6 +430,75 @@ it("waits on the same document's redrawn form, then replaces only Scient's refus
   // Values the person typed in the redrawn form are never replaced.
   await tab.shows({ ...form("doc-1"), hasValues: true, userEdited: true });
   expect(tab.fills).toHaveLength(2);
+});
+
+it("fills the password beside the page's own username, only for that login, for the person", async () => {
+  const before = listed.accounts;
+  const login = (accountId: string, username: string, password = true) => ({
+    accountId: AccountId.make(accountId),
+    name: "Shop",
+    details: { kind: "website", sites: ["shop.example.com"], username },
+    secrets: password ? { password: { source: { type: "scient" } } } : {},
+  });
+  // A password step as Microsoft opens it: the email in a box out of sight, the password empty.
+  const step = (documentId: string, prefilledUsername?: string): DesktopLoginForm => ({
+    ...form(documentId),
+    hasValues: true,
+    boxes: [{ email: false, minLength: -1, maxLength: -1, pattern: "" }],
+    ...(prefilledUsername === undefined ? {} : { prefilledUsername }),
+  });
+  try {
+    server.username = "ada@example.com";
+    listed.accounts = [
+      login("acc_shop_grace1", "grace@example.com"),
+      login("acc_shop_ada001", "ada@example.com"),
+      login("acc_shop_linus1", "linus@example.com", false),
+    ];
+    const tab = shopTab();
+    // regression: any value on the page left the empty password box empty.
+    await tab.shows(step("doc-1", "Ada@Example.com"));
+    expect(server.sent).toEqual([
+      ["fillValues", expect.objectContaining({ accountId: "acc_shop_ada001" })],
+    ]);
+    expect(tab.fills).toEqual([
+      expect.objectContaining({ usernameExpected: "Ada@Example.com", password: "working-A" }),
+    ]);
+    // The page's username stays as it is, and a page asking for only a password is never sent.
+    expect(tab.fills[0]).not.toHaveProperty("username");
+    // The site's one saved login is still the person's to send there.
+    listed.accounts = [login("acc_shop_ada001", "ada@example.com")];
+    const only = shopTab();
+    await only.shows(step("doc-2", "ada@example.com"));
+    expect(only.fills).toHaveLength(1);
+    expect(only.fills[0]).not.toHaveProperty("submit");
+    expect(server.sent.at(-1)?.[1]).not.toHaveProperty("autoSubmit");
+    // The login was given another username since this app listed it: its password is that one's.
+    server.username = "bob@example.com";
+    const edited = shopTab();
+    await edited.shows(step("doc-2b", "ada@example.com"));
+    // Nor without a password: it was removed meanwhile.
+    server.username = "ada@example.com";
+    server.passwords = [];
+    await edited.shows(step("doc-2c", "ada@example.com"));
+    expect(edited.fills).toEqual([]);
+    // Another person's username, a login with no password, one the person typed, or a page an
+    // older desktop reports without its username: no value is even read.
+    listed.accounts = [
+      login("acc_shop_ada001", "ada@example.com"),
+      login("acc_shop_linus1", "linus@example.com", false),
+    ];
+    server.sent = [];
+    const none = shopTab();
+    await none.shows(step("doc-3", "bob@example.com"));
+    await none.shows(step("doc-3b", " ada@example.com "));
+    await none.shows(step("doc-4", "linus@example.com"));
+    await none.shows({ ...step("doc-5", "ada@example.com"), userEdited: true });
+    await none.shows(step("doc-6"));
+    expect(server.sent).toEqual([]);
+    expect(none.fills).toEqual([]);
+  } finally {
+    listed.accounts = before;
+  }
 });
 
 it("reports a silent return as a failed sign-in only to servers that support it", async () => {

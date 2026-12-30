@@ -353,7 +353,9 @@ instead. Overleaf sync has its own conflict workflow and does not silently choos
 
 A recovered draft from an earlier session is different. If the file has changed,
 open **Review changes** and choose **Keep my draft** or **Use the file**.
-Continuing to type counts as keeping it. If you choose the file, **Restore** can
+Continuing to type counts as keeping it. You get the same choice if two windows
+have unsaved changes to the same text and the other window saves first; there,
+continuing to type leaves the choice open. If you choose the file, **Restore** can
 offer the displaced draft while the session retains it; this is not permanent
 revision history.
 

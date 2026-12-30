@@ -27,7 +27,12 @@
     "apps/server/src/mcp/toolkits/preview/handlers.scient.test.ts",
     "packages/shared/src/scientAccountSecretRequest.ts",
     "packages/shared/src/scientAccountAuthorization.ts",
+    "packages/shared/src/scientAccountIdentity.ts",
+    "packages/shared/src/scientAccountIdentity.test.ts",
     "packages/shared/src/scientAccountSignIn.ts",
+    "packages/shared/src/scientDetailField.ts",
+    "packages/shared/src/scientDetailSuggestions.ts",
+    "packages/shared/src/scientDetailSuggestions.test.ts",
     "packages/shared/src/scientSiteMatch.ts",
     "packages/shared/src/scientLoginFields.ts",
     "packages/shared/src/scientBrowserProfileChoice.ts",
@@ -207,8 +212,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "Scient Accounts: discover supported Accounts environments.",
-      "purpose": "Show Accounts in the first settings group only on a server that supports its snapshot."
+      "anchor": "useScientSettingsNavigation(pathname)",
+      "purpose": "Mount the navigation that shows Accounts, and its waiting mark, only on a server that supports its snapshot."
     },
     {
       "path": "apps/web/src/components/settings/SettingsBreadcrumb.tsx",
@@ -457,7 +462,7 @@
     },
     {
       "path": "apps/web/src/components/settings/AddProviderInstanceDialog.tsx",
-      "anchor": "SCIENT-FORK:START — Scient Accounts: offer the keys kept from an earlier agent of this kind.",
+      "anchor": "await keptKeys.applyTo(id);",
       "purpose": "Offer the keys Accounts kept from a removed agent when one of the same kind is added, and put them back after it is created."
     },
     {
@@ -526,8 +531,8 @@
       "purpose": "Provider error text never repeats the key a text generator sent, typed or from Accounts."
     },
     {
-      "path": "apps/web/src/components/settings/ProviderInstanceCard.tsx",
-      "anchor": "import { VariableAccountKey } from \"~/scient/accounts/VariableAccountKey\";",
+      "path": "apps/web/src/components/settings/ProviderEnvironmentSection.tsx",
+      "anchor": "<VariableAccountKey",
       "purpose": "A saved sensitive agent variable can follow a key in Accounts, through the shared key picker."
     },
     {
@@ -624,9 +629,29 @@
       "path": "packages/contracts/src/relay.ts",
       "anchor": "SCIENT-FORK:START — Scient Accounts: shown on the phone, never alerted (a notice's outcome).",
       "purpose": "Mark a code notice's outcome row as silent in the relay contract."
+    },
+    {
+      "path": "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+      "anchor": "SCIENT-FORK:START — the account the task runs as, which Accounts keeps.",
+      "purpose": "Choose the account a scheduled task runs as in its editor, set and released around the save."
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/useScientSettingsNavigation.tsx",
+      "anchor": "accountsAvailability(environmentId)",
+      "purpose": "Read Accounts support and waiting requests on the computer the Settings scope names, for the navigation and search."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationVisibility.ts",
+      "anchor": "/settings/secrets",
+      "purpose": "Show Accounts where the server supports it, and Secrets only where it does not."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "AccountsIcon",
+      "purpose": "Give the Accounts page its Settings navigation icon."
+    },
     {
       "path": "apps/server/src/scient/whatsapp/WhatsAppTalk.ts",
       "anchor": "accounts.signInAttempts",
@@ -666,6 +691,11 @@
       "path": "apps/web/src/scient/browser/BrowserHome.tsx",
       "anchor": "~/scient/accounts/useAccounts",
       "purpose": "Show a university's Moodle on the empty tab from the addresses a profile signs in with."
+    },
+    {
+      "path": "apps/web/src/scient/browser/browserDownloadsState.ts",
+      "anchor": "~/scient/accounts/profileGenerations",
+      "purpose": "Show the downloads of a profile's current data, so a cleared profile starts a new list."
     },
     {
       "path": "apps/web/src/scient/browser/browserShortcuts.ts",
@@ -931,6 +961,11 @@
       "path": "packages/scient-analytics/fixtures/contract-v12.json",
       "anchor": "\"tool\": \"scient_account_add\"",
       "purpose": "Generated wire example of an Accounts card answer on agent tool events."
+    },
+    {
+      "path": "apps/server/src/scient/extensions/connectors/ConnectorProxyRoute.ts",
+      "anchor": "connectorIsSomeoneElse",
+      "purpose": "Refuse a pinned scheduled task's call to a connector the person put with another account."
     }
   ]
 }

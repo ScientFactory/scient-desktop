@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
+import * as CliError from "effect/cli/CliError";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -583,6 +584,37 @@ export const migrationEntries = [
     () => import("./Migrations/190_ScopedMessageSearchThreadTriggers.ts"),
   ],
   [191, "RefreshEscapeSearchText", () => import("./Migrations/191_RefreshEscapeSearchText.ts")],
+  [192, "WorkflowStepMessage", () => import("./Migrations/192_WorkflowStepMessage.ts")],
+  [
+    193,
+    "DeletedThreadCleanupClaims",
+    () => import("./Migrations/193_DeletedThreadCleanupClaims.ts"),
+  ],
+  [
+    194,
+    "LatestAuthoredMessageIndex",
+    () => import("./Migrations/194_LatestAuthoredMessageIndex.ts"),
+  ],
+  [195, "FewerEventIndexWrites", () => import("./Migrations/195_FewerEventIndexWrites.ts")],
+  [196, "ResumingMessageIndex", () => import("./Migrations/196_ResumingMessageIndex.ts")],
+  [
+    197,
+    "RunningNativeSubagentIndex",
+    () => import("./Migrations/197_RunningNativeSubagentIndex.ts"),
+  ],
+  [
+    198,
+    "RefreshMultilineInlineCodeSearchText",
+    () => import("./Migrations/198_RefreshMultilineInlineCodeSearchText.ts"),
+  ],
+  [199, "ActiveRoomIndex", () => import("./Migrations/199_ActiveRoomIndex.ts")],
+  [
+    200,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/200_SharedSessionSubagentIndexes.ts"),
+  ],
+  [201, "LaunchNotices", () => import("./Migrations/201_LaunchNotices.ts")],
+  [202, "SubagentThreadIndex", () => import("./Migrations/202_SubagentThreadIndex.ts")],
   // SCIENT-FORK:END
 ] as const;
 
@@ -592,7 +624,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158, 162,
-  170, 171, 173, 175, 178, 191,
+  170, 171, 173, 175, 178, 191, 194, 195, 196, 198,
 ]);
 // SCIENT-FORK:END
 
@@ -701,6 +733,16 @@ export function checkMigrationHistory(
   return { history, latest, preview: history !== recorded };
 }
 
+/**
+ * Callers check the tag of Effect's error, so this extends it. The message says which build to
+ * start, so the CLI prints it without a stack trace.
+ */
+class UnsupportedMigrationHistoryError extends Migrator.MigrationError {
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId?: number) {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
@@ -712,7 +754,10 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   `;
   const result = checkMigrationHistory(recorded, throughId);
   if (result.reason !== undefined) {
-    return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
+    return yield* new UnsupportedMigrationHistoryError({
+      kind: "BadState",
+      message: result.reason,
+    });
   }
   const divergent = result.history.flatMap(({ id, name }) => {
     const expected = manifestNames.get(id);
@@ -779,7 +824,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   yield* Effect.gen(function* () {
     // SCIENT-FORK:START — T3's 139, 149 and 153 at their ids in Scient's immutable ledger.
     const prefetch =
-      latestRecordedId > 0 && pending.some(([id]) => id === 145 || id === 158 || id === 162)
+      latestRecordedId > 0 &&
+      pending.some(([id]) => id === 145 || id === 158 || id === 162 || id === 195)
         ? yield* migrationPrefetch()
         : undefined;
     // SCIENT-FORK:END

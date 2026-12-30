@@ -239,6 +239,7 @@ it.effect(
         const h = yield* makeInventoryHarness(providers);
         const ordinary = h.start({});
         const full = h.start({
+          omitProviders: false,
           workspaceSnapshotsOnDemand: false,
           refreshModels: false,
           refreshManagedRuntimeCatalog: false,

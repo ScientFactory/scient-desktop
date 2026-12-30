@@ -19,6 +19,7 @@ import {
 import type { makeNotebookRuns } from "../notebook/notebookRuns.ts";
 import { deliverWaitingRuns } from "../notebook/NotebookRunRecorder.ts";
 import type * as NotebookStore from "../notebook/NotebookStore.ts";
+import type * as OfficeStore from "../office/OfficeStore.ts";
 import type { makeComputeOutputSave } from "../compute/ComputeOutputSave.ts";
 import type { ComputeRpcGateway } from "../compute/ComputeRpcGateway.ts";
 import { profileTablePage } from "../data/TableProfile.ts";
@@ -37,6 +38,7 @@ export const makeScientificRpcHandlers = ({
   computeGateway,
   saveComputeOutput,
   notebooks,
+  office,
   notebookReader,
   notebookRuns,
   saveConsoleNotebook,
@@ -55,6 +57,7 @@ export const makeScientificRpcHandlers = ({
     "start" | "status" | "watch" | "stop"
   >;
   readonly notebooks: NotebookStore.NotebookStore["Service"];
+  readonly office: OfficeStore.OfficeStore["Service"];
   readonly saveConsoleNotebook: ReturnType<typeof makeComputeConsoleNotebook>;
   readonly computeNotebookOutputs: ReturnType<typeof makeComputeNotebookOutputs>;
   readonly dataViews: DataViews["Service"];
@@ -268,6 +271,13 @@ export const makeScientificRpcHandlers = ({
       workspaceRpc(WS_METHODS.notebookReadOutput, notebooks.readOutput(input)),
     [WS_METHODS.notebookEdit]: (input) =>
       workspaceRpc(WS_METHODS.notebookEdit, notebooks.edit(input)),
+    [WS_METHODS.subscribeOfficeDocument]: (input) =>
+      observeRpcStreamEffect(
+        WS_METHODS.subscribeOfficeDocument,
+        Effect.succeed(office.connect(input)),
+        { "rpc.aggregate": "workspace" },
+      ),
+    [WS_METHODS.officeSend]: (input) => workspaceRpc(WS_METHODS.officeSend, office.send(input)),
     [WS_METHODS.notebookRecordRun]: (input) =>
       workspaceRpc(
         WS_METHODS.notebookRecordRun,

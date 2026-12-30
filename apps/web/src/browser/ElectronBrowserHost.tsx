@@ -6,6 +6,7 @@ import { FILL_PREVIEW_VIEWPORT } from "@t3tools/contracts/preview";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { type ComponentProps, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
@@ -26,6 +27,7 @@ import { onLocaleChange } from "gt-react";
 import { readAnnotationLabels, readPreviewAnnotationTheme } from "./annotationTheme";
 import { useBrowserDefaults } from "./browserDefaults";
 import { useBrowserPointerStore } from "./browserPointerStore";
+import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
@@ -183,7 +185,15 @@ export function ElectronBrowserHost() {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
   useDesktopHostedPreviewSessions(primaryEnvironmentId);
-  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId);
+  // SCIENT-FORK:START — Scient Browser: a tab asleep since a restart loads once it is shown. The
+  // server wakes the ones an agent uses.
+  const shown = useBrowserSurfaceStore(
+    useShallow(({ byTabId }) => Object.keys(byTabId).filter((id) => byTabId[id]!.visible)),
+  );
+  const sessions = hostedBrowserSessions(previewByThreadKey, primaryEnvironmentId).filter(
+    ({ snapshot, runtimeTabId }) => !snapshot.asleep || shown.includes(runtimeTabId),
+  );
+  // SCIENT-FORK:END
 
   if (!isElectron) return null;
   return (

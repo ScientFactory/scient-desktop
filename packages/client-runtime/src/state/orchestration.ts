@@ -1,10 +1,11 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationV2GetArchivedShellSnapshotInput, // SCIENT-FORK
   type OrchestrationV2GetTurnItemInput,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
@@ -46,6 +47,8 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+// SCIENT-FORK: scoped archive refreshes.
+import { archivedRelationshipRefreshSignal } from "./archivedThreads.ts";
 import { fetchEnvironmentThreadTranscript } from "./threadTranscriptHttp.ts";
 
 const loadThreadLinkMetadata = Effect.fn("orchestration.loadThreadLinkMetadata")(function* (
@@ -109,6 +112,34 @@ const lookUpThreads = Effect.fn("orchestration.lookUpThreads")(function* (input:
     threadLinkResolver,
   );
 });
+
+// SCIENT-FORK:START — an open or idle scoped query can rerun on a session that no longer supports it,
+// before its reader sees that session's config. The session that takes the request decides.
+const loadArchivedShellSnapshot = Effect.fnUntraced(function* (
+  input: OrchestrationV2GetArchivedShellSnapshotInput,
+) {
+  const session = yield* currentSession();
+  if (input.relationships !== undefined) {
+    const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const config = yield* session.initialConfig.pipe(
+      Effect.mapError(
+        (error) =>
+          new EnvironmentRpcUnavailableError({
+            environmentId: target.environmentId,
+            ...messageFromError(error),
+          }),
+      ),
+    );
+    // Stay pending, keeping any earlier answer: the same config moves the reader to the full archive.
+    if (config.archivedThreadRelationships !== true) return yield* Effect.never;
+  }
+  return yield* requestInSession(session, ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
+    compactShell: true,
+    compactIds: true,
+    ...input,
+  });
+});
+// SCIENT-FORK:END
 
 export function createOrchestrationEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
@@ -297,19 +328,19 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",
       tag: ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
-      execute: (input) =>
-        request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
-          compactShell: true,
-          compactIds: true,
-          ...input,
-        }),
+      execute: loadArchivedShellSnapshot, // SCIENT-FORK
       // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
       // and replaces `removedAt` on each one.
-      refreshTrigger: ({ environmentId }) => {
+      // SCIENT-FORK:START — retain the normal removal trigger and local archive invalidations.
+      refreshTrigger: ({ environmentId, input }) => {
         if (shellState === undefined) return undefined;
         const state = shellState(environmentId);
-        return Atom.make((get) => get(state).removedAt);
+        const removals = Atom.make((get) => get(state).removedAt);
+        return input.relationships === undefined
+          ? removals
+          : archivedRelationshipRefreshSignal(environmentId, removals);
       },
+      // SCIENT-FORK:END
     }),
     threadFamily: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-family-for-delete",

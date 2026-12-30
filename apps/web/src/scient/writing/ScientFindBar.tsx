@@ -13,6 +13,7 @@ import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { findBarStepFromKey } from "~/keybindings";
 import { cn } from "~/lib/utils";
 
 import { scientMarkdownShortcut } from "../markdownEditor/shortcuts";
@@ -99,7 +100,13 @@ export function ScientFindBar({
       role="search"
       aria-label={gt`Find and replace`}
       onKeyDown={(event) => {
-        if (!event.defaultPrevented && !event.nativeEvent.isComposing && event.key === "Escape") {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        const step = findBarStepFromKey(event.nativeEvent, inputRef.current);
+        if (step !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          controller.navigateFind(step);
+        } else if (event.key === "Escape") {
           event.preventDefault();
           close();
         }
@@ -131,13 +138,6 @@ export function ScientFindBar({
             type="search"
             value={snapshot.findQuery}
             onChange={(event) => configure({ query: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === "Enter") {
-                event.preventDefault();
-                controller.navigateFind(event.shiftKey ? -1 : 1);
-              }
-            }}
           />
           {countLabel !== null ? (
             <InputGroupAddon align="inline-end">

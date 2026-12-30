@@ -215,11 +215,3 @@ export function useMarkdownPersistenceLease(input: {
     retryAdmission,
   };
 }
-
-export function useMarkdownPersistenceRegistrySnapshot() {
-  return useSyncExternalStore(
-    markdownPersistenceRegistry.subscribe,
-    markdownPersistenceRegistry.getSnapshot,
-    markdownPersistenceRegistry.getSnapshot,
-  );
-}

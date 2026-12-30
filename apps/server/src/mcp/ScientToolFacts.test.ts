@@ -1,3 +1,4 @@
+import { LaunchNotices } from "./LaunchNotices.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -7,7 +8,6 @@ import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSe
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as McpServer from "effect/ai/McpServer";
 import * as Tool from "effect/ai/Tool";
 
@@ -66,6 +66,7 @@ import { GeneratedDocumentStore } from "../scient/documentArtifacts/GeneratedDoc
 import { DocumentHostBroker } from "../scient/documents/DocumentHostBroker.ts";
 import { LatexBuildService } from "../scient/latex/LatexBuildService.ts";
 import { OverleafSync } from "../scient/overleaf/OverleafSync.ts";
+import { OfficeStore } from "../scient/office/OfficeStore.ts";
 import { WorkspaceBindingResolver } from "../scient/projectScope/WorkspaceBindingResolver.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
@@ -149,6 +150,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadIssueService)({}),
   Layer.mock(ThreadLaunchService)({}),
+  Layer.mock(LaunchNotices)({}),
   Layer.mock(ThreadImportService)({}),
   HandoffTestkit.layerUnused,
   Layer.mock(ThreadManagementService)({}),
@@ -168,6 +170,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(McpSignIn)({}),
   Layer.mock(AccountsService)({}),
   Layer.mock(OverleafSync)({}),
+  Layer.mock(OfficeStore)({}),
   Layer.mock(WhatsAppService)({}),
   Layer.mock(ScientServerSettings)({
     committedCustomModels: () => ({ revision: 0, connections: [] }),
@@ -340,6 +343,28 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
 };
 
 it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
+  it.effect("finds the file panel tool in the registered deferred and proxy catalogs", () =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const exposure = McpToolExposure.make(
+        () =>
+          server.tools.map(({ tool }) => ({
+            name: tool.name,
+            description: tool.description ?? "",
+            inputSchema: tool.inputSchema,
+          })),
+        () => Effect.void,
+      );
+      const name = "scient_file_open";
+      expect(exposure.isListed("session", name)).toBe(false);
+      const direct = yield* exposure.search("session", "open file");
+      expect(direct.tools[0]?.name).toBe(name);
+      expect(exposure.isListed("session", name)).toBe(true);
+      const proxy = yield* exposure.search("proxy", name, { mode: "deferred-proxy" });
+      expect(proxy.tools[0]).toMatchObject({ name, inputSchema: { required: ["path"] } });
+    }),
+  );
+
   it.effect("pins the Codex Auto approval prompt set against unreviewed changes", () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
@@ -485,7 +510,11 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
         for (const { tool } of mcp.tools) {
           const expectedDeferred =
             SCIENT_CORE_TOOLS.includes(tool.name) || tool.name === McpToolExposure.TOOL_SEARCH;
-          const expectedProxy = expectedDeferred || tool.name === McpToolExposure.TOOL_CALL;
+          // An output request names its submit tool, so a proxying client must be able to call it.
+          const expectedProxy =
+            expectedDeferred ||
+            tool.name === McpToolExposure.TOOL_CALL ||
+            tool.name === "scient_submit_output";
           expect(exposure.isListed("session", tool.name, "deferred"), tool.name).toBe(
             expectedDeferred,
           );
@@ -503,6 +532,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
         const codexParams = CodexAdapter.codexThreadRuntimeParams({
           backgroundCompaction: false,
           lateBackgroundCompaction: false,
+          mcpToolRefresh: false,
           threadId: null,
           mcpSession: {
             environmentId: EnvironmentId.make("env-tool-facts"),
@@ -536,20 +566,20 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
   );
 
   it("rejects undeclared ambiguous wrappers and contradictory tool facts", () => {
-    const unknownTool = Tool.make("synthetic_ambiguous", { parameters: Schema.Struct({}) });
+    const unknownTool = Tool.make("synthetic_ambiguous", { parameters: Tool.EmptyParams });
     expect(() => resolveToolFacts(unknownTool, { accessKind: "ambiguous" })).toThrow(
       /ambiguous access wrapper/u,
     );
 
     const readToolWithWriteWrapper = Tool.make("synthetic_write_read", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     }).annotate(Tool.Readonly, true);
     expect(() => resolveToolFacts(readToolWithWriteWrapper, { accessKind: "write" })).toThrow(
       /write access wrapper/u,
     );
 
     const sourcesWriteMarkedRead = Tool.make("synthetic_sources_write_read", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     })
       .annotate(Tool.Readonly, true)
       .annotate(ScientOperation, {
@@ -560,7 +590,7 @@ it.layer(layerAllRegisteredTools)("ScientToolFacts", (it) => {
     expect(() => resolveToolFacts(sourcesWriteMarkedRead)).toThrow(/sources:write/u);
 
     const sourcesReadMarkedWrite = Tool.make("synthetic_sources_read_write", {
-      parameters: Schema.Struct({}),
+      parameters: Tool.EmptyParams,
     })
       .annotate(Tool.Readonly, false)
       .annotate(ScientOperation, {

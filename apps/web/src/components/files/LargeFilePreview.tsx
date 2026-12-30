@@ -2,22 +2,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useEffectEvent,
-  useImperativeHandle,
-  type RefObject,
-} from "react";
+import { useEffect, useEffectEvent, useImperativeHandle, type RefObject } from "react";
 
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { LargeTextPreview } from "./LargeTextPreview";
 import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
+import { isLatexPreviewFile } from "./filePreviewMode";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
-
-const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
 /**
  * A file past the 1 MB read, shown like any other file once its full text arrives. Tables, and
@@ -68,7 +60,10 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
     if (isDone) handleLoad();
   }, [isDone]);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
-  const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
+  // SCIENT-FORK: avoid tokenizing entire multi-megabyte TeX documents on the UI thread.
+  const highlight =
+    !isLatexPreviewFile(props.name) &&
+    estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
   return (
     <>
@@ -97,7 +92,8 @@ function MarkdownText(
 ) {
   return (
     <ChunkedMarkdown
-      {...useFullFileMarkdown(props.src, props.file.text)}
+      text={props.file.text}
+      pieces={useFullFileMarkdown(props.src, props.file.text)}
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}
@@ -126,20 +122,18 @@ function CopyText(props: {
 
 function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
   return (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <LargeTextViewer
-        name={props.name}
-        src={props.src}
-        {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
-        isLocalFile={props.isLocalFile === true}
-        copyContents={props.copyContents}
-        onRetry={props.onRetry}
-        onLoad={props.onLoad}
-        delimiter={props.delimiter}
-        revealLine={props.revealLine}
-        revealRequestId={props.revealRequestId}
-        wordWrap={props.wordWrap}
-      />
-    </Suspense>
+    <LargeTextPreview
+      name={props.name}
+      src={props.src}
+      {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
+      isLocalFile={props.isLocalFile === true}
+      copyContents={props.copyContents}
+      onRetry={props.onRetry}
+      onLoad={props.onLoad}
+      delimiter={props.delimiter}
+      revealLine={props.revealLine}
+      revealRequestId={props.revealRequestId}
+      wordWrap={props.wordWrap}
+    />
   );
 }

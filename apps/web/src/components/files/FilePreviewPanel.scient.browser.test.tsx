@@ -1,12 +1,14 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { queueRender } from "@pierre/diffs";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
+import { isMacPlatform } from "~/lib/utils";
 import appCss from "~/index.css?inline";
 import richMarkdown from "../../../test/fixtures/markdown/rich.md?raw";
 
@@ -18,6 +20,10 @@ type TestAssetUrl =
   | { readonly _tag: "Success"; url: string; expiresAt: number; fileRevision?: string };
 const state = vi.hoisted(() => ({
   file: null as TestReadFile | null,
+  reading: false,
+  canRead: true,
+  canWrite: true,
+  warmVisual: vi.fn(),
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as TestReadFile | null,
@@ -40,7 +46,7 @@ vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => state.canWrite,
   usePreparedConnection: (() => ({
     _tag: "Some",
     value: { httpBaseUrl: "http://environment.test" },
@@ -48,7 +54,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({ canReadFiles: state.canRead, isPending: false, error: null }),
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -187,7 +193,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   useProjectFileQuery: () => ({
     data: (useDraft() ?? state.file) as ProjectReadFileResult | null,
     error: null,
-    isPending: false,
+    isPending: state.reading,
     readError: state.readError,
     isNotFile: false,
     isFile: true,
@@ -211,6 +217,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     for (const listener of draftListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
+}));
+
+vi.mock(import("~/scient/fileSurfaces/latexSurfaceImports"), async (original) => ({
+  ...(await original()),
+  preloadLatexVisual: state.warmVisual,
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -240,6 +251,10 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.reading = false;
+  state.canRead = true;
+  state.canWrite = true;
+  state.warmVisual.mockReset();
   state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
@@ -696,6 +711,125 @@ describe("workspace video preview", () => {
     expect(state.assetResources).not.toContainEqual(
       expect.objectContaining({ _tag: "workspace-file" }),
     );
+  });
+});
+
+describe("a file that changes on disk while its editor is still attaching", () => {
+  const undo = isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";
+  const content = () =>
+    document
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+  const show = (relativePath: string, contents: string) => {
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    return sized(filePreview(relativePath));
+  };
+
+  const typeOnFirstLine = async (text: string) => {
+    await userEvent.click(content()!.querySelector<HTMLElement>('[data-line="1"]')!, {
+      force: true,
+    });
+    await userEvent.keyboard(text);
+  };
+
+  /** Opens `before` and shows `after` once the editor takes input, one frame before it attaches. */
+  async function openWhileAttaching(
+    stack: AsyncDisposableStack,
+    path: string,
+    before: string,
+    after: string,
+  ) {
+    // A frame requested before this one runs first, so later ones wait for `runFrames`.
+    await new Promise<void>((resolve) => queueRender(() => resolve()));
+    const frames: FrameRequestCallback[] = [];
+    const runFrames = () => {
+      for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
+    };
+    // Pierre's render queue is shared: a frame left behind would stop it for every later test.
+    stack.defer(runFrames);
+    stack.use(
+      stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame)),
+    );
+    const screen = stack.use(await render(show(path, before)));
+    await vi.waitFor(() => {
+      if (!content()) runFrames();
+      expect(content()).toBeTruthy();
+    });
+    await screen.rerender(show(path, after));
+    return {
+      async attach() {
+        await vi.waitFor(() => {
+          runFrames();
+          expect(frames).toHaveLength(0);
+        });
+      },
+    };
+  }
+
+  it("does not undo the change", async () => {
+    using _settings = setup();
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, "attach-undo.ts", "one = 1;\n", "one = 2;\n");
+    await file.attach();
+    content()!.focus();
+    await userEvent.keyboard(undo);
+    await file.attach();
+    expect(content()?.textContent).toContain("one = 2;");
+    expect(state.optimistic).toBeNull();
+  });
+
+  it("saves what is typed before it attaches on top of the change", async () => {
+    using _settings = setup();
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, "attach-type.ts", "one = 1;\n", "one = 2;\n");
+    await typeOnFirstLine("x");
+    await file.attach();
+    expect(state.optimistic?.contents).toContain("x");
+    expect(state.optimistic?.contents.replace("x", "")).toBe("one = 2;\n");
+  });
+
+  it("types on the new disk version before attach when a closed file reopens", async () => {
+    using _settings = setup();
+    const path = "attach-reopened.ts";
+    {
+      await using _screen = await render(show(path, "one = 1;\n"));
+      await vi.waitFor(() => expect(content()?.textContent).toContain("one = 1;"));
+      await typeOnFirstLine("y");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("y"));
+    }
+    state.optimistic = null;
+    await using stack = new AsyncDisposableStack();
+    const disk = "one = 2;\n";
+    const file = await openWhileAttaching(stack, path, disk, disk);
+    await typeOnFirstLine("x");
+    await file.attach();
+    expect(state.optimistic).toMatchObject({ contents: "one = 2;x\n" });
+  });
+
+  it("undoes only the retained typing, keeping the outside change through a second Undo", async () => {
+    using _settings = setup();
+    const path = "attach-retained.ts";
+    {
+      await using _screen = await render(show(path, "one = 1;\n"));
+      await vi.waitFor(() => expect(content()).toBeTruthy());
+      await typeOnFirstLine("x");
+      await vi.waitFor(() => expect(state.optimistic?.contents).toContain("x"));
+    }
+    const saved = state.optimistic!.contents;
+    state.optimistic = null;
+    await using stack = new AsyncDisposableStack();
+    const file = await openWhileAttaching(stack, path, saved, `${saved}two = 2;\n`);
+    await file.attach();
+    content()!.focus();
+    await userEvent.keyboard(undo);
+    await file.attach();
+    // The first Undo belongs to the author. The appended line belongs to disk.
+    expect(content()?.textContent).toContain("one = 1;two = 2;");
+    expect(state.optimistic).toMatchObject({ contents: "one = 1;\ntwo = 2;\n" });
+    await userEvent.keyboard(undo);
+    await file.attach();
+    expect(content()?.textContent).toContain("one = 1;two = 2;");
+    expect(state.optimistic).toMatchObject({ contents: "one = 1;\ntwo = 2;\n" });
   });
 });
 

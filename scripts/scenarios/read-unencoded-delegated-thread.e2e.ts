@@ -58,7 +58,9 @@ const readOverMcp = Effect.fn("scenario.readOverMcp")(function* (
   return yield* send({
     id: 2,
     method: "tools/call",
-    params: { name: "t3_thread_read", arguments: { threadId } },
+    // SCIENT-FORK:START — Scient MCP tool name.
+    params: { name: "scient_thread_inspect", arguments: { threadId } },
+    // SCIENT-FORK:END
   });
 }, Effect.provide(FetchHttpClient.layer));
 

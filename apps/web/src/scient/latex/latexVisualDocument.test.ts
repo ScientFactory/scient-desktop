@@ -4,6 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   project,
   resave,
+  save,
+  walk,
   expectReversible,
   saveBlocks,
   openWhole,
@@ -729,6 +731,25 @@ describe("owned native source operations", () => {
     expect(change.edit.root).toBeUndefined();
     expect(applyDocumentSourcePatches(source, change.edit.patches)).toBe(change.source);
     expect(change.source).toContain("\\mathbb{R}");
+  });
+
+  // A blank line inside a display does not build.
+  it("empties and refills a display without leaving a blank line inside it", () => {
+    const retex = (tex: string) => (content: JSONContent) => {
+      walk(content).find((node) => node.type === "latexDisplayMath")!.attrs!.tex = tex;
+    };
+    for (const eol of ["\n", "\r\n"]) {
+      const source = document(["Text.", "\\[", "  a + b", "\\]", "After."].join(eol));
+      const emptied = save(source, retex(""))!;
+      expect(emptied).toBe(source.replace(`${eol}  a + b${eol}`, eol));
+      expect(save(emptied, retex("z=1"))).toBe(source.replace("  a + b", "z=1"));
+    }
+    expect(
+      serializeLatexVisualBlock({
+        type: "latexDisplayMath",
+        attrs: { tex: "", wrapper: "bracket" },
+      }),
+    ).toBe("\\[\n\\]");
   });
 
   it("emits a physical-root requirement insertion without swallowing root includes", () => {

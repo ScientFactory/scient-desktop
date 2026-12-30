@@ -1,3 +1,4 @@
+import { useSearchAction } from "../analytics/useSearchAction";
 import { useListState, useRememberListPage } from "./extensionHistory";
 import {
   type ConnectorSummary,
@@ -40,7 +41,7 @@ import { AddYourOwn } from "./AddYourOwn";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { ProviderStoreShelves, StoreEntryRow } from "./ProviderStorePages";
 import { storeProviders } from "./StoreInstall";
-import { ConnectorItem, EntryItem, PluginItem } from "./ExtensionItems";
+import { ConnectorItem, EntryItem, EntrySetupHost, PluginItem } from "./ExtensionItems";
 import {
   BackLink,
   ExtensionsPage,
@@ -82,6 +83,7 @@ function SearchField({
   readonly value: string;
   readonly onChange: (value: string) => void;
 }) {
+  const searchAction = useSearchAction("extensions.search.edited");
   return (
     // A pill: the control radius is a theme variable the input group reads.
     <div className="w-full [--control-radius:9999px] sm:w-72">
@@ -94,7 +96,11 @@ function SearchField({
           aria-label={label}
           placeholder={label}
           value={value}
-          onChange={(event) => onChange(event.currentTarget.value)}
+          onBlur={searchAction.blurred}
+          onChange={(event) => {
+            searchAction.changed(event.currentTarget.value);
+            onChange(event.currentTarget.value);
+          }}
         />
       </InputGroup>
     </div>
@@ -586,7 +592,9 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
 export function DiscoverPage({ kind }: { readonly kind?: ExtensionKind | undefined }) {
   return (
     <ExtensionsPage>
-      <Discover kind={kind} />
+      <EntrySetupHost>
+        <Discover kind={kind} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }
@@ -956,7 +964,9 @@ function Category({ category }: { readonly category: string }) {
 export function CategoryPage({ category }: { readonly category: string }) {
   return (
     <ExtensionsPage>
-      <Category category={category} />
+      <EntrySetupHost>
+        <Category category={category} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }
@@ -990,7 +1000,9 @@ function AllServers({ initialQuery }: { readonly initialQuery: string }) {
 export function AllServersPage({ query = "" }: { readonly query?: string | undefined }) {
   return (
     <ExtensionsPage>
-      <AllServers initialQuery={query} />
+      <EntrySetupHost>
+        <AllServers initialQuery={query} />
+      </EntrySetupHost>
     </ExtensionsPage>
   );
 }

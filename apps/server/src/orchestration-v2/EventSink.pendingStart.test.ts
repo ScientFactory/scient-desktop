@@ -30,6 +30,7 @@ import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
 import { CheckpointScopeId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 
 const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
@@ -271,6 +272,9 @@ it.effect.each(
       "attempt",
       "active-thread",
       "archived",
+      "archived-current-stop",
+      "archived-foreign-stop",
+      "wrong-checkpoint",
       "paired-stop",
     ] as const
   ).map((change) => ({
@@ -552,7 +556,7 @@ it.effect.each(
           },
         ],
       });
-    } else if (change === "active-thread" || change === "archived") {
+    } else if (change === "active-thread" || change.startsWith("archived")) {
       yield* f.sink.write({
         events: [
           {
@@ -565,11 +569,26 @@ it.effect.each(
               ...(change === "active-thread"
                 ? { activeProviderThreadId: ProviderThreadId.make("replacement-thread") }
                 : {}),
-              ...(change === "archived" ? { archivedAt: f.now } : {}),
+              ...(change.startsWith("archived") ? { archivedAt: f.now } : {}),
             },
           },
         ],
       });
+      if (change === "archived-current-stop" || change === "archived-foreign-stop") {
+        yield* outbox.enqueue([
+          pendingStartInterruptEffect({
+            commandId: CommandId.make("stop-on-archive"),
+            threadId: f.thread.id,
+            runId: f.run.id,
+            expectedAttemptId: f.attempt.id,
+            providerThreadId: f.providerThread.id,
+            providerSessionId:
+              change === "archived-current-stop"
+                ? f.providerThread.providerSessionId!
+                : ProviderSessionId.make("wrong-session"),
+          }),
+        ]);
+      }
     } else if (change === "paired-stop") {
       const request = (yield* projection.getThreadProjection(f.thread.id)).turnItems.find(
         (item) => item.id === f.owner.interruptRequestId,
@@ -633,7 +652,9 @@ it.effect.each(
       request: {
         type: "checkpoint.capture" as const,
         runId: f.run.id,
-        scopeId: CheckpointScopeId.make("exact-captured-scope"),
+        scopeId: CheckpointScopeId.make(
+          change === "wrong-checkpoint" ? "wrong-scope" : "exact-captured-scope",
+        ),
       },
     };
     const input = {
@@ -641,7 +662,8 @@ it.effect.each(
       runId: f.run.id,
       activeAttemptId: f.attempt.id,
       expectedStatus: "running" as const,
-      pendingStartOwner: { ...f.owner, effects: [effect] },
+      pendingStartOwner: f.owner,
+      effects: [effect],
       events: [
         {
           id: EventId.make("cancelled-before-native:terminal"),
@@ -656,6 +678,7 @@ it.effect.each(
     const result = yield* f.sink.writeIfRunCurrent(input);
     const shouldCommit = [
       "none",
+      "archived-current-stop",
       "captured-null",
       "retained-exact-ordinal",
       "retained-same-run-exact",

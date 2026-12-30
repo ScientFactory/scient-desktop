@@ -3,7 +3,6 @@ import type { EditorId } from "@t3tools/contracts/editor";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
@@ -13,7 +12,11 @@ import type { DraftId } from "../../composerDraftStore";
 import { getClientSettings } from "../../hooks/useSettings";
 import { lazyPanel } from "../../lib/lazyPanel";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+import {
+  nextFileRevealRequestId,
+  rightPanelHostRef,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 // SCIENT-FORK:START
 import {
@@ -22,7 +25,6 @@ import {
 } from "../../scient/multiWindow/windowPreferences";
 import { renameFileTab } from "../../scient/rightPanel/tabHistory";
 // SCIENT-FORK:END
-import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   closeThreadOverlay,
   makeThreadOverlayAtom,
@@ -30,6 +32,7 @@ import {
 } from "../chat/ChatOverlayHosts";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { isCodeSearchEscape } from "./fileEditorDismissal";
 import { FileLinkOpenerContext } from "./fileLinkOpener";
 import {
   isMarkdownPreviewFile,
@@ -53,7 +56,6 @@ const filePreviewDialogAtom = makeThreadOverlayAtom<{
   readonly line: number | undefined;
   readonly revealRequestId: number;
 }>("file-preview-dialog");
-let lastRevealRequestId = 0;
 
 // SCIENT-FORK:START — the dialog holds no presentation requests, so there are none to clear.
 const NO_REQUEST_HANDLED = () => undefined;
@@ -90,12 +92,12 @@ function refocusOpener({ element, focusVisible }: Opener): false {
 function showFileInDialog(threadKey: string, relativePath: string, line: number | undefined) {
   appAtomRegistry.set(filePreviewDialogAtom, {
     threadKey,
-    value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
+    value: { relativePath, line, revealRequestId: nextFileRevealRequestId() },
   });
 }
 
 /** Focus starts on the header, and only a key press opens the code's search, so pass it on. */
-function passFindToCode(
+export function passFindToCode(
   { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
   keybindings: ResolvedKeybindingsConfig,
 ) {
@@ -135,6 +137,27 @@ export function openFileLinkFromChat(
   showFileInDialog(scopedThreadKey(hostRef), relativePath, line);
 }
 
+function settleDialogFileReveal(
+  threadKey: string,
+  relativePath: string,
+  revealRequestId: number,
+): void {
+  const entry = appAtomRegistry.get(filePreviewDialogAtom);
+  if (
+    entry === null ||
+    entry.threadKey !== threadKey ||
+    entry.value.relativePath !== relativePath ||
+    entry.value.line === undefined ||
+    entry.value.revealRequestId !== revealRequestId
+  ) {
+    return;
+  }
+  appAtomRegistry.set(filePreviewDialogAtom, {
+    threadKey: entry.threadKey,
+    value: { ...entry.value, line: undefined },
+  });
+}
+
 // Anything the dialog's content opens in the side panel (a folder, a diff, a browser tab) would
 // land behind the dialog, so the dialog gives way to it.
 useRightPanelStore.subscribe((state, previous) => {
@@ -155,8 +178,6 @@ useRightPanelStore.subscribe((state, previous) => {
 
 export function FilePreviewDialogHost(props: {
   readonly threadRef: ScopedThreadRef;
-  /** Shown without the thread's side panel, as in a workflow run, so the panel needs its page. */
-  readonly panelOnThreadPage: boolean;
   readonly workspaceRoot: string | undefined;
   readonly projectName: string | null;
   readonly projectId: ProjectId | undefined;
@@ -171,7 +192,8 @@ export function FilePreviewDialogHost(props: {
   // SCIENT-FORK:END
 }) {
   const { threadRef, workspaceRoot, projectName } = props;
-  const file = useThreadOverlay(filePreviewDialogAtom, scopedThreadKey(threadRef));
+  const threadKey = scopedThreadKey(threadRef);
+  const file = useThreadOverlay(filePreviewDialogAtom, threadKey);
   const open = file !== null && workspaceRoot !== undefined && projectName !== null;
   const doc = useOwnerWindow().document;
   const [opener, setOpener] = useState(() => readOpener(doc));
@@ -180,15 +202,8 @@ export function FilePreviewDialogHost(props: {
     setWasOpen(open);
     if (open) setOpener(readOpener(doc));
   }
-  const navigate = useNavigate();
   const openPanelFile = (relativePath: string, line?: number) => {
     useRightPanelStore.getState().openFile(threadRef, relativePath, line);
-    if (props.panelOnThreadPage) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
-    }
   };
   const openInPanel = (relativePath: string, line: number | undefined) => {
     // The panel remembers its own Markdown view; keep the one being read.
@@ -206,7 +221,7 @@ export function FilePreviewDialogHost(props: {
   // SCIENT-FORK:START — a file renamed in the dialog stays open under its new name, as its tab does.
   const followRename = (keepState: boolean) => (fromPath: string, toPath: string) => {
     renameFileTab(threadRef, fromPath, toPath, { keepState });
-    showFileInDialog(scopedThreadKey(threadRef), toPath, undefined);
+    showFileInDialog(threadKey, toPath, undefined);
   };
   // SCIENT-FORK:END
   return (
@@ -214,11 +229,7 @@ export function FilePreviewDialogHost(props: {
       open={open}
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
-        // An Escape used in the code's search box closed the search. The code text marks every
-        // Escape as used, even with nothing to close, so that alone must not keep the file open.
-        const [source = null] = eventDetails.event.composedPath();
-        const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
-        if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
+        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event))
           return eventDetails.cancel();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
@@ -263,6 +274,9 @@ export function FilePreviewDialogHost(props: {
                   relativePath={file.relativePath}
                   revealLine={file.line ?? null}
                   revealRequestId={file.revealRequestId}
+                  onSettleReveal={(relativePath, revealRequestId) =>
+                    settleDialogFileReveal(threadKey, relativePath, revealRequestId)
+                  }
                   onOpenFile={(path) => openFileLinkFromChat(threadRef, path, undefined)}
                   onNavigateFolder={(path) => openPanelFile(path || ".")}
                   folderTrail={undefined}

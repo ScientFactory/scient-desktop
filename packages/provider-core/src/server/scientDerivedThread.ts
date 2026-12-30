@@ -6,6 +6,7 @@ import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV
  * its opens, list position and snooze wake, which T3's fork resets too.
  */
 export const SCIENT_DERIVED_THREAD_RESETS = {
+  settleOnMerge: undefined,
   opens: null,
   activeOrderKey: null,
   lastSnoozeWakeAt: null,

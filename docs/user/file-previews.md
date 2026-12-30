@@ -6,6 +6,11 @@ first. You can edit an existing text file in another folder directly in Files.
 Changes save to the original file on the connected computer. Its folder stays
 outside the project. HTML links open in the integrated browser.
 
+Ask an agent to open a project file in the desktop app, for example “Open
+manuscript.docx.” Scient selects the file in the conversation’s side panel,
+reusing its tab if it’s already open. If the agent can’t confirm the tab opened,
+it gives you a link. Name the other app if you want to open the file there.
+
 Files linked in chat open in the side panel. To open them in a dialog over the chat instead, change
 **Settings → Chat → Open file links in**. In the dialog, **Open in panel** moves the file to the
 side panel.
@@ -262,7 +267,54 @@ not yet relocate an already open file automatically.
 - If the integrated browser is unavailable or an HTML preview fails, Scient
   opens the source instead.
 
-Word (`.docx`) and PowerPoint (`.pptx`) files open in a reader with the PDF reader's
+Open a project Word file (`.docx`) to edit it in the side panel. Changes save automatically.
+Beside the filename, choose **Editing**, **Suggesting** or **Viewing**. The speech bubble
+shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scroll to zoom.
+Click the zoom percentage and choose **Automatic** to follow panel size again.
+
+To move text, select it and drag from inside the selection. To copy it, hold
+**Option** on macOS or **Ctrl** on Windows and Linux while dragging. A copy
+leaves comments on the original text. To move a bookmarked phrase, select
+the whole phrase in **Editing** mode. Drop whole paragraphs at the start of
+another paragraph to keep their formatting.
+
+Drop beside a link or form field. Dropping inside one could strip formatting,
+citations or footnotes, so Scient leaves the text in place. Keep both ends
+of the drag outside multi-paragraph fields such as a generated bibliography.
+If the source paragraph contains a tracked move, accept or reject that move
+before dragging text from the paragraph.
+Scient also stops moves that would lose a discussion, break a bookmark or
+section, or accept a pending suggestion. A hidden bookmark may mark the target
+of a cross-reference. If another writer changes the document during a drag,
+check the selection and try again.
+
+On the formatting bar, **Insert** adds tables, images, footnotes, page breaks and other items.
+For a table, choose **Insert → Table**. Move toward the edge of the grid to expand it
+from 8 × 8 to 15 × 15. The number of columns comes first. Click a square to insert the table.
+Use the alignment icon next to **Insert** to change alignment or text direction. Choose
+**Line spacing options** there to adjust paragraph and line spacing. For Hebrew, choose
+**Right-to-left text** for reading order and **Align Right** for the right margin.
+Click the font color or highlighter icon to open its palette, then pick a color to apply it.
+When there’s room, the line spacing button appears on the main bar. Choose **…** to see
+the remaining tools. They stay open while you type. Choose **…** again or press **Escape**
+to hide them. If a menu is open, **Escape** closes that menu first.
+
+To change a project PowerPoint file (`.pptx`), choose **Edit** in the reader.
+Click a text box to type. Press **Escape** to finish typing. Drag the top handle
+to move an object or its corner to resize it. The toolbar adds slides, text
+boxes and pictures. Open **…** for more tools, including duplicate, move and
+delete slide. Decks with sections or custom shows keep their existing slide
+list. Speaker notes, tables, charts and some complex objects are
+view-only. Check slide layout and fonts in PowerPoint before presenting.
+
+Press **⌘S** on macOS or **Ctrl+S** on Windows and Linux to save to the same
+project file. Choose **Done** to return to the reader. If you leave a draft,
+choose **Recover edits** on the same device. If the project file changed
+elsewhere, choose **Download edited copy** to keep your work separately.
+**Done** followed by **Discard** removes the local draft. If local recovery is
+unavailable, save or download a copy before closing.
+
+PowerPoint files (`.pptx`) and Word files in the read-only preview use the PDF reader's
 controls: the page number and steps, zoom (buttons, pinch, the PDF reader's zoom keys,
 **Fit width** and actual size), a sidebar of pages, and search (**⌘F**), which marks every
 match. Their text can be

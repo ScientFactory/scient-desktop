@@ -712,7 +712,7 @@ export const make = Effect.gen(function* () {
       (handle) =>
         Effect.gen(function* () {
           if (handle === null) return absentResult;
-          const stat = yield* Effect.tryPromise({
+          const statHandle = Effect.tryPromise({
             try: () => handle.stat(),
             catch: (cause) =>
               new WorkspaceFileSystemOperationError({
@@ -724,34 +724,65 @@ export const make = Effect.gen(function* () {
                 cause,
               }),
           });
-          if (!stat.isFile()) {
-            return yield* new WorkspacePathNotFileError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-
-          const bytesToRead = Math.min(stat.size, maxBytes);
-          const buffer = Buffer.alloc(bytesToRead);
+          let stat = yield* statHandle;
+          let fileBytes: Buffer = Buffer.alloc(0);
           let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
+          // A file another program is still writing is read again: a torn read
+          // is no revision to edit against. Publication rechecks every byte.
+          for (let attempt = 0; ; attempt++) {
+            if (!stat.isFile()) {
+              return yield* new WorkspacePathNotFileError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+              });
+            }
+            const bytesToRead = Math.min(stat.size, maxBytes);
+            const buffer = Buffer.alloc(bytesToRead);
+            offset = 0;
+            while (offset < bytesToRead) {
+              const { bytesRead } = yield* Effect.tryPromise({
+                try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
+                catch: (cause) =>
+                  new WorkspaceFileSystemOperationError({
+                    workspaceRoot: input.cwd,
+                    relativePath: input.relativePath,
+                    resolvedPath: realTargetPath,
+                    operationPath: realTargetPath,
+                    operation: "read",
+                    cause,
+                  }),
+              });
+              if (bytesRead <= 0) break;
+              offset += bytesRead;
+            }
+            fileBytes = buffer.subarray(0, offset);
+            const after = yield* statHandle;
+            const torn =
+              offset !== bytesToRead ||
+              after.size !== stat.size ||
+              after.mtimeMs !== stat.mtimeMs ||
+              after.ctimeMs !== stat.ctimeMs;
+            if (!torn) break;
+            if (attempt === 3) {
+              // Still being written. A paper or bibliography is edited where the author's text
+              // wins over the file, so it waits for the next change. Any other file, such as a
+              // growing log, is shown as it stands: its revision is of these bytes, and a save
+              // against it is refused unless the file holds exactly them.
+              if (!/\.(?:tex|latex|ltx|md|markdown|bib)$/iu.test(input.relativePath)) break;
+              return yield* new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause: new Error("The file kept changing while it was read."),
+              });
+            }
+            // The first repeat is immediate: one finished write is the usual case.
+            if (attempt > 0) yield* Effect.sleep("25 millis");
+            stat = after;
           }
-          const fileBytes = buffer.subarray(0, offset);
           const truncated = stat.size > maxBytes;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
@@ -759,12 +790,17 @@ export const make = Effect.gen(function* () {
               relativePath: input.relativePath,
               resolvedPath: realTargetPath,
             });
-          if (fileBytes.includes(0)) return yield* binaryFileError();
+          const base64 = input.encoding === "base64";
+          if (!base64 && fileBytes.includes(0)) return yield* binaryFileError();
           // Fatal decoding rejects invalid UTF-8, since U+FFFD contents would corrupt the file on save.
           // Streaming decode drops a character the byte limit split, instead of rejecting it.
           const contents = yield* Effect.try({
             try: () =>
-              new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, { stream: truncated }),
+              base64
+                ? fileBytes.toString("base64")
+                : new TextDecoder("utf-8", { fatal: true }).decode(fileBytes, {
+                    stream: truncated,
+                  }),
             catch: binaryFileError,
           });
           return {
@@ -1157,10 +1193,11 @@ export const make = Effect.gen(function* () {
       (yield* fileSystem.exists(realTargetPath).pipe(Effect.orElseSucceed(() => false)));
     // readFile decodes the BOM away, so an editor save would otherwise drop it from the file.
     const keepsBom =
-      decided ??
-      (replacesFile &&
-        !input.contents.startsWith(UTF8_BOM) &&
-        (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath))));
+      input.encoding !== "base64" &&
+      (decided ??
+        (replacesFile &&
+          !input.contents.startsWith(UTF8_BOM) &&
+          (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)))));
     if (input.mutationId !== undefined && decided === undefined) {
       bomDecisions.set(input.mutationId, keepsBom);
       if (bomDecisions.size > 512) bomDecisions.delete(bomDecisions.keys().next().value!);
@@ -1258,6 +1295,7 @@ export const make = Effect.gen(function* () {
     discardFileVersion,
     withSettledFileRead,
     getMutationEpoch,
+    watchOutsideReads,
     withWorkspacePublicationFence,
     withSettledWorkspaceRead,
     resolveFileMutation,
@@ -1285,6 +1323,7 @@ export const make = Effect.gen(function* () {
     discardFileVersion,
     withSettledFileRead,
     getMutationEpoch,
+    watchOutsideReads,
     withWorkspacePublicationFence,
     withSettledWorkspaceRead,
     resolveFileMutation,

@@ -1,0 +1,133 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
+import { useLayoutEffect } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { act, render } from "../../../test/render";
+import type { MarkdownPersistenceRegistryState } from "../markdownEditor/persistence/markdownPersistenceRegistry";
+import {
+  useMarkdownPersistenceGuards,
+  useMarkdownPersistenceNavigationGuards,
+  useSelectedFilePending,
+} from "../markdownEditor/persistence/useMarkdownPersistenceGuards";
+import { usePendingSurfaceDeparture } from "./usePendingSurfaceDeparture";
+
+function createRegistry() {
+  let files: MarkdownPersistenceRegistryState[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => files,
+    flushTarget: vi.fn(async () => true),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    publish(file: MarkdownPersistenceRegistryState) {
+      files = [file];
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+it("keeps chat still and the panel current while a live document blocks close and navigation", async () => {
+  const registry = createRegistry();
+  const workspace = { environmentId: EnvironmentId.make("one"), cwd: "/test" };
+  const file = { ...workspace, relativePath: "paper.tex", pending: false, attention: false };
+  const id = "file:paper.tex";
+  registry.publish(file);
+  const rendered = vi.fn();
+  const attention = vi.fn();
+  const close = vi.fn();
+  const navigate = vi.fn();
+  let depart!: ReturnType<typeof usePendingSurfaceDeparture>;
+  let leave!: ReturnType<typeof usePendingSurfaceDeparture>;
+  function Chat() {
+    const surface = useMarkdownPersistenceGuards(
+      {
+        ...workspace,
+        idKind: "surface",
+        observePending: false,
+        genericPendingIds: new Set(["file:other.txt"]),
+        onAttention: attention,
+      },
+      registry,
+    );
+    const global = useMarkdownPersistenceNavigationGuards(
+      {
+        ...workspace,
+        genericPendingByWorkspace: new Map(),
+      },
+      registry,
+    );
+    const localRun = usePendingSurfaceDeparture(
+      surface.pendingSurfaceIds,
+      surface.departureOptions,
+    );
+    const globalRun = usePendingSurfaceDeparture(global.pendingSurfaceIds, global.departureOptions);
+    useLayoutEffect(() => {
+      depart = localRun;
+      leave = globalRun;
+      rendered();
+    });
+    return <span>{surface.attentionSurfaceIds.has(id) ? "attention" : "ok"}</span>;
+  }
+  const panelAttention = vi.fn();
+  const closePanel = vi.fn();
+  const commits = vi.fn();
+  let departPanel!: ReturnType<typeof usePendingSurfaceDeparture>;
+  function Panel() {
+    const selected = useSelectedFilePending(workspace, id, registry);
+    const paths = useMarkdownPersistenceGuards(
+      {
+        ...workspace,
+        idKind: "path",
+        genericPendingIds: new Set(),
+        onAttention: panelAttention,
+      },
+      registry,
+    );
+    const run = usePendingSurfaceDeparture(paths.pendingSurfaceIds, paths.departureOptions);
+    useLayoutEffect(() => {
+      departPanel = run;
+      commits(
+        selected,
+        paths.pendingSurfaceIds.has(file.relativePath),
+        paths.attentionSurfaceIds.size,
+      );
+    });
+    return null;
+  }
+  await using view = await render(
+    <>
+      <Chat />
+      <Panel />
+    </>,
+    { router: false },
+  );
+  rendered.mockClear();
+  await act(async () => registry.publish({ ...file, pending: true }));
+  expect(rendered).not.toHaveBeenCalled();
+  expect(depart([id], close)).toBe(false);
+  expect(leave([projectFileOperationKey(file)], navigate)).toBe(false);
+  expect(registry.flushTarget).toHaveBeenCalledTimes(2);
+  expect(close).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+  await act(async () => registry.publish(file));
+  expect(rendered).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(navigate).toHaveBeenCalledTimes(1);
+  await act(async () => registry.publish({ ...file, pending: true }));
+  expect(commits).toHaveBeenLastCalledWith(true, true, 0);
+  expect(departPanel([file.relativePath], closePanel)).toBe(false);
+  await act(async () => {
+    expect(depart([id], close)).toBe(false);
+    registry.publish({ ...file, pending: true, attention: true });
+  });
+  expect(attention).toHaveBeenCalledWith(id);
+  expect(panelAttention).toHaveBeenCalledWith(file.relativePath);
+  expect(view.container.textContent).toContain("attention");
+  expect(commits).toHaveBeenLastCalledWith(true, true, 1);
+  await act(async () => registry.publish(file));
+  expect(commits).toHaveBeenLastCalledWith(false, false, 0);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(closePanel).not.toHaveBeenCalled();
+});

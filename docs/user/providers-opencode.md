@@ -102,7 +102,7 @@ After upgrading OpenCode or changing its login or configuration outside Scient, 
 detects the new version and settings. Changing the provider's configuration in Scient also replaces
 that provider connection.
 
-On mobile, open the thread settings and select **Refresh models**. The control stays disabled while
+On mobile, pull down on **Settings → Providers** to refresh provider status. To refresh models in a thread, open its settings and select **Refresh models**. The control stays disabled while
 the refresh runs and shows an error if the refresh fails.
 
 OpenCode reads credential changes on each model-list request. Native OpenCode configuration files

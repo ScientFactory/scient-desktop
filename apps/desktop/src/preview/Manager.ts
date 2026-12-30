@@ -22,6 +22,9 @@ import {
   watchSignInPopup,
 } from "../scient/browser/googleSignInRecovery.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Browser: the downloads list.
+import { BrowserDownloads } from "../scient/browser/BrowserDownloads.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: a trackpad pinch zooms the preview tab.
 import { pinchZoomFactor, watchPinchZoom } from "../scient/browser/pinchZoom.ts";
 // SCIENT-FORK:END
@@ -66,16 +69,7 @@ import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutom
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
-import {
-  BrowserWindow,
-  ClipboardItem,
-  app,
-  type Session,
-  clipboard,
-  nativeImage,
-  shell,
-  webContents,
-} from "electron";
+import { BrowserWindow, type Session, nativeImage, shell, webContents } from "electron";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -101,6 +95,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -117,7 +112,6 @@ import { captureGuestScreenshot } from "./GuestCapture.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
-import { copyDownloadToDirectory } from "./DownloadCopy.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
   ANNOTATION_SEND_ENABLED_CHANNEL,
@@ -1888,6 +1882,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
       syncMenuShortcuts(wc, input);
       const host = previewOwner(wc);
+      const currentMainWindow = hostWindows.hostOf(wc);
       const forwarded =
         input.type === "keyDown" &&
         !input.isComposing &&
@@ -1902,6 +1897,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           shiftKey: input.shift,
           altKey: input.alt,
         });
+      if (
+        hostPlatform !== "darwin" &&
+        input.type === "keyDown" &&
+        input.key === "F11" &&
+        !input.control &&
+        !input.meta &&
+        !input.shift &&
+        !input.alt &&
+        currentMainWindow &&
+        host === currentMainWindow.webContents &&
+        holdsKeyboardFocus(wc) &&
+        (input.isAutoRepeat || !forwarded || currentMainWindow.isFullScreen())
+      ) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) currentMainWindow.setFullScreen(!currentMainWindow.isFullScreen());
+        return;
+      }
       if (forwarded && host) {
         // The page keeps these keys. Only the main-frame preload can report one it
         // left unhandled, so a focused iframe (e.g. Google Docs' input) keeps its own find or zoom.
@@ -2643,6 +2655,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     yield* leaveBusyPage(wc);
     leavingGuests.add(wc.id);
+    browserHost.personTookPage(wc);
     if (wc.getURL() === url) {
       yield* attempt({ operation: "navigate.reload", tabId, webContentsId: wc.id }, () =>
         wc.reload(),
@@ -2678,6 +2691,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* leaveBusyPage(wc);
     yield* attempt({ operation, tabId, webContentsId: wc.id }, () => {
       leavingGuests.add(wc.id);
+      browserHost.personTookPage(wc);
       use(wc);
     });
   });
@@ -2718,7 +2732,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const webContentsId = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.webContentsId;
     if (webContentsId == null) return;
     const wc = webContents.fromId(webContentsId);
-    if (!wc || wc.isDestroyed() || !wc.isDevToolsOpened()) return;
+    if (!wc || wc.isDestroyed()) return;
+    // No isDevToolsOpened() check: it is false while DevTools is opening, and this cancels that.
     yield* attempt({ operation: "closeDevTools", tabId, webContentsId }, () => wc.closeDevTools());
   });
 
@@ -4176,14 +4191,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (image.isEmpty()) {
       return yield* new PreviewArtifactImageLoadError({ artifactPath: resolvedPath });
     }
-    yield* attemptPromise(
-      { operation: "copyArtifactToClipboard.write", artifactPath: resolvedPath },
-      () =>
-        clipboard.write([
-          new ClipboardItem({
-            "image/png": new Blob([Uint8Array.from(image.toPNG())], { type: "image/png" }),
+    yield* writeClipboardPng(image.toPNG()).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PreviewOperationError({
+            operation: "copyArtifactToClipboard.write",
+            artifactPath: resolvedPath,
+            cause,
           }),
-        ]),
+      ),
     );
   });
 
@@ -4797,35 +4813,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
   const passkeys = yield* PreviewPasskeys.PreviewPasskeys;
   const downloadSessions = new WeakSet<Electron.Session>();
-  const path = yield* Path.Path;
-  const copyToDownloads = Effect.fn("PreviewManager.copyToDownloads")(function* (
-    source: string,
-    fileName: string,
-  ) {
-    const target = yield* copyDownloadToDirectory(source, fileName, app.getPath("downloads")).pipe(
-      Effect.provideService(Path.Path, path),
-    );
-    shell.showItemInFolder(target);
-  });
-  const placeServerDownloads = (session: Electron.Session) => {
+  // SCIENT-FORK:START — Scient Browser: a person's downloads are listed and saved by one service.
+  const downloads = yield* BrowserDownloads;
+  const placeServerDownloads = (session: Electron.Session, scope = "shared", persistent = true) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
-    session.on("will-download", (_event, item, source) => {
-      browserHost.placeDownload(
-        source,
-        item,
-        // SCIENT-FORK
-        browserHost.humanStartedDownload(source, item)
-          ? (savePath, fileName) =>
-              copyToDownloads(savePath, fileName).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("preview download copy failed", { cause: error }),
-                ),
-              )
-          : undefined,
-      );
-    });
+    downloads.follow(session, { key: scope, persistent }, browserHost);
   };
+  // SCIENT-FORK:END
 
   const operations = yield* makeNativeOperations(
     environment.browserArtifactsDir,
@@ -4851,7 +4846,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         // SCIENT-FORK:START — Scient Accounts: bind capture to the session's profile identity.
         rememberAccountsSession(session, scope, persistent, namespace);
         // SCIENT-FORK:END
-        placeServerDownloads(session);
+        // SCIENT-FORK
+        placeServerDownloads(session, scope, persistent);
         passkeys.installSessionHandlers(session);
         return session;
       },

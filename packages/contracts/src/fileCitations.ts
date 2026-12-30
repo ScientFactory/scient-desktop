@@ -2,6 +2,7 @@ import { PdfTarget } from "@scientfactory/document-artifacts";
 import * as Schema from "effect/Schema";
 import { AssistantCitation } from "./assistantCitations.ts";
 import { EnvironmentId, ThreadId, NonNegativeInt } from "./baseSchemas.ts";
+import { WordAnchor } from "./scientOffice.ts";
 import { ChatAttachmentId } from "./chatAttachment.ts";
 
 const Offset = NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER));
@@ -191,7 +192,12 @@ const officeRows = {
  * file is a workspace file, or a chat attachment sent to the quote's thread.
  */
 export const OfficeCitation = Schema.Union([
-  Schema.Struct({ ...officeQuoteFields, ...officeWorkspaceFile, ...officePage }),
+  Schema.Struct({
+    ...officeQuoteFields,
+    ...officeWorkspaceFile,
+    ...officePage,
+    word: Schema.optionalKey(WordAnchor),
+  }),
   Schema.Struct({ ...officeQuoteFields, ...officeAttachmentFile, ...officePage }),
   Schema.Struct({ ...officeQuoteFields, ...officeWorkspaceFile, ...officeCells }),
   Schema.Struct({ ...officeQuoteFields, ...officeAttachmentFile, ...officeCells }),

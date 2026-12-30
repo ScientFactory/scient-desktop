@@ -39,7 +39,6 @@ const EXTRA_OWNERS = [
   [/^apps\/web\/src\/session-logic\.ts$/, ["t3"]],
   [/^apps\/web\/public\/\.well-known\//, ["@t3tools/mobile"]],
   [/^apps\/web\/src\/assets\//, ["@t3tools/mobile"]],
-  [/^apps\/mobile\/src\/lib\/threadActivity\.ts$/, ["t3"]],
   [/^packages\/client-runtime\/src\/state\//, ["t3"]],
   // SCIENT-FORK:END
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
@@ -55,12 +54,18 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
     ["@t3tools/mobile-nitro"],
   ],
+  [
+    /^apps\/mobile\/modules\/t3-native-controls\/android\/src\/main\/java\/com\/t3tools\/media\//,
+    ["@t3tools/mobile-nitro"],
+  ],
 ];
 // SCIENT-FORK:START — test-only reverse-seam consumers included in `affected` for local testing
 // without expanding hosted `release_smoke` ownership.
 const TEST_ONLY_EXTRA_OWNERS = [
   [/^apps\/web\/src\/lib\/diffRendering\.ts$/, ["@t3tools/shared"]],
   [/^apps\/desktop\/src\/ipc\/DesktopIpcHandlers\.ts$/, ["@t3tools/web"]],
+  [/^apps\/desktop\/src\/i18n\/translations\/he\.json$/, ["@t3tools/web"]],
+  [/^packages\/client-runtime\/src\/work-log\/threadFeed\.ts$/, ["t3"]],
 ];
 // SCIENT-FORK:END
 const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
@@ -69,11 +74,35 @@ const RUST_INPUT =
   /(?:^|\/)(?:[^/]+\.rs|Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?)$|(?:^|\/)\.cargo\//;
 // SCIENT-FORK:END
 
+// These tests read other packages without declaring dependencies.
+const TEST_ONLY_DEPS = {
+  // Evals import the server's source to test its real model-facing text, and each client's search
+  // order to test where results land.
+  "@t3tools/evals": [
+    "t3",
+    "@t3tools/client-runtime",
+    "@t3tools/mobile",
+    "@t3tools/mobile-nitro",
+    "@t3tools/web",
+  ],
+  "@t3tools/provider-pi": ["@t3tools/client-runtime"],
+  "@t3tools/scripts": [
+    "@t3tools/desktop",
+    "@t3tools/mobile",
+    "@t3tools/web",
+    "t3",
+    "@t3tools/provider-cursor",
+  ],
+};
 // The server bundles the web build without importing it.
 const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.pnpmfile\.cjs$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
+
+// The vendored terminal library, and what builds it or checks it.
+const GHOSTTY =
+  /^native\/libghostty-vt\/|^packages\/terminal-ghostty\/src\/vendor\/|^apps\/mobile\/modules\/t3-terminal\/(Vendor|scripts|android\/src\/main\/jniLibs)\/|^apps\/web\/scripts\/(build-libghostty-wasm\.sh|ghostty-write-pty\.zig)$|^\.github\/scripts\/ghostty-binaries\.sh$/;
 
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
@@ -81,15 +110,43 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/contracts",
   "@t3tools/desktop",
   "@t3tools/evals",
+  "@t3tools/issue-tracker-jira",
+  "@t3tools/issue-tracker-linear",
+  "@t3tools/marketing",
   "@t3tools/mobile",
+  "@t3tools/mobile-nitro",
   "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/provider-acp",
+  "@t3tools/provider-acp-registry",
+  "@t3tools/provider-copilot",
   "@t3tools/provider-core",
   "@t3tools/provider-cursor",
+  "@t3tools/provider-fx",
+  "@t3tools/provider-kiro",
+  "@t3tools/provider-muse",
   "@t3tools/provider-opencode",
+  "@t3tools/provider-pi",
+  "@t3tools/provider-testing",
+  "@t3tools/secret-provider-core",
+  "@t3tools/secret-provider-onepassword",
   "@t3tools/shared",
+  "@t3tools/source-control-azure-devops",
+  "@t3tools/source-control-bitbucket",
+  "@t3tools/source-control-bitbucket-data-center",
+  "@t3tools/source-control-core",
+  "@t3tools/source-control-cursor-origin",
+  "@t3tools/source-control-forgejo",
+  "@t3tools/source-control-gitcafe",
   "@t3tools/source-control-github",
   "@t3tools/source-control-gitlab",
+  "@t3tools/source-control-tanstack-source",
+  "@t3tools/ssh",
+  "@t3tools/status",
+  "@t3tools/tailscale",
+  "@t3tools/task-cache",
+  "effect-acp",
   "@t3tools/web",
+  "effect-codex-app-server",
   "t3code-relay",
 ]);
 
@@ -233,6 +290,9 @@ function decide(files, packages, full, context = null) {
       }
     }
     scriptsChanged = affected.has("@t3tools/scripts");
+    for (const [name, deps] of Object.entries(TEST_ONLY_DEPS)) {
+      if (deps.some((dep) => affected.has(dep))) affected.add(name);
+    }
     // SCIENT-FORK:START — add test-only reverse-seam consumers without affecting release_smoke.
     for (const file of files ?? []) {
       for (const [pattern, names] of TEST_ONLY_EXTRA_OWNERS) {
@@ -258,6 +318,7 @@ function decide(files, packages, full, context = null) {
       // SCIENT-FORK:END
       rust: everything || rust,
       release_smoke: scriptsChanged,
+      ghostty: everything || files === null || files.some((file) => GHOSTTY.test(file)),
       // SCIENT-FORK:START — main is the full backstop, including native static analysis.
       mobile_native: needsMobileNative(files, packages, full, context),
       // SCIENT-FORK:END

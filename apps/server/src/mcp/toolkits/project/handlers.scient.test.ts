@@ -12,6 +12,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as GitWorkflow from "../../../git/GitWorkflowService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -232,7 +233,7 @@ it.effect(
           const folders = ManagedProjectFolders.layerWithOptions({
             namedProjectsEnabled,
             scientProjects: true,
-          });
+          }).pipe(Layer.provide(SqlitePersistence.layerMemory));
           const toolkit = yield* ProjectToolkit.pipe(
             Effect.provide(
               McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(

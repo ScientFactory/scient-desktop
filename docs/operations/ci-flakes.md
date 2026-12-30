@@ -97,16 +97,43 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `Edge did not request the page within 45 s` or `Error: Test timed out in 120000ms.` with no page request in the Edge window abort logs.     | [PR on 2026-11-14](https://github.com/ScientFactory/scient-desktop/actions/runs/43543762156) (1), [PR on 11-30](https://github.com/ScientFactory/scient-desktop/actions/runs/46507323217/job/142161488845) (2, first request after F5, attempt 2 passed). Closed on 12-07. [Queue on 12-11](https://github.com/ScientFactory/scient-desktop/actions/runs/48810540234/job/150072724507) removed #1229 (3).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Listed. Two page loads after the stall probe make the first launch inconclusive. #1366 removes the reload and second launch and retains the same 45 s limit as Chrome. Startup delay unresolved. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`                     | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+### December 30, 2026
+
+- Test Web 4 › Test › `MarkdownCopy.browser.test.tsx` › copies a code block through the execCommand fallback.
+  In the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481)
+  the button read `Copy code` when the test looked for `Copied`. The click took 1,711 ms. The feedback lasts
+  1,200 ms. The [PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/52687122232/job/163055008011)
+  passed with identical web code, and both tests passed locally on queue commit `4d75c7c8cf8`.
+  In a local Chromium check, the copy succeeded and the label reverted before a delayed assertion at
+  1,711 ms. This could explain the failure. The queue trace does not show when the click took effect.
+  The web test harness team owns checking the feedback independently of the click round trip.
+
+### December 28, 2026
+
+- Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
+  Tests exceed 15 s. Seven PR runs since 2026-12-27, four of them on #1676. Three passed on the same commit:
+  [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160987833731)),
+  [52147229036](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161249685968)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568)) and
+  [52299775707](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161744250497)
+  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161750752498)). CI owns finding what is slow.
+- Lint › Test CI selection and workflow coverage.
+  The step hung until the 10-minute limit in PR runs
+  [51509562246](https://github.com/ScientFactory/scient-desktop/actions/runs/51509562246/job/159187463343) and
+  [52171143890](https://github.com/ScientFactory/scient-desktop/actions/runs/52171143890/job/161326306725).
+  Both jobs left an `unzip` process behind. CI owns finding why it does not end.
+
 ### December 24, 2026
 
 - Lint › Check › `vpr check`.
   The [queue job for #1629](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159672437553) hit its 10-minute limit during this step. GitHub retained the timeout annotation but no job log.
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159681000874) passed on the same queue commit (`3f948f5a5a8`). The step took 2 min 46 s and the full job took 6 min 43 s.
-  CI owns investigating the slowdown if it recurs. The cause is still open.
-- Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
-  After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
-  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
-  Chat owns tracing when the retry subscribes relative to the Stop button disappearing. The cause is still open.
+  From 2026-12-23 to 12-28 thirteen jobs in twelve runs stopped in this step and lost their runner, two of them in the queue. The latest is
+  [PR run 52359127069](https://github.com/ScientFactory/scient-desktop/actions/runs/52359127069/job/161946358864). The step then used
+  [13.6 to 14.7 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52229990667) of the runner's 16. The lint tool update in #1717
+  cut that to [about 7.5 GB](https://github.com/ScientFactory/scient-desktop/actions/runs/52454654372) on 2026-12-29. Running out of memory is
+  the likely cause, not proven. CI owns closing this if no run that contains #1717 loses its runner by 2027-01-05.
 
 ### December 18, 2026
 
@@ -127,11 +154,9 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   [50005281625](https://github.com/ScientFactory/scient-desktop/actions/runs/50005281625/job/154141271586) (cancelled later)
   and [50006972674](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154147461181).
   The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154173050639).
+  It failed again in [52073103041](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161012409056) on 2026-12-27 and
+  [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161017880024).
   Files owns tracing the refusal, the missing and binary reads and the notice shown.
-- Test Web 4 › Test › `LatexVisualEditor.openingTyping.browser.test.tsx` › types where a click placed the caret, though blocks load above it.
-  The source lacked `Line0146 XYZalpha` in [one PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154547374871).
-  [Web 4 passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50122116371/job/154560935925).
-  Visual owns tracing click position and selection while loading. The separate Web 10 failure persisted.
 
 ### December 16, 2026
 
@@ -141,34 +166,43 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   All 167 tests passed on the [same commit](https://github.com/ScientFactory/scient-desktop/actions/runs/49834135782/job/153557655966).
   Storage owns tracing which command held the nested checkout's index lock during inspection.
 
-### Web checkout
-
-On 2026-12-14, [Test Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446439)
-failed during checkout with `fatal: protocol error: bad pack header` followed by
-`could not fetch 5cd0f339022830f2ab26bf4d7d9d34ace2030bcc from promisor remote`.
-No tests ran on that shard. The other eleven web shards checked out the same queue
-commit (`def012626a9b`), including [Test Web 11](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446412).
-Web CI owns investigation of repeated Git fetch failures. Checkout failures block
-the queue and cannot be quarantined.
-
-The same Git pack and object errors occurred at checkout in [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/49298775669/job/151685424143)
-and [Document Lab on Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/49316884305/job/151749951979)
-on 2026-12-14. Earlier matches were [Web 9 on 12-12](https://github.com/ScientFactory/scient-desktop/actions/runs/49038203319/job/150838085361)
-and [Document Lab on 12-13](https://github.com/ScientFactory/scient-desktop/actions/runs/49173069896/job/151268248389).
-All four passed on the second attempt. Five jobs across five runs including Web 12.
-
-On 2026-12-18 the same bad pack header and object appeared on
-[Document Lab Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/50313450190/job/155197558111) (6, receive timeout)
-in a cancelled PR run, then in another PR’s second attempt on [Server 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420241720)
-and [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420240726) (7, both connections closed).
-That run's [first Server 12 checkout](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155412844369) and
-[Test 2 in another run](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155434326784) also named the object but failed
-to connect without a bad pack header. The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155443672287).
-On 2026-12-19 [queue Test 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50426212382/job/155590287848) also hit an SSL timeout fetching that object.
-Seven distinct runs with the pack error, nine with the object. The object is the first blob in
-the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
-
 ## Fixed
+
+### December 30, 2026
+
+- Any job › Checkout. GitHub's download of the file contents broke off or went silent. Broken ones failed with
+  `fatal: early EOF`, `bad pack header` or an SSL timeout, then `could not fetch 6350b9784d… from promisor remote`: ten or more
+  runs since 2026-12-12, last on [main](https://github.com/ScientFactory/scient-desktop/actions/runs/52648627287/job/162928287839)
+  on 12-30. Silent ones hung for up to 27 minutes: 20 or more runs since 12-25, some in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593),
+  [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52502090976/job/162426643105)).
+  A sparse checkout downloads contents during `git checkout`, which the action does not retry, and nothing limited
+  a silent connection. Each checkout in CI now ends a download after a minute of silence and names the
+  repository twice, so git asks again. A failure of both downloads still fails the job. The object named
+  is only the first in the tree.
+
+### December 28, 2026
+
+- Test Web 3 › Test › `latexReadingAnchor.browser.test.tsx` › stays still while a formula above it on its page is drawn late.
+  The written line moved 0.74 to 1.07 px where the test allows 0.51. Seven runs from 2026-12-26 to 12-27: two in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52060062499/job/160970980848), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072495229/job/161010455488)) and five on pull requests
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52022510753/job/160849990831), [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52072178371/job/161009469660),
+  [3](https://github.com/ScientFactory/scient-desktop/actions/runs/52074496034/job/161016892732), [4](https://github.com/ScientFactory/scient-desktop/actions/runs/52149723957/job/161258434311),
+  [5](https://github.com/ScientFactory/scient-desktop/actions/runs/52171091386/job/161326269011)).
+  The fault was in the test. It measured from before the key, but only the key makes the editor hold the written line.
+  A layout pass still due at that point moved the line by 0.3 px first. In [40 traced shard runs](https://github.com/ScientFactory/scient-desktop/actions/runs/52230662267)
+  five failed this way, and each held the line within 0.46 px of its place at the key.
+  The three tests that watch the written line now measure from the key, with the same limit. A forced move before the key
+  failed the old tests 5 of 12 times and the new ones none of 12. Removing the hold still fails all three.
+
+### December 26, 2026
+
+- Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
+  After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
+  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
+  The [PR #1668 run](https://github.com/ScientFactory/scient-desktop/actions/runs/51889162191/job/160426346483) failed with `No live subscription for reply-then-queued`.
+  Stop can appear from the sidebar before the chat subscribes. Delaying registration by 750 ms reproduced both failures and the held-message case.
+  All three now wait for the first answer from the chat before publishing updates. The same delay passed with the subscription counts unchanged.
 
 ### December 24, 2026
 

@@ -25,6 +25,22 @@ const policy: ProviderCompatibilityPolicy = {
 };
 
 describe("provider compatibility release scoping", () => {
+  it("keeps Oh My Pi 19 scoped to Desktop builds that can launch it", () => {
+    const status = (t3CodeVersion: string, version: string) =>
+      resolveManifestProviderCompatibility({
+        manifest: ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+        bundled: undefined,
+        driver: ProviderDriverKind.make("omp"),
+        version,
+        t3CodeVersion,
+      })?.status;
+    assert.strictEqual(status("0.6.45", "19.8.16"), "unsupported");
+    assert.strictEqual(status("0.6.46", "18.2.7"), "unsupported");
+    assert.strictEqual(status("0.6.46", "18.2.8"), "supported");
+    assert.strictEqual(status("0.6.46", "19.8.16"), "supported");
+    assert.strictEqual(status("0.6.46", "20.0.0"), "unsupported");
+  });
+
   it("keeps what releases before release scoping resolve from main unchanged", () => {
     // 0.6.17 and earlier apply every fetched policy by literal version match.
     // Changing this fixture changes installed builds; do it only on purpose.

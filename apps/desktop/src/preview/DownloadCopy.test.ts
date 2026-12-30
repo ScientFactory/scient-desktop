@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { copyDownloadToDirectory } from "./DownloadCopy.ts";
+import { copyDownloadToDirectory, handOverDownload } from "./DownloadCopy.ts";
 
 it.layer(NodeServices.layer)("download copies", (it) => {
   it.effect("keeps every concurrent same-name download in a distinct destination", () =>
@@ -80,6 +80,42 @@ it.layer(NodeServices.layer)("download copies", (it) => {
       for (const name of names) {
         expect(yield* fs.readFileString(path.join(downloads, name))).toBe(`owned ${name}`);
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shortens a name too long for the disk, keeping its extension", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const source = path.join(root, "source");
+      yield* fs.writeFileString(source, "new download");
+      // The Downloads folder can be missing too.
+      const downloads = path.join(root, "home", "Downloads");
+      // 180 Hebrew letters are 360 bytes; Linux allows 255.
+      const name = `${"מחקר".repeat(45)}.pdf`;
+      const first = yield* copyDownloadToDirectory(source, name, downloads);
+      const second = yield* copyDownloadToDirectory(source, name, downloads);
+      expect(path.basename(first)).toMatch(/^[א-ת]+\.pdf$/u);
+      expect(path.basename(second)).toMatch(/^[א-ת]+ \(1\)\.pdf$/u);
+      expect(Buffer.byteLength(path.basename(second))).toBeLessThanOrEqual(255);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hands Playwright its own copy, unless its folder is gone", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const source = path.join(root, "source");
+      yield* fs.writeFileString(source, "new download");
+      yield* Effect.promise(() => handOverDownload(source, path.join(root, "guid")));
+      yield* fs.remove(source);
+      expect(yield* fs.readFileString(path.join(root, "guid"))).toBe("new download");
+
+      yield* fs.writeFileString(source, "new download");
+      yield* Effect.promise(() => handOverDownload(source, path.join(root, "gone", "guid")));
+      expect(yield* fs.exists(path.join(root, "gone"))).toBe(false);
     }).pipe(Effect.scoped),
   );
 });

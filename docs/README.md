@@ -40,6 +40,7 @@ require a cosmetic folder migration.
   - [fx](./user/providers-fx.md)
   - [Kiro](./user/providers-kiro.md)
   - [Pi](./user/providers-pi.md)
+  - [GitHub Copilot](./user/providers-copilot.md)
   - [Oh My Pi](./user/providers-omp.md)
   - [ACP registry](./user/providers-acp.md)
   - [Scient Agent](./user/providers-scient-agent.md)
@@ -68,10 +69,12 @@ require a cosmetic folder migration.
 - [Custom frontends on desktop](./user/custom-frontends.md)
 - [SnapShots](./user/snap-shot.md)
 - [Visual replies](./user/html-renders.md)
+- [Link previews](./user/link-previews.md)
 - [Import browser sessions](./user/browser-import.md)
 - [Default browser](./user/default-browser.md)
 - [New browser tab](./user/browser-new-tab.md)
 - [Browser extensions](./user/browser-extensions.md)
+- [Browser downloads](./user/browser-downloads.md)
 - [Devices](./user/devices.md)
 - [Mobile notifications](./user/mobile-notifications.md)
 - [Usage and limits](./user/usage.md)
@@ -135,6 +138,7 @@ Most code changes do not need an internal documentation update; follow the
 - [15 · Testing](./internals/15_testing.md)
 - [16 · Performance regression checks](./internals/16_performance-regressions.md)
 - [17 · Scripts](./internals/17_scripts.md)
+- [18 · Client parity](./internals/18_client-parity.md)
 - [Workspace layout](../AGENTS.md#where-code-lives)
 
 ### Scient internals

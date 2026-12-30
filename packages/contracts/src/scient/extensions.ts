@@ -183,6 +183,11 @@ export const ConnectorAuthSummary = Schema.Union([
     scopes: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
     /** The user supplied their own OAuth client instead of dynamic registration. */
     usesOwnClient: Schema.Boolean,
+    /**
+     * A request was refused though its handshake asks for no sign-in, and it has none yet:
+     * `ConnectorUpdateInput.withoutSignIn` can try it again.
+     */
+    refusedCall: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("credential"),
@@ -253,6 +258,13 @@ export const ConnectorSummary = Schema.Struct({
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
+  /**
+   * How many of `authRevision`'s steps only said a local program's tools changed: a restart, a
+   * new tool list. They say nothing about whose account it is.
+   */
+  toolsRevision: Schema.optional(NonNegativeInt),
+  /** The Accounts rows it signs in with: its key, or a local one's keys and site sign-in. */
+  usesAccounts: Schema.optional(Schema.Array(AccountId)),
   /** Projects whose sessions receive this connector. Shared model with Secrets. */
   availability: GrantScope,
   /** Agents whose sessions receive it; absent means every agent that takes connectors. */
@@ -556,9 +568,15 @@ export const LocalImportableServer = Schema.Struct({
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
 
+/**
+ * A request header's name: an HTTP token (RFC 9110 §5.6.2), at most 64 characters. The server
+ * sends any of them, so forms check a name against this before anything is sent.
+ */
+export const CONNECTOR_HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+
 /** A request header a hosted server needs besides its sign-in or key, such as an organization. */
 export const ConnectorHeaderInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9-]{1,64}$/)),
+  name: TrimmedNonEmptyString.check(Schema.isPattern(CONNECTOR_HEADER_NAME)),
   /** Absent when changing a connector's headers: the saved value stays. */
   value: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
   /** A key: hidden wherever the service repeats it. */
@@ -705,6 +723,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   connectorId: ConnectorId,
   displayName: Schema.optional(ConnectorNameInput),
   enabled: Schema.optional(Schema.Boolean),
+  /** For enabled, availability or agents alone. Use the summary or last update’s `updatedAt`. */
+  ifUpdatedAt: Schema.optional(IsoDateTime),
   availability: Schema.optional(GrantScope),
   /** Only these agents get it; null gives it to every agent again. */
   agents: Schema.optional(Schema.NullOr(ConnectorAgents)),
@@ -718,6 +738,11 @@ export const ConnectorUpdateInput = Schema.Struct({
   headers: Schema.optional(ConnectorHeadersInput),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * A connector with `refusedCall`: check its handshake once and, if it still asks for no
+   * sign-in, use it without one again. No tool call is repeated; the next one says the rest.
+   */
+  withoutSignIn: Schema.optional(Schema.Literal(true)),
   /**
    * `chosen: true`: this project uses this connection for its service; it is made available there
    * and every other connection to the same address is withheld from the project, even while this
@@ -736,6 +761,12 @@ export const ConnectorUpdateInput = Schema.Struct({
   ),
 });
 export type ConnectorUpdateInput = typeof ConnectorUpdateInput.Type;
+
+export const ConnectorUpdateResult = Schema.Struct({
+  ...ExtensionsInventory.fields,
+  /** The version this update wrote. */
+  updatedAt: Schema.optional(IsoDateTime),
+});
 
 /** Undoes the last change to a local connector's folder, or brings a removed one back. */
 export const ConnectorUndoInput = Schema.Struct({ connectorId: ConnectorId });

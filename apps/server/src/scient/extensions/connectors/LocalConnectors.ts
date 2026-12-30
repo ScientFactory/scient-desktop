@@ -259,7 +259,7 @@ const tokenParams = (params: unknown) => {
 };
 
 /** The account id a record's `signIn` names. */
-const signInAccountOf = (local: Pick<LocalLaunchRecord, "signIn">) =>
+export const signInAccountOf = (local: Pick<LocalLaunchRecord, "signIn">) =>
   local.signIn?.startsWith(ACCOUNT_PREFIX) ? local.signIn.slice(ACCOUNT_PREFIX.length) : undefined;
 
 const NO_CREDENTIALS = credentialSet([]);
@@ -989,19 +989,27 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return { ...prepared, cleanup };
   });
 
-  /** Point a plugin's connector at its package's current folders; false when it already is. */
+  /**
+   * Make a plugin's connector start what its package declares now: the command, arguments,
+   * variables and folders. False when it already does.
+   */
   const movePluginProgram = Effect.fn("LocalConnectors.movePluginProgram")(function* (
     local: LocalLaunchRecord,
     target: PluginProgramTarget,
   ) {
     const current = yield* manifestOf(local.directory);
-    const env = current.server.mcp_config?.env ?? {};
-    if (
-      env.PLUGIN_ROOT === target.program.env.PLUGIN_ROOT &&
-      env.PLUGIN_DATA === target.program.env.PLUGIN_DATA
-    )
-      return false;
     const moved = pluginProgramManifest(target, current.display_name ?? target.name);
+    // An edit to the installed package keeps its folders and changes only the rest.
+    const launchOf = (manifest: BundleManifest) => {
+      const config = manifest.server.mcp_config;
+      return JSON.stringify([
+        config?.command,
+        config?.args,
+        Object.entries(config?.env ?? {}).toSorted(),
+        manifestWorkingDirectory(manifest),
+      ]);
+    };
+    if (launchOf(current) === launchOf(moved)) return false;
     yield* writeFolderManifest(
       local.directory,
       { ...moved, name: current.name },
@@ -1010,7 +1018,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return true;
   });
 
-  /** New settings and keys for an existing connector; answers it leaves out are kept. */
+  /**
+   * New settings and keys for an existing connector. Answers it leaves out are kept; a setting
+   * sent empty is cleared.
+   */
   const setup = Effect.fn("LocalConnectors.setup")(function* (
     record: ConnectorRecord,
     input: {
@@ -1033,9 +1044,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     });
     const signIn = yield* chooseSignIn(manifest, local.signIn, input.signIn);
     const { signIn: _signIn, signInNeedsUser: _needsUser, ...rest } = local;
+    const kept = Object.entries(local.settings).filter(
+      ([key]) => !Object.hasOwn(input.settings, key) || isAnswered(input.settings[key]),
+    );
     return {
       ...rest,
-      settings: { ...local.settings, ...settings },
+      settings: { ...Object.fromEntries(kept), ...settings },
       ...(input.startWithEveryChat === undefined
         ? {}
         : { startWithEveryChat: input.startWithEveryChat }),

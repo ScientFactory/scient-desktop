@@ -231,10 +231,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      // SCIENT-FORK: compare canonical paths (macOS temp directories are symlinked).
-      const tempDir = yield* fs
-        .makeTempDirectoryScoped({ prefix: "t3-claude-skills-" })
-        .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+      // Canonicalize the temp root so workspace matches realPath(cwd) while aliasedWorkspace stays a symlink.
+      const tempDir = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
+      );
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
       const nestedWorkspace = path.join(workspace, "packages", "app");

@@ -184,8 +184,8 @@ Its menu has **Sync now** (**Cancel sync** while one runs), **See changes**,
   - LaTeX build leftovers (`.aux`, `.log`, `.synctex.gz`, `.fls`,
     `.fdb_latexmk`, `.out`, `.toc`, `.bbl`);
   - hidden files and anything in a hidden folder, such as `.env`;
-  - Scient's own project files (`AGENTS.md`, `PROJECT.md`) when the linked
-    folder is the project's top.
+  - Scient's own project files (`AGENTS.md`, `PROJECT.md`, `PROGRESS.md`,
+    `MEMORY.md`) when the linked folder is the project's top.
 - **Never sent:** Git's and Scient's own folders, nested repositories, links, Git
   LFS pointers, system and editor droppings (`.DS_Store`, swap files), and new
   files over 50,000,000 bytes (they stay only here, and each sync
@@ -240,7 +240,7 @@ tab says **Overleaf changed since you chose. Choose again.** and shows the
 conflicts as they are now.
 
 While a file has conflict marks, the LaTeX editor says **This file has N
-Overleaf conflicts to settle** instead of a failed build. In the Source view
+Overleaf conflicts to settle** in a band under its header row. In the Source view
 each block is highlighted, with **Use mine**, **Use Overleaf's** and **Keep
 both** above it; each is an ordinary edit, so Undo takes it back. Or edit the
 block yourself and remove the marks. Then sync. Until its marks are gone, that

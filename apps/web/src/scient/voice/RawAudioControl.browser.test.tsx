@@ -133,7 +133,7 @@ it("draws the microphone level in the recording waveform", async () => {
         ownerKey="composer"
         disabled={false}
         presented
-        shortcut={{ keybindings: [], terminalOpen: false, modelPickerOpen: false }}
+        shortcut={{ keybindings: [], terminalOpen: false, isModelPickerOpen: () => false }}
         onBusyChange={() => {}}
         attachAudio={async () => {}}
       />,

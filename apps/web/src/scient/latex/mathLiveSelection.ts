@@ -265,7 +265,17 @@ export function clearMathRectangle(
   });
 }
 
-/** Remove an empty cell's nearest wrapper, preserving its remaining atoms. */
+/** Deleting stops at a cell's edge: rows and columns are removed by their own commands. */
+export function mathDeleteStopsAtCell(math: MathfieldElement, direction: -1 | 1): boolean {
+  const atom = math.selectionIsCollapsed ? mathModel(math)?.at(math.position) : undefined;
+  return Boolean(
+    atom?.parent?.type === "array" &&
+    Array.isArray(atom.parentBranch) &&
+    (direction < 0 ? atom.isFirstSibling : atom.isLastSibling),
+  );
+}
+
+/** Remove an empty slot's nearest wrapper inside its cell, preserving its remaining atoms. */
 export function unwrapEmptyMathCell(math: MathfieldElement): boolean {
   const model = mathModel(math);
   if (!model) return false;
@@ -278,11 +288,10 @@ export function unwrapEmptyMathCell(math: MathfieldElement): boolean {
   let wrapper: MathAtom | null = null;
   while (child.parent && !child.parent.isRoot) {
     const parent: MathAtom = child.parent;
+    if (parent.type === "array") return false;
     if (
       Boolean(mathFormattingScopeCommand(parent)) ||
-      ["array", "genfrac", "surd", "leftright", "overunder", "box", "enclose"].includes(
-        parent.type ?? "",
-      )
+      ["genfrac", "surd", "leftright", "overunder", "box", "enclose"].includes(parent.type ?? "")
     ) {
       const branch = parent.branch?.(child.parentBranch);
       if (branch?.length) {
@@ -308,11 +317,6 @@ export function unwrapEmptyMathCell(math: MathfieldElement): boolean {
   if (!parent.addChildrenAfter || !parent.removeChild) return false;
   const target = wrapper;
   const contents: MathAtom[] = [];
-  if (target.type === "array") {
-    for (let row = 0; row < (target.rowCount ?? 0); row += 1)
-      for (let column = 0; column < (target.colCount ?? 0); column += 1)
-        contents.push(...(target.getCell?.(row, column) ?? []));
-  }
   for (const branch of target.branches ?? []) contents.push(...(target.branch?.(branch) ?? []));
   // Matrix templates use {} for blank cells. Those anonymous groups are
   // empty slots, not expressions to move into the surrounding formula.
@@ -445,6 +449,16 @@ function mathModel(math: MathfieldElement): MathModel | null {
   const model = mathController(math)?.model;
   if (!model || typeof model.at !== "function" || typeof model.offsetOf !== "function") return null;
   return model;
+}
+
+/** A queued insertion needs the actual clicked atom on one side of the caret.
+ * An offset at the end of a fraction is not the end of its denominator. */
+export function mathCaretAtHit(math: MathfieldElement, offset: number, atomId: string): boolean {
+  const model = mathModel(math);
+  if (!model || !atomId || !math.selectionIsCollapsed || math.position !== offset || offset < 0)
+    return false;
+  const left = model.at(offset);
+  return !!left && (left.id === atomId || left.rightSibling?.id === atomId);
 }
 
 function isMathFormattingScope(atom: MathAtom): boolean {

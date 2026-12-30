@@ -165,6 +165,7 @@ describe("Agent Plugins packages", () => {
             headers: { "X-Key": "a", "x-key": "b" },
           },
           ok: { type: "stdio", command: "server", cwd: "${PLUGIN_DATA}/work" },
+          " ": { type: "stdio", command: "server" },
         },
       },
       "hooks.json": {
@@ -186,6 +187,7 @@ describe("Agent Plugins packages", () => {
       { kind: "server-skipped", server: "plain_http", reason: "url" },
       { kind: "server-skipped", server: "with_user", reason: "url" },
       { kind: "server-skipped", server: "repeated", reason: "headers" },
+      { kind: "server-skipped", server: " ", reason: "name" },
       { kind: "hook-skipped", event: "BeforeAnything", reason: "unknown-event" },
       { kind: "hook-skipped", event: "PreToolUse", reason: "invalid-handler" },
       { kind: "hook-skipped", event: "PostToolUse", reason: "no-handlers" },

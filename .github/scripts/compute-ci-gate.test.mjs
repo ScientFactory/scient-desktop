@@ -1,3 +1,4 @@
+import "./git-fixture-env.cjs";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -146,6 +147,9 @@ NodeTest.test("Compute's own code and how it runs select both suites on every sy
     "packages/contracts/src/scientCompute.ts",
     ".github/scripts/compute-ci-gate.mjs",
     ".github/scripts/compute-ci-gate.test.mjs",
+    ".github/scripts/ci-gate-inputs.mjs",
+    ".github/scripts/lockfile-impact.mjs",
+    ".pnpmfile.cjs",
     "apps/server/vite.config.ts",
     "packages/scient-execution/src/index.ts",
     "packages/scient-project-init/src/index.ts",
@@ -175,6 +179,8 @@ NodeTest.test("dependencies, configuration and workspace code select both suites
     "package.json",
     "apps/server/package.json",
     "vite.config.ts",
+    "vite.package.config.ts",
+    "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",
     "apps/server/src/workspace/WorkspacePaths.ts",

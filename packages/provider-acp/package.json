@@ -14,12 +14,12 @@
     "./server/posixProcessTree": "./src/server/posixProcessTree.ts",
     "./server/runtimeModel": "./src/server/runtimeModel.ts",
     "./server/sessionConfig": "./src/server/sessionConfig.ts",
+    "./server/SharedAcpProcess": "./src/server/SharedAcpProcess.ts",
     "./server/stderr": "./src/server/stderr.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",

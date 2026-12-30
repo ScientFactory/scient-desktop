@@ -96,8 +96,19 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
-import { CloudEnvironmentLinkError } from "./linkEnvironment";
-import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+// SCIENT-FORK:START — these computers leave linking to clients.
+vi.mock(import("../scient/connect/connectHost"), async (original) => ({
+  ...(await original()),
+  createScientConnectReconcile: () => reconcileCloudLink,
+}));
+// SCIENT-FORK:END
+
+import {
+  CloudEnvironmentLinkError,
+  type CloudLinkDesiredState,
+  reconcileCloudLink, // SCIENT-FORK
+} from "@t3tools/client-runtime/cloud-link";
+import { useCloudLinkController } from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {

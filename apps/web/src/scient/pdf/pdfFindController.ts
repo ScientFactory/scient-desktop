@@ -11,7 +11,10 @@ const KANA_WRAP = /([々〻〱-〵ㇰ-ㇿｦ-ﾟ])\n(?=[\p{Ideographic}々〻〱
 const WORD_WRAP = /([\p{L}\p{M}])[-‐\u00ad]\n(?=\p{L})/gu;
 
 function normalizeFindTerm(term: string) {
-  return term.replace(DOTTED_I, "").replace(/[\u2010\u2011]/g, "-");
+  return term
+    .replaceAll("\u00ad", "")
+    .replace(DOTTED_I, "")
+    .replace(/[\u2010\u2011]/g, "-");
 }
 
 export class ScientPdfFindController extends PDFFindController {
@@ -30,7 +33,11 @@ export class ScientPdfFindController extends PDFFindController {
 
   override match(query: string | string[], pageContent: string, pageIndex: number) {
     const normalizedQuery =
-      typeof query === "string" ? normalizeFindTerm(query) : query.map(normalizeFindTerm);
+      typeof query === "string"
+        ? normalizeFindTerm(query)
+        : query.map(normalizeFindTerm).filter(Boolean);
+    // On accented pages PDF.js appends a lookahead even to an empty pattern.
+    if (!normalizedQuery.length) return [];
     if (!pageContent.includes("\u0307"))
       return super.match(normalizedQuery, pageContent, pageIndex);
     // Where each dropped dot was, in the text searched without them.

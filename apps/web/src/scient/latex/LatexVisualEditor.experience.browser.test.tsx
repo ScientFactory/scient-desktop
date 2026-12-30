@@ -16,6 +16,9 @@ import "./scient-latex.css";
 const mount = (source: string, width = 1200) =>
   mountVisual("browser-experience", source, { width });
 
+const TABLE =
+  "\\begin{table}\n\\caption{A table.}\n\\label{tab:one}\n\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}\n\\end{table}";
+
 it.each([
   ["inside a word", "runs lo", ""],
   ["at a space", "runs long", ""],
@@ -59,44 +62,147 @@ it("Escape in the search field forgets the search and returns to the text", asyn
   await vi.waitFor(() => expect(visual.source).toContain("x"));
 });
 
-it.each(["Backspace", "Delete"])(
-  "%s removes a source box an arrow key selected, as its Delete button does",
-  async (key) => {
-    const original = doc("\\section{Boxes}\nBefore the box.\n\n\\mystery{*}\n\nAfter the box.");
-    await using visual = await mount(original);
-    const { editor } = visual;
-    caretAfter(editor, key === "Backspace" ? "Before the box." : "");
-    if (key === "Delete") {
-      let after = -1;
-      editor.state.doc.forEach((node, offset) => {
-        if (node.textContent === "After the box.") after = offset + 1;
-      });
-      editor.view.dispatch(
-        editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
-      );
-    }
-    await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
-    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-    // A held key never deletes it.
-    editor.view.dom.dispatchEvent(
-      new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+it.each([
+  ["Backspace", String.raw`\mystery{*}`],
+  ["Delete", String.raw`\mystery{*}`],
+  ["Backspace", String.raw`\verb|sample| \mystery{*}`],
+  ["Delete", String.raw`\verb|sample| \mystery{*}`],
+])("%s removes an ordinary source box containing %s", async (key, raw) => {
+  const original = doc(`\\section{Boxes}\nBefore the box.\n\n${raw}\n\nAfter the box.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  caretAfter(editor, key === "Backspace" ? "Before the box." : "");
+  if (key === "Delete") {
+    let after = -1;
+    editor.state.doc.forEach((node, offset) => {
+      if (node.textContent === "After the box.") after = offset + 1;
+    });
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, after)),
     );
+  }
+  await userEvent.keyboard(key === "Backspace" ? "{ArrowDown}" : "{ArrowLeft}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  // A held key never deletes it.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(visual.source).toBe(original);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace(raw, "")));
+  expect(editor.state.doc.textContent).not.toContain("mystery");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("protects a saved verbatim block from deletion and opens its exact location in Source", async () => {
+  const saved = String.raw`\begin{SaveVerbatim}{sample}
+\begin{itemize}
+\end{SaveVerbatim}`;
+  const original = doc(`Before.\n\n${saved}\n\nAfter.`, "\\usepackage{fancyvrb}\n");
+  const onOpenSourceAt = vi.fn();
+  await using visual = await mountVisual("browser-experience", original, { onOpenSourceAt });
+  const { editor } = visual;
+  caretAfter(editor, "Before.");
+  await userEvent.keyboard("{ArrowDown}");
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  expect(editor.state.selection).toMatchObject({
+    node: {
+      type: { name: "latexRawBlock" },
+      attrs: { raw: saved },
+    },
+  });
+  for (const key of ["{Backspace}", "{Delete}"]) {
+    await userEvent.keyboard(key);
+    expect(editor.state.selection).toBeInstanceOf(NodeSelection);
     expect(visual.source).toBe(original);
-    await userEvent.keyboard(`{${key}}`);
-    await vi.waitFor(() => expect(visual.source).toBe(original.replace("\\mystery{*}", "")));
-    expect(editor.state.doc.textContent).not.toContain("mystery");
-    editor.commands.undo();
-    await vi.waitFor(() => expect(visual.source).toBe(original));
-  },
-);
+  }
+  expect(visual.container.textContent).toContain("This edit is unavailable in Visual");
+  await page.getByRole("button", { name: "Select this LaTeX block" }).click();
+  await page.getByRole("button", { name: "View LaTeX", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
+  await expect.element(field).toHaveValue(saved);
+  await expect.element(field).toHaveAttribute("readonly");
+  await page
+    .getByRole("dialog", { name: "View LaTeX" })
+    .getByRole("button", { name: "Open Source", exact: true })
+    .click();
+  expect(onOpenSourceAt).toHaveBeenCalledWith(original.indexOf(saved));
+  expect(visual.source).toBe(original);
+});
+
+it.each([
+  ["Backspace", "table", TABLE],
+  ["Delete", "table", TABLE],
+  ["Backspace", "display equation", "\\[\nF = m a\n\\]"],
+  ["Delete", "verbatim block", "\\begin{verbatim}\nraw text\n\\end{verbatim}"],
+])("%s beside a %s selects it, and only a second press removes it", async (key, _kind, block) => {
+  const original = doc(`Before.\n\n${block}\n\nAfter.`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  if (key === "Delete") caretAfter(editor, "Before.");
+  else {
+    caretAfter(editor, "After.");
+    editor.commands.setTextSelection(editor.state.selection.$from.start());
+  }
+  const { doc: shown } = editor.state;
+  await userEvent.keyboard(`{${key}}`);
+  // A held key never deletes what it selected.
+  editor.view.dom.dispatchEvent(
+    new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }),
+  );
+  expect(editor.state.doc.eq(shown)).toBe(true);
+  expect(editor.state.selection).toMatchObject({ from: shown.firstChild!.nodeSize });
+  expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  await userEvent.keyboard(`{${key}}`);
+  await vi.waitFor(() => expect(visual.source).not.toContain(block));
+  expect(visual.source).toContain("Before.");
+  expect(visual.source).toContain("After.");
+  editor.commands.undo();
+  await vi.waitFor(() => expect(visual.source).toBe(original));
+});
+
+it("a click in a paragraph after selecting table cells puts the caret there", async () => {
+  const original = doc(`Before.\n\n${TABLE}\n\nAfter.`);
+  await using visual = await mountVisual("browser-experience", original, { hosted: true });
+  const { editor, container } = visual;
+  const cell = (at: string) => container.querySelector(`[data-table-cell="${at}"]`)!;
+  caretAfter(editor, "Before.");
+  await userEvent.dragAndDrop(cell("0-0"), cell("0-1"));
+  expect(container.querySelector('[data-table-selection="cells"]')).not.toBeNull();
+  await userEvent.click(page.getByText("After.", { exact: true }));
+  await vi.waitFor(() => expect(editor.state.selection.$from.parent.textContent).toBe("After."));
+  await userEvent.keyboard("{End}x");
+  await vi.waitFor(() => expect(visual.source).toBe(original.replace("After.", "After.x")));
+  // In a narrow panel the footer keeps the label field readable: the position gives way.
+  await userEvent.click(cell("0-0"));
+  const footer = page.getByRole("contentinfo", { name: "Document status" });
+  const label = footer.getByRole("textbox", { name: /reference label/iu });
+  await expect.element(label).toHaveValue("tab:one");
+  for (const width of [540, 480]) {
+    container.style.width = `${width}px`;
+    const place = footer.getByText("Table · row 1, column 1").element();
+    await vi.waitFor(() => expect(footer.element().clientWidth).toBeLessThanOrEqual(width));
+    expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      place.getBoundingClientRect().left,
+    );
+    expect(label.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      footer.element().getBoundingClientRect().right,
+    );
+  }
+});
 
 it("Escape cancels an open source box's draft from its field or from the text", async () => {
   const original = doc("Before the box.\n\n\\mystery{*}\n\nAfter the box.");
   await using visual = await mount(original);
   const { editor } = visual;
+  const openPanel = async () => {
+    await page.getByRole("button", { name: "Select this LaTeX block" }).click();
+    await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
+  };
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   for (const from of ["field", "text"]) {
-    await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
-    const field = page.getByRole("textbox", { name: "Block LaTeX source" });
+    await openPanel();
     await expect.element(field).toHaveFocus();
     await userEvent.keyboard("qzp");
     await expect.element(field).toHaveValue("qzp\\mystery{*}");
@@ -105,10 +211,8 @@ it("Escape cancels an open source box's draft from its field or from the text", 
     await expect.element(field).not.toBeInTheDocument();
     expect(visual.source, from).toBe(original);
   }
-  await page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
-  await expect
-    .element(page.getByRole("textbox", { name: "Block LaTeX source" }))
-    .toHaveValue("\\mystery{*}");
+  await openPanel();
+  await expect.element(field).toHaveValue("\\mystery{*}");
 });
 
 it("copies a selected source box with its source as the HTML part's text too", async () => {
@@ -126,7 +230,7 @@ it("copies a selected source box with its source as the HTML part's text too", a
   expect(html.body.textContent).toBe("\\mystery{*} % all");
 });
 
-it.each([1200, 540, 300])(
+it.each([1200, 700.5, 540, 300])(
   "Fit width opens with body text of at least 12 px in a %i px panel, the page no wider than it",
   async (width) => {
     const words = "Words that wrap across the line of a narrow page. ".repeat(12);
@@ -140,11 +244,28 @@ it.each([1200, 540, 300])(
       expect(
         Number.parseFloat(getComputedStyle(paragraph).fontSize) * scale,
       ).toBeGreaterThanOrEqual(11.99);
-      expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
+      expect(paper.getBoundingClientRect().left - scroll.getBoundingClientRect().left).toBeCloseTo(
+        8,
+        0,
+      );
+      expect(paper.getBoundingClientRect().width).toBeCloseTo(scroll.clientWidth, 0);
+      expect(scroll.scrollWidth).toBe(scroll.clientWidth);
+      expect(
+        scroll.querySelector(".scient-latex-page-zoom-frame")!.getBoundingClientRect().width,
+      ).toBeLessThanOrEqual(scroll.getBoundingClientRect().width - 16);
       expect(paragraph.getBoundingClientRect().right).toBeLessThanOrEqual(
         paper.getBoundingClientRect().right,
       );
     });
+    // The page must fill the resized paper even before pagination replaces the old sheets.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>(".scient-latex-page-sheet");
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    expect(getComputedStyle(sheet).borderLeftWidth).toBe("0px");
+    paper.style.width = "75%";
+    expect(sheet.getBoundingClientRect().width).toBeCloseTo(paper.getBoundingClientRect().width);
     // The text reflows inside the page; nothing was written.
     expect(visual.source).toBe(doc(`${words}\n\n${words}`));
   },
@@ -175,6 +296,17 @@ it.each([520, 1200])(
       }
       expect(paper.getBoundingClientRect().width).toBeLessThanOrEqual(scroll.clientWidth);
     });
+    // Cross the rotation threshold without giving pagination a frame to catch up.
+    const sheet = await vi.waitFor(() => {
+      const page = paper.querySelector<HTMLElement>('[data-orientation="portrait"]');
+      expect(page).toBeTruthy();
+      return page!;
+    });
+    paper.style.setProperty("--scient-latex-paper-width", "600px");
+    paper.style.width = "800px";
+    const box = paper.getBoundingClientRect();
+    expect((sheet.getBoundingClientRect().left - box.left) / box.width).toBeCloseTo(0.125);
+    expect(sheet.getBoundingClientRect().width / box.width).toBeCloseTo(0.75);
     expect(wide!.textContent).toBe("Wide page.");
     expect(visual.source).toBe(source);
   },

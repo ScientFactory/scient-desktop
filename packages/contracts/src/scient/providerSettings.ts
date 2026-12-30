@@ -44,7 +44,7 @@ export function makeScientProviderSettings<BinaryPath extends Schema.Top>({
       ),
       binaryPath: makeBinaryPathSetting("omp").pipe(
         Schema.annotateKey({
-          title: "Binary path",
+          title: "Command",
           description: "Path to the Oh My Pi executable (18.2.8 or newer).",
           providerSettingsForm: { placeholder: "omp", clearWhenEmpty: "omit" },
         }),
@@ -97,7 +97,7 @@ export function makeScientProviderSettings<BinaryPath extends Schema.Top>({
       ),
       binaryPath: makeBinaryPathSetting("scient-agent").pipe(
         Schema.annotateKey({
-          title: "Binary path",
+          title: "Command",
           description: "Path to the Scient Agent executable (0.1.0 or newer).",
           providerSettingsForm: { placeholder: "scient-agent", clearWhenEmpty: "omit" },
         }),
@@ -153,7 +153,7 @@ export function makeScientProviderSettings<BinaryPath extends Schema.Top>({
       ),
       binaryPath: makeBinaryPathSetting("droid").pipe(
         Schema.annotateKey({
-          title: "Binary path",
+          title: "Command",
           description: "Path to the Factory Droid CLI binary.",
           providerSettingsForm: { placeholder: "droid", clearWhenEmpty: "omit" },
         }),

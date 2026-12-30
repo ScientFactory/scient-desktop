@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -54,6 +55,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -64,6 +66,7 @@ import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBack
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   clearAwaitingFirstReveal,
+  isAwaitingFirstReveal,
   markAwaitingFirstReveal,
 } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
@@ -76,6 +79,7 @@ import { applyOneTimeMainWindowSizing, nearFullMainWindowSize } from "./scientMa
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {
+  ActivationWindow,
   type AppWindowOptions,
   additionalWindowBounds,
   appWindowUrl,
@@ -277,11 +281,11 @@ function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   return width > 0 && height > 0 ? width * height : 0;
 }
 
-function displayMatching(
+function displayMatching<Display extends DisplayBounds>(
   bounds: DisplayBounds,
-  displays: readonly DisplayBounds[],
-): DisplayBounds | undefined {
-  let match: DisplayBounds | undefined;
+  displays: readonly Display[],
+): Display | undefined {
+  let match: Display | undefined;
   let matchArea = 0;
   for (const display of displays) {
     const area = overlapArea(bounds, display);
@@ -315,9 +319,9 @@ function normalBoundsOnWindowDisplay(
   };
 }
 
-function readDisplayBoundsOrEmpty(): readonly DisplayBounds[] {
+function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
   try {
-    return Electron.screen.getAllDisplays().map((display) => display.bounds);
+    return Electron.screen.getAllDisplays().map(({ bounds, id }) => ({ ...bounds, id }));
   } catch {
     return [];
   }
@@ -343,6 +347,8 @@ function windowBoundsEqual(
 type WindowState = {
   readonly bounds: DesktopAppSettings.DesktopWindowBounds;
   readonly isMaximized: boolean;
+  /** Known only while the window is maximized or fullscreen. */
+  readonly displayId?: number | undefined;
 };
 
 export function resolveInitialMainWindowBounds(
@@ -393,21 +399,21 @@ function makeWindowStateReader(
       return lastState;
     }
     const isMaximized = window.isMaximized();
-    const bounds =
-      window.isFullScreen() || isMaximized
-        ? normalBoundsOnWindowDisplay(
-            window.getNormalBounds(),
-            window.getBounds(),
-            readDisplayBoundsOrEmpty(),
-          )
-        : window.getBounds();
+    let bounds = window.getBounds();
+    let displayId: number | undefined;
+    if (window.isFullScreen() || isMaximized) {
+      const displays = readDisplayBoundsOrEmpty();
+      displayId = displayMatching(bounds, displays)?.id;
+      bounds = normalBoundsOnWindowDisplay(window.getNormalBounds(), bounds, displays);
+    }
     const normalizedBounds = DesktopAppSettings.normalizeMainWindowBounds({
       x: Math.round(bounds.x),
       y: Math.round(bounds.y),
       width: Math.round(bounds.width),
       height: Math.round(bounds.height),
     });
-    lastState = normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized };
+    lastState =
+      normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized, displayId };
     return lastState;
   };
 }
@@ -441,6 +447,32 @@ function returnToDisplayAfterRestore(
   window.on("restore", () => {
     // Electron drops setBounds on a maximized window while it is still emitting restore.
     setImmediate(returnToDisplay);
+  });
+}
+
+// macOS can un-maximize a window to a frame from a display that was removed meanwhile. A window whose
+// own display is still connected returns to where the user left it, so its frame is kept.
+function fitUnmaximizedWindowAfterDisplayRemoval(
+  window: Electron.BrowserWindow,
+  readDisplayId: () => number | undefined,
+): void {
+  let maximizedDisplayId: number | undefined;
+  const isDisplayConnected = (id: number) =>
+    readDisplayBoundsOrEmpty().some((display) => display.id === id);
+  window.on("maximize", () => {
+    // Losing its display can emit maximize again, on the display macOS moved the window to.
+    if (maximizedDisplayId === undefined || isDisplayConnected(maximizedDisplayId)) {
+      maximizedDisplayId = readDisplayId();
+    }
+  });
+  window.on("unmaximize", () => {
+    const displayId = maximizedDisplayId;
+    maximizedDisplayId = undefined;
+    if (displayId !== undefined && isDisplayConnected(displayId)) return;
+    const bounds = window.getBounds();
+    const { workArea } = Electron.screen.getDisplayMatching(bounds);
+    const fitted = normalBoundsOnWindowDisplay(bounds, workArea, [workArea]);
+    if (!windowBoundsEqual(fitted, bounds)) window.setBounds(fitted);
   });
 }
 
@@ -623,6 +655,7 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK:START — New Window waits for a main window being created and opens beside it.
   const windowCreation = yield* Semaphore.make(1);
   // SCIENT-FORK:END
+  const runSync = Effect.runSyncWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   // SCIENT-FORK: windows whose page failed to load for good, with the call that loads it again.
@@ -790,7 +823,8 @@ export const make = Effect.gen(function* () {
     });
     // SCIENT-FORK: marked before any awaited setup, so the older second-instance reveal, which
     // can find this window by its native fallback, never shows it blank.
-    if (yield* Ref.get(desktopState.background)) markAwaitingFirstReveal(window);
+    const createdInBackground = yield* Ref.get(desktopState.background);
+    if (createdInBackground) markAwaitingFirstReveal(window);
     if (yield* Ref.get(desktopState.quitting)) {
       yield* electronWindow.destroyAll;
       return Option.none();
@@ -853,8 +887,10 @@ export const make = Effect.gen(function* () {
       );
       return pendingBoundsPersistFiber;
     };
+    let lastDisplayId: number | undefined;
     const scheduleBoundsPersist = () => {
       const state = readPersistableState();
+      lastDisplayId = state?.displayId;
       if (
         !boundsPersistenceEnabled &&
         (state === null ||
@@ -1010,7 +1046,10 @@ export const make = Effect.gen(function* () {
             click: () => {
               void runPromise(
                 Effect.tryPromise({
-                  try: () => copyContextMenuImage(contents, params),
+                  try: () =>
+                    copyContextMenuImage(contents, params, (png) =>
+                      runPromise(writeClipboardPng(png)),
+                    ),
                   catch: (cause) => new ContextMenuImageCopyError({ cause }),
                 }).pipe(Effect.catch(() => logWindowWarning("failed to copy context-menu image"))),
               );
@@ -1163,6 +1202,10 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      popout.webContents.on("zoom-changed", (_event, direction) => {
+        if (window.isDestroyed()) return;
+        runFork(zoomWindow(window, direction));
+      });
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
@@ -1176,6 +1219,10 @@ export const make = Effect.gen(function* () {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
           }
         });
+        fitUnmaximizedWindowAfterDisplayRemoval(
+          popout,
+          () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
+        );
         popout.on("leave-full-screen", () => {
           syncMacosWindowButtons(popout);
           if (!window.isDestroyed()) {
@@ -1193,8 +1240,7 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      // A focused pop-out must not let the quit shortcut skip its confirmation.
-      popout.webContents.on("before-input-event", quitShortcutHandler);
+      installWindowInputHandlers(popout);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
@@ -1220,25 +1266,79 @@ export const make = Effect.gen(function* () {
       for (const popout of ownThreadPopouts) popout.destroy();
     };
     // A committed load replaces the page. A link that `will-navigate` cancels does not.
-    window.webContents.on("did-navigate", closeThreadPopouts);
-    const altMenuTap =
-      environment.platform === "darwin"
-        ? undefined
-        : makeAltMenuTap(() => {
-            if (window.isDestroyed()) return;
-            Electron.Menu.getApplicationMenu()?.popup({
-              window,
-              x: 0,
-              y:
-                environment.platform === "win32"
-                  ? WINDOWS_TITLEBAR_HEIGHT
-                  : WORKSPACE_TOPBAR_HEIGHT,
+    // SCIENT-FORK:START — Electron finishes and paints error pages too. Only a committed
+    // main-frame navigation proves that a failed first load has been replaced.
+    let firstLoadFailed = false;
+    window.webContents.on("did-navigate", () => {
+      closeThreadPopouts();
+      firstLoadFailed = false;
+      failedLoads.delete(window);
+    });
+    // SCIENT-FORK:END
+    function installWindowInputHandlers(targetWindow: Electron.BrowserWindow) {
+      const altMenuTap =
+        environment.platform === "darwin"
+          ? undefined
+          : makeAltMenuTap(() => {
+              if (window.isDestroyed() || targetWindow.isDestroyed()) return;
+              Electron.Menu.getApplicationMenu()?.popup({
+                window: targetWindow,
+                x: 0,
+                y:
+                  environment.platform === "win32"
+                    ? WINDOWS_TITLEBAR_HEIGHT
+                    : WORKSPACE_TOPBAR_HEIGHT,
+              });
             });
-          });
-    if (altMenuTap) {
-      altMenus.set(window.webContents, altMenuTap);
-      window.on("blur", altMenuTap.reset);
+      if (altMenuTap) {
+        targetWindow.on("blur", altMenuTap.reset);
+      }
+      targetWindow.webContents.on("before-input-event", (event, input) => {
+        quitShortcutHandler(event, input);
+        if (targetWindow.isDestroyed()) return;
+        altMenuTap?.onKey(input);
+        // The advertised exit key takes priority over a custom binding while fullscreen.
+        if (
+          environment.platform !== "darwin" &&
+          input.type === "keyDown" &&
+          input.key === "F11" &&
+          !input.control &&
+          !input.meta &&
+          !input.shift &&
+          !input.alt &&
+          (input.isAutoRepeat || targetWindow.isFullScreen())
+        ) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) targetWindow.setFullScreen(false);
+        }
+        // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
+        const isCloseShortcut =
+          (environment.platform === "darwin" ? input.meta : input.control) &&
+          !input.alt &&
+          !input.shift &&
+          input.key.toLowerCase() === "w";
+        targetWindow.webContents.setIgnoreMenuShortcuts(isCloseShortcut);
+        // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+        if (input.type === "keyDown" && input.isAutoRepeat && isCloseShortcut) {
+          event.preventDefault();
+        }
+      });
+      targetWindow.webContents.on("input-event", (_event, input) => {
+        if (targetWindow.isDestroyed()) return;
+        if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
+        if (window.isDestroyed()) return;
+        if (input.type === "gestureScrollBegin") {
+          window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
+        } else if (input.type === "gestureScrollEnd") {
+          window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
+        }
+      });
+      return altMenuTap;
     }
+    const altMenuTap = installWindowInputHandlers(window);
+    // SCIENT-FORK:START — guest webviews follow the app window that currently owns them.
+    if (altMenuTap) altMenus.set(window.webContents, altMenuTap);
+    // SCIENT-FORK:END
     // A focused Browser page receives the keys instead of the app page.
     window.webContents.on("did-attach-webview", (_event, contents) => {
       contents.on("before-input-event", (inputEvent, input) => {
@@ -1260,33 +1360,6 @@ export const make = Effect.gen(function* () {
         });
       }
     });
-    window.webContents.on("before-input-event", (event, input) => {
-      quitShortcutHandler(event, input);
-      if (window.isDestroyed()) return;
-      altMenuTap?.onKey(input);
-      // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
-      window.webContents.setIgnoreMenuShortcuts(
-        (environment.platform === "darwin" ? input.meta : input.control) &&
-          !input.alt &&
-          !input.shift &&
-          input.key.toLowerCase() === "w",
-      );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
-      if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
-    });
-    window.webContents.on("input-event", (_event, input) => {
-      if (window.isDestroyed()) return;
-      if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
-      if (input.type === "gestureScrollBegin") {
-        window.webContents.send(TRACKPAD_SCROLL_BEGIN_CHANNEL);
-      } else if (input.type === "gestureScrollEnd") {
-        window.webContents.send(TRACKPAD_SCROLL_END_CHANNEL);
-      }
-    });
     // Ctrl+wheel bypasses menus; guest contents emit their own zoom-changed event.
     window.webContents.on("zoom-changed", (_event, direction) => {
       if (window.isDestroyed()) return;
@@ -1304,8 +1377,54 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    const shouldHideOnClose = Effect.gen(function* () {
+      if (yield* Ref.get(desktopState.quitting)) return false;
+      // SCIENT-FORK: only the last app window goes to the tray. The others close normally.
+      if ((yield* electronWindow.appWindows).length > 1) return false;
+      return yield* Ref.get(desktopState.closeToTray);
+    });
+    // SCIENT-FORK:START — Clerk can show a loaded window directly, even if Electron skipped
+    // ready-to-show. Only a failed load needs the tray activation path for a retry.
+    const hideToTray = () => {
+      if (failedLoads.has(window)) markAwaitingFirstReveal(window);
+      window.hide();
+      runSync(Ref.set(desktopState.background, true));
+      if (Option.isSome(backgroundFacts)) runFork(backgroundFacts.value.windowlessStarted);
+    };
+    // SCIENT-FORK:END
+    let sessionEnding = false;
+    // A session-end query can be canceled; bypass the tray only once logoff is final.
+    window.on("session-end", () => {
+      sessionEnding = true;
+    });
+    let trayHostCheck: "none" | "pending" | "missing" = "none";
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      if (sessionEnding || trayHostCheck === "missing" || !runSync(shouldHideOnClose)) return;
+      event.preventDefault();
+      if (environment.platform !== "linux") {
+        hideToTray();
+        return;
+      }
+      if (trayHostCheck === "pending") return;
+      trayHostCheck = "pending";
+      runFork(
+        Effect.gen(function* () {
+          const canHide = yield* linuxTrayHostAvailable;
+          if (canHide) yield* yield* Ref.get(desktopState.restoreTrayIcon);
+          if (window.isDestroyed()) return;
+          if (canHide && (yield* shouldHideOnClose)) {
+            trayHostCheck = "none";
+            hideToTray();
+            return;
+          }
+          // SCIENT-FORK: the window-all-closed listener must also see that no tray is available.
+          if (!canHide) yield* Ref.set(desktopState.closeToTray, false);
+          // Hidden without an icon, the app would run with no way to see or stop it.
+          trayHostCheck = "missing";
+          window.close();
+        }),
+      );
     });
     // SCIENT-FORK:START — the most recently focused app window is main.
     window.on("focus", () => {
@@ -1326,23 +1445,33 @@ export const make = Effect.gen(function* () {
       returnToDisplayAfterRestore(window, readPersistableState);
     }
     window.on("hide", sendHiddenState);
-    window.on("show", sendHiddenState);
+    window.on("show", () => {
+      // SCIENT-FORK: Clerk handles launches once visible, even during a retry.
+      clearAwaitingFirstReveal(window);
+      sendHiddenState();
+      if (!runSync(Ref.getAndSet(desktopState.background, false))) return;
+      windowRequestedInBackground = false;
+      if (Option.isSome(backgroundFacts)) runFork(backgroundFacts.value.windowShown);
+    });
 
     if (environment.platform === "darwin") {
+      // scheduleBoundsPersist has just read the display for the same maximize event.
+      fitUnmaximizedWindowAfterDisplayRemoval(window, () => lastDisplayId);
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
-      });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
-      window.on("leave-full-screen", () => {
-        syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+        // The page moves itself: webContents history also counts pages visited inside HTML files.
+        if (direction === "left") window.webContents.send(MENU_ACTION_CHANNEL, "navigation.back");
+        else if (direction === "right")
+          window.webContents.send(MENU_ACTION_CHANNEL, "navigation.forward");
       });
     }
+    window.on("enter-full-screen", () => {
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+    });
+    window.on("leave-full-screen", () => {
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+    });
 
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
@@ -1393,6 +1522,8 @@ export const make = Effect.gen(function* () {
     };
 
     window.webContents.on("did-finish-load", () => {
+      // SCIENT-FORK: keep the retry through the error page's load events.
+      if (firstLoadFailed) return;
       if (
         environment.isDevelopment &&
         !isSameOriginRendererNavigation({
@@ -1403,8 +1534,8 @@ export const make = Effect.gen(function* () {
         return;
       }
       clearDevelopmentLoadRetry();
-      // SCIENT-FORK: a page that loaded (crash recovery included) needs no retry.
-      failedLoads.delete(window);
+      // SCIENT-FORK: Clerk can show a recovered foreground window directly.
+      if (!createdInBackground) clearAwaitingFirstReveal(window);
       developmentLoadRetryIndex = 0;
       if (environment.platform === "darwin") {
         syncMacosWindowButtons(window);
@@ -1449,8 +1580,10 @@ export const make = Effect.gen(function* () {
         );
         // SCIENT-FORK:START — background running: a window asked for that will not show. The next
         // request loads it again instead of reusing a window whose page never loaded.
-        if (retryInMs === undefined && !firstRevealComplete) {
+        if (retryInMs === undefined && (!firstRevealComplete || firstLoadFailed)) {
+          firstLoadFailed = true;
           failedLoads.set(window, loadApplication);
+          if (runSync(Ref.get(desktopState.background))) markAwaitingFirstReveal(window);
           if (Option.isSome(backgroundFacts)) void runPromise(backgroundFacts.value.windowNotShown);
         }
         // SCIENT-FORK:END
@@ -1539,7 +1672,6 @@ export const make = Effect.gen(function* () {
       pendingMainReveals.delete(window);
       // SCIENT-FORK: background running.
       clearAwaitingFirstReveal(window);
-      failedLoads.delete(window);
       // SCIENT-FORK:START — keep a taskbar entry without requesting foreground activation.
       if (!quietWindow) window.webContents.setBackgroundThrottling(true);
       if (quietLaunch && quietWindow) {
@@ -1562,7 +1694,19 @@ export const make = Effect.gen(function* () {
       yield* dismissConnectingSplash;
     });
     pendingMainReveals.set(window, revealWhenReady);
-    bindFirstRevealTrigger(revealSubscribers, () => {
+    // SCIENT-FORK:START — leave a normal foreground launch alone. A hidden window
+    // must wait for the app, even when Electron paints its error page first.
+    const waitForApp =
+      (subscribe: RevealSubscription): RevealSubscription =>
+      (fire) => {
+        const ready = () => {
+          if (firstLoadFailed && isAwaitingFirstReveal(window)) subscribe(ready);
+          else fire();
+        };
+        subscribe(ready);
+      };
+    bindFirstRevealTrigger(revealSubscribers.map(waitForApp), () => {
+      // SCIENT-FORK:END
       rendererReady = true;
       // SCIENT-FORK: on macOS even showInactive orders the window above the
       // user's work. Leave it painted and unthrottled until a Dock click or reveal.
@@ -1765,7 +1909,14 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(window) || window.value.isDestroyed()) return;
     const targetWindow = window.value;
     const send = Effect.sync(() => {
-      if (!targetWindow.isDestroyed()) targetWindow.webContents.send(channel, payload);
+      if (targetWindow.isDestroyed()) return;
+      if (Option.isNone(existingWindow) && payload === "open-settings") {
+        // A new window starts listening only after this load, so its address carries the request.
+        const url = `${getDesktopUrl(environment.isDevelopment)}#/settings`;
+        void targetWindow.loadURL(url).catch(() => undefined);
+        return;
+      }
+      targetWindow.webContents.send(channel, payload);
     });
     // Send before best-effort reveal; another process may refuse to yield foreground focus.
     const dispatch = reveal
@@ -1818,12 +1969,16 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowRequested;
       }
       // SCIENT-FORK:END
-      const existingWindow = yield* currentMainWindow;
+      // SCIENT-FORK:START — a notification can activate a different window from the last focused one.
+      const target = yield* ActivationWindow;
+      if (target?.isDestroyed()) return;
+      const existingWindow = target ? Option.some(target) : yield* currentMainWindow;
+      // SCIENT-FORK:END
       if (Option.isSome(existingWindow)) {
-        // SCIENT-FORK:START — a window whose page is still in its failed load is loaded again,
-        // then shown; one that recovered or was shown is never reloaded here.
+        // SCIENT-FORK:START — a foreground window may already have shown the error page.
+        // Retry until the app itself loads.
         const reload = failedLoads.get(existingWindow.value);
-        if (reload !== undefined && pendingMainReveals.has(existingWindow.value)) {
+        if (reload !== undefined) {
           failedLoads.delete(existingWindow.value);
           reload();
         }

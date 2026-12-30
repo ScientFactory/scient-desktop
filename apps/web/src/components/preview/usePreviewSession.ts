@@ -7,12 +7,14 @@ import {
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewEvent, PreviewListResult } from "@t3tools/contracts/preview";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import {
   applyPreviewServerEvent,
+  onThreadPreviewCleared,
   previewStateAtom,
   readThreadPreviewState,
   reconcilePreviewServerSessions,
@@ -58,7 +60,18 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
       input: {},
     });
 
-    return Atom.make((get) => {
+    // SCIENT-FORK:START — the value says whether the thread was deleted. Late events and
+    // remounts then find a sync that stays stopped until its idle TTL drops it.
+    return Atom.make((get): boolean => {
+      if (Option.getOrElse(get.self<boolean>(), () => false)) return true;
+      get.addFinalizer(
+        onThreadPreviewCleared(threadRef, () => {
+          get.setSelf(true);
+          // Rebuild to release the list and event subscriptions.
+          get.refreshSelf();
+        }),
+      );
+      // SCIENT-FORK:END
       let disposed = false;
       let reconciled = false;
       let eventsVersion = 0;
@@ -103,6 +116,7 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         if (!reconciled) reconcileSessions(get.once(sessionsAtom));
         if (eventsVersion === 0) applyLatestEvent(initialEvent);
       });
+      return false; // SCIENT-FORK — not deleted.
     }).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`preview:session-sync:${threadKey}`));
   });
 }
@@ -118,7 +132,7 @@ const inactiveAtom = Atom.make(() => undefined);
 // Discover background tabs without listing every thread at startup. Keep each
 // sync while the thread has tabs so later events still arrive while chat is
 // absent, then release it so closed previews stop costing a list and a fan-out.
-const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
+export const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) => {
   const eventsAtom = previewEnvironment.events({ environmentId, input: {} });
   return Atom.make((get) => {
     const releaseByThreadId = new Map<string, () => void>();
@@ -132,7 +146,13 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) 
         const threadId = result.value.threadId;
         if (releaseByThreadId.has(threadId)) return;
         const threadKey = scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(threadId)));
-        const unmount = get.registry.mount(previewSessionSyncAtom(threadKey));
+        // SCIENT-FORK:START — don't hold a deleted thread's stopped sync.
+        const syncAtom = previewSessionSyncAtom(threadKey);
+        if (get.registry.get(syncAtom)) return;
+        const unmount = get.registry.subscribe(syncAtom, (stopped) => {
+          if (stopped) release();
+        });
+        // SCIENT-FORK:END
         // The opening event may not be applied yet, so wait until a tab has
         // been seen. A pending local close can still be cancelled and restored.
         let hadSessions = false;

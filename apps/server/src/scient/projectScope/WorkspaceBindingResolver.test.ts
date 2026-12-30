@@ -5,6 +5,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchem
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationThreadShell } from "@t3tools/contracts/scientOrchestrationSnapshot";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,7 +77,7 @@ const observed = (
   ...input,
 });
 
-const makeResolverLayer = (state: ResolverState) => {
+const makeResolverLayer = (state: ResolverState, realPath?: FileSystem.FileSystem["realPath"]) => {
   const environmentLayer = Layer.succeed(
     ServerEnvironment.ServerEnvironment,
     ServerEnvironment.ServerEnvironment.of({
@@ -163,6 +164,7 @@ const makeResolverLayer = (state: ResolverState) => {
   );
 
   return workspaceBindingResolverLayer.pipe(
+    Layer.updateService(FileSystem.FileSystem, (fs) => (realPath ? { ...fs, realPath } : fs)),
     Layer.provideMerge(storeLayer),
     Layer.provide(Layer.mergeAll(environmentLayer, authorityProjectionLayer, evidenceLayer)),
     Layer.provide(ServerConfig.layerTest("/projects/example", { prefix: "workspace-resolver-" })),
@@ -246,6 +248,43 @@ describe("WorkspaceBindingResolver", () => {
     },
   );
 
+  it.effect("rechecks a competing worktree alias once when a project is re-added", () => {
+    const state = stateFor({ parentRoot: null });
+    let reads = 0;
+    let alias = "/projects/example";
+    const layer = makeResolverLayer(state, (path) =>
+      Effect.sync(() => {
+        if (path !== "/alias") return path;
+        reads++;
+        return alias;
+      }),
+    );
+    return Effect.gen(function* () {
+      const resolver = yield* WorkspaceBindingResolver;
+      const original = yield* resolver.resolveThread(PARENT_THREAD_ID);
+      state.projects.set(PROJECT_ID, project("/projects/moved"));
+      for (const name of ["first", "second"]) {
+        const id = ThreadId.make(name);
+        state.threads.set(id, thread({ id, projectId: PROJECT_ID, worktreePath: "/alias" }));
+      }
+      const replacement = ProjectId.make("new-host");
+      state.projects.set(replacement, { ...project("/projects/example"), id: replacement });
+      state.threads.set(
+        PARENT_THREAD_ID,
+        thread({ id: PARENT_THREAD_ID, projectId: replacement, worktreePath: null }),
+      );
+      expect(yield* resolver.resolveThread(PARENT_THREAD_ID).pipe(Effect.flip)).toMatchObject({
+        kind: "root-conflict",
+      });
+      expect(reads).toBe(1);
+      alias = "/projects/moved";
+      const current = yield* resolver.resolveThread(PARENT_THREAD_ID);
+      expect(current.binding.bindingId).toBe(original.binding.bindingId);
+      expect(current.binding.hostProjectId).toBe(replacement);
+      expect(reads).toBe(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("rejects reassociation while another registered project still claims the root", () => {
     const state = stateFor({ parentRoot: null });
     state.evidence.set("/projects/moved", observed("/projects/moved"));
@@ -271,6 +310,44 @@ describe("WorkspaceBindingResolver", () => {
       });
     }).pipe(Effect.provide(makeResolverLayer(state)));
   });
+
+  it.effect(
+    "checks a shared worktree path once per resolution and notices a retargeted alias",
+    () => {
+      const state = stateFor({ parentRoot: null });
+      const other = ProjectId.make("other-host-project");
+      state.projects.set(other, { ...project("/other"), id: other });
+      for (let i = 0; i < 100; i++) {
+        const id = ThreadId.make(`shared-${i}`);
+        state.threads.set(id, thread({ id, projectId: other, worktreePath: "/shared" }));
+      }
+      let alias = "/unrelated";
+      let reads = 0;
+      const layer = makeResolverLayer(state, (path) =>
+        Effect.sync(() => {
+          if (path !== "/shared") return path;
+          reads++;
+          return alias;
+        }),
+      );
+      return Effect.gen(function* () {
+        const resolver = yield* WorkspaceBindingResolver;
+        const current = yield* resolver.resolveWorkspaceRoot("/projects/example");
+        expect(current.binding.hostProjectId).toBe(PROJECT_ID);
+        expect(reads).toBe(1);
+        alias = "/projects/example";
+        expect(
+          yield* resolver.resolveWorkspaceRoot("/projects/example").pipe(Effect.flip),
+        ).toMatchObject({ kind: "lineage-conflict" });
+        expect(reads).toBe(2);
+        alias = "/unrelated";
+        state.projects.set(other, { ...project("/projects/example"), id: other });
+        expect(
+          yield* resolver.resolveWorkspaceRoot("/projects/example").pipe(Effect.flip),
+        ).toMatchObject({ kind: "lineage-conflict" });
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect("resolves registered UI roots and aliases without making cwd an authority", () => {
     const state = stateFor({ parentRoot: null });

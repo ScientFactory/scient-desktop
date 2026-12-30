@@ -38,6 +38,7 @@ describe("PreviewEmptyState", () => {
     mocks.servers = [server(5173, ThreadId.make("thread-current"))];
     await using screen = await renderUi(
       <PreviewEmptyState
+        openDisabled={false}
         threadRef={threadRef}
         environmentId={environmentId}
         threadId="thread-current"

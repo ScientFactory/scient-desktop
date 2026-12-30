@@ -83,6 +83,8 @@ export interface ConnectorActionsState extends ItemActionsState {
   readonly waitingForSignIn: boolean;
   readonly canSignIn: boolean;
   readonly signIn: () => Promise<void>;
+  /** After a refused call: the server checks the handshake once and uses it without sign-in. */
+  readonly tryWithoutSignIn: () => Promise<unknown>;
   readonly test: () => Promise<void>;
   readonly setEnabled: (enabled: boolean) => Promise<unknown>;
   /** Local connectors: stops every running copy; the next request starts a fresh one. */
@@ -288,16 +290,25 @@ export function useConnectorActions(connector: ConnectorSummary): ConnectorActio
           : null,
       );
     },
+    tryWithoutSignIn: () =>
+      lock.run("try-without-sign-in", () =>
+        update({ environmentId, input: { connectorId, withoutSignIn: true } }),
+      ),
     setEnabled: (enabled: boolean) =>
       lock.run("enable", () => update({ environmentId, input: { connectorId, enabled } })),
     restart: () =>
       lock.run("restart", () => update({ environmentId, input: { connectorId, restart: true } })),
     setAvailability: (availability: GrantScope) =>
       lock.run("availability", () =>
-        update({ environmentId, input: { connectorId, availability } }),
+        update({
+          environmentId,
+          input: { connectorId, availability, ifUpdatedAt: connector.updatedAt },
+        }),
       ),
     setAgents: (agents: ReadonlyArray<ProviderInstanceId> | null) =>
-      lock.run("availability", () => update({ environmentId, input: { connectorId, agents } })),
+      lock.run("availability", () =>
+        update({ environmentId, input: { connectorId, agents, ifUpdatedAt: connector.updatedAt } }),
+      ),
     remove: async () => {
       if (lock.locked) return false;
       // Kept for Undo for 30 days; an older server deletes a remote one's sign-in or key at once.

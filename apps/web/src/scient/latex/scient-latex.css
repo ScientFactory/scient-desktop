@@ -170,7 +170,9 @@
     --scient-latex-visual-notice-height: 44px;
   }
 }
-.scient-latex-visual-workspace:has(> .scient-latex-visual-notice) .scient-latex-visual-scroll {
+/* Keep this state on the scroller. Testing the workspace with :has() makes
+   toolbar changes invalidate layout throughout long papers in Chromium. */
+.scient-latex-visual-scroll[data-latex-notice] {
   padding-bottom: calc(72px - var(--scient-latex-visual-notice-height));
 }
 .scient-latex-visual-notice {
@@ -418,9 +420,10 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  /* Like PDF, the centered page's side margins yield to zoomed paper. */
-  padding: 20px 0 72px;
-  background: color-mix(in srgb, var(--muted) 78%, var(--background));
+  /* Match the PDF viewer. The scrollbars and fit width both sit inside the inset. */
+  border: var(--scient-reader-page-inset, 8px) solid transparent;
+  padding-bottom: 72px;
+  background: color-mix(in srgb, var(--muted) 70%, var(--background));
   scrollbar-gutter: stable;
   scroll-padding-block: 40px 80px;
   overscroll-behavior: contain;
@@ -434,14 +437,25 @@
   outline: 2px solid color-mix(in srgb, var(--primary) 65%, transparent);
   outline-offset: 3px;
 }
+/* With overlay scrollbars the stable gutter can consume the last few
+   pixels of an overflowing sheet. Allow a little extra horizontal travel
+   without changing the measured paper, fit width or vertical layout. */
+.scient-latex-visual-scroll::after {
+  content: "";
+  display: block;
+  height: 0;
+  width: calc(
+    var(--scient-zoomed-page, 0px) + clamp(0px, var(--scient-zoomed-page, 0px) - 100%, 16px)
+  );
+  pointer-events: none;
+}
 .scient-latex-page-zoom-frame {
   position: relative;
   flex: none;
   margin: 0 auto;
   /* A transform can shrink the ink without shrinking its layout overflow.
-     Bound that overflow to the scaled frame, leaving room for page shadows. */
+     Bound that overflow to the scaled frame. */
   overflow-x: clip;
-  overflow-clip-margin: var(--scient-reader-page-inset, 20px);
 }
 .scient-latex-page-stage {
   width: var(--scient-latex-paper-width, 816px);
@@ -455,12 +469,8 @@
   min-height: var(--scient-latex-paper-height, 1056px);
   margin: 0 auto;
   box-sizing: border-box;
-  border: 1px solid #d4d6da;
-  border-radius: 1px;
   background: #fff;
-  box-shadow:
-    0 1px 3px #00000012,
-    0 4px 16px #00000008;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 16%);
   color: #171717;
   color-scheme: light;
 }
@@ -468,7 +478,6 @@
 .scient-latex-visual-paper[data-paged] {
   min-height: var(--scient-paged-height);
   background: transparent;
-  border: 0;
   box-shadow: none;
 }
 .scient-latex-page-sheets {
@@ -477,16 +486,21 @@
   pointer-events: none;
   user-select: none;
 }
+/* Follow the live paper width even while pagination still has the previous
+   measurements. Centre portrait sheets inside a wider landscape canvas. */
 .scient-latex-page-sheet {
   position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
   width: 100%;
+  max-width: var(--scient-latex-paper-width);
   height: var(--scient-latex-paper-height);
   box-sizing: border-box;
   background: white;
-  border: 1px solid #d4d6da;
-  box-shadow:
-    0 1px 3px #00000012,
-    0 4px 16px #00000008;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 16%);
+}
+.scient-latex-page-sheet[data-orientation="landscape"] {
+  max-width: var(--scient-latex-paper-height);
 }
 .scient-latex-running-header,
 .scient-latex-running-footer {
@@ -518,17 +532,19 @@
   > .react-renderer:has([data-layout="sourceColumns"]) {
   content-visibility: visible;
 }
-/* Float skips belong to the outer block so adjacent floats share one skip. */
-.scient-latex-visual-paper[data-paged]
+/* Float skips belong to the outer block so adjacent floats share one skip.
+   Not only once [data-paged] is set: the first pass measures blocks before it sets that,
+   and would place what follows a float without the float's skips. */
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-rich-preview[data-kind="table"] figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer:has(> .scient-latex-content-layout[data-layout="contentFloat"]) {
   margin-block: calc(12 * 96px / 72.27);
 }
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-rich-preview[data-kind="table"]:has(figure[data-table-float]),
-.scient-latex-visual-paper[data-paged]
+.scient-latex-visual-paper
   .react-renderer
   > .scient-latex-content-layout[data-layout="contentFloat"] {
   margin-block: 0;
@@ -695,6 +711,57 @@
   display: flow-root;
   min-width: 0;
   max-width: 100%;
+}
+.scient-latex-content-layout[data-macro-role] {
+  text-align: left;
+  --scient-latex-text-align: left;
+  --scient-latex-par-indent: 0;
+  --scient-latex-par-gap: 0;
+}
+.scient-latex-content-layout[data-macro-role="panel"] {
+  margin-block: 0.8em;
+  padding: 0.65em 0.9em;
+  border: 1px solid currentColor;
+  border-radius: 0.35em;
+  overflow-wrap: anywhere;
+}
+.scient-latex-content-layout[data-macro-role="callout"] {
+  padding: 0.85em;
+  background: var(--scient-macro-background);
+}
+.scient-latex-content-layout:is([data-macro-role="entry"], [data-macro-role="grid"])
+  > .scient-latex-content-layout-body
+  > div,
+.scient-macro-header {
+  display: grid;
+  grid-template-columns: var(--scient-macro-tracks);
+  overflow-wrap: anywhere;
+}
+.scient-macro-header {
+  background: var(--scient-macro-background);
+  color: white;
+  font-weight: 700;
+  user-select: none;
+}
+.scient-macro-header > span,
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  padding: 0.36em 0.5em;
+}
+[data-macro-role="grid"] [data-latex-page-layout="macroField"] {
+  min-width: 0;
+}
+[data-macro-role="grid"] .scient-latex-content-layout[data-layout="macroField"] {
+  height: 100%;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :first-child {
+  grid-row: span 2;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :nth-child(3) {
+  margin-inline-start: 0.5em;
+}
+[data-macro-role="entry"] > .scient-latex-content-layout-body > div > :last-child {
+  grid-column: 2 / -1;
+  color: var(--scient-latex-url-color, #17605d);
 }
 .scient-latex-content-layout[data-layout="macroHeading"][data-rule] {
   border-bottom: var(--scient-latex-heading-rule-height, calc(0.45 * 96px / 72.27)) solid
@@ -909,16 +976,17 @@
 .scient-latex-visual-document > .react-renderer {
   display: flow-root;
 }
+/* Structured prose always paints its own selection overlay. Keep its native
+   highlight transparent even while active. Ancestor state on the paper would
+   invalidate every formula's styles on each handoff to an equation. */
 .scient-latex-visual-document ::selection {
   background: transparent;
   color: inherit;
 }
-.scient-latex-visual-document[data-scient-active-slot] ::selection,
 .scient-latex-visual-document [data-scient-active-slot]::selection,
 .scient-latex-visual-document [data-scient-active-slot] ::selection {
   background: var(--scient-latex-selection-background);
 }
-.scient-latex-visual-document[data-scient-selection-overlay] ::selection,
 .scient-latex-visual-document [data-scient-selection-overlay]::selection,
 .scient-latex-visual-document [data-scient-selection-overlay] ::selection {
   background: transparent;
@@ -1851,45 +1919,6 @@ body #mathlive-suggestion-popover .ML__popover__command {
 body #mathlive-suggestion-popover .ML__popover__keybinding {
   display: none;
 }
-.scient-latex-math-source-popover {
-  position: absolute;
-  z-index: 3;
-  bottom: calc(100% + 6px);
-  left: 0;
-  width: min(480px, calc(100cqw - 24px));
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--popover);
-  box-shadow: 0 6px 22px #00000026;
-  color: var(--popover-foreground);
-  text-align: left;
-  font: 11px/1.4 var(--font-sans);
-}
-.scient-latex-math-source-popover textarea {
-  display: block;
-  width: 100%;
-  min-height: 44px;
-  max-height: min(240px, calc(100dvh - 180px));
-  resize: vertical;
-  border: 0;
-  border-radius: 3px;
-  padding: 6px;
-  background: var(--background);
-  color: var(--foreground);
-  font: 12px/1.5 var(--font-mono);
-  white-space: pre;
-  tab-size: 2;
-}
-.scient-latex-math-source-popover textarea:focus-visible {
-  outline: 1px solid var(--ring);
-  outline-offset: -1px;
-}
-.scient-latex-math-source-error {
-  margin-top: 6px;
-  color: var(--destructive);
-  font-size: 11px;
-}
 .scient-latex-math-bar-error {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -2062,6 +2091,16 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   line-height: 0;
   vertical-align: super;
 }
+.scient-latex-visual-command[data-prose-command] > button sup[data-note-marker] {
+  display: inline-block;
+  min-inline-size: 0.85em;
+  font-size: max(0.78em, 12px);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1;
+  vertical-align: baseline;
+  top: -0.42em;
+}
 .scient-latex-visual-command[data-prose-command] > button:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
@@ -2210,10 +2249,94 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-bottom: 5px;
 }
 .scient-latex-visual-raw pre {
+  /* Shown whole, however long: nothing the author wrote may hide behind an inner
+     scroll. A block taller than a page runs on over the next ones. */
+  overflow-wrap: anywhere;
+  tab-size: 2;
   margin: 0;
   white-space: pre-wrap;
   text-align: left;
   font: 12px/1.6 var(--font-mono, monospace);
+}
+
+.scient-latex-visual-raw[data-reading-layout] {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-block: 0.8em;
+}
+/* Literal blocks keep the source font above. Equal
+   specificity across lazy stylesheets made pagination depend on load order. */
+.scient-latex-visual-raw[data-reading-layout]:not([data-reading-layout="literal"]) pre {
+  font: inherit;
+  white-space: normal;
+  text-indent: 0;
+}
+.scient-latex-visual-raw[data-reading-layout] pre:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.scient-latex-visual-raw[data-reading-layout="heading"] pre {
+  font-size: 1.25em;
+  font-weight: bold;
+}
+.scient-latex-visual-raw:is([data-reading-layout="quote"], [data-reading-layout="abstract"]) pre {
+  margin-inline: 6%;
+}
+.scient-latex-visual-raw:is([data-reading-layout="center"], [data-reading-layout="figure"]) pre {
+  text-align: center;
+}
+.scient-latex-grid-float {
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+  margin: 0.8em auto;
+  text-align: center;
+  text-indent: 0;
+}
+.scient-latex-grid-float [role="table"] {
+  display: table;
+  margin: 0 auto 0.5em;
+  border-collapse: collapse;
+  font-size: 0.84em;
+}
+.scient-latex-grid-float [role="row"] {
+  display: table-row;
+}
+.scient-latex-grid-float [role="cell"] {
+  display: table-cell;
+  padding: 0.25em;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.scient-latex-grid-float code {
+  font-size: 0.8em;
+}
+.scient-latex-sketch-panels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5em;
+  margin-bottom: 0.5em;
+}
+.scient-latex-sketch-panels > span {
+  max-width: 100%;
+}
+.scient-latex-visual-raw [data-reading-style="strong"] {
+  font-weight: bold;
+}
+.scient-latex-visual-raw [data-reading-style="emphasis"] {
+  font-style: italic;
+}
+.scient-latex-visual-raw :is([data-reading-style="code"], [data-reading-style="source"]) {
+  font: 0.85em/1.5 var(--font-mono, monospace);
+  white-space: pre-wrap;
+}
+.scient-latex-visual-raw [data-reading-style="source"] {
+  background: color-mix(in srgb, currentColor 7%, transparent);
 }
 
 .scient-latex-content-layout[data-layout="titlepage"] {
@@ -2584,7 +2707,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-preview ol {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  /* An author-year label can be longer than the line: it wraps and the entry keeps its width. */
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
   list-style: none;
   padding: 0;
   margin: 0;
@@ -2599,6 +2723,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-bibliography-label {
   min-width: 1.5em;
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .scient-latex-bibliography-preview li[data-reference-highlight] {
@@ -3283,7 +3408,22 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   vertical-align: baseline;
   outline: none;
 }
+.scient-latex-block-switch[data-nonprinting] {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.scient-latex-tikz > pre {
+  max-width: 100%;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8em;
+}
 .scient-latex-tikz {
+  min-width: 0;
+  max-width: 100%;
   position: relative;
   flex: none;
   text-align: left;
@@ -3617,12 +3757,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   --scient-latex-statement-sep: var(--scient-latex-proof-sep, 0.6em);
 }
 /* amsthm's adjacent trivlists combine their skips with addvspace. Keep the
-   preceding paragraph gap, but contribute only the larger environment skip. */
+   preceding paragraph gap, but contribute only the larger environment skip.
+   A presentation gap, like a page marker, is not a new source paragraph. */
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure:not([data-quote-wrapper]))
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-theorem-sep, 0.8em);
@@ -3639,7 +3780,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .node-latexScientific:has(
     > .scient-latex-scientific-structure[data-theorem-style="remark"]:not([data-quote-wrapper])
   )
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: calc(var(--scient-latex-theorem-sep, 0.8em) / 2);
@@ -3648,7 +3789,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]),
 .node-latexScientific:has(> .scient-latex-scientific-structure[data-proof])
-  + .scient-latex-page-marker
+  + :is(.scient-latex-page-marker, .scient-latex-pagination-gap)
   + .node-latexScientific
   > .scient-latex-scientific-structure:not([data-quote-wrapper]) {
   --scient-latex-previous-statement-sep: var(--scient-latex-proof-sep, 0.6em);
@@ -3765,6 +3906,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   cursor: pointer;
 }
 
+/* The row's side padding; the build messages card lines up with it. */
+.scient-latex-toolbar,
+.scient-latex-diagnostics-anchor {
+  --scient-latex-row-inset: 8px;
+}
 .scient-latex-toolbar {
   display: flex;
   flex-wrap: nowrap;
@@ -3774,9 +3920,12 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   overflow: hidden;
   flex: none;
   align-items: center;
-  gap: 8px;
+  /* Also between the controls of the view switches and of the build group; one
+     value at every width (see the view switches' size below). */
+  --scient-latex-row-gap: 6px;
+  gap: var(--scient-latex-row-gap);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
-  padding: 3px 8px;
+  padding: 3px var(--scient-latex-row-inset);
   background: color-mix(in srgb, var(--background) 96%, var(--muted));
 }
 
@@ -3796,6 +3945,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 18px;
+}
+
+/* The view switches keep one size at every width, as the row's gaps do: tightened in
+   narrow panes, they gave the row room as it narrowed, so a control hidden just
+   before came back. */
+.scient-latex-modes .scient-latex-mode-button {
+  padding-inline: 6px;
 }
 
 .scient-latex-mode-button:hover {
@@ -3855,6 +4011,7 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-left: auto;
 }
 .scient-latex-build-action {
+  position: relative;
   width: 88px;
   flex: none;
   white-space: nowrap;
@@ -3909,8 +4066,10 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-diagnostic-link {
   display: flex;
   min-width: 0;
+  /* Short of room, the message goes under its location rather than into a sliver beside it. */
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 0 6px;
   cursor: pointer;
   text-align: start;
 }
@@ -3923,14 +4082,17 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 .scient-latex-diagnostic-location {
   flex: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--muted-foreground);
   font-family: var(--font-mono, monospace);
 }
 
 .scient-latex-diagnostic-message {
+  flex: 1 1 16ch;
   min-width: 0;
   color: var(--foreground);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .scient-latex-content {
@@ -3979,6 +4141,54 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   gap: 8px;
   padding: 24px;
   text-align: center;
+}
+
+/* Problems that block the build or ask for an action, and a first build's long wait, said once
+   under the header row (the toolchain card below is the same kind of notice). One line each;
+   a long one wraps beside its icon, which stays on the first line. */
+.scient-latex-problems {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+  padding: 6px 16px;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--foreground);
+}
+.scient-latex-problem {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+/* A line of the text's height whose baseline is the text's: aligned on the first
+   line's baseline, the icon stays level with the text, also when that line is
+   taller because it holds the document list. */
+.scient-latex-problem-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 18px;
+  line-height: 18px;
+}
+.scient-latex-problem-mark::before {
+  content: "\200b";
+}
+.scient-latex-problem-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--warning);
+}
+.scient-latex-problem-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  padding-block: 3px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
 }
 
 /* The installation offer belongs to the document, including Source and Visual. */
@@ -4362,21 +4572,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   }
 }
 
-@container scient-latex-surface (max-width: 520px) {
-  .scient-latex-toolbar {
-    gap: 4px;
-  }
-}
-@container scient-latex-surface (max-width: 360px) {
-  .scient-latex-toolbar {
-    padding-inline: 4px;
-    gap: 2px;
-  }
-  .scient-latex-toolbar .scient-latex-mode-button {
-    padding-inline: 4px;
-  }
-}
-
 .scient-latex-reader-footer:not(.scient-document-footer)[data-recovery] {
   flex-wrap: wrap;
   height: auto;
@@ -4395,13 +4590,32 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 /* Pilot: one height in every mode, and Rebuild and More at the same place. */
 .scient-latex-toolbar {
-  height: 36px;
+  --scient-latex-row-height: 36px;
+  height: var(--scient-latex-row-height);
 }
 .scient-latex-actions {
   gap: 2px;
 }
-.scient-latex-toolbar .scient-latex-split-modes {
-  margin-inline-end: 4px;
+/* The view switch and Split's PDF/Visual switch start the row; the build
+   messages and Rebuild end it, before More. Each group is one element in
+   both layouts of the row, with or without reader controls. */
+.scient-latex-view-switches,
+.scient-latex-build-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--scient-latex-row-gap);
+}
+.scient-latex-build-group {
+  margin-inline-start: auto;
+}
+/* Split's PDF/Visual switch as Visual and PDF keep its room. */
+.scient-latex-split-modes[data-placeholder] {
+  visibility: hidden;
+}
+/* Build messages are read whole: the row gives up other controls first, then wraps. */
+.scient-latex-build-group > .scient-latex-status {
+  flex: none;
 }
 
 /* Pilot: in PDF and Visual the reader controls join the document header row. */
@@ -4413,9 +4627,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 }
 .scient-latex-reader-slot[hidden] {
   display: none;
-}
-.scient-latex-toolbar[data-reader-hosted] > .scient-latex-status {
-  flex: 0 1 auto;
 }
 .scient-latex-toolbar[data-reader-hosted] > .scient-latex-actions {
   display: none;
@@ -4439,10 +4650,11 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .scient-latex-diagnostics-anchor > .scient-latex-diagnostics {
   position: absolute;
   inset-block-start: 4px;
-  inset-inline-start: 8px;
+  /* Under the build messages that open it, at the row's end. */
+  inset-inline-end: var(--scient-latex-row-inset);
   /* As wide as its longest message, up to the same limit as before. */
   width: max-content;
-  max-width: min(680px, calc(100% - 16px));
+  max-width: min(680px, calc(100% - 2 * var(--scient-latex-row-inset)));
   max-height: min(300px, 50vh);
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -4535,27 +4747,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   margin-top: 1px;
 }
 
-/* With reader controls in the row, the build status, search and view switch
-   lead the same toolbar. */
-.scient-pdf-toolbar-hosted > .scient-latex-status {
-  /* A count such as "1 warning" is read whole or not at all. */
-  flex: none;
-}
-
-/* Sidebar, page and zoom stand a little apart from Rebuild. */
-.scient-latex-before-build {
-  flex: 0 0 16px;
-}
-.scient-latex-toolbar[data-fit~="separators"] .scient-latex-before-build {
-  flex-basis: 4px;
-}
-
-/* The search field's room, kept empty in Source. */
-.scient-latex-search-room {
-  visibility: hidden;
-  pointer-events: none;
-}
-
 /* Recovered work offered by the surface itself (Source and Split): one quiet
    line under the header, never a share of the document's height. Its details
    open downward, over the document. */
@@ -4597,28 +4788,93 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 /* When the header row runs short of room, the surface measures it and hides
    the next item in this order until everything fits (data-fit, in
-   ScientLatexSurface): the zoom steps (the percentage stays), the page
-   arrows, the sidebar button; build messages and Rebuild keep their icons;
-   search gets shorter; Split's PDF/Visual switch moves into More; search keeps
-   its icon; the separators; the percentage; the page number. When even that
-   is too wide, the row wraps onto a second line so every control stays in
-   reach. Nothing is hidden while there is room for it. */
-.scient-latex-toolbar[data-fit~="zoom"] .scient-pdf-action-zoom-step,
-.scient-latex-toolbar[data-fit~="page"] .scient-pdf-action-page-step,
+   ScientLatexSurface): the messages that only tell the build's state ("Rebuild
+   required", "Building… · Previous PDF"), which Rebuild then shows itself, and
+   screen readers still hear; the counts and Rebuild keep their icons; the zoom
+   steps (the percentage stays), the page arrows, the sidebar button; search
+   gets shorter; Split's PDF/Visual switch moves into More; search keeps its
+   icon; the separators; the percentage; the page number. When even that is
+   too wide, the row wraps onto a second line so every control stays in reach.
+   The order alone decides: a save changes the row only by its messages, and a
+   control stays hidden as the row narrows while the same controls are available.
+   The reader omits the sidebar command entirely when its pane cannot show it. */
+/* A step hides everything its control loses at that level, earlier levels
+   included, so each step holds on its own: the percentage goes with the zoom
+   steps, the page number with the page arrows, both with the separators that
+   framed them, and search as an icon is also search made shorter. */
+.scient-latex-toolbar:is([data-fit~="zoom"], [data-fit~="percent"]) .scient-pdf-action-zoom-step,
+.scient-latex-toolbar:is([data-fit~="page"], [data-fit~="page-number"])
+  .scient-pdf-action-page-step,
 .scient-latex-toolbar[data-fit~="sidebar"] .scient-pdf-action-sidebar,
 .scient-latex-toolbar[data-fit~="sidebar"]
   .scient-pdf-action-sidebar
   + .scient-pdf-toolbar-separator,
-.scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-text,
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-build-action > span,
 .scient-latex-toolbar[data-fit~="split"] .scient-latex-split-modes,
-.scient-latex-toolbar[data-fit~="separators"] .scient-pdf-toolbar-separator,
+.scient-latex-toolbar:is([data-fit~="separators"], [data-fit~="percent"], [data-fit~="page-number"])
+  .scient-pdf-toolbar-separator,
 .scient-latex-toolbar[data-fit~="percent"] .scient-pdf-zoom-label,
 .scient-latex-toolbar[data-fit~="page-number"] .scient-pdf-page-control {
   display: none;
 }
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-icon {
   display: block;
+}
+/* The build's state messages give way first, to screen readers only; Rebuild
+   then shows a dot when the PDF is out of date (its tooltip gives the reason).
+   At every width Rebuild turns during a build, and shows Cancel's cross, with
+   its word while the labels show, where the pointer or focus is. */
+.scient-latex-toolbar[data-fit~="status"] .scient-latex-chip-text,
+.scient-latex-toolbar[data-fit~="messages"] [data-build-message] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-build-spinner],
+.scient-latex-build-cancel-icon,
+.scient-latex-build-cancel-label,
+.scient-latex-build-action[data-busy] .scient-latex-build-icon,
+.scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
+  :is(.scient-latex-build-icon, [data-build-spinner], .scient-latex-build-label) {
+  display: none;
+}
+.scient-latex-build-action[data-busy] [data-build-spinner],
+.scient-latex-build-action[data-cancel]:is(:hover, :focus-visible) .scient-latex-build-cancel-icon {
+  display: block;
+}
+.scient-latex-toolbar:not([data-fit~="status"])
+  .scient-latex-build-action[data-cancel]:is(:hover, :focus-visible)
+  .scient-latex-build-cancel-label {
+  display: inline;
+}
+/* Touch screens have no hover to reveal what a tap will do. */
+@media (hover: none) {
+  .scient-latex-build-action[data-cancel]
+    :is(.scient-latex-build-icon, [data-build-spinner], .scient-latex-build-label) {
+    display: none;
+  }
+  .scient-latex-build-action[data-cancel] .scient-latex-build-cancel-icon {
+    display: block;
+  }
+  .scient-latex-toolbar:not([data-fit~="status"])
+    .scient-latex-build-action[data-cancel]
+    .scient-latex-build-cancel-label {
+    display: inline;
+  }
+}
+.scient-latex-toolbar[data-fit~="messages"] .scient-latex-build-action[data-outdated]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 1.5px var(--background);
 }
 .scient-latex-toolbar[data-fit~="status"] .scient-latex-chip {
   padding: 4px;
@@ -4628,11 +4884,21 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   padding: 0;
   justify-content: center;
 }
+/* In the header the search field has one width per step, as other controls do:
+   a field that shrank with the free room would give it to a build message, and
+   the controls after it would move at each save. */
+.scient-latex-toolbar .scient-reader-search {
+  flex: 0 0 150px;
+}
 .scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search {
   min-width: 84px;
+  flex-basis: 84px;
 }
-.scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search-count,
-.scient-latex-toolbar[data-fit~="search-short"] .scient-reader-search button {
+.scient-latex-toolbar:is([data-fit~="search-short"], [data-fit~="search-icon"])
+  .scient-reader-search-count,
+.scient-latex-toolbar:is([data-fit~="search-short"], [data-fit~="search-icon"])
+  .scient-reader-search
+  button {
   display: none;
 }
 /* Search as an icon. Clicking it opens the field in place, in its usual quiet
@@ -4657,6 +4923,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   flex: 0 0 0;
   opacity: 0;
 }
+/* At rest the box is the icon alone: the hidden field stays on its line rather
+   than wrapping below it and lifting the icon off the row's centre. */
+.scient-latex-toolbar[data-fit~="search-icon"]
+  .scient-reader-search:not(:focus-within)
+  .scient-reader-search-box {
+  flex-wrap: nowrap;
+}
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search[data-searching]
   .scient-reader-search-box,
@@ -4665,10 +4938,13 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   .scient-reader-search-box {
   background: color-mix(in srgb, var(--accent) 80%, var(--background));
 }
+/* Opened, it covers the controls after it: its usual 150 px, or the room left
+   to the row's end, which the fit measures (--scient-latex-search-room). */
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search:focus-within
   .scient-reader-search-box {
-  width: 150px;
+  box-sizing: border-box;
+  width: min(150px, var(--scient-latex-search-room, 150px));
 }
 .scient-latex-toolbar[data-fit~="search-icon"]
   .scient-reader-search:focus-within
@@ -4695,18 +4971,28 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   height: auto;
   row-gap: 2px;
 }
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status,
+/* Wrap mode packs the build group tighter, so it can still hold on one line:
+   the row then keeps its usual height. */
+.scient-latex-toolbar[data-fit~="wrap"] {
+  min-height: var(--scient-latex-row-height);
+}
 .scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-reader-slot {
   flex: 1 1 auto;
 }
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-search-room {
-  display: none;
-}
-/* A long "Compiled from" path must not push the build messages out of the
-   group: the group wraps too, and a chip wider than the row ends in an ellipsis. */
-.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-status {
+/* When the row wraps, each build message, Rebuild and More are items of one
+   block at its end, so Rebuild and More stay together on its last line, and a
+   message wider than the row ends in an ellipsis. */
+.scient-latex-toolbar[data-fit~="wrap"] .scient-pdf-toolbar-end,
+.scient-latex-toolbar[data-fit~="wrap"] > .scient-latex-actions {
+  min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
+  justify-content: flex-end;
   row-gap: 2px;
+}
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-build-group,
+.scient-latex-toolbar[data-fit~="wrap"] .scient-latex-status {
+  display: contents;
 }
 .scient-latex-toolbar[data-fit~="wrap"] .scient-latex-chip {
   min-width: 0;
@@ -4715,10 +5001,8 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
   text-overflow: ellipsis;
 }
 
-/* Visual's More lists only what the row has no room for: with everything in
-   the row there is nothing to list, so the button is not shown. */
-.scient-latex-toolbar[data-more-when-full][data-fit=""] .scient-pdf-action-more {
-  display: none;
+.scient-latex-selection-host {
+  display: contents;
 }
 .scient-latex-selection-overlay {
   position: absolute;
@@ -4869,22 +5153,6 @@ body #mathlive-suggestion-popover .ML__popover__keybinding {
 .ProseMirror-selectednode.scient-latex-source-piece > [data-source-piece-chip] {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
-}
-.scient-latex-source-piece > [data-source-piece-chip][data-dirty] {
-  border-style: dashed;
-}
-.scient-latex-source-piece-field {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: calc(3em + 16px);
-  resize: vertical;
-  padding: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 6px);
-  background: transparent;
-  color: inherit;
-  font: 12px/1.5 var(--font-mono);
 }
 /* A keyword list or acmart concept, where it stands: a run-in label, then the text. */
 /* A letter's opening, closing and notes, laid out as the letter class prints them. */

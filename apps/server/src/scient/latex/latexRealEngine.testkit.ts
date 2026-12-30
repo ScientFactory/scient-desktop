@@ -212,6 +212,68 @@ export const compilesNestedRootFromFragment = (options: LatexRealEngineOptions =
   );
 
 /**
+ * A paper that reads a source and a bibliography from another project and looks for a file that
+ * isn't there. Only a real engine shows how its records name them.
+ */
+export const followsInputsInAnotherProject = (options: LatexRealEngineOptions = {}) =>
+  scenario({ "shared/local.tex": "Local text.\n" }, options, (workspaceRoot) =>
+    Effect.gen(function* () {
+      const service = yield* LatexBuildService;
+      const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const other = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-latex-engine-other-" }),
+      );
+      const save = (cwd: string, relativePath: string, contents: string) =>
+        workspaceFiles.writeFile({ cwd, relativePath, contents });
+      const reference = (title: string) =>
+        `@article{k,title={${title}},author={A},year={2020},journal={J}}\n`;
+      const named = `../../${NodePath.basename(other)}`;
+      yield* save(other, "shared.tex", "Shared text.\n");
+      yield* save(other, "bib/refs.bib", reference("One"));
+      yield* save(
+        workspaceRoot,
+        "paper/main.tex",
+        [
+          "\\documentclass{article}",
+          "\\begin{document}",
+          `\\input{../shared/local}\\input{${named}/shared}\\cite{k}`,
+          `\\IfFileExists{${named}/later/optional.tex}{Found.}{Missing.}`,
+          // latexmk runs BibTeX in the output folder, where a relative path leads elsewhere.
+          `\\bibliographystyle{plain}\\bibliography{${other.replaceAll("\\", "/")}/bib/refs}`,
+          "\\end{document}",
+          "",
+        ].join("\n"),
+      );
+      const input = { workspaceRoot, relativePath: "paper/main.tex" };
+      const state = service.status(input).pipe(Effect.map((snapshot) => snapshot.state));
+      const build = Effect.gen(function* () {
+        yield* service.requestBuild(input);
+        const finished = yield* awaitLatexBuildTerminal(service, input);
+        expect(finished).toMatchObject({ state: "succeeded", failureSummary: null });
+        expect(Object.keys(finished.visualSourceRevisions ?? {}).sort()).toEqual([
+          "paper/main.tex",
+          "shared/local.tex",
+        ]);
+      });
+      yield* build;
+      // Linux can give a new folder the inode of the build's work folder, which is gone by now.
+      yield* fileSystem.makeDirectory(NodePath.join(other, "chapters"));
+      yield* fileSystem.writeFileString(NodePath.join(other, "chapters/notes.tex"), "Notes.\n");
+      yield* save(other, "chapters/notes.tex", "Unrelated.\n");
+      expect(yield* state).toBe("succeeded");
+      yield* save(other, "shared.tex", "Changed text.\n");
+      expect(yield* state).toBe("idle");
+      yield* build;
+      yield* save(other, "bib/refs.bib", reference("Two"));
+      expect(yield* state).toBe("idle");
+      yield* build;
+      yield* save(other, "later/optional.tex", "Optional.\n");
+      expect(yield* state).toBe("idle");
+    }),
+  );
+
+/**
  * Edits prose between builds and checks each published PDF's text, that the math survives,
  * SyncTeX in both directions, and recovery from a failed compile. Needs `pdftotext`; uses
  * `pdftoppm` when present to check that an unchanged source renders the same pixels.

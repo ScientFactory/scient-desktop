@@ -1,3 +1,4 @@
+import "./git-fixture-env.cjs";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -36,6 +37,9 @@ NodeTest.test(
       ".github/workflows/scient-document-lab-qualification.yml",
       ".github/scripts/document-lab-ci-gate.mjs",
       ".github/scripts/lockfile-impact.mjs",
+      ".github/scripts/ci-gate-inputs.mjs",
+      "vite.config.ts",
+      "vite.package.config.ts",
     ]) {
       NodeAssert.equal(needsDocumentLab([path]), true, path);
     }

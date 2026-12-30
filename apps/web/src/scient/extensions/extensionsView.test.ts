@@ -1,7 +1,9 @@
 import type { McpServerTransport } from "@t3tools/contracts/agentTools";
+import { ConnectorHeaderInput } from "@t3tools/contracts/scient/extensions";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
+import * as Schema from "effect/Schema";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 import {
@@ -190,14 +192,25 @@ it("offers sign-in only when the grant is needed and keeps account connector ide
   const connector = { status: "connected", auth: { type: "oauth" } } as Parameters<
     typeof connectorActions
   >[0];
-  expect(connectorActions(connector)).toEqual({ signIn: null, canTest: true });
+  const tryWithoutSignIn = false;
+  expect(connectorActions(connector)).toEqual({ signIn: null, canTest: true, tryWithoutSignIn });
   expect(connectorActions({ ...connector, status: "needs-auth" })).toEqual({
     signIn: "sign-in",
     canTest: false,
+    tryWithoutSignIn,
   });
+  // A call was refused though the handshake asks for no sign-in: it can be tried without one.
+  expect(
+    connectorActions({
+      status: "needs-auth",
+      auth: { type: "oauth", usesOwnClient: false, refusedCall: true },
+    }),
+  ).toEqual({ signIn: "sign-in", canTest: false, tryWithoutSignIn: true });
+  // A refused key is sent once more by Test, which reconnects it when the service answers.
   expect(connectorActions({ ...connector, status: "needs-credential" })).toEqual({
     signIn: null,
-    canTest: false,
+    canTest: true,
+    tryWithoutSignIn,
   });
   const server = { name: "claude.ai Gmail", scope: "claudeai" };
   expect(providerServerDisplayName(server)).toBe("Gmail");
@@ -220,6 +233,13 @@ it("validates typed server URLs and HTTP header names", () => {
     "Header names use letters, digits and dashes.",
   );
   expect(validateHeaderName("X-API-Key", mSource)).toBeNull();
+  // The form and the server take the same names: any HTTP token of up to 64 characters.
+  const sendable = Schema.is(ConnectorHeaderInput);
+  for (const name of ["X_Api.Key", "x~1!", "X:Org", "X Org", "é", "a".repeat(64), "a".repeat(65)])
+    expect(validateHeaderName(name, mSource) === null, name).toBe(
+      sendable({ name, secret: false }),
+    );
+  expect(validateHeaderName("X_Api.Key", mSource)).toBeNull();
 });
 
 // Tenant endpoints must never accept an alternate host, credentials or query parameters.

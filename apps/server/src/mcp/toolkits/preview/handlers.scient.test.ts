@@ -8,11 +8,14 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  type PreviewAutomationError,
+  PreviewAutomationExecutionError,
   PreviewAutomationTimeoutError,
   PreviewAutomationControlInterruptedError,
   type PreviewAutomationOperation,
@@ -318,6 +321,23 @@ it.effect(
       expect(actions).toBe(1);
       // The check reads the current tab, but an unnamed tab stays unnamed for the browser.
       expect(targets).toEqual([undefined]);
+      // Answering a dialog returns a status, which lists no other profile the agent may not use.
+      yield* service.setControls({
+        target: { type: "profile", profileId: "default" },
+        access: "off",
+      });
+      const answered = yield* run(toolkit.handle("preview_dialog", { accept: true })).pipe(
+        Effect.provide(dependencies),
+      );
+      expect(answered.at(-1)?.result).toMatchObject({
+        tabId: "work-tab",
+        profiles: [{ id: "work" }],
+        tabs: [{ tabId: "work-tab" }],
+      });
+      yield* service.setControls({
+        target: { type: "profile", profileId: "default" },
+        access: "allowed",
+      });
       for (const revoke of [
         service.setAgentAccess(false),
         service.setAgentAccess(true).pipe(
@@ -351,7 +371,7 @@ it.effect(
           tabs: expect.arrayContaining([expect.objectContaining({ profileId: "work" })]),
         });
       }
-      expect(actions).toBe(1);
+      expect(actions).toBe(2);
       expect((yield* service.snapshot).approvals).toEqual([]);
       const legacy = yield* PreviewStandardToolkit.pipe(
         Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(base))),
@@ -359,7 +379,7 @@ it.effect(
       yield* run(legacy.handle("preview_act", { action: "click", selector: "button" })).pipe(
         Effect.provide(base),
       );
-      expect(actions).toBe(2);
+      expect(actions).toBe(3);
     }).pipe(Effect.scoped),
 );
 
@@ -1032,6 +1052,7 @@ it.effect(
       const { service } = yield* makeHarness();
       const sent: string[] = [];
       let clicked: object = {};
+      let changed: PreviewAutomationExecutionError | undefined;
       const dependencies = Layer.mergeAll(
         liveThreadsLayer,
         yield* previewServer("observe-test-"),
@@ -1049,8 +1070,15 @@ it.effect(
         }),
         Layer.mock(PreviewAutomationBroker)({
           invoke: <A>(request: PreviewAutomationInvokeInput) =>
-            Effect.suspend(() => {
+            Effect.suspend((): Effect.Effect<A, PreviewAutomationError> => {
               if (request.operation !== "status") sent.push(request.operation);
+              if (request.operation === "click" && changed) return Effect.fail(changed);
+              if (request.operation === "snapshot" && changed)
+                return Effect.succeed({
+                  url: "https://example.test/",
+                  title: "Form",
+                  accessibilityTree: '- button "Save item B" [ref=fresh]',
+                } as A);
               if (request.operation === "snapshot") {
                 // The page is read to fit beside the action's own result.
                 expect(request.input).toMatchObject({ otherBytes: expect.any(Number) });
@@ -1112,5 +1140,125 @@ it.effect(
       clicked = { text: "copied ".repeat(2_000) };
       yield* click;
       expect(sent).toEqual(["click", "snapshot", "click", "click"]);
+
+      // An action kept from a target that changed comes back with the reason and the page now.
+      const reason = 'The target changed from "Save item A" to "Save item B", so it was not sent.';
+      changed = new PreviewAutomationExecutionError({
+        environmentId: EnvironmentId.make("observe-environment"),
+        threadId,
+        clientId: "server-browser",
+        connectionId: "browser",
+        requestId: "request",
+        tabId: PreviewTabId.make("tab"),
+        operation: "click",
+        timeoutMs: 10_000,
+        remoteTag: "PreviewAutomationExecutionError",
+        remoteMessageLength: reason.length,
+        reason,
+        cause: { detail: { targetChanged: true } },
+      });
+      expect((yield* click).at(-1)?.result).toMatchObject({
+        interrupted: true,
+        guidance: reason,
+        snapshot: { accessibilityTree: expect.stringContaining("Save item B") },
+      });
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a pinned task can resolve a pending dialog, then rechecks the account before acting",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const threadId = ThreadId.make("pinned-dialog");
+      const shell = liveThreadShell(threadId);
+      const environmentId = EnvironmentId.make("dialog-environment");
+      const scheduledTaskId = ScheduledTaskId.make("task:dialog");
+      const messageId = MessageId.make("dialog-message");
+      const account = yield* service.save(website());
+      yield* service.updateTaskPin(scheduledTaskId, () => ({
+        scheduledTaskId,
+        accountId: account.accountId,
+        profileId: "default",
+        environmentId,
+        username: "synthetic-user",
+        projectId: shell.projectId,
+      }));
+      const operations: string[] = [];
+      let pending = true;
+      const dependencies = Layer.mergeAll(
+        liveThreadsLayer,
+        yield* previewServer("accounts-dialog-test-"),
+        Layer.succeed(McpInvocationContext, {
+          environmentId,
+          requestNamespace: "dialog",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(["preview"] as const),
+          thread: {
+            threadId,
+            providerSessionId: "dialog",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+        Layer.succeed(AccountsService, service),
+        Layer.mock(ProjectionStoreV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              ...idleThreadProjection(shell),
+              runs: [
+                {
+                  id: RunId.make("dialog-run"),
+                  ordinal: 1,
+                  status: "running",
+                  userMessageId: messageId,
+                } as OrchestrationV2Run,
+              ],
+              messages: [{ id: messageId, scheduledTaskId } as OrchestrationV2ConversationMessage],
+            }),
+        }),
+        Layer.mock(PreviewAutomationBroker)({
+          invoke: <A>(request: PreviewAutomationInvokeInput) =>
+            Effect.sync(() => {
+              operations.push(request.operation);
+              const url = "https://example.com/";
+              if (request.operation === "evaluate")
+                return {
+                  finalUrl: url,
+                  title: "Page",
+                  passwordField: false,
+                  deniedText: false,
+                  identity: "other-user",
+                } as A;
+              if (request.operation === "dialog") pending = false;
+              return {
+                available: true,
+                visible: true,
+                loading: false,
+                tabId: "dialog-tab",
+                url,
+                title: "Page",
+                dialog: pending
+                  ? { type: "confirm", message: "Continue?", defaultValue: "" }
+                  : null,
+                tabs: [{ tabId: "dialog-tab", profileId: "default", url }],
+              } as A;
+            }),
+        }),
+      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+        ),
+      );
+      yield* toolkit
+        .handle("preview_dialog", { accept: false })
+        .pipe(Stream.unwrap, Stream.runDrain, Effect.provide(dependencies));
+      expect(operations.filter((op) => op !== "status")).toEqual(["dialog"]);
+      const refused = yield* toolkit
+        .handle("preview_act", { action: "click", selector: "button" })
+        .pipe(Stream.unwrap, Stream.runDrain, Effect.flip, Effect.provide(dependencies));
+      expect(refused).toMatchObject({ reason: "denied" });
+      expect(operations.filter((op) => op !== "status")).toEqual(["dialog", "evaluate"]);
     }).pipe(Effect.scoped),
 );

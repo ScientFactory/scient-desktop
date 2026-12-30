@@ -9,6 +9,8 @@ const SCIENT_DOCUMENT_HOST_OPERATIONS = [
   "documentPdfRender",
   "documentPagePdfRender",
   "documentPdfPresent",
+  "documentFilePresent",
+  "documentWordView",
   "documentLatexPresent",
 ] as const;
 export const ScientDocumentHostOperation = Schema.Literals(SCIENT_DOCUMENT_HOST_OPERATIONS);
@@ -19,12 +21,40 @@ export const ScientDocumentHost = Schema.Struct({
   supportedOperations: Schema.optional(Schema.Array(ScientDocumentHostOperation)),
 });
 export type ScientDocumentHost = typeof ScientDocumentHost.Type;
+export const WordPageRequest = Schema.Struct({
+  bytes: Schema.NonEmptyString,
+  pages: Schema.optionalKey(
+    Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(4),
+    ),
+  ),
+  around: Schema.optionalKey(Schema.NonEmptyString),
+  mode: Schema.Literals(["proposed", "original", "all-markup"]),
+  layoutOnly: Schema.Boolean,
+});
+export type WordPageRequest = typeof WordPageRequest.Type;
+export const WordPageResult = Schema.Struct({
+  pageCount: Schema.Int.check(Schema.isGreaterThan(0)),
+  pages: Schema.Array(Schema.Struct({ page: Schema.Int, width: Schema.Int, height: Schema.Int })),
+  notices: Schema.Array(Schema.String),
+  images: Schema.Array(
+    Schema.Struct({ mediaType: Schema.Literal("image/png"), data: Schema.NonEmptyString }),
+  ),
+});
+export type WordPageResult = typeof WordPageResult.Type;
+
 const requestFields = {
   requestId: TrimmedNonEmptyString,
   threadId: ThreadId,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
 };
 export const ScientDocumentHostRequest = Schema.Union([
+  Schema.Struct({
+    ...requestFields,
+    operation: Schema.Literal("documentWordView"),
+    input: WordPageRequest,
+  }),
   Schema.Struct({
     ...requestFields,
     operation: Schema.Literal("documentPdfRender"),
@@ -34,6 +64,11 @@ export const ScientDocumentHostRequest = Schema.Union([
     ...requestFields,
     operation: Schema.Literal("documentPagePdfRender"),
     input: ScientDocumentPageRenderRequest,
+  }),
+  Schema.Struct({
+    ...requestFields,
+    operation: Schema.Literal("documentFilePresent"),
+    input: Schema.Struct({ relativePath: Schema.NonEmptyString }),
   }),
   Schema.Struct({
     ...requestFields,

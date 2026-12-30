@@ -125,6 +125,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     // SCIENT-FORK: `node --version` output of the Node.js executables on PATH.
     nodeVersions?: Record<string, string>;
+    /** A task whose record is damaged reads as missing, yet fails `/Create /F` until `/Delete`. */
+    taskUnloadable?: boolean;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -160,7 +162,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       if (command === control.interruptCommand) return yield* Effect.interrupt;
       invocations.push(input);
       timeouts.set(command, input.timeout);
-      const failed = command === control.failCommand;
+      const failed =
+        command === control.failCommand ||
+        (control.taskUnloadable === true &&
+          input.command === SCHTASKS &&
+          input.args[0] === "/Create");
       if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
         control.linger = "yes";
         control.managerReachable ||= control.lingerStartsManager;
@@ -173,7 +179,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         control.enabled = true;
       }
       const taskMissing =
-        input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
+        input.command === SCHTASKS &&
+        input.args[0] !== "/Create" &&
+        control.task === undefined &&
+        !(input.args[0] === "/Delete" && control.taskUnloadable === true);
       if (input.command === SCHTASKS && !failed) {
         if (input.args[0] === "/Create") {
           const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
@@ -182,7 +191,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         if (control.task !== undefined && input.args[0] === "/Change") {
           control.task.enabled = input.args.includes("/ENABLE");
         }
-        if (input.args[0] === "/Delete") delete control.task;
+        if (input.args[0] === "/Delete") {
+          delete control.task;
+          control.taskUnloadable = false;
+        }
         // Ending a task that is not registered does not reach a launcher it started.
         if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
@@ -446,6 +458,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
       expect(failure.message).toContain("FutureLayout");
+      expect(CliError.getUserMessage(failure)).toBe(failure.message);
       expect(markersAtStop).toEqual([]);
       expect(yield* fs.readFileString(statePath)).toBe(state);
     }),
@@ -469,6 +482,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         });
         expect(error.message).toContain('sudo loginctl enable-linger "$(id -un)"');
         expect(error.message).toContain("last login session ends");
+        expect(CliError.getUserMessage(error)).toBe(error.message);
         expect(yield* fs.exists(before.unitPath)).toBe(false);
         expect(yield* fs.exists(statePath)).toBe(false);
         expect(
@@ -626,6 +640,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }
       const discoveredService = yield* makeService();
 
+      expect(plan.logPath).toBe(path.join(plan.baseDir, "userdata", "logs", "boot-service.log"));
       expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
         protocol: SERVICE_LAUNCHER_PROTOCOL,
         activeVersion: "1.2.3",
@@ -772,6 +787,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         // SCIENT-FORK: Scient's recovery starts its copied launcher with the service's Node.
         recoveryCommand: expect.stringContaining("/runtime/service-launcher.mjs'"),
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(pendingState);
     }),
   );
@@ -794,6 +810,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         installedVersion: "1.2.4",
         targetVersion: "1.2.3",
       });
+      expect(CliError.getUserMessage(error)).toBe(error.message);
       expect(yield* fs.readFileString(statePath)).toBe(control.stateAfterStop);
       // SCIENT-FORK:START — see the launcher read above.
       expect(yield* fs.readFileString(plan.launcherPath)).toBe(launcher);
@@ -1107,6 +1124,42 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("keeps macOS service logs in Library when the T3 home is elsewhere", () =>
+    Effect.gen(function* () {
+      const { makeService, fs, home } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const volume = yield* fs.makeTempDirectoryScoped({ prefix: "t3-external-home-" });
+      const baseDir = path.join(volume, "T3Code");
+      const service = yield* makeService(undefined, "1.2.3", baseDir);
+
+      const plan = yield* service.install();
+      const logDir = path.join(home, "Library", "Logs", "T3Code");
+      const logPath = path.join(logDir, "boot-service.log");
+      expect(plan.logPath).toBe(logPath);
+      expect(yield* fs.exists(logDir)).toBe(true);
+      const plist = yield* fs.readFileString(plan.unitPath);
+      expect(plist).toContain(`<key>StandardOutPath</key>\n  <string>${logPath}</string>`);
+      expect(plist).toContain(`<key>StandardErrorPath</key>\n  <string>${logPath}</string>`);
+    }),
+  );
+
+  it.effect("repairs a macOS service whose logs are still in the T3 home", () =>
+    Effect.gen(function* () {
+      const { service, fs, home, baseDir } = yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const logPath = path.join(home, "Library", "Logs", "T3Code", "boot-service.log");
+      const plan = yield* service.install();
+      const plist = yield* fs.readFileString(plan.unitPath);
+      const legacyLogPath = path.join(baseDir, "userdata", "logs", "boot-service.log");
+      yield* fs.writeFileString(plan.unitPath, plist.replaceAll(logPath, legacyLogPath));
+
+      expect(yield* service.status).toMatchObject({ current: false, logPath: legacyLogPath });
+      yield* service.install();
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(plist);
+      expect(yield* service.status).toMatchObject({ current: true, logPath });
+    }),
+  );
+
   it.effect("installs, reports current state, and uninstalls on macOS", () =>
     Effect.gen(function* () {
       const { service, fs, statePath, commands, timeouts, markersAtStop, control } =
@@ -1317,6 +1370,20 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
         `${TASKKILL} /PID 4242 /F`,
       ]);
+    }),
+  );
+
+  it.effect("install replaces a Windows task that Task Scheduler cannot load", () =>
+    Effect.gen(function* () {
+      const { service, control } = yield* makeHarness("win32");
+      yield* service.install();
+      delete control.task;
+      control.taskUnloadable = true;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(control.task).toMatchObject({ enabled: true });
     }),
   );
 
@@ -1672,7 +1739,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const pathNode = path.join(home, "nodejs", "bin", input.node);
       yield* writeFakeNode(fs, path, bundledNode);
       yield* writeFakeNode(fs, path, pathNode);
-      control.nodeVersions = { [bundledNode]: "v24.11.0", [pathNode]: "v24.11.0" };
+      control.nodeVersions = { [bundledNode]: "v26.15.1", [pathNode]: "v26.15.1" };
       const environmentPath = [path.dirname(bundledNode), path.dirname(pathNode)].join(
         input.platform === "win32" ? ";" : ":",
       );
@@ -1715,7 +1782,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const newNode = path.join(home, "new", "node");
       yield* writeFakeNode(fs, path, oldNode);
       yield* writeFakeNode(fs, path, newNode);
-      control.nodeVersions = { [oldNode]: "v22.15.1", [newNode]: "v24.10.0" };
+      control.nodeVersions = { [oldNode]: "v26.14.0", [newNode]: "v24.24.0" };
       const desktop = (environmentPath: string) =>
         makeService(
           environmentPath,
@@ -1729,12 +1796,12 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
       const missing = yield* (yield* desktop(path.join(home, "empty"))).install().pipe(Effect.flip);
       expect(missing._tag).toBe("BootServiceNodeUnavailableError");
-      expect(missing.message).toContain("The background service needs Node.js 22.16+");
+      expect(missing.message).toContain("The background service needs Node.js 24.24");
 
       const tooOld = yield* desktop(path.dirname(oldNode));
       const refused = yield* tooOld.install().pipe(Effect.flip);
       expect(refused._tag).toBe("BootServiceNodeUnavailableError");
-      expect(refused.message).toContain(`${oldNode} is v22.15.1`);
+      expect(refused.message).toContain(`${oldNode} is v26.14.0`);
       expect(yield* tooOld.status).toMatchObject({ supported: true, installed: false });
 
       const plan = yield* (yield* desktop(
@@ -1750,7 +1817,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const path = yield* Path.Path;
       const pathNode = path.join(home, "nodejs", "bin", "node");
       yield* writeFakeNode(fs, path, pathNode);
-      control.nodeVersions = { [pathNode]: "v24.11.0" };
+      control.nodeVersions = { [pathNode]: "v26.15.1" };
 
       const plan = yield* (yield* makeService(path.dirname(pathNode))).install();
 

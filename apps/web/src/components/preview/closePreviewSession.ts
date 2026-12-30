@@ -9,6 +9,7 @@ import {
   beginPreviewSessionClose,
   cancelPreviewSessionClose,
   markPreviewSessionClosing,
+  onThreadPreviewCleared,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -37,10 +38,20 @@ export async function closePreviewSession<E>(
   let fallbackTabId: string | undefined;
   if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
   else fallbackTabId = beginPreviewSessionClose(input.threadRef, input.tabId);
-  const result = await input.closePreview({
-    environmentId: input.threadRef.environmentId,
-    input: { threadId: input.threadRef.threadId, tabId: input.tabId },
+  // SCIENT-FORK:START — the thread can be deleted before the server answers; its tab is then
+  // gone for good, with nothing to suppress, restore or reopen.
+  let threadCleared = false;
+  const stopWatching = onThreadPreviewCleared(input.threadRef, () => {
+    threadCleared = true;
   });
+  const result = await input
+    .closePreview({
+      environmentId: input.threadRef.environmentId,
+      input: { threadId: input.threadRef.threadId, tabId: input.tabId },
+    })
+    .finally(stopWatching);
+  if (threadCleared) return result;
+  // SCIENT-FORK:END
   if (result._tag === "Failure") {
     cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId, fallbackTabId);
     return result;

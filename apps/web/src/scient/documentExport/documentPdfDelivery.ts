@@ -1,3 +1,4 @@
+import { beginUiWork } from "../analytics/work";
 import { exportFileName } from "@scientfactory/conversation";
 import {
   executeAtomQuery,
@@ -118,7 +119,16 @@ export async function saveDocumentPdfCopy(
   const url = resolveAssetUrl(connection.httpBaseUrl, issued.value.relativeUrl);
   if (url === null) return { _tag: "failed", reason: "source-unavailable" };
   // The stored PDF's own name is internal; the title-based name is what every export suggests.
-  return ensureLocalApi().documents.saveAssetCopy({ url, suggestedFileName });
+  const report = beginUiWork(environmentId, "document");
+  const result = await ensureLocalApi().documents.saveAssetCopy({ url, suggestedFileName });
+  report(
+    result._tag === "saved"
+      ? "exported"
+      : result._tag === "download-started"
+        ? "download"
+        : result._tag,
+  );
+  return result;
 }
 
 /**

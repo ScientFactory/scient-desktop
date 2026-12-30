@@ -39,8 +39,10 @@ const CONFIGURATION_CODES = new Set([
 
 const SIGNATURE = /not signed by the application owner|code ?signature|codesign/iu;
 const CHECKSUM = /checksum mismatch/iu;
-const DISK_FULL = /\bENOSPC\b|no space left/iu;
-const PERMISSION = /\b(?:EACCES|EPERM|EROFS)\b|permission denied|operation not permitted/iu;
+const DISK_FULL = /\b(?:ENOSPC|net::ERR_FILE_NO_SPACE)\b|no space left/iu;
+const PERMISSION =
+  /\b(?:EACCES|EPERM|EROFS|net::ERR_ACCESS_DENIED)\b|permission denied|operation not permitted/iu;
+const CANCELLED = /\bnet::ERR_ABORTED\b/u;
 const CERTIFICATE =
   /net::ERR_(?:CERT_|SSL_)|\b(?:CERT_[A-Z_]+|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT(?:_LOCALLY)?|SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|ERR_TLS_CERT_ALTNAME_INVALID)\b/u;
 const TIMEOUT =
@@ -110,13 +112,24 @@ export function classifyUpdateFailure(cause: unknown): UpdateFailureClass {
     const has = (code: string) => facts.codes.includes(code);
     if (has("ERR_UPDATER_INVALID_SIGNATURE") || SIGNATURE.test(facts.text)) return "signature";
     if (has("ERR_CHECKSUM_MISMATCH") || CHECKSUM.test(facts.text)) return "checksum";
-    if (has("ENOSPC") || DISK_FULL.test(facts.text)) return "disk_full";
-    if (["EACCES", "EPERM", "EROFS"].some(has) || PERMISSION.test(facts.text)) return "permission";
+    if (DISK_FULL.test(facts.text) || facts.codes.some((code) => DISK_FULL.test(code)))
+      return "disk_full";
+    if (PERMISSION.test(facts.text) || facts.codes.some((code) => PERMISSION.test(code)))
+      return "permission";
     if (CERTIFICATE.test(facts.text) || facts.codes.some((code) => CERTIFICATE.test(code))) {
       return "certificate";
     }
     if (TIMEOUT.test(facts.text) || facts.codes.some((code) => TIMEOUT.test(code))) {
       return "timeout";
+    }
+    if (
+      facts.names.includes("CancellationError") ||
+      facts.names.includes("AbortError") ||
+      has("ABORT_ERR") ||
+      CANCELLED.test(facts.text) ||
+      facts.codes.some((code) => CANCELLED.test(code))
+    ) {
+      return "cancelled";
     }
     if (NETWORK.test(facts.text) || facts.codes.some((code) => NETWORK.test(code))) {
       return "network";
@@ -127,7 +140,6 @@ export function classifyUpdateFailure(cause: unknown): UpdateFailureClass {
     if (status !== undefined && status >= 400) return status >= 500 ? "http_5xx" : "http_4xx";
     if (feed) return "feed";
     if (facts.codes.some((code) => CONFIGURATION_CODES.has(code))) return "configuration";
-    if (facts.names.includes("CancellationError")) return "cancelled";
     return "unknown";
   } catch {
     return "unknown";
