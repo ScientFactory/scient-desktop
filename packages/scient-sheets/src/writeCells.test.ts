@@ -128,11 +128,13 @@ describe("results the engine does not get", () => {
     book.type("E1", "=C1*2");
     expect(book.values("B1", "C1", "D1", "E1")).toEqual([null, null, 14, null]);
     expect(book.session.editText(0, { row: 0, col: 2 })).toBe("=B1+1");
-    expect(book.saved("B1")).toBe('<c r="B1"><f>A1*2</f></c>');
-    expect(book.saved("C1")).toBe('<c r="C1"><f>B1+1</f></c>');
+    expect(book.saved("B1")).toBe('<c r="B1" t="str"><f>A1*2</f></c>');
+    expect(book.saved("C1")).toBe('<c r="C1" t="str"><f>B1+1</f></c>');
     expect(book.saved("D1")).toBe(formula("D1", "A2*2", 14));
-    expect(book.saved("E1")).toBe('<c r="E1"><f>C1*2</f></c>');
-    expect(book.saved("B2")).toBe('<c r="B2" cm="1"><f t="array" ref="B2:B4">A1:A3</f></c>');
+    expect(book.saved("E1")).toBe('<c r="E1" t="str"><f>C1*2</f></c>');
+    expect(book.saved("B2")).toBe(
+      '<c r="B2" cm="1" t="str"><f t="array" ref="B2:B4">A1:A3</f></c>',
+    );
     expect(book.saved("B3")).toBe('<c r="B3"/>');
     for (let step = 0; step < 3; step++) book.undo();
     expect(book.values("B1", "C1", "D1", "B3")).toEqual([99, 100, 12, 2]);

@@ -171,7 +171,11 @@ function changed(
   let shown = "";
   if (result !== undefined) {
     attributes.delete("t");
-    const { type, value } = content(prefix, result === "none" ? { kind: "empty" } : result, true);
+    const { type, value } = content(
+      prefix,
+      result === "none" && formula === "" ? { kind: "empty" } : result,
+      true,
+    );
     if (type !== undefined) attributes.set("t", `"${type}"`);
     shown = value;
   }
@@ -195,9 +199,7 @@ function newCell(
   const start = `<${prefix}c r="${name}"${style ? ` s="${style}"` : ""}`;
   if (value.kind === "formula") {
     if (now.formula === undefined) throw new Error(`The formula in ${name} cannot be saved`);
-    const known: CellValue =
-      now.result === undefined || now.result === "none" ? { kind: "empty" } : now.result;
-    const { type, value: shown } = content(prefix, known, true);
+    const { type, value: shown } = content(prefix, now.result ?? { kind: "empty" }, true);
     const kind = type === undefined ? "" : ` t="${type}"`;
     return `${start}${kind}><${prefix}f>${encodeXml(now.formula)}</${prefix}f>${shown}</${prefix}c>`;
   }
@@ -208,9 +210,11 @@ function newCell(
 
 function content(
   prefix: string,
-  value: CellValue,
+  value: CellValue | "none",
   formula: boolean,
 ): { readonly type: string | undefined; readonly value: string } {
+  // A kind without a result tells later that it was left to Excel, and not that a program wrote none.
+  if (value === "none") return { type: "str", value: "" };
   const plain = (text: string) => `<${prefix}v>${text}</${prefix}v>`;
   switch (value.kind) {
     case "number":

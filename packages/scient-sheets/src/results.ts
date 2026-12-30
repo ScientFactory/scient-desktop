@@ -32,8 +32,12 @@ export interface FileResult {
   readonly value: CellValue | undefined;
 }
 
-/** Whether the cell has no place for a result at all, as a formula left to Excel is written. */
-export function isBare(source: string, { contentStart, contentEnd }: XmlElement): boolean {
+/** Whether the cell is written as a formula left to Excel is: with a kind of result, but no result. */
+export function isLeft(
+  source: string,
+  { attributes, contentStart, contentEnd }: XmlElement,
+): boolean {
+  if (attributes.get("t") !== "str") return false;
   for (const one of children(source, contentStart, contentEnd))
     if (one.name === "v" || one.name === "is") return false;
   return true;

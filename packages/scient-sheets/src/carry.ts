@@ -384,9 +384,9 @@ class Comparison {
     // Another file.
     if (/\[\d+\]/.test(formula.replace(/"(?:[^"]|"")*"/g, '""'))) return undefined;
     let same = true;
-    const uses = formulaUses(formula, undefined, (name) => {
-      const stands = this.before.named(from, name);
-      same &&= stands === this.now.named(to, name);
+    const uses = formulaUses(formula, undefined, (name, part) => {
+      const stands = this.before.named(from, name, part);
+      same &&= stands === this.now.named(to, name, part);
       return stands;
     });
     if (!same || uses.unknown) return undefined;

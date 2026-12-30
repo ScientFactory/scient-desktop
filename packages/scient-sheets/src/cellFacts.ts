@@ -4,6 +4,7 @@ import type { FormulaPart } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
 import type { SheetBox } from "./dependents.ts";
 import type { ArgumentCells } from "./doubts.ts";
+import type { FormulaUses } from "./formulas.ts";
 import type { CellBox, CellPoint } from "./refs.ts";
 
 interface SheetCells {
@@ -35,11 +36,22 @@ export class CellFacts {
   }
 
   of(
-    find: (text: string) => { readonly boxes: readonly SheetBox[]; readonly unknown: boolean },
+    find: (text: string) => { readonly boxes: readonly SheetBox[]; readonly uses: FormulaUses },
   ): ArgumentCells {
     const boxes = ({ text }: FormulaPart) => find(text).boxes;
     return {
-      unknown: ({ text }) => find(text).unknown,
+      unsure: ({ text }) => {
+        const { unknown, definitions } = find(text).uses;
+        return unknown || definitions.length > 0;
+      },
+      exact: ({ text, operator, calls }) => {
+        const { boxes, uses } = find(text);
+        return (
+          boxes.length === 1 &&
+          !(operator || uses.unknown || uses.loose || uses.definitions.length > 0) &&
+          calls.every(({ name }) => name === "INDIRECT")
+        );
+      },
       count: (arg) =>
         boxes(arg).reduce(
           (sum, { box }) => sum + (box.bottom - box.top + 1) * (box.right - box.left + 1),
@@ -129,6 +141,7 @@ export class CellFacts {
     return column;
   }
 
+  /** Downwards without equal values: of those Excel finds the first, the engine the last. */
   private sorted({ sheet, box }: SheetBox, along: string, down: boolean): boolean {
     const byRow =
       along === "row" || (along === "longest" && box.right - box.left > box.bottom - box.top);
@@ -138,15 +151,16 @@ export class CellFacts {
     if (known !== undefined) return known;
     const values = this.valuesIn(sheet, line);
     let sorted = true;
-    let number = down ? Infinity : -Infinity;
+    let number: number | undefined;
     let text: string | undefined;
     for (const value of values) {
       if (value.kind === "number") {
-        if (down ? value.value > number : value.value < number) sorted = false;
+        const by = number === undefined ? 0 : value.value - number;
+        if (number !== undefined && (down ? by >= 0 : by < 0)) sorted = false;
         number = value.value;
       } else if (value.kind === "text") {
         const by = text === undefined ? 0 : order.compare(value.value, text);
-        if (down ? by > 0 : by < 0) sorted = false;
+        if (text !== undefined && (down ? by >= 0 : by < 0)) sorted = false;
         text = value.value;
       } else if (value.kind !== "empty") sorted = false;
     }

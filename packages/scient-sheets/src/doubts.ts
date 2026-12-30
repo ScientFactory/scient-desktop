@@ -5,8 +5,10 @@ import { excelWouldConvert } from "./reading.ts";
 
 /** What the cells an argument names hold. */
 export interface ArgumentCells {
-  /** Whether it also takes something from cells only known while calculating. Nothing is found in those. */
-  unknown(arg: FormulaPart): boolean;
+  /** Whether there can be more to it than its text and these cells show. */
+  unsure(arg: FormulaPart): boolean;
+  /** Whether it is one range and nothing else, so that places in it can be told. */
+  exact(arg: FormulaPart): boolean;
   count(arg: FormulaPart): number;
   has(arg: FormulaPart, what: "error" | "number as text" | "wildcard"): boolean;
   /** Where in the cells there is an error, counted from the first. `like` gives them another argument's size. */
@@ -28,7 +30,8 @@ const unknown = new Set(
 const checked = new Set([
   ...unknown,
   ...(
-    "AVERAGEIF AVERAGEIFS CONVERT COUNTIF COUNTIFS HLOOKUP ISOWEEKNUM LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
+    "AVERAGEIF AVERAGEIFS CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
     "RANK.AVG RANK.EQ SEARCH SEARCHB SUMIF SUMIFS VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
 ]);
@@ -40,7 +43,10 @@ const anyChecked = new RegExp(
 );
 
 /** Whether the engine can get another result than Excel for this formula, depending on the cells it uses. */
-export const canDiffer = (formula: string): boolean => anyChecked.test(formula);
+export const canDiffer = (formula: string): boolean =>
+  anyChecked.test(formula) || valuesAndTotals.test(formula);
+/** The engine takes nothing from the values of a table without totals here. */
+const valuesAndTotals = /\[#Data\]\s*,\s*\[#Totals\]/i;
 
 /**
  * Whether the engine is known to get another result than Excel here, compared with Excel itself. Such a result is
@@ -51,27 +57,32 @@ export function differsFromExcel(
   result: CellValue,
   cells: ArgumentCells,
 ): boolean {
-  return callsIn(formula).some((call) => differs(call, result, cells));
+  return (
+    valuesAndTotals.test(formula) || callsIn(formula).some((call) => differs(call, result, cells))
+  );
 }
 
 function differs({ name, args }: FormulaCall, result: CellValue, cells: ArgumentCells): boolean {
   if (unknown.has(name)) return true;
   const [first, second, third] = args;
-  if (!first) return false;
+  if (!first || !checked.has(name)) return false;
   const wild = () =>
     stringsIn(first.text).some((text) => /[*?~]/.test(text)) ||
     makesText.test(first.text) ||
     cells.has(first, "wildcard") ||
-    cells.unknown(first);
-  const empty = () =>
-    cells.unknown(first) || cells.values(first).some(({ kind }) => kind === "empty");
+    cells.unsure(first);
+  const empty = () => {
+    const values = cells.values(first);
+    const unseen = values.length === 0 && cells.count(first) > 0;
+    return unseen || cells.unsure(first) || values.some(({ kind }) => kind === "empty");
+  };
   /** The engine finds a wildcard nowhere, and looks through all of a list that Excel searches by halves. */
   const search = (mode: FormulaPart | undefined, along: "column" | "row" | "longest") => {
     if (mode !== undefined && /^(?:0|FALSE(?:\(\))?|)$/i.test(mode.text)) return wild();
     if (mode !== undefined && !/^(?:-?1|TRUE(?:\(\))?)$/i.test(mode.text)) return true;
     return (
       second !== undefined &&
-      (cells.unknown(second) || !cells.sorted(second, along, mode?.text === "-1"))
+      !(cells.exact(second) && cells.sorted(second, along, mode?.text === "-1"))
     );
   };
   switch (name) {
@@ -86,7 +97,7 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       return (
         (second !== undefined &&
           third !== undefined &&
-          cells.count(second) !== cells.count(third)) ||
+          !(cells.exact(third) && cells.count(second) === cells.count(third))) ||
         search(undefined, "longest")
       );
     case "SEARCH":
@@ -101,7 +112,7 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     case "RANK":
     case "RANK.AVG":
     case "RANK.EQ":
-      return second !== undefined && (cells.unknown(second) || cells.has(second, "error"));
+      return second !== undefined && (cells.unsure(second) || cells.has(second, "error"));
     case "CONVERT":
       return result.kind === "error";
     case "NUMBERVALUE":
@@ -117,7 +128,12 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       if (!safe && takesError(third ?? first, [first, second], cells)) return true;
       return criterionDiffers(first, second, cells);
     }
-    default: {
+    case "AVERAGEIFS":
+    case "COUNTIF":
+    case "COUNTIFS":
+    case "MAXIFS":
+    case "MINIFS":
+    case "SUMIFS": {
       // COUNTIF and COUNTIFS have only pairs of cells and criterion; the others start with the cells to work on.
       const pairs = name.startsWith("COUNT") ? args : args.slice(1);
       if (pairs !== args && takesError(first, pairs, cells)) return true;
@@ -126,6 +142,9 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
         return criterion !== undefined && criterionDiffers(range, criterion, cells);
       });
     }
+    // Those over a database, with their criteria in cells.
+    default:
+      return third === undefined || cells.unsure(first) || criteriaDiffer(first, third, cells);
   }
 }
 
@@ -135,7 +154,8 @@ function takesError(
   pairs: readonly FormulaPart[],
   cells: ArgumentCells,
 ): boolean {
-  if (cells.unknown(worked)) return true;
+  if (![worked, ...pairs.filter((_, index) => index % 2 === 0)].every((one) => cells.exact(one)))
+    return true;
   return cells
     .errors(worked, pairs[0])
     .some(
@@ -182,13 +202,17 @@ function criterionDiffers(
   criterion: FormulaPart,
   cells: ArgumentCells,
 ): boolean {
-  if (cells.unknown(range) || cells.unknown(criterion) || makesText.test(criterion.text))
-    return true;
+  if (cells.unsure(range) || cells.unsure(criterion)) return true;
   // Excel does not compare text with a number, even where the text is one.
   const comparesText = () => cells.has(range, "number as text");
   const written = stringsIn(criterion.text);
-  if (written.length > 0 && !/^"(?:[^"]|"")*"$/.test(criterion.text))
-    return /^(?:[<>]|=.)/.test(written[0] ?? "") && comparesText();
+  if (criterion.operator || criterion.calls.length > 0) {
+    // Put together while calculating, as ">"&A1 is. Only a number after a sign is sure to be read as in Excel.
+    if (comparesText() || cells.has(criterion, "error")) return true;
+    if (!callsIn(criterion.text).every(({ name }) => givesNumber.has(name))) return true;
+    const texts = cells.values(criterion).flatMap((one) => (one.kind === "text" ? one.value : []));
+    return [...written, ...texts].some((text) => /[\d#]/.test(text));
+  }
   const values = written.map((value): CellValue => ({ kind: "text", value }));
   return [...values, ...(values.length === 0 ? cells.values(criterion) : [])].some((value) => {
     if (value.kind === "error") return true;
@@ -201,6 +225,29 @@ function criterionDiffers(
     return /\d/.test(rest) && excelWouldConvert(rest);
   });
 }
+
+function criteriaDiffer(database: FormulaPart, criteria: FormulaPart, cells: ArgumentCells) {
+  if (!cells.exact(criteria)) return true;
+  if ([database, criteria].some((one) => cells.has(one, "number as text"))) return true;
+  const values = cells.values(criteria);
+  return (
+    values.length === 0 ||
+    values.some(
+      (one) =>
+        one.kind === "error" ||
+        one.kind === "bool" ||
+        (one.kind === "text" && /^\s*[<>=]|[*?~]/.test(one.value)),
+    )
+  );
+}
+
+const givesNumber = new Set(
+  (
+    "ABS AVERAGE COLUMN COUNT COUNTA DATE DAY EDATE EOMONTH INT LARGE MAX MEDIAN MIN MONTH NOW PERCENTILE PERCENTILE.EXC " +
+    "PERCENTILE.INC QUARTILE QUARTILE.EXC QUARTILE.INC ROUND ROUNDDOWN ROUNDUP ROW SMALL STDEV STDEV.P STDEV.S SUM TODAY " +
+    "VAR VAR.P VAR.S WEEKDAY YEAR"
+  ).split(" "),
+);
 
 const stringsIn = (text: string): string[] =>
   (text.match(/"(?:[^"]|"")*"/g) ?? []).map((one) => one.slice(1, -1).replaceAll('""', '"'));

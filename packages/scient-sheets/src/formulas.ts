@@ -72,6 +72,12 @@ export interface FormulaUses {
   readonly unknown: boolean;
   /** Its result also depends on the time, chance or the computer. */
   readonly timed: boolean;
+  /** `cells` has more than it takes, as for the row of a table the formula is in. */
+  readonly loose: boolean;
+  /** What the names in it stand for, where that is more than cells or a number. */
+  readonly definitions: readonly string[];
+  /** The engine does not see all it takes, and can work it out before those cells have their new results. */
+  readonly late: boolean;
 }
 
 interface Shift {
@@ -79,8 +85,11 @@ interface Shift {
   readonly columns: number;
 }
 
-/** What a defined name or a table stands for, as a formula. */
-export type NameLookup = (name: string) => string | undefined;
+/** What a defined name or a table stands for, as a formula. `part` is what stands in brackets after a table. */
+export type NameLookup = (name: string, part?: string) => string | undefined;
+
+/** What stands in a table's brackets for the values of one column. */
+export const oneColumn = /^[^[\]#@',:]+$/;
 
 /** INDIRECT of cells written out, or any text. */
 const written =
@@ -94,6 +103,9 @@ export function formulaUses(
   depth = 0,
 ): FormulaUses {
   const cells: UsedCells[] = [];
+  const definitions: string[] = [];
+  let loose = false;
+  let late = /\bINDIRECT\s*\(/i.test(formula);
   const code = formula
     .replace(written, (all, text?: string) => {
       if (text === undefined) return '""';
@@ -118,17 +130,26 @@ export function formulaUses(
   const rest = code
     .replace(reference, " ")
     .replace(/[\p{L}_][\p{L}\p{N}_.]*\s*\(/gu, " ")
-    .replace(/\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#[A-Z/0!?]+/gi, " ")
-    // A name, or a table with the columns asked for. The whole table counts as used.
     .replace(
-      /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?:\[(?:[^[\]]|\[[^\]]*\])*\])?/gu,
-      (all, name: string) => {
-        const stands = depth < 4 ? names(name) : undefined;
+      /\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#(?:N\/A|GETTING_DATA|[A-Z/0]+[!?])/gi,
+      " ",
+    )
+    // A name, or a table with the part asked for.
+    .replace(
+      /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?:\[((?:[^[\]]|\[[^\]]*\])*)\])?/gu,
+      (all, name: string, part?: string) => {
+        const stands = depth < 4 ? names(name, part) : undefined;
         if (stands === undefined) return all;
+        if (part !== undefined && !oneColumn.test(part)) loose = true;
+        if (stands.replace(reference, "").trim() !== "" && !/^-?\d+(?:\.\d+)?$/.test(stands))
+          definitions.push(stands);
         const inside = formulaUses(stands, undefined, names, depth + 1);
         cells.push(...inside.cells);
+        definitions.push(...inside.definitions);
         unknown ||= inside.unknown;
         changes ||= inside.timed;
+        loose ||= inside.loose;
+        late ||= inside.late;
         return " ";
       },
     );
@@ -142,11 +163,14 @@ export function formulaUses(
         return plain && uses.cells.length === 1 ? uses.cells[0] : undefined;
       });
       // Excel takes only the first cell from the third argument, and the size from the first.
-      if (like && own) cells.push({ ...own, box: atLeast(own.box, like.box) });
+      const box = like && own && atLeast(own.box, like.box);
+      if (box) cells.push({ ...own, box });
       else unknown = true;
+      if (!box || box.bottom !== own.box.bottom || box.right !== own.box.right) late = true;
     }
   // Of Sheet1!A1:Sheet1!B9 or A1:INDEX(A:A,9) only the ends are seen.
-  return { cells, unknown: unknown || /[\p{L}_[:]/u.test(rest), timed: changes };
+  unknown ||= /[\p{L}_[:]/u.test(rest);
+  return { cells, unknown, timed: changes, loose, definitions, late: late || unknown };
 }
 
 /** The box, made as tall and as wide as the other if it is smaller. */

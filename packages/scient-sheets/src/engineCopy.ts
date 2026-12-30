@@ -10,8 +10,9 @@ import { type CellBox, type CellPoint, cellName, inBox, parseBox } from "./refs.
 import {
   type FileFormula,
   type FileSheet,
+  equalResult,
   fileSheet,
-  isBare,
+  isLeft,
   isoSerial,
   plainStrings,
   pointKey,
@@ -85,10 +86,12 @@ export function openEngineCopy(
   const clocks = [...nodes.values()].filter((node) => node.uses.timed);
   const timed = new Set<FormulaNode>([...clocks, ...dependents.reached(clocks, () => false)]);
 
+  const late = [...nodes.values()].filter((node) => node.uses.late);
   let workbook = open(plain.size === 0 ? original.slice() : rebuild(source, plain));
   // Results that only follow from another wrong one are right again once that one is kept, so the first tries keep
   // only the formulas wrong by themselves.
   for (let attempt = 0; ; attempt++) {
+    workOutLate(workbook, late, timed);
     const results = sheets.map((sheet, index) =>
       engineResults(
         workbook,
@@ -157,7 +160,7 @@ function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<s
   for (const [sheet, { source: text, results, formulas, firsts }] of sheets.entries())
     for (const formula of formulas) {
       const held = results.get(pointKey(formula.at))?.value !== undefined;
-      const left = recalculated && !held && isBare(text, formula.cell.element);
+      const left = recalculated && !held && isLeft(text, formula.cell.element);
       const first = formula.shared === undefined ? undefined : firsts.get(formula.shared);
       const from = formula.text === "" && first ? first : formula;
       const moved = {
@@ -195,6 +198,9 @@ function tableUses({ box, element }: FileFormula): KnownFormula["uses"] {
     cells: [sides, ...inputs].map((used) => ({ sheet: undefined, box: used })),
     unknown: false,
     timed: false,
+    loose: false,
+    definitions: [],
+    late: false,
   };
 }
 
@@ -215,6 +221,43 @@ function differs(
   });
 }
 
+/**
+ * The engine works these formulas out in the order of their cells, possibly before the cells they use, so everything
+ * is worked out again until they stay as they are. Gives those that never do.
+ */
+export function workOutLate(
+  workbook: WorkbookHandle,
+  late: readonly FormulaNode[],
+  timed: ReadonlySet<FormulaNode>,
+): readonly FormulaNode[] {
+  if (late.length === 0) return [];
+  const read = () => {
+    const results = new Map<FormulaNode, CellValue | undefined>();
+    for (const sheet of new Set(late.map((node) => node.sheet))) {
+      const here = late.filter((node) => node.sheet === sheet);
+      const first = ({ box }: FormulaNode) => ({ row: box.top, col: box.left });
+      const found = engineResults(workbook, sheet, here.map(first));
+      for (const node of here) results.set(node, found.get(pointKey(first(node))));
+    }
+    return results;
+  };
+  let before = read();
+  let moving: readonly FormulaNode[] = late;
+  for (let pass = 0; pass < mostPasses && moving.length > 0; pass++) {
+    workbook.recalculate();
+    const now = read();
+    moving = late.filter((node) => {
+      const [was, is] = [before.get(node), now.get(node)];
+      return was && is ? !equalResult(was, is) : was !== is;
+    });
+    // What changes by itself never stays the same, and has had its turn after a few times.
+    if (pass > 1) moving = moving.filter((node) => !timed.has(node));
+    before = now;
+  }
+  return moving;
+}
+
+const mostPasses = 12;
 const mostRanges = 2_000;
 
 /** What the engine has in these cells now. */
