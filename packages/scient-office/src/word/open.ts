@@ -6,7 +6,7 @@ import {
 } from "@docx-editor.dev/core/store";
 
 import { attributeOf } from "./props.ts";
-import { isParagraph, isText, type WordElement, type WordNode, type WordPackage } from "./tree.ts";
+import { isParagraph, isText, type WordNode, type WordPackage } from "./tree.ts";
 
 /** 53 bits of a string, twice over: enough to name a format by its content. */
 export function digest(text: string): string {
@@ -77,10 +77,33 @@ export function openWord(bytes: Uint8Array): WordPackage {
   if (main === undefined) throw new Error("This Word file has no document in it.");
   const parts = new Map(pkg.parts);
   parts.set(main.name, materializeGlossaryPlaceholders(pkg, normalizeParagraphIdentity(main)));
-  // The engine names the paragraphs of these when someone first writes there, and tells nobody.
-  for (const [name, part] of pkg.parts)
-    if (/^(?:hdr|ftr|footnotes|endnotes)$/u.test((part.root as unknown as WordElement).localName))
+  for (const [name, part] of pkg.parts) {
+    const { root } = part;
+    // The engine names the paragraphs of these when someone first writes there, and tells nobody.
+    if (/^(?:hdr|ftr|footnotes|endnotes)$/u.test(root.localName))
       parts.set(name, normalizeParagraphIdentity(part));
+    // The engine creates unprefixed Relationship children. A producer can use a prefix
+    // throughout instead, leaving the first new link (for example, to comments) unbound.
+    if (
+      name.endsWith(".rels") &&
+      root.localName === "Relationships" &&
+      root.prefix &&
+      !root.namespaceBindings.some((binding) => binding.prefix === "") &&
+      root.children.every(
+        (child) =>
+          child.kind === "textValue" ||
+          (child.namespaceUri === root.namespaceUri &&
+            child.localName === "Relationship" &&
+            child.children.length === 0),
+      )
+    ) {
+      const namespaceBindings = [
+        ...root.namespaceBindings,
+        { prefix: "", namespaceUri: root.namespaceUri },
+      ];
+      parts.set(name, { ...part, root: { ...root, namespaceBindings } });
+    }
+  }
   const same = [...parts].every(([name, part]) => part === pkg.parts.get(name));
   return apart(same ? pkg : { ...pkg, parts });
 }

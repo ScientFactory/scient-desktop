@@ -176,10 +176,9 @@ const OFFICE_MIME_TYPES = {
 
 export type OfficePreviewKind = keyof typeof OFFICE_MIME_TYPES;
 
-// SCIENT-FORK:START — shows, macro-enabled decks and templates share the .pptx package; the
+// SCIENT-FORK:START — shows and templates share the .pptx package; the
 // read-only viewer renders them and never runs their VBA project.
 const POWERPOINT_VARIANT_MIME_TYPES = new Map([
-  [".pptm", "application/vnd.ms-powerpoint.presentation.macroenabled.12"],
   [".ppsx", "application/vnd.openxmlformats-officedocument.presentationml.slideshow"],
   [".ppsm", "application/vnd.ms-powerpoint.slideshow.macroenabled.12"],
   [".potx", "application/vnd.openxmlformats-officedocument.presentationml.template"],
@@ -201,17 +200,31 @@ function isPowerPointVariant(name: string, mime: string): boolean {
 }
 // SCIENT-FORK:END
 
+/** Macro-enabled files open as their plain format. Previews never run the macros. */
+const MACRO_OFFICE_FORMATS: {
+  readonly [kind in OfficePreviewKind]?: { readonly extension: string; readonly mimeType: string };
+} = {
+  docx: { extension: ".docm", mimeType: "application/vnd.ms-word.document.macroenabled.12" },
+  xlsx: { extension: ".xlsm", mimeType: "application/vnd.ms-excel.sheet.macroenabled.12" },
+  pptx: {
+    extension: ".pptm",
+    mimeType: "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+  },
+};
+
 export function officePreviewKind(file: {
   readonly name: string;
   readonly mimeType?: string;
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const name = file.name.toLowerCase();
   if (mime === "text/rtf") return "rtf";
   // SCIENT-FORK:START — PowerPoint variants open in the .pptx viewer.
   if (isPowerPointVariant(file.name, mime)) return "pptx";
   // SCIENT-FORK:END
   for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
-    if (mime === OFFICE_MIME_TYPES[kind]) return kind;
+    const macro = MACRO_OFFICE_FORMATS[kind];
+    if (mime === OFFICE_MIME_TYPES[kind] || mime === macro?.mimeType) return kind;
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
@@ -221,7 +234,7 @@ export function officePreviewKind(file: {
         // Windows labels .rtf files as Word documents when Word is installed.
         (kind === "rtf" && mime === "application/msword") ||
         (kind === "ipynb" && mime === "application/json")) &&
-      file.name.toLowerCase().endsWith(`.${kind}`)
+      (name.endsWith(`.${kind}`) || (macro && name.endsWith(macro.extension)))
     )
       return kind;
   }
@@ -336,6 +349,9 @@ export function hostPreviewMimeTypeFromExtension(extension: string): string | nu
     (Object.hasOwn(OFFICE_MIME_TYPES, extension.toLowerCase().slice(1))
       ? OFFICE_MIME_TYPES[extension.toLowerCase().slice(1) as OfficePreviewKind]
       : null) ??
+    Object.values(MACRO_OFFICE_FORMATS).find(
+      (format) => format.extension === extension.toLowerCase(),
+    )?.mimeType ??
     null
   );
 }

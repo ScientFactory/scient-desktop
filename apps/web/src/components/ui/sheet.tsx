@@ -4,7 +4,11 @@ import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
-import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
+import {
+  ControlledOpenContext,
+  ignoreHeldEscape,
+  renderRetainedPopup,
+} from "~/components/ui/dialog";
 // SCIENT-FORK: a sheet opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
@@ -15,7 +19,11 @@ function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
       <PopupActionsProvider value={actionsRef}>
-        <SheetPrimitive.Root {...props} actionsRef={actionsRef} />
+        <SheetPrimitive.Root
+          {...props}
+          actionsRef={actionsRef}
+          onOpenChange={ignoreHeldEscape(props.onOpenChange)}
+        />
       </PopupActionsProvider>
     </ControlledOpenContext>
   );

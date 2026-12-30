@@ -15,6 +15,10 @@ const MOST_NOT_ADDED = 50;
 const failed = Effect.mapError(
   (error: { readonly message: string }) => new ScientOfficeToolError({ message: error.message }),
 );
+const selectionError = (message: string) =>
+  new ScientOfficeToolError({
+    message: `${message} If the handle expired, check scient_word_context. Retry only for the same range and version using selection.handle and new. Never fall back to search or a paragraph rewrite.`,
+  });
 const statusFields = ({ saved, saveProblem }: Pick<OfficeStatus, "saved" | "saveProblem">) => ({
   saved,
   ...(saveProblem === undefined ? {} : { saveProblem }),
@@ -52,9 +56,15 @@ function compactRow({ id, text, style, ...metadata }: ReturnType<typeof shown>[n
   return Object.keys(details).length ? ([id, text, details] as const) : ([id, text] as const);
 }
 const scope = Effect.gen(function* () {
-  const workspace = yield* consumeAgentWorkspace().pipe(failed);
+  const { binding, scopeRevision } = yield* consumeAgentWorkspace().pipe(failed);
   const { threadId } = yield* AgentInvocationContext;
-  return { cwd: workspace.binding.canonicalRoot, actor: `agent:${threadId}` };
+  return {
+    cwd: binding.canonicalRoot,
+    actor: `agent:${threadId}`,
+    bindingId: binding.bindingId,
+    authorityGeneration: binding.authorityGeneration,
+    scopeRevision,
+  };
 });
 
 export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
@@ -63,8 +73,7 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     return yield* viewWord(cwd, input);
   }),
   scient_word_context: Effect.fn("ScientOfficeToolkit.openDocuments")(function* (input) {
-    const { cwd, actor } = yield* scope;
-    return yield* wordContext(cwd, actor, input.path).pipe(failed);
+    return yield* wordContext(yield* scope, input.path).pipe(failed);
   }),
   scient_word_read: Effect.fn("ScientOfficeToolkit.read")(function* (input) {
     const store = yield* OfficeStore;
@@ -140,11 +149,53 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
   }),
   scient_word_edit: Effect.fn("ScientOfficeToolkit.edit")(function* (input) {
     const store = yield* OfficeStore;
-    const { cwd, actor } = yield* scope;
+    const current = yield* scope;
+    const { cwd, actor } = current;
+    const { paragraph, old, new: replacement, occurrence } = input;
+    if (input.selection !== undefined) {
+      if (
+        replacement === undefined ||
+        Object.keys(input).some((key) => key !== "selection" && key !== "new" && key !== "path")
+      )
+        return yield* selectionError(
+          "This request made no new edit. A selection needs new and cannot be mixed with other edits or options.",
+        );
+      const done = yield* store
+        .replaceSelection(current, input.selection, replacement, input.path)
+        .pipe(Effect.mapError(({ message }) => selectionError(message)));
+      const { edit } = done.result;
+      return { path: done.path, ...(edit === null ? {} : { edit }), ...doneFields(done) };
+    }
+    if (input.path === undefined)
+      return yield* new ScientOfficeToolError({
+        message: "Supply the project-relative path. For selected text send only selection and new.",
+      });
     // Expand before the native request is keyed. Retries, suggested edits, stale
     // checks and undo then follow exactly the ordinary single-batch path.
     const edits: OfficeAgentEdit[] = [];
-    for (const item of input.edits) {
+    if (input.edits === undefined) {
+      if (paragraph === undefined || old === undefined || replacement === undefined)
+        return yield* new ScientOfficeToolError({
+          message: "Supply paragraph, old and new for one replacement, or an edits array.",
+        });
+      edits.push({
+        op: "replace",
+        paragraph,
+        old,
+        new: replacement,
+        ...(occurrence !== undefined && { occurrence }),
+      });
+    } else if (
+      paragraph !== undefined ||
+      old !== undefined ||
+      replacement !== undefined ||
+      occurrence !== undefined
+    )
+      return yield* new ScientOfficeToolError({
+        message:
+          "Use either a single replacement or edits. In a batch, put paragraph, old, new and occurrence on each replacement. Keep dependsOn and suggest at the top level.",
+      });
+    for (const item of input.edits ?? []) {
       if (item.op === "insert") {
         const { before, after, ...insert } = item;
         if (before !== undefined && after === undefined) edits.push({ ...insert, before });
@@ -176,6 +227,7 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     const done = yield* store
       .edit({ cwd, path: input.path }, actor, edits, {
         author: "Scient agent",
+        ...(input.dependsOn !== undefined && { dependsOn: input.dependsOn }),
         ...(input.suggest === undefined ? {} : { suggest: input.suggest }),
       })
       .pipe(failed);

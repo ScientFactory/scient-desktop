@@ -3,6 +3,7 @@ import { attributeOf } from "../word/props.ts";
 import { isText, type WordElement, type WordNode, type WordPackage } from "../word/tree.ts";
 import type { Changed } from "./back.ts";
 import { type Effect, refuse } from "./change.ts";
+import { controlReview } from "./controlReview.ts";
 
 /** What one person proposes in one spot: text that goes, text that comes, or one for the other. */
 export interface Suggestion {
@@ -53,7 +54,7 @@ function lettersOf(root: WordElement): Letter[] {
   go(root, []);
   return row;
 }
-const textOf = (nodes: ReadonlyArray<WordElement>) =>
+export const textOf = (nodes: ReadonlyArray<WordElement>) =>
   nodes
     .flatMap(lettersOf)
     .map(({ char }) => char)
@@ -521,7 +522,10 @@ export function following(
     }
     return children;
   };
-  if (verdicts.size > 0) all.forEach(settle);
+  if (verdicts.size > 0) {
+    all.forEach(settle);
+    if (mode === "decide") made.push(...controlReview(changed, verdicts, nodes, parentOf));
+  }
   return made;
 }
 

@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -19,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
@@ -32,6 +34,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -61,9 +64,15 @@ import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-// SCIENT-FORK:START — a snapshot without its picture still counts the picture's failure.
+// SCIENT-FORK:START — tool analytics.
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+import {
+  ScientAnalyticsAvailability,
+  disabledAnalyticsService,
+} from "../telemetry/ScientAnalytics.ts";
+import { ToolCallLedger, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
 // SCIENT-FORK:END
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -485,6 +494,42 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("saves a screenshot from a host that returns only its URL and pixels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+      const events = yield* broker.connect({ clientId: "mcp-save-only-client", environmentId });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        expect(event.request.input).toEqual({ fullScreenshot: true, pageDetailsRequired: false });
+        return broker.respond({
+          clientId: "mcp-save-only-client",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result: {
+            url: "http://example.test/",
+            screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
+          },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId, save: true });
+      expect(snapshot.structuredContent).toEqual({
+        url: "http://example.test/",
+        screenshotPath: expect.any(String),
+      });
+      const { screenshotPath } = snapshot.structuredContent as { readonly screenshotPath: string };
+      const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
+      expect(Buffer.from(saved).toString("base64")).toBe(png);
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps screenshot results only for provider instances that recover them", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -523,8 +568,8 @@ it.effect("keeps screenshot results only for provider instances that recover the
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
-// SCIENT-FORK:START — A failed picture leaves the page's text; a picture brings its scale.
-it.effect("answers with the page's text and why when the requested picture failed", () => {
+// SCIENT-FORK:START — tool analytics.
+const captureToolEvent = () => {
   // Recording runs detached from the tool response, so the event is awaited.
   const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
   const analytics = Layer.succeed(
@@ -538,6 +583,101 @@ it.effect("answers with the page's text and why when the requested picture faile
           : Effect.succeed(true),
     }),
   );
+  return { analytics, recorded };
+};
+
+// Exercise the registered tools and their result schemas without starting real work.
+const handoffResult = {
+  threadId: ThreadId.make("private-target"),
+  runId: RunId.make("private-run"),
+  status: "running",
+} as const;
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+const handoffToolkit = Toolkit.make(
+  ProjectToolkit.tools.scient_thread_launch,
+  AttachmentToolkit.tools.scient_thread_send_attachments,
+);
+const handoffRegistration = McpHttpServer.toolkitRegistration(
+  handoffToolkit,
+  McpToolAccess.toLayer(handoffToolkit, {
+    scient_thread_launch: McpToolAccess.reads(() =>
+      Effect.succeed({
+        ...handoffResult,
+        projectId: ProjectId.make("private-project"),
+        modelSelection,
+      }),
+    ),
+    scient_thread_send_attachments: McpToolAccess.reads(() =>
+      Effect.succeed({ ...handoffResult, messageId: MessageId.make("private-message-id") }),
+    ),
+  }),
+);
+
+it.effect.each([
+  {
+    name: "scient_thread_launch",
+    tool: "t3_thread_launch",
+    args: { title: "private-title", scratch: true, modelSelection },
+    settings: { targetChosen: true, workspace: "scratch" },
+  },
+  {
+    name: "scient_thread_send_attachments",
+    tool: "t3_thread_send_attachments",
+    args: {
+      threadId: handoffResult.threadId,
+      attachments: [
+        {
+          type: "image",
+          id: "private-id",
+          name: "private.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        },
+      ],
+    },
+    settings: { delivery: "auto" },
+  },
+])("records a handoff for $name without text or IDs", ({ name, tool, args, settings }) => {
+  const { analytics, recorded } = captureToolEvent();
+  const calls = new ToolCallLedger();
+  return Effect.gen(function* () {
+    const result = yield* callTool(name, {
+      ...args,
+      message: "private-message",
+      clientRequestId: "private-request",
+    });
+    expect(result.isError).toBe(false);
+    const turn = calls.take(threadId, "run:mcp-test");
+    expect(Array.from(turn?.tallies.keys() ?? [])).toEqual([tool]);
+    const event = yield* Deferred.await(recorded);
+    expect(event).toMatchObject({
+      tool,
+      outcome: "ok",
+      callerOrigin: "user",
+      targetRuntimeMode: "full-access",
+      ...settings,
+    });
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain("private");
+    expect(serialized).not.toContain(threadId);
+    expect(serialized).not.toContain(invocation.thread.providerSessionId);
+  }).pipe(
+    Effect.provide(
+      handoffRegistration.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(layerLiveThreadShell),
+        Layer.provide(makeLayerMcpSupport("t3-mcp-handoff-")),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(analytics),
+        Layer.provide(Layer.succeed(ScientAnalyticsAvailability, { available: true })),
+        Layer.provide(Layer.succeed(ToolCalls, calls)),
+      ),
+    ),
+  );
+});
+
+it.effect("answers with the page's text and why when the requested picture failed", () => {
+  const { analytics, recorded } = captureToolEvent();
   return Effect.scoped(
     Effect.gen(function* () {
       const reason =
@@ -1133,6 +1273,107 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         result: { protocolVersion: string };
       };
       expect(initialized.result.protocolVersion).toBe("2025-06-18");
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("runs work after a written tool reply, never after a cancelled call's empty 200", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const registryContext = yield* Layer.build(layerSessionRegistry);
+      const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+      const issued = yield* registry.issue({
+        threadId: ThreadId.make("thread-provider"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["orchestration"]),
+      });
+      const held = yield* Deferred.make<void>();
+      const written = yield* Deferred.make<void>();
+      const ran: Array<{ hold: boolean; replyWritten: boolean }> = [];
+      const ProbeToolkit = Toolkit.make(
+        Tool.make("probe", {
+          description: "Defers work until its reply is written.",
+          parameters: Schema.Struct({ hold: Schema.Boolean }),
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          dependencies: [McpInvocationContext.McpInvocationContext],
+        }),
+      );
+      const layerServer = McpHttpServer.layerMcpTransport(
+        McpHttpServer.toolkitRegistration(
+          ProbeToolkit,
+          McpToolAccess.toLayer(ProbeToolkit, {
+            probe: McpToolAccess.reads(({ hold }) =>
+              Effect.gen(function* () {
+                const scope = yield* McpInvocationContext.McpInvocationContext;
+                const request = Option.getOrThrow(
+                  yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
+                );
+                const reply = NodeHttpServerRequest.toServerResponse(request);
+                yield* scope.afterResponseSent!(
+                  Effect.sync(() => ran.push({ hold, replyWritten: reply.writableFinished })).pipe(
+                    Effect.andThen(Deferred.succeed(written, undefined)),
+                    Effect.asVoid,
+                  ),
+                );
+                if (hold) {
+                  yield* Deferred.succeed(held, undefined);
+                  return yield* Effect.never;
+                }
+                return { ok: true };
+              }),
+            ),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(layerNoWorkspaceBindings), // SCIENT-FORK: the MCP transport resolves bindings.
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.succeedContext(registryContext)),
+      );
+      yield* HttpRouter.serve(layerServer, {
+        disableListenLog: true,
+        disableLogger: true,
+      }).pipe(Layer.build);
+      const httpClient = yield* HttpClient.HttpClient;
+      const post = (message: object, headers: Record<string, string> = {}) =>
+        httpClient.post("/mcp", {
+          headers: {
+            accept: "application/json, text/event-stream",
+            authorization: issued.config.authorizationHeader,
+            ...headers,
+          },
+          body: HttpBody.text(JSON.stringify({ jsonrpc: "2.0", ...message }), "application/json"),
+        });
+      const initialize = yield* post({
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "mcp-test", version: "1.0.0" },
+        },
+      });
+      const session = {
+        "mcp-session-id": initialize.headers["mcp-session-id"]!,
+        "mcp-protocol-version": "2025-06-18",
+      };
+      const call = (id: number, hold: boolean) =>
+        post(
+          { id, method: "tools/call", params: { name: "probe", arguments: { hold } } },
+          session,
+        ).pipe(
+          Effect.flatMap((response) =>
+            Effect.map(response.text, (text) => ({ status: response.status, text })),
+          ),
+        );
+
+      const cancelled = yield* call(2, true).pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      yield* post({ method: "notifications/cancelled", params: { requestId: 2 } }, session);
+      expect(yield* Fiber.join(cancelled)).toEqual({ status: 200, text: "" });
+
+      expect((yield* call(3, false)).text).toContain('"ok":true');
+      yield* Deferred.await(written);
+      expect(ran).toEqual([{ hold: false, replyWritten: true }]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

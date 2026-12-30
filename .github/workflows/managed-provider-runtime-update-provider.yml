@@ -422,6 +422,7 @@ jobs:
             packages/provider-fx \
             package.json \
             vite.config.ts \
+            vite.package.config.ts \
             apps/server/vite.config.ts \
             infra/task-cache/src/remoteCache.ts \
             scripts/lib/cached-tests.ts \
@@ -581,6 +582,7 @@ jobs:
           if [[ "$PROVIDER" == pi ]] && ! git diff --quiet "$SOURCE_SHA" refs/remotes/origin/main -- \
             package.json \
             vite.config.ts \
+            vite.package.config.ts \
             apps/server/vite.config.ts \
             apps/server/package.json \
             apps/server/src/testUtils \

@@ -1,5 +1,6 @@
 import { initializeScientProject, inspectScientProject } from "@scientfactory/project-init";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { saveOfficeFile } from "./saveOfficeFile.ts";
+import { AuthFilesystemWriteScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -38,6 +39,14 @@ export const scientProjectHttpApiLayer = HttpApiBuilder.group(
         onSome: (service) => service.record(event, properties),
       });
     return handlers
+      .handle("saveOffice", (args) =>
+        Effect.gen(function* () {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthFilesystemWriteScope);
+          const { file, ...target } = args.payload;
+          return yield* saveOfficeFile({ ...target, temporaryPath: file.path });
+        }),
+      )
       .handle(
         "inspect",
         Effect.fn("environment.scientProject.inspect")(function* (args) {

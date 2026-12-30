@@ -48,7 +48,8 @@ function Reader(props: { readonly path: string; readonly keeps: boolean; readonl
       log.push("unmount");
     };
   }, [place, keeps, log]);
-  return <p>{path}</p>;
+  // Word's colour icons opt back into visibility inside a hidden button.
+  return <p style={{ visibility: "visible" }}>{path}</p>;
 }
 
 // The right panel keeps a file panel mounted, inert, behind another tab (a terminal, a diff).
@@ -70,16 +71,19 @@ describe("a shelf parked behind another tab", () => {
     );
     await using screen = await render(panel(false, reader));
     const view = screen.getByText("report.docx").element();
+    const painted = () => view.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    expect(painted()).toBe(true);
     expect(log).toEqual(["mount", "show"]);
 
     await screen.rerender(panel(true, reader));
     expect([...log]).toEqual(["mount", "show", "hide"]);
     expect(view.closest("[inert]")).not.toBeNull();
-    await expect.element(screen.getByText("report.docx")).not.toBeVisible();
+    expect(painted()).toBe(false);
 
     await screen.rerender(panel(false, reader));
     expect(log.slice(2)).toEqual(["hide", "show"]);
     expect(screen.getByText("report.docx").element()).toBe(view);
+    expect(painted()).toBe(true);
   });
 
   it("unmounts what it shows outside the shelf, such as an attachment preview", async () => {

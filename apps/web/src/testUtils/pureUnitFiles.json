@@ -176,7 +176,6 @@
   "src/components/settings/SettingsPanels.logic.test.ts",
   "src/components/settings/SnapShotSettings.logic.test.ts",
   "src/components/settings/SnapShotSetupDialog.logic.test.ts",
-  "src/components/settings/SourceControlAccountSettings.logic.test.ts",
   "src/components/settings/ThemeColorPicker.test.ts",
   "src/components/settings/browserImportWizard.logic.test.ts",
   "src/components/settings/customModelSaves.logic.test.ts",

@@ -113,6 +113,13 @@ account.
 
 ## Runtime ownership and updates
 
+On macOS and Linux, threads on the same Antigravity instance can share one process to save
+memory. This requires version **1.6.1** or later and the default command. Agent Platform,
+Vertex AI and threads with a command MCP server that starts for every session use separate
+processes. Background programs in a shared process can run until the last thread closes.
+To use a separate process for each thread, add `T3CODE_ANTIGRAVITY_SHARED_PROCESS=0` to the
+instance's **Environment variables**.
+
 Scient supports both app-managed and existing installations:
 
 - With **Command** empty, Scient uses a compatible `agy` on the environment's

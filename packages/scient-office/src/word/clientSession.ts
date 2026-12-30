@@ -6,4 +6,5 @@ export type { TurnWord } from "../ordered/turns.ts";
 export type { WordDraft, WordLeft } from "../ordered/window.ts";
 export * from "./client.ts";
 export { openWord } from "./open.ts";
-export { wordReview } from "./review.ts";
+export { readOffsetOf } from "./read.ts";
+export { reviewCards, wordReview } from "./review.ts";

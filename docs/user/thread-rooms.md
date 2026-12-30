@@ -29,7 +29,7 @@ once. Removing the last person and link ends sharing, as does archiving the thre
 Removing someone stops their access; it cannot take back what they already saw.
 
 To see active invitations across threads, open **Settings → Sharing & access** and
-choose the machine. On mobile, choose it under **Settings → Environments**.
+choose the machine. On mobile, **Settings → Sharing & access** lists links across all machines in the current filter. Tap a thread to stop sharing.
 Under **Shared threads**, choose **Stop sharing** beside a guest or unused link.
 Other guests keep their access.
 

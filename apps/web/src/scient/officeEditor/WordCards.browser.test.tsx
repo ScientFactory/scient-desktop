@@ -1,4 +1,5 @@
 import { DocxEditor, useDocxEditor, useEditorState } from "@docx-editor.dev/react";
+import { AgentDesk, OfficeDocument } from "@scientfactory/scient-office";
 import { WordClient, type WordPanel } from "@scientfactory/scient-office/session";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ComposerCitation, isOfficeCitation } from "@t3tools/contracts/fileCitations";
@@ -21,6 +22,7 @@ import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
 
 const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+const footnote = '<w:r><w:footnoteReference w:id="1"/></w:r>';
 const proposed = (text: string, id = 1) =>
   `<w:ins w:id="${id}" w:author="Ada" w:date="2026-12-24T10:00:00Z">${run(text)}</w:ins>`;
 
@@ -70,9 +72,10 @@ function wordFile(body: readonly string[], withStories: boolean) {
       );
       files[`word/${name}.xml`] = xml;
     }
+    const note = body.some((part) => part.includes(footnote)) ? "" : footnote;
     files["word/document.xml"] = files["word/document.xml"]!.replace(
       "</w:body>",
-      `<w:p><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
+      `<w:p>${note}<w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
     );
   }
   const zip = zipSync(
@@ -466,6 +469,38 @@ it("opens Navigation without moving the page and indents headings from their rea
   await expect.element(toggle).toBeVisible();
 });
 
+it("steps Word matches from Find and Replace without moving focus or replacing text", async () => {
+  const { screen, words } = await opened({ turn: 1 }, [
+    ...BODY,
+    run("Target one"),
+    run("Target two"),
+    run("Target three"),
+  ]);
+  await using _ = screen;
+  await screen.getByRole("button", { name: "Open navigation" }).click();
+  await screen.getByRole("tab", { name: "Find" }).click();
+  const search = screen.getByRole("searchbox", { name: "Search document" });
+  const active = () => screen.container.querySelector(".docx-nav__result--active")?.textContent;
+  await search.fill("Target");
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.poll(active).toBe("Target one");
+  await expect.element(search).toHaveFocus();
+  expect(search.element().closest('[role="search"]')).not.toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(active).toBe("Target two");
+  await screen.getByRole("button", { name: "Replace", exact: true }).click();
+  const replace = screen.getByPlaceholder("Replace with");
+  await replace.fill("Changed");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  await expect.poll(active).toBe("Target one");
+  await expect.element(replace).toHaveFocus();
+  expect(words("Target one")).toBeDefined();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(words("Changed one")).toBeDefined());
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+});
+
 it("keeps the active row and its passage visible in a short Find pane and at normal height", async () => {
   await page.viewport(1240, 850);
   const { screen } = await opened({ turn: 1 }, [
@@ -856,6 +891,143 @@ function middleOf(line: Element, letters: string) {
   ];
   return { x: left + width / 2 - all.left, y: top + height / 2 - all.top };
 }
+
+const bookmark = (text: string) =>
+  '<w:bookmarkStart w:id="1" w:name="Study"/>' +
+  (text ? run(text) : "") +
+  '<w:bookmarkEnd w:id="1"/>';
+const inLink = run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`;
+const inControl =
+  run("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${run("here Z")}</w:sdtContent></w:sdt>`;
+const replacement =
+  run("Move here ") +
+  '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
+  proposed("50") +
+  run(" mg");
+const citationField = (label: string) =>
+  '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
+  '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+  run(label) +
+  '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+const cite = run("number ") + citationField("(1)") + run(" ");
+const moved = (part: "From" | "To", id: number) =>
+  `<w:move${part}RangeStart w:id="${id}" w:author="Ada" w:name="move1"/>` +
+  `<w:move${part} w:id="${id + 1}" w:author="Ada">${run("old")}</w:move${part}>` +
+  `<w:move${part}RangeEnd w:id="${id}"/>`;
+
+it.each([
+  ["first move", run("number "), ""],
+  ["late turn", run("number "), "turn"],
+  ["comment", run("number "), "comment"],
+  ["copy comment", run("number "), ""],
+  ["copy citation", cite, ""],
+  ["move citation", cite, ""],
+  [
+    "pending after field",
+    run("number") + citationField("12") + proposed(",13") + run(" "),
+    "pending change",
+  ],
+  [
+    "suggested near tracked move citation",
+    cite + run("before ") + moved("From", 5) + run(" and ") + moved("To", 7) + run(" "),
+    "tracked move",
+  ],
+  ["whole bookmark", bookmark("number") + run(" "), ""],
+  ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
+  ["adjacent space", run("number") + bookmark(" "), "bookmark"],
+  ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
+  ["suggested move", bookmark("number") + run(" "), "bookmark"],
+  ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
+  ["suggested suffix", run("number") + proposed("ed") + run(" "), "pending change"],
+  ["part of insertion", proposed("numbers") + run(" "), "pending change"],
+  ["inserted suffix", run("number "), "pending change", run("Move here") + proposed("Z")],
+  ["copy after replacement", run("number "), "pending change", replacement, "0"],
+  [
+    "suggested after insertion",
+    run("number "),
+    "pending change",
+    run("Move here ") + proposed("now") + run(" or later"),
+    "w",
+  ],
+  ["bookmark into link", bookmark("number") + run(" "), "Drop outside", inLink],
+  ["note into link", run("number") + footnote + run(" "), "Drop outside", inLink],
+  ["embedded citation", cite, "Drop outside", inControl],
+] as const)(
+  "drags selected text without losing its anchor (%s)",
+  async (kind, content, refusal, destination = run("Move here Z"), afterLetter?: string) => {
+    const note = kind === "note into link";
+    const { screen, words, placeCaret, give, drafts } = await opened(
+      kind === "late turn" ? { later: true } : { turn: 1 },
+      [
+        run("A ") + content + run("to review"),
+        note ? bookmark("Dose 50") : run("Dose 50"),
+        destination,
+      ],
+      note,
+    );
+    await using _ = screen;
+    const editor = reader.editor!;
+    const copy = kind.startsWith("copy");
+    const citation = kind.endsWith("citation");
+    if (kind.startsWith("suggested")) editor.setEditingMode("suggesting");
+    placeCaret("A number");
+    const { paragraphId } = editor.surface!.state().selection.anchor;
+    const select = () =>
+      editor.surface!.setSelection({
+        anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
+        // Include the space when dropping just after a change. The editor
+        // then pastes the text as-is, with no leading space of its own.
+        head: { paragraphId, offset: citation ? 11 : note || afterLetter ? 9 : 8 },
+      });
+    if (kind !== "first move" && kind !== "late turn") give();
+    if (kind.endsWith("comment")) {
+      select();
+      editor.exec({ type: "addComment", text: "Please check the number." });
+    }
+    select();
+    const saved = () => unzipSync(editor.surface!.session.save());
+    const before = saved();
+    if (kind.endsWith("comment"))
+      expect(strFromU8(before["word/comments.xml"]!)).toContain("Please check");
+    if (copy) await userEvent.keyboard("{Alt>}");
+    try {
+      const source = words("A number")!.querySelector(".docx-line")!;
+      const target = words("Move here")!.querySelector(".docx-line")!;
+      const drop = middleOf(target, afterLetter ?? "Z");
+      await userEvent.dragAndDrop(source, target, {
+        sourcePosition: middleOf(source, "umb"),
+        targetPosition: { ...drop, x: drop.x + (afterLetter ? 2 : -2) },
+        force: true,
+      });
+    } finally {
+      if (copy) await userEvent.keyboard("{/Alt}");
+    }
+    if (refusal) {
+      if (kind === "late turn") give();
+      await vi.waitFor(() => expect(notices()[0]?.textContent).toContain(refusal));
+      expect(saved()).toEqual(before);
+      expect(drafts()).toHaveLength(0);
+      return;
+    }
+    await vi.waitFor(() =>
+      expect(words(citation ? "Move here number (1) Z" : "Move here number Z")).toBeDefined(),
+    );
+    expect(words(copy ? "A number" : "A to review")).toBeDefined();
+    const after = saved();
+    const xml = strFromU8(after["word/document.xml"]!);
+    if (citation) expect(xml.match(/ADDIN ZOTERO_ITEM/g)).toHaveLength(copy ? 2 : 1);
+    if (kind === "whole bookmark")
+      expect(xml).toMatch(/Move here.*bookmarkStart.*Study.*number.*bookmarkEnd/);
+    if (kind === "copy comment") {
+      expect(after["word/comments.xml"]).toEqual(before["word/comments.xml"]);
+      expect(xml.match(/<w:commentRangeStart/g)).toHaveLength(1);
+    }
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await vi.waitFor(() => expect(words("Move here Z")).toBeDefined());
+    expect(words(citation ? "A number (1) to review" : "A number to review")).toBeDefined();
+  },
+);
+
 it.each([
   ["before the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
@@ -931,6 +1103,42 @@ it("keeps a deletion under review while someone types in the neighboring word", 
   expect(screen.container.querySelectorAll('[data-review="revision"]')).toHaveLength(1);
   const saved = unzipSync(reader.editor!.surface!.session.save());
   expect(strFromU8(saved["word/document.xml"]!)).toContain("gone");
+});
+
+it.each([
+  ["deletion", ""],
+  ["replacement", "new "],
+] as const)("shows the whole %s across a tagged result", async (_kind, replacement) => {
+  const deleted = (id: number, text: string) =>
+    `<w:del w:id="${id}" w:author="Ada"><w:r><w:delText xml:space="preserve">${text}</w:delText></w:r></w:del>`;
+  const start = (id: number) => `<w:customXmlDelRangeStart w:id="${id}" w:author="Ada"/>`;
+  const end = (id: number) => `<w:customXmlDelRangeEnd w:id="${id}"/>`;
+  const control = `<w:sdt><w:sdtPr><w:tag w:val="result"/><w:id w:val="8"/></w:sdtPr><w:sdtContent>${end(13)}${deleted(14, "0.087")}${start(15)}</w:sdtContent></w:sdt>`;
+  const { screen, words, word } = await openedForReview({ turn: 1 }, [
+    run("Results ") +
+      deleted(12, "mean ") +
+      start(13) +
+      control +
+      end(15) +
+      deleted(16, " units") +
+      (replacement ? proposed(replacement, 17) : "") +
+      run("here."),
+    run("Another ") + deleted(14, "0.087"),
+    run("Dose 50"),
+  ]);
+  await using _ = screen;
+  const cards = () => [...screen.container.querySelectorAll('[data-review="revision"]')];
+  const quoted = () => cards().map((card) => card.querySelector("del")?.textContent);
+  const whole = () => {
+    expect(quoted()).toEqual(["mean 0.087 units", "0.087"]);
+    expect(cards()[0]!.querySelector("ins")?.textContent ?? "").toBe(replacement);
+  };
+  await vi.waitFor(whole);
+  await userEvent.click(cards()[0]!.querySelector('button[aria-label="Accept"]')!);
+  await vi.waitFor(() => expect(quoted()).toEqual(["0.087"]));
+  expect(words(`Results ${replacement}here.`)).toBeDefined();
+  word.view().opened!.session.undo();
+  await vi.waitFor(whole);
 });
 
 it("rejects only the selected card when another paragraph reuses its revision number", async () => {
@@ -1164,6 +1372,71 @@ async function quotableWord(body = BODY, answer: Parameters<typeof opened>[0] = 
   return { ...room, citeText, side, file, thread };
 }
 
+it("maps the selected duplicate after hidden text or a citation and stops quotes before fields", async () => {
+  const field =
+    '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> CITATION Li </w:instrText></w:r>' +
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+    run("[12]") +
+    '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+  // In every case the difference between the two counts used to address the other 118.
+  const body = [
+    "<w:r><w:rPr><w:vanish/></w:rPr><w:t>wxyz</w:t></w:r>" + run("118 118 end"),
+    "<w:r><w:t>co</w:t><w:softHyphen/><w:t>op</w:t><w:softHyphen/><w:t>er</w:t><w:softHyphen/><w:t>ation</w:t><w:softHyphen/></w:r>" +
+      run(" 118 118 end"),
+    field + run(" 118/118 end"),
+    run("As reported") + `<w:fldSimple w:instr=" SEQ Table ">${run("12")}</w:fldSimple>`,
+    run("Dose 50"),
+  ];
+  const { screen, panels } = await quotableWord(body);
+  await using _ = screen;
+  const editor = reader.editor!;
+  const bytes = Uint8Array.from(atob(wordFile(body, false)), (c) => c.charCodeAt(0));
+  const paragraphs = editor.getParagraphs().slice(0, 3);
+  expect(paragraphs).toHaveLength(3);
+  for (const [index, p] of paragraphs.entries()) {
+    const at = p.text.lastIndexOf("118");
+    const doc = new OfficeDocument(bytes);
+    const before = doc.read()[index]!;
+    const n = panels.length;
+    editor.exec({
+      type: "setSelection",
+      range: {
+        anchor: { blockId: p.blockId, offset: at + 3 },
+        head: { blockId: p.blockId, offset: at },
+      },
+    });
+    await vi.waitFor(() => expect(panels.length).toBeGreaterThan(n));
+    const selection = panels.at(-1)?.selection;
+    expect(selection).toMatchObject({ text: "118", model: [at, at + 3] });
+    const call = new AgentDesk("agent:1").replaceSelection("handle", "126", () => selection!);
+    try {
+      const result = await call.run(doc, "d");
+      expect(result.changed.map((paragraph) => paragraph.text)).toEqual([
+        before.text.replace(/118 end$/u, "126 end"),
+      ]);
+    } finally {
+      call.leave();
+      doc.destroy();
+    }
+  }
+  // A quote ending immediately before a field must not include the field's result.
+  const beforeField = editor.getParagraphs()[3]!.blockId;
+  const n = panels.length;
+  editor.exec({
+    type: "setSelection",
+    range: {
+      anchor: { blockId: beforeField, offset: 3 },
+      head: { blockId: beforeField, offset: 11 },
+    },
+  });
+  await vi.waitFor(() => expect(panels.length).toBeGreaterThan(n));
+  expect(panels.at(-1)?.selection).toMatchObject({
+    text: "reported",
+    from: { offset: 3 },
+    to: { offset: 11 },
+  });
+});
+
 it("quotes a Hebrew drag and a keyboard selection from Word into their chosen chats", async () => {
   const text = "תחילת המחקר הרפואי בישראל";
   const { screen, words, goTo, citeText, side, file, thread } = await quotableWord([
@@ -1179,6 +1452,10 @@ it("quotes a Hebrew drag and a keyboard selection from Word into their chosen ch
     targetPosition: { x: 1, y: 7 },
     force: true,
   });
+  await expect.element(ask()).toBeVisible();
+  const action = ask().element().getBoundingClientRect();
+  const selected = line.getBoundingClientRect();
+  expect(action.top >= selected.bottom || action.bottom <= selected.top).toBe(true);
   await ask().click();
   expect(citeText).toHaveBeenCalledOnce();
   const [citation, anchor] = citeText.mock.calls[0]!;

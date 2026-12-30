@@ -834,8 +834,13 @@ features the way T3's `FeatureUsage` records T3's:
   (`toolCalls` − `toolFailures` − `toolCancelled`) / `toolCalls`; its failures' codes stay on
   the failed calls' `mcp.tool.invoked`. A call that asks for input and is retried counts once,
   calls from outside clients (no calling thread) are not counted, and a turn that ends after a
-  server restart loses the calls before it. Tool names are Scient's own registered tools. Each
-  thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
+  server restart loses the calls before it. Turn summaries and `mcp.tool.invoked` use the same
+  tool names. Thread launch, send, send with attachments, transfer, queue and pending request
+  keep their upstream `t3_*` identifiers even though agents call them as `scient_*`.
+  Earlier builds omitted successful launches and attachment sends from handoffs and used
+  `scient_*` names for their failures and turn counts. Account for this change when comparing
+  activity across versions.
+  Each thread keeps running totals, never a list of calls, so a long turn costs no more memory than a
   short one, and only a host that collects analytics keeps them. An MCP call names its thread
   but not its run, so each call reads its thread's run generation when it starts: the generation
   moves when a working run ends or another replaces it, not when a run starts after an idle spell.

@@ -280,6 +280,25 @@ describe("CI gate static soundness", () => {
       expect(check(file), file).toBe(false);
   });
 
+  it.each(["vite.config.ts", "vite.package.config.ts"])(
+    "selects packaging and native suites for shared Vite settings in %s",
+    (file) => {
+      expect(needsWindowsPackaging([file])).toBe(true);
+      expect(windowsPackagingTier([file])).toBe("full");
+      expect(needsRemoteServerPackaging([file])).toBe(true);
+      expect(needsLinuxPackaging([file])).toBe(true);
+      expect(needsWindowsOverleaf([file])).toBe(true);
+      expect(needsMacOverleaf([file])).toBe(true);
+      expect(needsDocumentLab([file])).toBe(true);
+      expect(computeQualificationSuites([file])).toEqual({
+        realKernel: true,
+        managedPython: true,
+        pythonProduct: false,
+        platforms: "linux",
+      });
+    },
+  );
+
   it("triggers every install-dependent CI gate on .pnpmfile.cjs", () => {
     expect(needsWindowsPackaging([".pnpmfile.cjs"])).toBe(true);
     expect(needsRemoteServerPackaging([".pnpmfile.cjs"])).toBe(true);
@@ -367,6 +386,7 @@ describe("CI gate static soundness", () => {
     };
     expect(parsed.on.pull_request.paths).not.toContain("apps/server/src/mcp/McpHttpServer.ts");
     expect(parsed.on.pull_request.paths).toContain(".pnpmfile.cjs");
+    expect(parsed.on.pull_request.paths).toContain("vite.package.config.ts");
     expect(parsed.on.pull_request.paths).toContain("packages/shared/**");
     expect(parsed.on.pull_request.paths).toContain("packages/contracts/**");
     expect(parsed.jobs.real_office.needs).toContain("detect");

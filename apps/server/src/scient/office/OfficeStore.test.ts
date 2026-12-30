@@ -168,10 +168,18 @@ const read =
       store.read(at(on), actor, (all) => all),
       ({ paragraphs, ...rest }) => ({ ...rest, paragraphs, text: textOf(paragraphs) }),
     );
-const journalOf = (on: Fixture) => {
+const journalOf = (on: Fixture, path?: string) => {
+  // Different documents can have identical event sequences in the same project.
+  const key =
+    path === undefined
+      ? undefined
+      : hashOf(Buffer.from(NodeFS.realpathSync(NodePath.join(on.cwd, path)))).slice(0, 32);
   const found = NodeFS.readdirSync(on.base, { recursive: true, encoding: "utf8" }).find(
     (name) =>
-      name.includes("scient-word") && name.endsWith("log.ndjson") && !name.includes(".damaged-"),
+      name.includes("scient-word") &&
+      name.endsWith("log.ndjson") &&
+      !name.includes(".damaged-") &&
+      (key === undefined || NodePath.basename(NodePath.dirname(name)) === key),
   );
   return NodePath.dirname(NodePath.join(on.base, found!));
 };
@@ -216,7 +224,9 @@ const windowOn = Effect.fn("windowOn")(function* (
         if (event._tag === "opened") authors.push(event.author);
         // Nobody hears an answer that the disk does not have.
         if ("seq" in event)
-          expect(readJournal(journalOf(on))!.record.log.length).toBeGreaterThanOrEqual(event.seq);
+          expect(readJournal(journalOf(on, path))!.record.log.length).toBeGreaterThanOrEqual(
+            event.seq,
+          );
         if (!hears.nothing) editor.client.hear(event);
       }),
     ),
@@ -321,7 +331,7 @@ describe("OfficeStore", () => {
           Effect.gen(function* () {
             const { editor, cut, connect } = yield* windowOn(on, store, "ada");
             const context = (actor = AGENT, cwd = on.cwd, path?: string) =>
-              wordContext(cwd, actor, path).pipe(
+              wordContext({ cwd, actor, ...workspaceScopeForTest("test", cwd) }, path).pipe(
                 Effect.provideService(OfficeStore.OfficeStore, store),
                 Effect.map(Schema.decodeUnknownSync(WordContextResult)),
                 Effect.map((result) => result.documents),
@@ -1771,6 +1781,363 @@ describe("Word file identity", () => {
 
 const decodeEditReceipt = Schema.decodeUnknownEffect(Schema.Struct({ edit: Schema.String }));
 
+const wordToolsFor = Effect.fn("wordToolsFor")(function* (
+  on: Fixture,
+  store: Store,
+  project = "test",
+) {
+  const resolver = workspaceResolverForTest(
+    new Map([[on.cwd, { projectId: project, scope: workspaceScopeForTest(project, on.cwd) }]]),
+  );
+  const workspace = yield* resolver.resolveWorkspaceRoot(on.cwd);
+  const tools = yield* ScientOfficeToolkit.pipe(Effect.provide(ScientOfficeToolkitHandlersLive));
+  const broker = yield* Layer.build(
+    DocumentBroker.layer.pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+  return (
+    name: "scient_word_context" | "scient_word_read" | "scient_word_edit" | "scient_word_undo",
+    args: Schema.Json,
+    thread = "test",
+  ) =>
+    tools.handle(name, args).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((items) => items.at(-1)!.encodedResult),
+      Effect.provide(broker),
+      Effect.provideService(OfficeStore.OfficeStore, store),
+      Effect.provideService(WorkspaceBindingResolver, resolver),
+      Effect.provideService(AgentInvocationContext, {
+        environmentId: workspace.binding.environmentId,
+        threadId: ThreadId.make(thread),
+        providerSessionId: "word",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["documents:build"] as const),
+        issuedAt: 1,
+        workspace,
+      }),
+    );
+});
+
+describe("Word selection edits", () => {
+  const path = "paper.docx";
+  const sentence = "במחקר MRI נכללו 118 משתתפים מתוך 118 שנסקרו.";
+  const open = Effect.fn("selectionEditor")(function* (
+    on: Fixture,
+    store: Store,
+    clientId = "ada",
+    file = path,
+  ) {
+    const window = yield* windowOn(on, store, clientId, undefined, file);
+    const { editor } = window;
+    const paragraph = readWord(NodeFS.readFileSync(NodePath.join(on.cwd, file)))[0]!.id;
+    const show = (offset: number, update: Partial<WordPanel> = {}) =>
+      store.send({
+        clientId,
+        documentId: editor.client.had.documentId!,
+        panel: {
+          threadId: "test",
+          visible: true,
+          pending: false,
+          waitingDrafts: 0,
+          selection: {
+            version: editor.client.view().version!,
+            text: "118",
+            model: [offset, offset + 3],
+            from: { paragraph, offset },
+            to: { paragraph, offset: offset + 3 },
+          },
+          ...update,
+        },
+      });
+    return { ...window, paragraph, show };
+  });
+  const decodeContext = Schema.decodeUnknownEffect(WordContextResult);
+  const getSelection = Effect.fn("getSelection")(function* (
+    call: Effect.Success<ReturnType<typeof wordToolsFor>>,
+    filter: Schema.Json = {},
+  ) {
+    const { documents } = yield* decodeContext(yield* call("scient_word_context", filter));
+    return documents.find((d) => d.path === path)?.editors[0]?.selection;
+  });
+  const refused = <A, E>(request: Effect.Effect<A, E>) => Effect.flip(Effect.asVoid(request));
+  const expectSelectionRefusal = (error: unknown) =>
+    expect(error).toMatchObject({
+      message: expect.stringMatching(
+        /no new edit.*scient_word_context.*selection\.handle.*never.*search/iu,
+      ),
+    });
+
+  it.live("edits the selected duplicate in the visible file exactly once and undoes it", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const other = NodePath.join(on.cwd, "other.docx");
+      const bytes = smallFile([sentence]);
+      for (const file of [on.file, other]) NodeFS.writeFileSync(file, bytes);
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const call = yield* wordToolsFor(on, store);
+          const hidden = yield* open(on, store, "ben", "other.docx");
+          const visible = yield* open(on, store);
+          yield* hidden.show(sentence.indexOf("118"), { visible: false });
+          for (const offset of [sentence.lastIndexOf("118"), sentence.indexOf("118")]) {
+            yield* visible.show(offset);
+            const selection = yield* getSelection(call);
+            expect(selection).toMatchObject({ handle: expect.any(String), text: "118" });
+            const args = { selection: selection!.handle!, new: "126" };
+            // Both requests have the same identity. The optional path only confirms the handle.
+            const bare = call("scient_word_edit", args);
+            const withPath = call("scient_word_edit", { ...args, path });
+            const [edit, retry] =
+              offset === sentence.lastIndexOf("118") ? [withPath, bare] : [bare, withPath];
+            const before = NodeFS.readFileSync(on.file);
+            for (const wrong of [
+              "other.docx",
+              "./paper.docx",
+              "Paper.docx",
+              on.file,
+              "paper.docx ",
+            ])
+              yield* refused(call("scient_word_edit", { ...args, path: wrong }));
+            expect(NodeFS.readFileSync(on.file)).toEqual(before);
+            const [first, second] = yield* Effect.all([edit, edit], { concurrency: 2 });
+            const receipt = yield* decodeEditReceipt(first);
+            const expected = sentence.slice(0, offset) + "126" + sentence.slice(offset + 3);
+            for (const result of [first, second])
+              expect(result).toMatchObject({
+                path,
+                saved: true,
+                edit: receipt.edit,
+                changed: [{ id: visible.paragraph, text: expected }],
+              });
+            yield* until(() => visible.editor.texts[0] === expected);
+            expect(textIn(on.file)).toBe(expected);
+            expect(hidden.editor.texts).toEqual([sentence]);
+            expect(new Uint8Array(NodeFS.readFileSync(other))).toEqual(bytes);
+            yield* call("scient_word_read", { path });
+            expectSelectionRefusal(
+              yield* refused(call("scient_word_edit", { ...args, path: "other.docx" })),
+            );
+            expect(yield* retry).toMatchObject({ repeated: true, saved: true, edit: receipt.edit });
+            expectSelectionRefusal(
+              yield* refused(call("scient_word_edit", { ...args, new: "127" })),
+            );
+            expect(yield* call("scient_word_undo", { path, edit: receipt.edit })).toMatchObject({
+              saved: true,
+              changed: [{ text: sentence }],
+            });
+            yield* until(() => visible.editor.texts[0] === sentence);
+            expect(textIn(on.file)).toBe(sentence);
+          }
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
+
+  it.live("refuses ambiguous, foreign and mixed requests without restricting ordinary edits", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const other = NodePath.join(on.cwd, "other.docx");
+      const bytes = smallFile([sentence, "Unrelated"]);
+      for (const file of [on.file, other]) NodeFS.writeFileSync(file, bytes);
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const call = yield* wordToolsFor(on, store);
+          const foreign = yield* wordToolsFor(on, store, "another-project");
+          const first = yield* open(on, store);
+          const second = yield* open(on, store, "ben", "other.docx");
+          yield* first.show(sentence.indexOf("118"));
+          const selection = (yield* getSelection(call))!.handle!;
+          const args = { selection, new: "126" };
+          const edit = call("scient_word_edit", args);
+          expect((yield* getSelection(call))!.handle).toBe(selection);
+          yield* refused(foreign("scient_word_edit", args));
+          yield* refused(call("scient_word_edit", args, "another-thread"));
+          for (const extra of [
+            { paragraph: first.paragraph },
+            { old: "118" },
+            { occurrence: 2 },
+            { edits: [{ op: "delete", paragraph: first.paragraph }] },
+            { dependsOn: [first.paragraph] },
+            { suggest: true },
+          ])
+            expectSelectionRefusal(
+              yield* refused(call("scient_word_edit", { ...args, path, ...extra })),
+            );
+          expectSelectionRefusal(yield* refused(call("scient_word_edit", { selection })));
+          expectSelectionRefusal(
+            yield* refused(call("scient_word_edit", { selection, new: "one\ntwo" })),
+          );
+          expectSelectionRefusal(
+            yield* refused(call("scient_word_edit", { ...args, selection: "made-up" })),
+          );
+          yield* second.show(sentence.lastIndexOf("118"));
+          expect((yield* getSelection(call, { path }))!.handle).toBeUndefined();
+          yield* refused(edit);
+          yield* second.show(0, { visible: false });
+          expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(bytes);
+          const paragraph = readWord(bytes)[1]!.id;
+          const general = { path, paragraph, old: "Unrelated", new: "Revised" };
+          yield* refused(call("scient_word_edit", general));
+          yield* call("scient_word_read", { path });
+          expect(yield* call("scient_word_edit", general)).toMatchObject({ saved: true });
+          // Identical range and text, but even an unrelated edit changes the captured version.
+          yield* refused(edit);
+          expect(textIn(on.file)).toBe(sentence + "|Revised");
+          expect(new Uint8Array(NodeFS.readFileSync(other))).toEqual(bytes);
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
+
+  it.live("invalidates moved, pending, unsupported and disconnected selections", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const bytes = smallFile([sentence]);
+      NodeFS.writeFileSync(on.file, bytes);
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const call = yield* wordToolsFor(on, store);
+          const { show, paragraph, editor, cut, connect } = yield* open(on, store);
+          const offset = sentence.lastIndexOf("118");
+          const capture = Effect.gen(function* () {
+            yield* show(offset);
+            const selection = (yield* getSelection(call))!.handle!;
+            return call("scient_word_edit", { selection, new: "126" });
+          });
+          const moved = yield* capture;
+          yield* show(sentence.indexOf("118"));
+          yield* refused(moved);
+          const legacy = {
+            from: { paragraph, offset },
+            to: { paragraph, offset: offset + 3 },
+            version: editor.client.view().version!,
+            text: "118",
+          };
+          const partial = {
+            ...legacy,
+            to: { paragraph, offset: offset + 2 },
+            model: [offset, offset + 2] as const,
+            text: "11",
+          };
+          for (const update of [
+            { visible: false },
+            { pending: true },
+            { waitingDrafts: 1 },
+            { selection: legacy },
+            { selection: { ...legacy, model: [0, 3] as const } },
+            { selection: partial },
+            { selection: { ...partial, text: "22" } },
+          ]) {
+            const edit = yield* capture;
+            yield* show(offset, update);
+            expect((yield* getSelection(call))?.handle).toBeUndefined();
+            yield* refused(edit);
+          }
+          const disconnected = yield* capture;
+          yield* cut;
+          yield* refused(disconnected);
+          yield* connect;
+          yield* whenVisible(editor, () => editor.client.view().version !== null);
+          yield* show(offset);
+          yield* refused(disconnected);
+          expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(bytes);
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
+
+  it.live("checks a new panel before handing the writer's turn to an already queued edit", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      NodeFS.writeFileSync(on.file, smallFile([sentence, "Draft"]));
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const call = yield* wordToolsFor(on, store);
+          const { show, editor, hears } = yield* open(on, store);
+          editor.type(1, "My ");
+          yield* settled(editor);
+          yield* show(sentence.indexOf("118"));
+          const selection = (yield* getSelection(call))!.handle!;
+          const { documentId, have } = editor.client.had;
+          const gave = editor.client.view().opened!.session.turn.number!;
+          // Hold the editor's automatic reply until the journal shows the agent is waiting.
+          hears.nothing = true;
+          const waiting = yield* Effect.forkChild(
+            refused(call("scient_word_edit", { selection, new: "126" })),
+          );
+          yield* until(() => readJournal(journalOf(on))!.record.log.length > have!);
+          yield* store.send({
+            clientId: "ada",
+            documentId: documentId!,
+            panel: { visible: true, pending: true, waitingDrafts: 0, threadId: "test" },
+            said: [JSON.stringify({ turn: { gave } })],
+          });
+          expectSelectionRefusal(yield* Fiber.join(waiting));
+        }).pipe(Effect.scoped),
+      );
+      expect(textIn(on.file)).toBe(sentence + "|My Draft");
+    }),
+  );
+
+  it.live("allows only one racing replacement and retries a failed save after disconnect", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      NodeFS.writeFileSync(on.file, smallFile([sentence]));
+      const locked = new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
+        workspaceRoot: on.cwd,
+        relativePath: path,
+        resolvedPath: on.file,
+        operationPath: on.file,
+        operation: "atomic-write-file",
+        cause: new Error("file locked"),
+      });
+      let writable = false;
+      yield* serve(
+        on,
+        (store) =>
+          Effect.gen(function* () {
+            const call = yield* wordToolsFor(on, store);
+            const { show, cut } = yield* open(on, store);
+            yield* show(sentence.indexOf("118"));
+            const selection = (yield* getSelection(call))!.handle!;
+            const race = (replacement: string) => {
+              const request = call("scient_word_edit", { selection, new: replacement });
+              return Effect.match(request, {
+                onSuccess: (done) => ({ done, request, replacement }),
+                onFailure: (error) => {
+                  expect(error).toMatchObject({ message: expect.stringContaining("selection") });
+                  return null;
+                },
+              });
+            };
+            const results = yield* Effect.all([race("126"), race("135")], { concurrency: 2 });
+            const winners = results.filter((entry) => entry !== null);
+            expect(winners).toHaveLength(1);
+            const { done, request, replacement } = winners[0]!;
+            const receipt = yield* decodeEditReceipt(done);
+            expect(done).toMatchObject({ saved: false, saveProblem: expect.any(String) });
+            expect(textIn(on.file)).toBe(sentence);
+            yield* cut;
+            writable = true;
+            expectSelectionRefusal(
+              yield* refused(
+                call("scient_word_edit", { selection, new: replacement, path: "./paper.docx" }),
+              ),
+            );
+            expect(textIn(on.file)).toBe(sentence);
+            expect(yield* request).toMatchObject({
+              saved: true,
+              repeated: true,
+              edit: receipt.edit,
+            });
+            expect(textIn(on.file)).toBe(sentence.replace("118", replacement));
+          }).pipe(Effect.scoped),
+        Effect.suspend(() => (writable ? Effect.void : Effect.fail(locked))),
+      );
+    }),
+  );
+});
+
 describe("Word tool batches", () => {
   it.live("reads exact targets, guards the entire batch and preserves retry and undo", () =>
     Effect.gen(function* () {
@@ -1778,27 +2145,9 @@ describe("Word tool batches", () => {
       const file = smallFile(["A pending", "B pending", "C pending", "שלום | **pending**"]);
       NodeFS.writeFileSync(on.file, file);
       const [a, b, c, d] = readWord(file).map((p) => p.id);
-      const resolver = workspaceResolverForTest(
-        new Map([[on.cwd, { projectId: "test", scope: workspaceScopeForTest("test", on.cwd) }]]),
-      );
-      const workspace = yield* resolver.resolveWorkspaceRoot(on.cwd);
       yield* serve(on, (store) =>
         Effect.gen(function* () {
-          const tools = yield* ScientOfficeToolkit.pipe(
-            Effect.provide(ScientOfficeToolkitHandlersLive),
-          );
-          const call = (
-            name: "scient_word_read" | "scient_word_edit" | "scient_word_undo",
-            args: Schema.Json,
-          ) =>
-            tools.handle(name, args).pipe(
-              Stream.unwrap,
-              Stream.runCollect,
-              Effect.map((items) => {
-                const last = items.at(-1)!;
-                return last.encodedResult;
-              }),
-            );
+          const call = yield* wordToolsFor(on, store);
           const path = "paper.docx";
           const readRows = (filter: Record<string, Schema.Json>) =>
             call("scient_word_read", { path, compact: true, ...filter });
@@ -1820,6 +2169,22 @@ describe("Word tool batches", () => {
               [d, "שלום | **pending**"],
             ],
           });
+          const one = { path, paragraph: d!, old: " | ", new: "" };
+          const refuseSingle = (args: Schema.Json) =>
+            Effect.flip(Effect.asVoid(call("scient_word_edit", args)));
+          expect(yield* refuseSingle({ ...one, edits: [batch([a!])] })).toMatchObject({
+            message: expect.stringContaining("either"),
+          });
+          expect(yield* refuseSingle({ path, paragraph: d!, old: " | " })).toMatchObject({
+            message: expect.stringContaining("paragraph, old and new"),
+          });
+          expect(yield* refuseSingle({ ...one, dependsOn: [c!] })).toMatchObject({
+            message: expect.stringContaining("not read"),
+          });
+          expect(yield* readRows({ query: " | " })).toMatchObject({
+            paragraphs: [[d, "שלום | **pending**"]],
+          });
+          expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(file);
           const insertion = { op: "insert", text: ["Extra"] };
           for (const anchors of [{}, { before: a!, after: b! }]) {
             expect(yield* refusal({ ...insertion, ...anchors })).toMatchObject({
@@ -1837,6 +2202,16 @@ describe("Word tool batches", () => {
             yield* refusal(batch(Array.from({ length: 100 }, (_, n) => String(n))), batch(pair)),
           ).toMatchObject({ message: expect.stringContaining("100 edits") });
           expect(new Uint8Array(NodeFS.readFileSync(on.file))).toEqual(file);
+          const single = { ...one, dependsOn: [a!] };
+          const receipt = yield* decodeEditReceipt(yield* call("scient_word_edit", single));
+          expect(textIn(on.file)).toBe("A pending|B pending|C pending|שלום**pending**");
+          expect(yield* call("scient_word_edit", single)).toMatchObject({
+            saved: true,
+            edit: receipt.edit,
+            repeated: true,
+          });
+          yield* call("scient_word_undo", { path, edit: receipt.edit });
+          yield* readRows({ ids: pair });
           const anchors = [
             { ...insertion, before: a! },
             { ...insertion, after: b! },
@@ -1875,25 +2250,7 @@ describe("Word tool batches", () => {
               [b, "B complete", { revisions: expect.any(Array) }],
             ],
           });
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            DocumentBroker.layer.pipe(
-              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-            ),
-          ),
-          Effect.provideService(OfficeStore.OfficeStore, store),
-          Effect.provideService(WorkspaceBindingResolver, resolver),
-          Effect.provideService(AgentInvocationContext, {
-            environmentId: workspace.binding.environmentId,
-            threadId: ThreadId.make("test"),
-            providerSessionId: "word",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            capabilities: new Set(["documents:build"] as const),
-            issuedAt: 1,
-            workspace,
-          }),
-        ),
+        }).pipe(Effect.scoped),
       );
       expect(textIn(on.file)).toBe("A complete|B complete|C pending|שלום | **pending**");
     }),
@@ -1958,11 +2315,17 @@ describe("Word page inspection", () => {
           yield* Deferred.await(ready);
           const first = yield* viewWord(on.cwd, query);
           expect(first.cached).toBe(false);
-          const lifted = liftScientToolImages(
-            new McpSchema.CallToolResult({ structuredContent: first, content: [] }),
-          );
-          expect(lifted.content.map((c) => c.type)).toEqual(["text", "image"]);
-          expect(lifted.structuredContent).not.toHaveProperty("images");
+          const delivered = (result: typeof first) => {
+            const lifted = liftScientToolImages(
+              new McpSchema.CallToolResult({ structuredContent: result, content: [] }),
+            );
+            // Strict clients validate the JSON that remains after extracting image blocks.
+            const schema = ScientOfficeToolkit.tools.scient_word_view.successSchema;
+            expect(Schema.is(schema)(lifted.structuredContent)).toBe(true);
+            expect(lifted.structuredContent).not.toHaveProperty("images");
+            return lifted.content.map((c) => c.type);
+          };
+          expect(delivered(first)).toEqual(["text", "image"]);
           yield* windowOn(on, store, "second");
           expect((yield* viewWord(on.cwd, query)).cached).toBe(true);
           const report = (pending: boolean) =>
@@ -1976,7 +2339,7 @@ describe("Word page inspection", () => {
           yield* report(false);
           expect(requests).toBe(1);
           const location = yield* viewWord(on.cwd, { ...query, layoutOnly: true });
-          expect(location.images).toHaveLength(0);
+          expect(delivered(location)).toEqual(["text"]);
           expect(location.cached).toBe(true);
           expect((yield* viewWord(on.cwd, query)).images).toHaveLength(1);
           expect((yield* Effect.flip(viewWord(on.cwd, { ...query, pages: [2] }))).message).toMatch(

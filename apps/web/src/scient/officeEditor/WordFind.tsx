@@ -2,6 +2,7 @@ import { DocxEditor, useDocumentSearch, useDocxEditor } from "@docx-editor.dev/r
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
+import { findBarStepFromKey } from "~/keybindings";
 import { observeResize } from "~/lib/observeResize";
 
 import type { WordEditor } from "./WordReviewCards";
@@ -158,8 +159,20 @@ export function WordFind({ active }: { readonly active: boolean }) {
     <div
       ref={root}
       className="contents"
+      role={active ? "search" : undefined}
+      aria-label={active ? gt`Find` : undefined}
       onChangeCapture={reset}
       onKeyDownCapture={(event) => {
+        // The editor owns Enter in both fields, including Replace.
+        const step = active ? findBarStepFromKey(event.nativeEvent, null) : null;
+        if (step !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (isPending) search.find(query);
+          if (step === -1) search.previous();
+          else search.next();
+          return;
+        }
         if (
           event.key === "Enter" &&
           !event.nativeEvent.isComposing &&

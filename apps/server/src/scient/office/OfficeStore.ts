@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { WorkspaceScope } from "@scientfactory/operations";
 import {
   type AgentCall,
   AgentDesk,
@@ -14,6 +15,7 @@ import {
   type MergeConflict,
   type OfficeActor,
   type OfficeAgentEdit,
+  type OfficeAgentEditOptions,
   OfficeDocument,
   type OfficeLogEntry,
   type OfficeNews,
@@ -56,6 +58,7 @@ import {
   setJournalAside,
   startJournal,
 } from "./officeJournal.ts";
+import { checkedPanel } from "./wordSelection.ts";
 
 /** Typing settles for this long before the file is written, and never waits longer than the second. */
 const SAVE_QUIET_MS = 1_000;
@@ -79,6 +82,18 @@ interface OfficeAddress {
   readonly path: string;
 }
 
+export interface WordContextScope extends Omit<WorkspaceScope, "workspaceRoot"> {
+  readonly cwd: string;
+  readonly actor: OfficeActor;
+}
+
+const sameScope = (a: WordContextScope, b: WordContextScope) =>
+  a.cwd === b.cwd &&
+  a.actor === b.actor &&
+  a.bindingId === b.bindingId &&
+  a.authorityGeneration === b.authorityGeneration &&
+  a.scopeRevision === b.scopeRevision;
+
 /** One open editor. */
 interface Client {
   readonly clientId: string;
@@ -91,6 +106,8 @@ interface Client {
   at: string | null;
   readonly root: string;
   panel: WordPanel | null;
+  /** Identifies just this connection's current panel report. */
+  handle: string | null;
 }
 
 interface OpenDocument {
@@ -414,6 +431,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       client.joining = {};
       client.at = null;
       client.panel = null;
+      client.handle = null;
       name(open, client);
     }
     publish(open);
@@ -621,6 +639,7 @@ export const makeOfficeStore = Effect.gen(function* () {
           at: null,
           root: yield* attempt(() => NodeFSP.realpath(input.cwd)),
           panel: null,
+          handle: null,
         };
         yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -655,6 +674,12 @@ export const makeOfficeStore = Effect.gen(function* () {
     const { open, client } = line;
     // It hears of the document that took the place of this one, and keeps what it wrote.
     if (input.documentId !== open.documentId) return;
+    // Giving back the turn can execute a waiting command synchronously. Invalidate its
+    // selection first, even when the panel update comes in the very same message.
+    if (input.panel !== undefined && line.leftAt === null) {
+      client.handle = null;
+      client.panel = input.panel;
+    }
     if (input.said !== undefined)
       yield* attempt(() => {
         try {
@@ -669,7 +694,6 @@ export const makeOfficeStore = Effect.gen(function* () {
     if (input.save === true)
       yield* open.lock.withPermits(1)(tick(open, true)).pipe(Effect.ignore, Effect.forkIn(scope));
     if (line.leftAt !== null || input.documentId !== open.documentId) return;
-    if (input.panel !== undefined) client.panel = input.panel;
     if (input.at === undefined) return;
     client.at = input.at;
     tell(open, { _tag: "presence", window: client.window, at: input.at }, client);
@@ -713,14 +737,41 @@ export const makeOfficeStore = Effect.gen(function* () {
 
   /** A live view belongs to one project and conversation, even if two projects
    * open the very same file. Closing a tab removes it before late edits drain. */
+  const panels = (root: string, actor: OfficeActor) =>
+    [...lines.values()].flatMap(({ client, open, leftAt }) => {
+      const { panel } = client;
+      return leftAt === null &&
+        client.root === root &&
+        client.joining === null &&
+        panel &&
+        actor === `agent:${panel.threadId}`
+        ? [{ open, client, panel }]
+        : [];
+    });
+
+  // Retain only routing information for lost replies, never the selection or the
+  // client. The live panel owns the handle until the next report or disconnect.
+  const selections = new Map<string, WordContextScope & OfficeAddress>();
+  const bind = (client: Client, scope: WordContextScope, path: string) => {
+    const known = client.handle && selections.get(client.handle);
+    if (known && sameScope(known, scope)) return client.handle!;
+    const handle = NodeCrypto.randomBytes(8).toString("hex");
+    client.handle = handle;
+    selections.set(handle, { ...scope, path });
+    if (selections.size > 100) selections.delete(selections.keys().next().value!);
+    return handle;
+  };
+
   const context = Effect.fn("OfficeStore.context")(function* (
-    cwd: string,
-    actor: OfficeActor,
+    scope: WordContextScope,
     path?: string,
   ) {
-    const root = yield* attempt(() => NodeFSP.realpath(cwd));
-    return yield* attempt(() =>
-      [...documents.values()].flatMap((open) => {
+    const root = yield* attempt(() => NodeFSP.realpath(scope.cwd));
+    return yield* attempt(() => {
+      const active = panels(root, scope.actor);
+      // A path filter must not hide an ambiguous target in a different document.
+      const visible = active.filter(({ panel }) => panel.visible);
+      return [...Map.groupBy(active, (entry) => entry.open)].flatMap(([open, clients]) => {
         const relative = NodePath.relative(root, open.absolutePath).split(NodePath.sep).join("/");
         if (
           relative.startsWith("../") ||
@@ -728,21 +779,23 @@ export const makeOfficeStore = Effect.gen(function* () {
           (path !== undefined && path !== relative)
         )
           return [];
-        const editors = [...open.clients].flatMap(({ panel, joining, root: project }) =>
-          project === root && joining === null && panel && actor === `agent:${panel.threadId}`
-            ? [panel]
-            : [],
-        );
-        if (!editors.length) return [];
         const version = versionOf(open);
-        const paragraphs = editors.some(
-          (e) => e.visible && !e.pending && e.selection?.version === version,
+        const paragraphs = clients.some(
+          ({ panel }) => panel.visible && !panel.pending && panel.selection?.version === version,
         )
           ? open.document.read()
           : [];
-        return [{ path: relative, version, status: statusOf(open), editors, paragraphs }];
-      }),
-    );
+        const editors = clients.map(({ client, panel }) =>
+          checkedPanel(
+            panel,
+            version,
+            paragraphs,
+            visible.length === 1 && !open.merging ? () => bind(client, scope, relative) : undefined,
+          ),
+        );
+        return [{ path: relative, version, status: statusOf(open), editors }];
+      });
+    });
   });
 
   /** Asks for something. When the agent stops waiting before it is done, it is not done. */
@@ -805,13 +858,49 @@ export const makeOfficeStore = Effect.gen(function* () {
     address: OfficeAddress,
     actor: OfficeActor,
     edits: ReadonlyArray<OfficeAgentEdit>,
-    options: { readonly author: string; readonly suggest?: boolean },
+    options: OfficeAgentEditOptions,
   ) => asking(address, () => deskOf(address, actor).edit(edits, options));
+  const replaceSelection = Effect.fn("OfficeStore.replaceSelection")(function* (
+    scope: WordContextScope,
+    handle: string,
+    replacement: string,
+    path?: string,
+  ) {
+    const address = selections.get(handle);
+    const stale = "This request made no new edit. The Word selection is unavailable or changed.";
+    if (!address || !sameScope(address, scope)) return yield* fail(stale);
+    // A supplied path is only an assertion about the handle, including on retries.
+    // Never normalize it or use it to look up a file or an earlier receipt.
+    if (path !== undefined && path !== address.path)
+      return yield* fail(
+        "This request made no new edit. The path differs from the selected document.",
+      );
+    const { cwd, actor } = scope;
+    const root = yield* attempt(() => NodeFSP.realpath(cwd));
+    const done = yield* asking(address, () =>
+      deskOf(address, actor).replaceSelection(handle, replacement, (document) => {
+        const [active, other] = panels(root, actor).filter(({ panel }) => panel.visible);
+        if (
+          !active ||
+          other ||
+          active.open.document !== document ||
+          active.client.handle !== handle ||
+          active.open.merging ||
+          active.panel.pending ||
+          active.panel.waitingDrafts ||
+          active.panel.selection?.version !== versionOf(active.open)
+        )
+          throw new Error(stale);
+        return active.panel.selection;
+      }),
+    );
+    return { ...done, path: address.path };
+  });
   /** `edit`: the name of the edit to take back. */
   const undo = (address: OfficeAddress, actor: OfficeActor, edit: string) =>
     asking(address, () => deskOf(address, actor).undo(edit));
 
-  return { connect, send, read, edit, undo, snapshot, context };
+  return { connect, send, read, edit, replaceSelection, undo, snapshot, context };
 });
 
 export class OfficeStore extends Context.Service<

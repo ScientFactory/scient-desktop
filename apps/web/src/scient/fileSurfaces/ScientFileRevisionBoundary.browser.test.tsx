@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { usePowerPointRevision } from "../office/powerpoint/revision";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -70,4 +71,29 @@ describe("ScientFileRevisionBoundary", () => {
     await screen.rerender(boundary("b"));
     expect(assets.mounts).toHaveBeenCalledTimes(2);
   });
+});
+
+function EditingPresentation() {
+  const revision = usePowerPointRevision();
+  return <p>{revision?.changed}</p>;
+}
+it("keeps the same editing session through file changes and releases it on Done", async () => {
+  setup(success("r1"));
+  const panel = (token: string, editing: boolean) => (
+    <ScientFileRevisionBoundary
+      environmentId={EnvironmentId.make("environment")}
+      resource={{ _tag: "media-file", threadId: ThreadId.make("thread"), path: "/p/report.pptx" }}
+      refreshToken={token}
+    >
+      <Preview />
+      {editing && <EditingPresentation />}
+    </ScientFileRevisionBoundary>
+  );
+  await using screen = await render(panel("a", true));
+  assets.state = success("r2");
+  await screen.rerender(panel("b", true));
+  expect(assets.mounts).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).toContain("r2");
+  await screen.rerender(panel("b", false));
+  expect(assets.mounts).toHaveBeenCalledTimes(2);
 });

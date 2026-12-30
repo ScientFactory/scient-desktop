@@ -531,7 +531,9 @@ transcription or cancellation; only the message text is sent when you submit.
 
 ## Fold background updates
 
-Turn on **Settings → Labs → Fold background updates** on each device to hide short updates
+Type `i love slop` in Settings search to reveal **Slop** in **Labs** on this device.
+The section stays visible while **Fold background updates** is on.
+Turn it on to hide short updates
 from subagents and pull request watches once a newer reply arrives. Expand the work duration
 to read them again. Longer updates and answers to your messages stay visible.
 
@@ -587,7 +589,8 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 On web and desktop, type `$` to find skills even when they are hidden from
 the slash menu. See [Choose and manage skills](#choose-and-manage-skills).
 
-If a provider has not picked up a change to skills, plugins or MCP servers, use **Restart agent
+Codex picks up MCP server changes from **Settings → Tools** on your next message
+after background work finishes. If a provider has not picked up a change to skills, plugins or MCP servers, use **Restart agent
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
@@ -736,6 +739,10 @@ to copy that reference, save the image or video, or copy an image to the clipboa
 player's built-in controls can download a video too. If the player cannot decode a video, its error message
 offers a link to open the source in the browser. Workspace media also offers **Copy relative
 path** and **Open in file viewer**. These actions are available in expanded previews too.
+
+To copy a still image, pause the video at the frame you want. On web and desktop, right-click
+and choose **Copy video frame**. On mobile, use **…** below the inline player or **File actions**
+in the file viewer. On iOS, exit full screen first. Some video hosts block copying.
 
 On mobile, touch and hold an inline image or a video thumbnail to see its source,
 copy the path or URL, or choose **Save or share**. Workspace files can open in the file viewer

@@ -11,8 +11,10 @@ private card and stores it in Scient's secret store. These servers are listed un
 command of a server that has no headers, environment variables, `oauth` or `${NAME}`. For the
 others, ask an agent, so the connection and its keys change together. You can also edit
 the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userdata/settings.json` by default)
-yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
-next start.
+yourself. Scient reads the file as soon as it's saved. Changing or disabling a server stops it in open sessions too. Codex
+picks up server changes from **Settings → Tools** on your next message in the same thread.
+If background work is running, send the message after it finishes. For other providers,
+choose **Restart agent session** if the change hasn't taken effect.
 
 Choose **⋯ → Move to connectors…** to see which agents could gain access. Tool names can
 change, so an agent may ask for approval again. A command runs in the project folder with

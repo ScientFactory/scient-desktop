@@ -1156,7 +1156,6 @@
   "src/usage/usagePricing.test.ts",
   "src/usage/usageScanCache.scient.test.ts",
   "src/usage/usageScanCache.test.ts",
-  "src/usage/usageTranscriptReader.test.ts",
   "src/usage/usageTranscriptStreaming.test.ts",
   "src/vcs/CheckpointStatusConsumer.test.ts",
   "src/vcs/GitVcsDriverCore.scient.test.ts",

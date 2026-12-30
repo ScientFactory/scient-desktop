@@ -7,6 +7,8 @@ const observers: { fire: () => void; disconnect: ReturnType<typeof vi.fn> }[] = 
 const cleanups: (() => void)[] = [];
 
 class ElementTarget extends EventTarget {
+  readonly ownerDocument = { defaultView: globalThis };
+
   constructor(
     private readonly selectors: readonly string[] = [],
     private readonly parent: ElementTarget | null = null,

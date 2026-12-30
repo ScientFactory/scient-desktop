@@ -81,7 +81,10 @@ it("keeps a hosted thread's path distinct from the same name in its parent's fol
       makeThreadFixture({ environmentId, id, worktreePath: id === threadId ? "/side" : "/root" }),
     );
   const receivesPreviewReveal = vi.fn(async () => true);
-  vi.stubGlobal("window", { desktopBridge: { receivesPreviewReveal } });
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { desktopBridge: { receivesPreviewReveal } }),
+  );
   state().openFile(parent, path);
   await expect(open()).resolves.toEqual({ relativePath: path });
   expect(receivesPreviewReveal).toHaveBeenCalledWith(scopedThreadKey(parent), expect.any(String));
@@ -117,7 +120,12 @@ it("leaves the edited surface in place when departure is held for a save", async
 });
 
 it("does not report selection or mutate the background window when another window owns the thread", async () => {
-  vi.stubGlobal("window", { desktopBridge: { receivesPreviewReveal: async () => false } });
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      desktopBridge: { receivesPreviewReveal: async () => false },
+    }),
+  );
   await expect(open()).resolves.toEqual({});
   expect(selected()).toBeNull();
 });

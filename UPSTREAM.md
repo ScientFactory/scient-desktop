@@ -822,6 +822,12 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`b5bd152def9492fca495f3869467b7ff9db4fca1` is recorded in
+[the 2026-12-30 alignment receipt](docs/internals/t3-upstream-sync-20261230-b5bd152def9.md), Scient PR #1740.
+Literal merge `cec4a404d76e32018cfd75c059c143af11d1b90d` retains the 322 official commits after
+`e90402d94a6` from owned base `ba88ffb05744fecadec2b3aaab3248c9816d1955`.
+
+The 2026-12-29 alignment through
 `e90402d94a61df5e6acc55b696880f258803380a` is recorded in
 [the 2026-12-29 alignment receipt](docs/internals/t3-upstream-sync-20261229-ff429606325.md), Scient PR #1717.
 Literal merges `b3675be78571422a08f3aac974c22b88b243f4e6` and
@@ -2891,17 +2897,13 @@ paragraph.
 
 ## Selection action placement
 
-T3 #50871 places the selection actions (Ask in chat, Ask in side chat, Read from here)
-above the selection at the source's left edge. Scient places them below the selection,
-starting where the mouse let go, and above only when there is no room below. The
-actions then open next to the hand that made the selection, and in the Markdown editor
-they stay clear of the formatting bar, which sits above the selection. Within a bar's
-height of the window's top or bottom edge, both bars take the same side and can overlap;
-this is accepted to keep one shared rule. A keyboard selection keeps T3's left edge.
-`observeSelectionActions` reports the release point to `onSelection`;
-`resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
-LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
-the PDF reader through `PdfQuoteLayer`.
+Word and PDF use T3's placement below the selection or above it when space
+is tight. The release point sets the horizontal position after a drag.
+
+For a selection without a release point, `resolveSelectionToolbarPosition` keeps
+the source's left edge and prefers below. This keeps the actions clear of the
+Markdown formatting bar above the selection. Near a viewport edge both bars can
+still land on the same side.
 
 Rendered Markdown gives each selection bar a persistent container under the window's
 popup root. Keep the optional `container` on `SelectionCitationToolbar` when syncing T3.

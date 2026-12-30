@@ -2,7 +2,102 @@ import type { AgentReview } from "./agentReview.ts";
 import type { OfficeStep } from "./merge.ts";
 import { textHunks } from "./merge.ts";
 import { type OfficeChange, type OfficeEditor, refuseOverlaps } from "./officeDocument.ts";
-import { paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
+import { OBJECT, paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
+
+export interface OfficeAgentEditOptions {
+  readonly author: string;
+  readonly suggest?: boolean;
+  /** Also check these previously read paragraphs, even when the command leaves them alone. */
+  readonly dependsOn?: ReadonlyArray<string>;
+}
+
+interface Point {
+  readonly paragraph: string;
+  readonly offset: number;
+}
+export interface SelectedText {
+  readonly from: Point;
+  readonly to: Point;
+  readonly text: string;
+  /** The original editor boundaries, independent of the agent's view of the paragraph. */
+  readonly model?: readonly [number, number];
+}
+
+/** Insertions occupy their visible ranges. A struck passage occupies only a
+ * point, even when somebody struck it inside an insertion. */
+function overlapsSuggestion(
+  p: WordParagraph,
+  from: number,
+  to: number,
+  operation: "selection" | "format",
+) {
+  return (
+    p.insertions.some(({ start, end }) => start < to && end > from) ||
+    p.revisions.some(
+      ({ kind, start, proposed }) =>
+        kind !== "format" &&
+        kind !== "insert" &&
+        (kind !== "paragraphMark" || operation === "selection") &&
+        start < to &&
+        (kind === "moveTo" ? start + proposed.length : start) > from,
+    )
+  );
+}
+
+/** A visible quote can include fields, pending suggestions or parts of a number. */
+export function canReplaceSelection(p: WordParagraph, { from, to, text, model }: SelectedText) {
+  return (
+    p.story === "body" &&
+    p.id === from.paragraph &&
+    p.id === to.paragraph &&
+    from.offset >= 0 &&
+    from.offset < to.offset &&
+    to.offset <= p.text.length &&
+    // Matching text alone could authorize the other copy after a field or hidden run.
+    model !== undefined &&
+    p.offsets[from.offset] === model[0] &&
+    p.offsets[to.offset - 1]! + 1 === model[1] &&
+    text === p.text.slice(from.offset, to.offset) &&
+    !/\p{Surrogate}/u.test(text) &&
+    !text.includes(OBJECT) &&
+    ![...p.within.keys()].some((offset) => from.offset <= offset && offset <= to.offset) &&
+    numberAcross(p.text, from.offset) === null &&
+    numberAcross(p.text, to.offset) === null &&
+    !overlapsSuggestion(p, from.offset, to.offset, "selection")
+  );
+}
+
+// Change only differing words, so formatting and cursors beside them stay in place.
+function replaceAt(paragraph: string, start: number, old: string, replacement: string) {
+  return textHunks(old, replacement).map((hunk): OfficeStep => ({
+    op: "replace",
+    paragraph,
+    start: start + hunk.start,
+    end: start + hunk.end,
+    text: hunk.text,
+  }));
+}
+
+/** A verified selection is its own read. It never authorizes a search or a larger edit. */
+export function applySelectionEdit(
+  editor: OfficeEditor,
+  selection: SelectedText,
+  replacement: string,
+) {
+  const { from, to, text } = selection;
+  const [p, other] = editor.read().filter(({ id }) => id === from.paragraph);
+  if (!p || other || !canReplaceSelection(p, selection))
+    throw new Error("This request made no new edit. The selected text cannot be replaced here.");
+  if (replacement === text) return { edit: null, changed: [] };
+  if (/[\r\n\uFFFC\p{Surrogate}]/u.test(replacement))
+    throw new Error("This request made no new edit. Use plain text within one paragraph.");
+  const expected = p.text.slice(0, from.offset) + replacement + p.text.slice(to.offset);
+  const edit = editor.edit(replaceAt(p.id, from.offset, text, replacement), {
+    author: "Scient agent",
+    expectedText: { paragraph: p.id, text: expected },
+  });
+  return { edit, changed: editor.read().filter(({ id }) => id === p.id) };
+}
 
 /** What an agent may ask for. Paragraph IDs come from a read. */
 export type OfficeAgentEdit =
@@ -56,22 +151,28 @@ export type OfficeAgentEdit =
 export function applyAgentEdits(
   editor: OfficeEditor,
   edits: ReadonlyArray<OfficeAgentEdit>,
-  options: { readonly author: string; readonly suggest?: boolean },
+  options: OfficeAgentEditOptions,
   seen: ReadonlyMap<string, string>,
 ): { readonly edit: string | null; readonly changed: WordParagraph[] } {
   const paragraphs = new Map(editor.read().map((p) => [p.id, p]));
+  const targets = new Set(
+    edits.map((edit) =>
+      edit.op === "insert" ? ("after" in edit ? edit.after : edit.before) : edit.paragraph,
+    ),
+  );
   const paragraphOf = (id: string) => {
     const paragraph = paragraphs.get(id);
     if (paragraph === undefined)
       throw new Error(`Paragraph ${id} is not in the document. Read it again.`);
-    if (paragraph.story !== "body")
+    if (targets.has(id) && paragraph.story !== "body")
       throw new Error(
         `Paragraph ${id} is in ${paragraph.story}. The live agent tools can only edit the document body.`,
       );
     return paragraph;
   };
-  const stale = edits.flatMap((edit) => {
-    const id = edit.op === "insert" ? ("after" in edit ? edit.after : edit.before) : edit.paragraph;
+  // Read-only parts can supply evidence for a change in the body.
+  const required = new Set([...targets, ...(options.dependsOn ?? [])]);
+  const stale = [...required].flatMap((id) => {
     const [now, had] = [paragraphOf(id), seen.get(id)];
     if (had === textAndReview(now)) return [];
     return [
@@ -82,7 +183,7 @@ export function applyAgentEdits(
   });
   if (stale.length > 0)
     throw new Error(
-      `Nothing was changed. ${[...new Set(stale)].join("\n")}\nRead it with scient_word_read before you edit it.`,
+      `Nothing was changed. ${stale.join("\n")}\nReread with scient_word_read and recheck any claims against the latest text before retrying.`,
     );
   const find = (id: string, quote: string, occurrence?: number) => {
     const { text } = paragraphOf(id);
@@ -117,14 +218,7 @@ export function applyAgentEdits(
         return [];
       case "replace": {
         const at = find(edit.paragraph, edit.old, edit.occurrence);
-        // Only the words that differ, so formatting and someone's cursor beside them stay.
-        return textHunks(edit.old, edit.new).map((hunk): OfficeStep => ({
-          op: "replace",
-          paragraph: at.paragraph,
-          start: at.start + hunk.start,
-          end: at.start + hunk.end,
-          text: hunk.text,
-        }));
+        return replaceAt(at.paragraph, at.start, edit.old, edit.new);
       }
       case "insert":
         return [
@@ -173,15 +267,7 @@ export function applyAgentEdits(
       case "format": {
         const { bold, italic, underline } = edit;
         const at = find(edit.paragraph, edit.text, edit.occurrence);
-        if (
-          paragraphOf(edit.paragraph).revisions.some(
-            ({ start, proposed, kind }) =>
-              kind !== "format" &&
-              kind !== "paragraphMark" &&
-              at.start < start + proposed.length &&
-              at.end > start,
-          )
-        )
+        if (overlapsSuggestion(paragraphOf(edit.paragraph), at.start, at.end, "format"))
           throw new Error(
             "Accept or reject the pending suggestion before formatting it, or comment on it.",
           );

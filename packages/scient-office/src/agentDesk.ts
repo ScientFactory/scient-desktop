@@ -1,5 +1,11 @@
-import { applyAgentEdits, type OfficeAgentEdit } from "./agentEdits.ts";
-import type { OfficeActor, OfficeDocument } from "./officeDocument.ts";
+import {
+  applyAgentEdits,
+  applySelectionEdit,
+  type OfficeAgentEdit,
+  type OfficeAgentEditOptions,
+  type SelectedText,
+} from "./agentEdits.ts";
+import type { OfficeActor, OfficeDocument, OfficeEditor } from "./officeDocument.ts";
 import { type ParagraphMarks, marksBetween } from "./word/marks.ts";
 import { textAndReview, type WordParagraph } from "./word/read.ts";
 
@@ -29,8 +35,8 @@ export interface AgentCall {
 interface Asked {
   readonly start: (document: OfficeDocument, id: string, signal: AbortSignal) => Promise<AgentDone>;
   readonly stop: AbortController;
-  /** Taking back an edit is done once, whatever the agent read since. */
-  readonly isUndo: boolean;
+  /** A named undo or a selection handle can only be used once, even after a read. */
+  readonly once: boolean;
   waiting: number;
   doing: Promise<AgentDone> | null;
   done: AgentDone | null;
@@ -67,9 +73,9 @@ export class AgentDesk {
     const there = new Map(all.map(({ id }) => [id, this.#readAt.get(id) ?? 0]));
     // That something is gone they know once they have read all the rest.
     const rest = Math.min(this.#reads, ...new Set(there.values()));
-    for (const [key, { done, readAt, isUndo, waiting }] of this.#asked) {
+    for (const [key, { done, readAt, once, waiting }] of this.#asked) {
       // While a request has no answer yet, the same one can still come again.
-      if (done === null || waiting > 0 || isUndo) continue;
+      if (done === null || waiting > 0 || once) continue;
       // Now they know, and asking the same again means doing it once more.
       if ([...done.made.keys()].every((id) => (there.get(id) ?? rest) > readAt))
         this.#asked.delete(key);
@@ -77,23 +83,45 @@ export class AgentDesk {
   }
 
   /** What they had read when they asked counts, however long it waits for its turn. */
-  edit(
-    edits: ReadonlyArray<OfficeAgentEdit>,
-    options: { readonly author: string; readonly suggest?: boolean },
-  ): AgentCall {
+  edit(edits: ReadonlyArray<OfficeAgentEdit>, options: OfficeAgentEditOptions): AgentCall {
     const had = new Map(this.#seen);
+    const dependsOn = [...new Set(options.dependsOn)].sort();
+    return this.#edit(JSON.stringify([edits, options.suggest === true, dependsOn]), (editor) =>
+      applyAgentEdits(editor, edits, { ...options, dependsOn }, had),
+    );
+  }
+
+  /** Resolve inside the turn. Even a queued retry must never follow a moved selection. */
+  replaceSelection(
+    handle: string,
+    replacement: string,
+    resolve: (document: OfficeDocument) => SelectedText,
+  ): AgentCall {
+    return this.#edit(
+      JSON.stringify(["selection", handle, replacement]),
+      (editor, document) => applySelectionEdit(editor, resolve(document), replacement),
+      true,
+    );
+  }
+
+  #edit(
+    key: string,
+    apply: (editor: OfficeEditor, document: OfficeDocument) => Pick<AgentDone, "edit" | "changed">,
+    once = false,
+  ) {
     return this.#call(
-      JSON.stringify([edits, options.suggest === true]),
+      key,
       (document, documentId, signal) =>
         document.command(
           this.#actor,
           (editor) => {
             const before = document.pkg;
-            const result = applyAgentEdits(editor, edits, options, had);
+            const result = apply(editor, document);
             return this.#did(document, documentId, before, result);
           },
           signal,
         ),
+      once,
     );
   }
 
@@ -133,12 +161,12 @@ export class AgentDesk {
     return { ...result, made, documentId, entries: document.entries };
   }
 
-  #call(key: string, start: Asked["start"], isUndo = false): AgentCall {
+  #call(key: string, start: Asked["start"], once = false): AgentCall {
     const known = this.#asked.get(key);
     const asked: Asked = known ?? {
       start,
       stop: new AbortController(),
-      isUndo,
+      once,
       waiting: 0,
       doing: null,
       done: null,

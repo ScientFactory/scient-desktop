@@ -168,7 +168,8 @@ function ShelfViews({ current }: { readonly current: ShelfItemProps | null }) {
           item.place.element = element;
         }}
         className="absolute inset-0 flex min-h-0 flex-col"
-        style={hidden ? { visibility: "hidden" } : undefined}
+        // Keep the layout, but hide even descendants that set visibility back to visible.
+        style={hidden ? { visibility: "hidden", opacity: 0 } : undefined}
         inert={hidden || undefined}
         aria-hidden={hidden || undefined}
       >

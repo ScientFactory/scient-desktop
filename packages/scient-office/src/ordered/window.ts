@@ -37,6 +37,7 @@ import {
   refuse,
 } from "./change.ts";
 import { breaks } from "./check.ts";
+import { commentDates } from "./commentDates.ts";
 import { besideIn, Cursor, movedTo } from "./cursor.ts";
 import {
   contentIn,
@@ -706,6 +707,7 @@ export class WordWindow {
     // Taking one thing away can leave another without what it is for.
     add(halves(from.pkg, this.shown));
     while (add(leftovers(open, this.shown)));
+    add(commentDates(this.shown, making.effects, this.localOf));
   }
   /**
    * Nobody else could take this, so it may not stay here either. The words stay as a draft, and

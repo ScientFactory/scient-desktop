@@ -170,7 +170,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.alert.mockReset();
   mocks.upsert.mockReset();
-  mocks.upsert.mockResolvedValue({ _tag: "Success" });
+  mocks.upsert.mockResolvedValue({ _tag: "Success", value: { task } });
   mocks.tasks = [task];
 });
 afterEach(() => {
