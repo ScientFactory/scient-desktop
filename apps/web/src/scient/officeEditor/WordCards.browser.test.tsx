@@ -909,7 +909,7 @@ it.each([
   ["embedded citation", cite, "Drop outside", inControl],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
-  async (kind, content, refusal, destination = run("Move here Z"), afterLetter) => {
+  async (kind, content, refusal, destination = run("Move here Z"), afterLetter?: string) => {
     const note = kind === "note into link";
     const { screen, words, placeCaret, give, drafts } = await opened(
       kind === "late turn" ? { later: true } : { turn: 1 },
