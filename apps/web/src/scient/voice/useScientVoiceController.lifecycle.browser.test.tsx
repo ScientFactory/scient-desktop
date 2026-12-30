@@ -73,15 +73,19 @@ describe("voice operation ownership", () => {
   let engine: VoiceDictationEngine | undefined;
   let chosen = vi.fn<(engine: "local" | "chatgpt") => void>();
   let now: number;
-  function Probe({ _fixture, owner }: { owner: string } & { _fixture: _Fixture }) {
+  function Probe({
+    _fixture,
+    owner,
+    signIn = chatGpt,
+  }: { owner: string; signIn?: VoiceJobTranscriber | null } & { _fixture: _Fixture }) {
     const control = useScientVoiceController({
       client,
       onTranscript: (text) => delivered(owner, text),
       environmentId: EnvironmentId.make("test"),
       correctionEnabled: !!correctionClient,
       ...(correctionClient ? { correctionClient } : {}),
-      ...(chatGpt !== undefined ? { chatGpt } : {}),
-      engine: engine ?? (chatGpt !== undefined ? "chatgpt" : "local"),
+      ...(signIn !== undefined ? { chatGpt: signIn } : {}),
+      engine: engine ?? (signIn !== undefined ? "chatgpt" : "local"),
       onEngineChosen: chosen,
     });
     useLayoutEffect(() => {
@@ -219,6 +223,45 @@ describe("voice operation ownership", () => {
     expect(transcribe).toHaveBeenCalledOnce();
     expect(client.transcribe).not.toHaveBeenCalled();
     expect(delivered).toHaveBeenCalledWith("owner", "from ChatGPT");
+  });
+
+  it("keeps a recording that failed until it is retried, and only inserts its text", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const transcribe = vi
+      .fn<VoiceJobTranscriber["transcribe"]>()
+      .mockRejectedValueOnce(new Error("ChatGPT dictation isn't responding. Try again."))
+      .mockResolvedValue({ text: "said once" });
+    const signedIn: VoiceJobTranscriber = { transcribe };
+    const show = (signIn: VoiceJobTranscriber | null) =>
+      act(
+        async () =>
+          await _fixture.root0.rerender(
+            <Probe _fixture={_fixture} owner="owner" signIn={signIn} />,
+          ),
+      );
+    await show(signedIn);
+    expect(control(_fixture).retry).toBeNull();
+    await start(_fixture);
+    const { completion } = await stop(_fixture);
+    await act(async () => await completion);
+    expect(control(_fixture).errorMessage).toContain("isn't responding");
+
+    // Neither pressing the microphone nor Retry while signed out may lose the recording.
+    await show(null);
+    await act(() => control(_fixture).activate());
+    await act(async () => await control(_fixture).retry!());
+    expect(control(_fixture).errorMessage).toContain("Sign in to ChatGPT");
+    expect(transcribe).toHaveBeenCalledOnce();
+
+    await show(signedIn);
+    await act(async () => await control(_fixture).retry!());
+    expect(transcribe.mock.calls[1]![0].audioBase64).toBe("synthetic");
+    expect(recorder.start).toHaveBeenCalledOnce();
+    expect(delivered).toHaveBeenCalledExactlyOnceWith("owner", "said once");
+    expect(control(_fixture).retry).toBeNull();
+    expect(control(_fixture).errorMessage).toBeNull();
   });
 
   describe("before an engine is chosen", () => {

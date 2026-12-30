@@ -517,6 +517,8 @@ describe("committed composer dictation outlives navigation", () => {
     mountComposer(_fixture, THREAD_A);
     await show(_fixture, THREAD_A);
     expect(_fixture.control.errorMessage).toBeNull();
+    // The notice was the error; the recording itself is still here to retry.
+    expect(_fixture.control.retry).not.toBeNull();
   });
 
   it("ownership is committed at the click, before the final audio flush resolves", async () => {

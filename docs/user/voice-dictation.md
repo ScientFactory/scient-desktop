@@ -51,6 +51,20 @@ is unavailable. You can also select a specific connection. Dictation with
 ChatGPT needs an internet connection, and through Scient Agent it needs
 version 0.1.9 or newer.
 
+In a chat on another computer, Scient uses the ChatGPT sign-in on the computer
+you are using first. If that one is signed out, not responding or taking too long,
+it sends the recording to the chat's computer, whose sign-in can be a different
+ChatGPT account. A specific connection you selected is the only one used. You can
+keep dictating a draft while the chat's computer is disconnected, as long as this
+computer can transcribe.
+
+## When transcription fails
+
+Scient keeps the recording until you retry it, start another one or close the
+app. Select **Retry** beside the microphone to transcribe it again. Retry uses
+the engine selected now, so you can sign in again or choose another engine first.
+It adds the text to your draft without sending it.
+
 **Clean up** in **Settings → Voice & Transcription** is off by default.
 When it remains off, a local model's transcript stays on your computer. When
 you turn it on, Scient sends the transcript text—not the recording—to the

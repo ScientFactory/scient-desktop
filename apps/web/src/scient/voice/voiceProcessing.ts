@@ -16,7 +16,7 @@ import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics"
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { describeVoiceError } from "./voiceErrorPresentation.ts";
+import { describeVoiceError, dictationFailureReason } from "./voiceErrorPresentation.ts";
 import {
   correctVoiceTranscript,
   type VoiceTranscriptCorrectionClient,
@@ -28,11 +28,19 @@ const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech detected
 
 export type VoiceJobPhase = "transcribing" | "correcting";
 
+/** Which computer an attempt runs on, and whether another one failed first. */
+export interface VoiceJobComputer {
+  readonly transcribedOn: "local" | "linked";
+  readonly switchedComputer: boolean;
+}
+
 /** Turns a committed recording into text through the selected dictation engine. */
 export interface VoiceJobTranscriber {
   readonly transcribe: (
     request: VoiceTranscribeRequest,
     signal?: AbortSignal,
+    /** Called as each attempt starts. */
+    onComputer?: (computer: VoiceJobComputer) => void,
   ) => Promise<{ readonly text: string }>;
   readonly waitingForWorker?: (signal: AbortSignal) => Promise<boolean>;
   readonly cancelTranscriptionRequest?: (request: VoiceCancelTranscriptionRequest) => Promise<void>;
@@ -93,13 +101,27 @@ export interface VoiceJobView {
   readonly phase: VoiceJobPhase;
 }
 
+/** A recording whose transcription failed, kept in memory so it need not be spoken again. */
+export interface FailedVoiceRecording {
+  readonly clip: VoiceWavClip;
+  readonly engineClass: VoiceEngineClass;
+  readonly voiceBridge: VoiceJobTranscriber;
+}
+
 interface VoiceProcessingSnapshot {
   readonly jobs: ReadonlyMap<string, VoiceJobView>;
   readonly errors: ReadonlyMap<string, string>;
+  readonly recordings: ReadonlyMap<string, FailedVoiceRecording>;
 }
 
+const emptySnapshot = (): VoiceProcessingSnapshot => ({
+  jobs: new Map(),
+  errors: new Map(),
+  recordings: new Map(),
+});
+
 const jobsById = new Map<string, VoiceJob>();
-let snapshot: VoiceProcessingSnapshot = { jobs: new Map(), errors: new Map() };
+let snapshot = emptySnapshot();
 const listeners = new Set<() => void>();
 
 function record(job: VoiceJob, event: ScientAnalyticsUiEvent): void {
@@ -169,6 +191,23 @@ export function clearVoiceJobError(ownerKey: string | null): void {
   const errors = new Map(snapshot.errors);
   errors.delete(ownerKey);
   publish({ errors });
+}
+
+/** The recording a failed job left for this owner key, until it is retried or replaced. */
+export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
+  const read = () => getSnapshot().recordings.get(ownerKey) ?? null;
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+function keepFailedVoiceRecording(ownerKey: string, recording: FailedVoiceRecording): void {
+  publish({ recordings: new Map(snapshot.recordings).set(ownerKey, recording) });
+}
+
+export function discardFailedVoiceRecording(ownerKey: string): void {
+  if (!snapshot.recordings.has(ownerKey)) return;
+  const recordings = new Map(snapshot.recordings);
+  recordings.delete(ownerKey);
+  publish({ recordings });
 }
 
 /** Ends the job exactly once; later results, cancels and fallbacks become no-ops. */
@@ -263,15 +302,14 @@ async function run(job: VoiceJob): Promise<void> {
   }
   const startedAt = performance.now();
   try {
-    const vocabulary = input.loadVocabulary ? await input.loadVocabulary() : undefined;
+    // Only spelling and correction wait for words with ChatGPT, which takes no hints.
+    const words = input.loadVocabulary?.().catch(() => undefined);
+    const hinted = input.engineClass === "chatgpt" ? undefined : await words;
     if (!job.active) return;
     const requestId = randomUUID();
     job.requestId = requestId;
-    const applySpelling = dictationSpelling(vocabulary?.words ?? []);
     const request: VoiceTranscribeRequest = {
-      ...(input.engineClass !== "chatgpt" && vocabulary?.hints.length
-        ? { hints: vocabulary.hints }
-        : {}),
+      ...(hinted?.hints.length ? { hints: hinted.hints } : {}),
       requestId,
       audioBase64: clip.base64,
       mimeType: "audio/wav",
@@ -298,7 +336,9 @@ async function run(job: VoiceJob): Promise<void> {
     const recognition = performance.now();
     if (d) d.fields.vocabularyMs = Math.round(recognition - startedAt);
     const transcript = await input.voiceBridge
-      .transcribe(request, job.abortController.signal)
+      .transcribe(request, job.abortController.signal, (computer) => {
+        if (d) Object.assign(d.fields, computer);
+      })
       .finally(() => {
         waitController.abort();
         clearTimeout(timer);
@@ -307,9 +347,12 @@ async function run(job: VoiceJob): Promise<void> {
     job.transcriptionDurationMs = performance.now() - startedAt;
     job.requestId = null;
     if (!job.active) return;
+    if (d) d.fields.recognitionMs = elapsed(recognition);
+    const vocabulary = await words;
+    if (!job.active) return;
+    const applySpelling = dictationSpelling(vocabulary?.words ?? []);
     const text = applySpelling(transcript.text.trim());
     if (d) {
-      d.fields.recognitionMs = elapsed(recognition);
       d.fields.spellingChanged = text !== transcript.text.trim();
     }
     if (!text) {
@@ -367,6 +410,12 @@ async function run(job: VoiceJob): Promise<void> {
         transcriptionDurationMs: performance.now() - startedAt,
       },
     });
+    if (dictationFailureReason(error) !== "invalid-audio")
+      keepFailedVoiceRecording(input.ownerKey, {
+        clip,
+        engineClass: input.engineClass,
+        voiceBridge: input.voiceBridge,
+      });
     input.fail(describeVoiceError(error, input.messages));
   }
 }
@@ -392,6 +441,7 @@ export function startVoiceJob(input: VoiceJobInput): {
   };
   jobsById.set(job.id, job);
   clearVoiceJobError(input.ownerKey);
+  discardFailedVoiceRecording(input.ownerKey);
   publishJobs();
   return { id: job.id, done: run(job) };
 }
@@ -454,6 +504,6 @@ export function finishVoiceJobWithOriginal(id: string): void {
 /** @internal Test isolation for the window-level store. */
 export function resetVoiceProcessingForTests(): void {
   jobsById.clear();
-  snapshot = { jobs: new Map(), errors: new Map() };
+  snapshot = emptySnapshot();
   for (const listener of listeners) listener();
 }

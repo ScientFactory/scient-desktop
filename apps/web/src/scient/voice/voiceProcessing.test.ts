@@ -77,6 +77,7 @@ it.each(["local-whisper", "chatgpt"] as const)(
       expect(transcribe).toHaveBeenCalledWith(
         expect.objectContaining({ hints: ["C#"] }),
         expect.any(AbortSignal),
+        expect.any(Function),
       );
     }
     expect(correct).toHaveBeenCalledWith(

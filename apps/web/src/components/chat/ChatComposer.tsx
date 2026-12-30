@@ -2774,7 +2774,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:END
   const dictationDisabled =
     !canOperateThread ||
-    environmentUnavailable !== null ||
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||
@@ -6124,7 +6123,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       projectId={activeProjectId}
                       ownerKey={composerDraftTargetKey}
-                      disabled={dictationDisabled}
+                      disabled={dictationDisabled || environmentUnavailable !== null}
                       presented={!hiddenThread}
                       onBusyChange={onVoiceBusyChange}
                       shortcut={{
@@ -6202,6 +6201,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           }
                         : {})}
                       disabled={dictationDisabled}
+                      environmentUnavailable={environmentUnavailable !== null}
                     />
                   )}
                   {showLiveVoice && !voiceBusy ? (
