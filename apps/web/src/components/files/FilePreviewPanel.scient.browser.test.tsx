@@ -1389,7 +1389,34 @@ describe("reading and editing a project workbook", () => {
     await expect.element(screen.getByTestId("office-preview")).toBeVisible();
   });
 
-  it.each(["once they are", "with a second Read"])(
+  it("keeps other open files as they are when Excel editing is turned off", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = true;
+    state.keepsWord = true;
+    state.assetUrl = book;
+    const store = openSheet(false);
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    const editor = screen.getByTestId("office-preview");
+    await expect.element(editor).toBeVisible();
+    const sheet = editor.element();
+    await screen.rerender(sized(filePreview("report.docx")));
+    await expect.element(screen.getByTestId("word-editor")).toBeVisible();
+    const word = screen.getByTestId("word-editor").element();
+    state.excelEditing = false;
+    await screen.rerender(sized(filePreview("report.docx")));
+    expect([sheet.isConnected, word.isConnected]).toEqual([true, true]);
+    // Its edits are only in this window, so it is still there on coming back.
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(editor).toBeVisible();
+    expect(editor.element()).toBe(sheet);
+    expect(screen.getByTestId("data-table").query()).toBeNull();
+    expect(word.isConnected).toBe(true);
+    store(true);
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+  });
+
+  it.each(["once they are", "with a second Read", "once they are, read in another tab"])(
     "stays with edits that cannot be stored, and leaves %s",
     async (how) => {
       using _settings = setup();
@@ -1401,15 +1428,17 @@ describe("reading and editing a project workbook", () => {
       const editor = screen.getByTestId("office-preview");
       const read = screen.getByRole("button", { name: "Read", exact: true });
       await expect.element(editor).toBeVisible();
-      if (how === "once they are") {
-        state.excelEditing = false;
-        await screen.rerender(sized(filePreview("data.xlsx")));
-      } else await read.click();
+      if (how === "once they are") state.excelEditing = false;
+      else if (how === "with a second Read") await read.click();
+      else {
+        localStorage.setItem("scient.readExcelFiles", "true");
+        window.dispatchEvent(new StorageEvent("storage", { key: "scient.readExcelFiles" }));
+      }
       await screen.rerender(sized(filePreview("data.xlsx")));
       await expect.element(editor).toBeVisible();
       expect(screen.getByTestId("data-table").query()).toBeNull();
-      if (how === "once they are") store(true);
-      else await read.click();
+      if (how === "with a second Read") await read.click();
+      else store(true);
       await expect.element(screen.getByTestId("data-table")).toBeVisible();
       await expect.poll(() => editor.query()).toBeNull();
       // Back in the editor, turning it off waits for the edits again.
@@ -1419,6 +1448,8 @@ describe("reading and editing a project workbook", () => {
         await screen.rerender(sized(filePreview("data.xlsx")));
       } else await screen.getByRole("button", { name: /^(Edit|Recover edits)$/ }).click();
       await expect.element(editor).toBeVisible();
+      // The table is read anew each time, so it never shows the file from before.
+      expect(screen.getByTestId("data-table").query()).toBeNull();
       state.excelEditing = false;
       await screen.rerender(sized(filePreview("data.xlsx")));
       await expect.element(editor).toBeVisible();

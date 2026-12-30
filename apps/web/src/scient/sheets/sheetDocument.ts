@@ -1586,15 +1586,18 @@ export class SheetDocument {
    * cell still being typed is stored once it is left, so the store has to work for that too.
    */
   async settled(): Promise<boolean> {
-    do {
+    for (;;) {
       await this.saved();
       await Promise.allSettled(this.running);
       await this.keeping;
-    } while (this.running.size > 0 || this.writing > 0 || this.state.saving);
-    if (this.state.mode === "opening") return !unstored.has(this.key);
-    if (this.state.editable && !this.waits && (this.unsaved || this.state.typing))
-      await (this.kept ? this.setDraft(this.draft) : this.keepAll());
-    return !this.state.unkept;
+      if (this.running.size > 0 || this.writing > 0 || this.state.saving) continue;
+      if (this.state.mode === "opening") return !unstored.has(this.key);
+      const { turns, typing } = this;
+      if (this.state.editable && !this.waits && (this.unsaved || this.state.typing))
+        await (this.kept ? this.setDraft(this.draft) : this.keepAll());
+      // People go on meanwhile, and only what is there now may be left behind.
+      if (this.turns === turns && this.typing === typing) return !this.state.unkept;
+    }
   }
 
   /**

@@ -1140,6 +1140,56 @@ describe("keeping edits when the file changed", () => {
       await arrives(next);
     });
 
+    it.each(["an entry", "a cell still being typed"])(
+      "is not to be left with %s that came while the rest was stored, unless that is too",
+      async (what) => {
+        for (const works of [false, true]) {
+          name++;
+          disk = new Uint8Array(book());
+          const document = await open();
+          await run(document, enter("C3", "55"));
+          expect(await document.settled()).toBe(true);
+          const { update, append } = sheetDrafts;
+          let goes = () => {};
+          vi.spyOn(sheetDrafts, "update").mockImplementationOnce(async (...input) => {
+            const kept = await update(...input);
+            goes();
+            return kept;
+          });
+          const going = new Promise<void>((resolve) => (goes = resolve));
+          const settled = document.settled();
+          await going;
+          const fixed = works ? undefined : broken("begin", "append", "update");
+          if (what === "an entry") void document.run(enter("C3", "99"));
+          else document.typed(enter("C3", "99") as SheetCommand & { kind: "enter" });
+          expect(await settled).toBe(works);
+          if (what === "an entry" && works)
+            expect((await sheetDrafts.peek(document["key"]))?.commands).toHaveLength(2);
+          fixed?.();
+          expect(sheetDrafts.append).toBe(append);
+          document.typed(undefined);
+          await document.close();
+        }
+      },
+    );
+
+    it("may be left with a question, which is asked again", async () => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      await run(document, enter("C3", "99"));
+      await changes(document);
+      const asks = await again(document);
+      expect(asks.waits).toBe(true);
+      expect(await asks.settled()).toBe(true);
+      const { file } = asks as unknown as { file: Parameters<typeof settledFile>[0] };
+      await asks.close();
+      expect(await settledFile(file)).toBe(true);
+      const next = await open();
+      expect(next.snapshot()).toMatchObject({ changed: true, unsure: false });
+      await arrives(await again(next, "keep"));
+      expect(cell("H20")).toContain(">a note<");
+    });
+
     it("is held here once it was left all the same, and settles after a save", async () => {
       disk = new Uint8Array(book());
       const document = await open();
