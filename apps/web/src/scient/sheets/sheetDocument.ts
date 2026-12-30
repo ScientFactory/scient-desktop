@@ -31,7 +31,7 @@ import {
 import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
-import { readMark, writeMark } from "./sheetMark";
+import { type Cut, readMark } from "./sheetMark";
 import { type Entry, type TypingNote, typingNotes } from "./typingNotes";
 
 type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
@@ -46,8 +46,12 @@ export interface SheetFile {
 
 /** Cells to paste, or why they cannot be. */
 export type Copied =
-  | Pick<SheetCommand & { readonly kind: "copy" }, "from" | "was">
-  | { readonly rows: readonly (readonly SetValue[])[] }
+  | {
+      readonly cells:
+        | Pick<SheetCommand & { readonly kind: "copy" }, "from" | "was">
+        | { readonly rows: readonly (readonly SetValue[])[] };
+      readonly cut: Cut;
+    }
   | { readonly refused: Refusal };
 
 /** What to do with kept edits when the file changed since. */
@@ -407,13 +411,37 @@ export class SheetDocument {
       return value;
     }
     const again = await engine.call("replay", { commands: this.commands }, { signal });
-    const changed = again.ran.length !== this.commands.length;
+    const { saved, revision, outside } = this.draft;
+    if (again.left.some((index) => index < saved)) {
+      // The file has an edit that is refused now. The later ones can only be brought to the file as it is.
+      const found = {
+        base: this.base,
+        state: { ...this.draft, changed: true as const },
+        commands: this.commands,
+      };
+      this.commands = [];
+      this.draft = { by: this.newId(), revision, saved: 0, locale, year };
+      await this.takeUp(found, !this.kept, "ask");
+      this.update({ mode: "editing" });
+      return value;
+    }
+    const changed = again.left.length > 0;
     if (changed) this.commands = [...again.ran];
     if (changed && this.commands.length === 0) await this.drop();
     else if (changed) {
       // The save that was sent holds other edits than the first of these.
       this.before = namesOf(this.draft, this.before);
-      this.draft = { ...this.draft, by: this.newId(), was: undefined, sends: undefined };
+      const brought = outside && {
+        ...outside,
+        edits: outside.edits - again.left.filter((index) => index < outside.edits).length,
+      };
+      this.draft = {
+        ...this.draft,
+        by: this.newId(),
+        was: undefined,
+        sends: undefined,
+        outside: brought,
+      };
       await this.keepAll();
     } else if (!this.kept) await this.keepAll();
     this.noteTyping();
@@ -634,6 +662,9 @@ export class SheetDocument {
     if (!this.engine || !this.undecided) return undefined;
     try {
       const outcome = await this.engine.call("mine", this.undecided);
+      const [refused, ...more] = outcome.refused;
+      if (outcome.ok && refused)
+        this.update({ message: { kind: "refused", ...refused, more: more.length } });
       if (outcome.ok) return outcome.bytes;
       this.stopped(outcome.problems);
     } catch (cause) {
@@ -799,6 +830,7 @@ export class SheetDocument {
         readonly mark: string;
         readonly sheet: number;
         readonly box: CellBox;
+        readonly cut: Cut;
         /** What was in them, unless there are very many. */
         readonly cells: Promise<readonly CellState[] | undefined> | undefined;
         /** Whether any of them was edited since. */
@@ -809,15 +841,15 @@ export class SheetDocument {
    * Gives the mark that has to go on the clipboard with the cells' text. It has the values themselves, for other
    * workbooks: the text is rounded as the cells show it.
    */
-  async copying(sheet: number, box: CellBox): Promise<string> {
+  async copying(sheet: number, box: CellBox, cut: Cut): Promise<string> {
     const mark = this.newId();
     const cells =
       boxCells(box) > 20_000
         ? undefined
         : this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
-    this.copied = { mark, sheet, box, cells, changed: false };
+    this.copied = { mark, sheet, box, cut, cells, changed: false };
     const values = await this.engine?.call("values", { sheet, box }).catch(() => undefined);
-    return writeMark({ mark, ...values });
+    return JSON.stringify({ mark, cut, ...values });
   }
   /**
    * What the clipboard's mark says was copied: cells of this workbook, with what they held if they were edited since,
@@ -826,15 +858,17 @@ export class SheetDocument {
    */
   async source(marked: string): Promise<Copied | undefined> {
     if (marked === "") return undefined;
-    const { mark, rows, refused } = readMark(marked) ?? {};
+    const mark = readMark(marked);
     const { copied } = this;
-    if (copied && copied.mark === mark) {
+    if (copied && copied.mark === mark?.mark) {
+      const { cut } = copied;
       while (this.running.size > 0) await Promise.all(this.running);
       const from = { sheet: copied.sheet, box: copied.box };
-      if (!copied.changed) return { from };
+      if (!copied.changed) return { cells: { from }, cut };
       const was = await copied.cells;
-      if (was) return { from, was };
-    } else if (rows) return { rows };
+      if (was) return { cells: { from, was }, cut };
+    } else if (mark && "rows" in mark) return { cells: { rows: mark.rows }, cut: mark.cut };
+    const refused = mark && "refused" in mark ? mark.refused : undefined;
     return { refused: refused ?? { cell: "", reason: "Copy these cells again" } };
   }
 
@@ -1253,8 +1287,10 @@ export class SheetDocument {
     }
   }
 
+  private arrivals = 0;
   /** The file in the project holds the first `count` edits, and has this revision. */
   private async landed(revision: string, count: number): Promise<void> {
+    this.arrivals++;
     this.undone = 0;
     const storing = this.setDraft({
       ...this.draft,
@@ -1286,15 +1322,17 @@ export class SheetDocument {
   }
 
   /**
-   * Looks at the file in the project, and tells whether it should be opened again. What is there during a save can be
-   * from before it, so the file is read again after one.
+   * Looks at the file in the project, and tells whether it should be opened again. What is read while a save is under
+   * way can be from before it, so the file is read again after one.
    */
   async look(read: () => Promise<string | undefined>): Promise<boolean> {
     let revision: string | undefined;
+    let arrivals: number;
     do {
       await this.saved();
+      ({ arrivals } = this);
       revision = await read();
-    } while (revision !== undefined && this.state.saving);
+    } while (revision !== undefined && (this.state.saving || arrivals !== this.arrivals));
     return revision !== undefined && this.noticed(revision);
   }
   private saved(): Promise<void> {

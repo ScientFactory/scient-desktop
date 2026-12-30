@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
+import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
 import { replay } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
@@ -49,7 +49,7 @@ describe("edits kept from an earlier window", () => {
       session.workbook.setActiveSheet(0);
     }
     const again = open(book(30));
-    expect(replay(again, commands)).toEqual({ ran: commands, refused: [] });
+    expect(replay(again, commands)).toEqual({ ran: commands, left: [], refused: [] });
     for (const one of [session, again]) {
       expect(one.editText(0, at("A3"))).toBe("00013");
       expect(one.editText(0, at("B3"))).toBe("9");
@@ -59,5 +59,37 @@ describe("edits kept from an earlier window", () => {
     again.run({ kind: "undo" });
     expect(again.editText(0, at("A3"))).toBe("");
     expect(again.edited).toBe(false);
+  });
+
+  it("leave out what is refused now, with its undo and what was made from it", () => {
+    const copy = (from: string, to: string): SheetCommand => {
+      const [source, target] = [parseBox(from)!, parseBox(to)!];
+      return { kind: "copy", from: { sheet: 0, box: source }, sheet: 0, to: target };
+    };
+    const undo: SheetCommand = { kind: "undo" };
+    const redo: SheetCommand = { kind: "redo" };
+    const commands = [
+      enter("A3", "kept"),
+      enter("B3", "90"),
+      undo,
+      redo,
+      copy("B3:B3", "C3:C3"),
+      copy("A3:A3", "C4:C4"),
+      undo,
+      undo,
+      undo,
+      enter("B3", "9"),
+      copy("B3:B3", "C5:C5"),
+    ];
+    const before = open(book(30));
+    for (const command of commands) expect(before.run(command).ok).toBe(true);
+    const session = open(book(30, "50"));
+    const { ran, left, refused } = replay(session, commands);
+    expect(left).toEqual([1, 2, 3, 4, 7, 8]);
+    expect(refused.map((one) => one.cell)).toEqual(["B3", "C3"]);
+    const texts = ["A3", "B3", "C3", "C4", "C5"].map((cell) => session.editText(0, at(cell)));
+    expect(texts).toEqual(["kept", "9", "", "", "9"]);
+    // Kept as they are now, they are all carried out.
+    expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
   });
 });

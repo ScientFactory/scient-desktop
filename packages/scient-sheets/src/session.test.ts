@@ -453,7 +453,19 @@ describe("cells for another workbook", () => {
   it("are not given as days where only some numbers show as one", () => {
     const format = { kind: "custom", pattern: "[>=40000]yyyy-mm-dd;0.00" } as const;
     const source = open(from1904);
-    expect(reasons(source.set("A5", [[{ number: 37.5, format }]]))[0]).toContain("count days");
+    for (const pattern of [
+      format.pattern,
+      '[>=40000]yyyy-mm-dd;"low"',
+      'yyyy-mm-dd;yyyy-mm-dd;"NA"',
+      "yyyy-mm-dd;;",
+    ]) {
+      const cell = { number: 37.5, format: { ...format, pattern } };
+      expect(reasons(source.set("A5", [[cell]]))[0], pattern).toContain("count days");
+    }
+    // The section for text says nothing about numbers.
+    const day = { kind: "custom", pattern: 'yyyy-mm-dd;@" (text)"' } as const;
+    expect(source.set("A5", [[{ number: 46085, format: day }]]).ok).toBe(true);
+    expect(source.value("A5")).toBe(44623);
     const book = open();
     book.set("M5", [[{ number: 37.5, format }]]);
     expect(book.session.values(0, parseBox("M5:M5")!)).toEqual({

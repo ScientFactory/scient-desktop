@@ -216,6 +216,9 @@ async function unplaced(
   await again.close();
 }
 
+/** Nothing was selected to the end of the sheet. */
+const cut = { rows: false, columns: false };
+
 describe("a draft kept from an earlier window", () => {
   it("is not touched by the late answer to a save from before it", async () => {
     disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
@@ -350,6 +353,22 @@ describe("a save whose answer was lost", () => {
     answer.resolve();
     await saving;
     expect(await looked).toBe(true);
+    await document.close();
+  });
+
+  it("does not take a look from before a whole save for a change", async () => {
+    disk = book(1);
+    const document = await open();
+    const answer = Promise.withResolvers<void>();
+    const before = await officeRevision(disk);
+    const reads = [answer.promise.then(() => before)];
+    const looked = document.look(() => reads.pop() ?? officeRevision(disk));
+    await run(document, enter("A1", "5"));
+    await document.save();
+    await run(document, enter("A2", "6"));
+    answer.resolve();
+    expect(await looked).toBe(false);
+    expect(document.snapshot()).toMatchObject({ changed: false, dirty: true });
     await document.close();
   });
 
@@ -2639,6 +2658,32 @@ describe("keeping edits when the file changed", () => {
     expect(cell("B4")).toBe("");
   });
 
+  it("asks when an edit that is in the file is refused now", async () => {
+    const start = [[textCell("A1", "ID"), textCell("B1", "n")], [textCell("A4", "x")]];
+    disk = new Uint8Array(
+      makeWorkbook({
+        Data: sheetOf(
+          start,
+          `<dataValidations count="1"><dataValidation type="whole" allowBlank="1" showErrorMessage="1" sqref="B2:B100"><formula1>0</formula1><formula2>120</formula2></dataValidation></dataValidations>`,
+        ),
+      }),
+    );
+    const document = await open();
+    await run(document, enter("B2", "60"));
+    await document.save();
+    await run(document, enter("A5", "later"));
+    // As a version with other rules would find it.
+    document["commands"][0] = enter("B2", "500");
+    await document["keepAll"]();
+    await document.close();
+    const asked = await open();
+    expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
+    await asked.close();
+    expect(await keep()).toMatchObject({ changed: false });
+    expect(cell("B2")).toContain("<v>60</v>");
+    expect(cell("A5")).toContain(">later<");
+  });
+
   it("refuses as a whole what the file no longer allows", async () => {
     const limited = (most: number) =>
       makeWorkbook({
@@ -2681,14 +2726,23 @@ describe("cells next to others", () => {
       }),
     );
     const document = await open();
-    const mark = await document.copying(0, box("C1:C1"));
+    const mark = await document.copying(0, box("C1:C1"), cut);
     expect(await document.source("")).toBeUndefined();
-    expect(await document.source(mark)).toEqual({ from: { sheet: 0, box: box("C1:C1") } });
+    expect(await document.source(mark)).toEqual({
+      cells: { from: { sheet: 0, box: box("C1:C1") } },
+      cut,
+    });
     await document.close();
     // Another workbook, or this one opened again, takes the value it had.
     const again = await open();
-    expect(await again.source(mark)).toEqual({ rows: [[{ number: 2 }]] });
-    for (const damaged of ["an older mark", mark.slice(0, -2), mark.replace("]]", "],[]]")])
+    expect(await again.source(mark)).toEqual({ cells: { rows: [[{ number: 2 }]] }, cut });
+    for (const damaged of [
+      "an older mark",
+      mark.slice(0, -2),
+      mark.replace("]]", "],[]]"),
+      mark.replace("]]", ']],"refused":{"cell":"F1","reason":"no"}'),
+      mark.replace("}]]", ',"text":"2"}]]'),
+    ])
       expect(await again.source(damaged)).toMatchObject({ refused: {} });
     await again.close();
   });
@@ -2777,10 +2831,11 @@ describe("steps right after each other", () => {
     );
     const document = await open();
     const from = { sheet: 0, box: box("A1:B1") };
-    const mark = await document.copying(0, from.box);
-    expect(await document.source(mark)).toEqual({ from });
+    const mark = await document.copying(0, from.box, cut);
+    expect(await document.source(mark)).toEqual({ cells: { from }, cut });
     await run(document, enter("B1", "=A1+1.23456"), enter("A1", "7"));
-    const source = await document.source(mark);
+    const copied = await document.source(mark);
+    const source = copied && "cells" in copied ? copied.cells : undefined;
     if (!source || !("was" in source)) throw new Error("not as they were");
     await run(document, { kind: "copy", ...source, sheet: 0, to: box("A2:B2") });
     await document.save();

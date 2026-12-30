@@ -31,6 +31,7 @@ import { excelWouldConvert, readTyped } from "./reading.ts";
 import {
   boxCells,
   boxName,
+  boxOf,
   type CellBox,
   cellName,
   type CellPoint,
@@ -96,6 +97,8 @@ export type SheetCommand =
       readonly sheet: number;
       readonly at: CellPoint;
       readonly text: string;
+      /** The place in the cell's drop-down of the item that was chosen, for two items can show the same. */
+      readonly item?: number;
     }
   /** Pasted cells or an imported file: each column is read as a whole. */
   | {
@@ -238,6 +241,8 @@ const noWaits: Waits = { all: new Map(), stuck: new Set(), doubted: new Set() };
 interface Pending {
   readonly at: CellPoint;
   readonly input?: string;
+  /** Which item of the cell's drop-down was chosen. */
+  readonly item?: number;
   readonly reading: Reading;
   /** The whole style to take, as a filled cell does, instead of the cell's own. */
   readonly style?: number | null;
@@ -379,7 +384,7 @@ export class SheetSession {
       return refusal([{ cell: "", reason: "This sheet has no cells" }]);
     switch (command.kind) {
       case "enter":
-        return this.enter(command.sheet, command.at, command.text);
+        return this.enter(command);
       case "paste":
         return this.paste(command.sheet, command.at, command.rows);
       case "set":
@@ -405,6 +410,11 @@ export class SheetSession {
       case "redo":
         return this.step(this.undone, this.done);
     }
+  }
+
+  /** How many steps there are to undo. */
+  get steps(): number {
+    return this.done.length;
   }
 
   get canUndo(): boolean {
@@ -952,8 +962,14 @@ export class SheetSession {
     return sheets;
   }
 
-  private enter(sheet: number, at: CellPoint, text: string): SheetResult {
-    if (text === this.editText(sheet, at)) return { ok: true, sheet, box: undefined, notes: [] };
+  private enter({
+    sheet,
+    at,
+    text,
+    item,
+  }: Extract<SheetCommand, { readonly kind: "enter" }>): SheetResult {
+    if (item === undefined && text === this.editText(sheet, at))
+      return { ok: true, sheet, box: undefined, notes: [] };
     const [[current] = []] = this.read(sheet, boxOf(at));
     // Correcting a digit in an identifier leaves it an identifier.
     const identifier = current?.value.kind === "text" && /^\d+$/.test(current.value.value);
@@ -962,7 +978,8 @@ export class SheetSession {
       ...(identifier ? { identifiers: true } : {}),
       apostrophe: true,
     };
-    const pending = { at, input: text, reading: readTyped(text, context) };
+    const chosen = item === undefined ? {} : { item };
+    const pending = { at, input: text, ...chosen, reading: readTyped(text, context) };
     return this.write(sheet, boxOf(at), [pending], new Map([[at.col, context]]));
   }
 
@@ -1423,14 +1440,9 @@ export class SheetSession {
       const rule = ruleAt(rules, one.at);
       if (!rule) return one;
       const context = contexts.get(one.at.col) ?? { region: this.region };
-      const verdict = checkRule(rule, one.input, one.reading, read, context);
+      const verdict = checkRule(rule, one, read, context);
       if (verdict.kind === "refused") {
         refused.push({ cell: cellName(one.at), reason: verdict.reason });
-        return one;
-      }
-      // Only what someone typed is read the way the list writes it.
-      if ((one.put || one.input === undefined) && !sameContent(verdict.reading.value, value)) {
-        refused.push({ cell: cellName(one.at), reason: "The file writes this value another way" });
         return one;
       }
       if (verdict.kind === "unchecked")
@@ -1875,10 +1887,6 @@ export class SheetSession {
       ...next,
     ];
   }
-}
-
-function boxOf({ row, col }: CellPoint): CellBox {
-  return { top: row, left: col, bottom: row, right: col };
 }
 
 const cornersOf = (box: CellBox): readonly CellPoint[] => [

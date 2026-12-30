@@ -909,12 +909,20 @@ function SpreadsheetGrid(props: {
         bottom: Math.min(selected.bottom, Math.max(selected.top, used?.bottom ?? 0)),
         right: Math.min(selected.right, Math.max(selected.left, used?.right ?? 0)),
       };
+      // SCIENT-FORK:START — what is pasted has the blanks that were selected, unless they run to the sheet's end.
+      const cut = {
+        rows: selected.bottom === lastCell.row,
+        columns: selected.right === lastCell.col,
+      };
+      if (editing && !cut.rows) clipped.bottom = selected.bottom;
+      if (editing && !cut.columns) clipped.right = selected.right;
+      // SCIENT-FORK:END
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
       // SCIENT-FORK: asked for in the same moment as the text, so that no edit comes in between.
-      const mark = editing?.copying(sheet, clipped);
+      const mark = editing?.copying(sheet, clipped, cut);
       void engine
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then<unknown>(async (text) => {

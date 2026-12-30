@@ -61,6 +61,27 @@ it("copies what was there, though it is deleted right after", async () => {
   await until(() => expect(cell("B4")?.textContent).toBe("302"));
 });
 
+it("pastes the blanks that were selected, and a cut column once", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const select = (top: number, left: number, bottom: number, right: number) =>
+    grid.select({ anchor: { row: top, col: left }, focus: { row: bottom, col: right } });
+  root.focus();
+  select(59, 0, 60, 0);
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+  select(1, 1, 2, 1);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(cell("B2")?.textContent).toBe("6001"));
+  expect(cell("B3")?.textContent).toBe("");
+  // The sheet's 60 rows, though the selection has room for them twice.
+  select(0, 0, 1_048_575, 0);
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+  select(0, 2, 119, 2);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(grid.range()).toEqual({ top: 0, left: 2, bottom: 59, right: 2 }));
+});
+
 it("writes down what is typed with every key, until it is entered or given up", async () => {
   await using sheet = await openSheet();
   const { root, grid } = sheet;

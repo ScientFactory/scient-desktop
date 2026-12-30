@@ -71,6 +71,10 @@ export function inBox({ row, col }: CellPoint, box: CellBox): boolean {
   return row >= box.top && row <= box.bottom && col >= box.left && col <= box.right;
 }
 
+export function boxOf({ row, col }: CellPoint): CellBox {
+  return { top: row, left: col, bottom: row, right: col };
+}
+
 export function boxCells(box: CellBox): number {
   return (box.bottom - box.top + 1) * (box.right - box.left + 1);
 }

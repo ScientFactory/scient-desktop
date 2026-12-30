@@ -223,8 +223,9 @@ function CellEditor(props: {
     } else setRefused(undefined);
     return result;
   });
-  const enter = useEffectEvent(async (at: CellPoint, text: string) => {
-    const result = await editing.run({ kind: "enter", sheet, at, text });
+  const enter = useEffectEvent(async (at: CellPoint, text: string, item?: number) => {
+    const chosen = item === undefined ? {} : { item };
+    const result = await editing.run({ kind: "enter", sheet, at, text, ...chosen });
     if (!result || result.ok) return true;
     const reason = result.refused[0]?.reason ?? "";
     // Someone already typing in another cell is not pulled back; what was refused is shown beside its cell.
@@ -272,20 +273,27 @@ function CellEditor(props: {
   const paste = useEffectEvent(async (text: string, mark: string) => {
     const at = grid.active();
     const range = grid.range();
-    const to = boxCells(range) > mostRepeated ? boxOf({ row: range.top, col: range.left }) : range;
     const copied = await editing.source(mark);
     if (copied && "refused" in copied) {
       const { cell, reason } = copied.refused;
       setRefused({ at, reason: [cell, reason].filter(Boolean).join(": ") });
       return;
     }
+    const { cells, cut } = copied ?? {};
+    const once = boxCells(range) > mostRepeated;
+    // Of rows or columns that were cut short, a second copy would begin where blank cells belong.
+    const to = {
+      ...range,
+      ...(once || cut?.rows ? { bottom: range.top } : {}),
+      ...(once || cut?.columns ? { right: range.left } : {}),
+    };
     const corner = { sheet, at: { row: to.top, col: to.left } };
     const result = await run(
-      !copied
+      !cells
         ? { kind: "paste", ...corner, rows: repeated(parseDelimited(text, "\t"), to) }
-        : "rows" in copied
-          ? { kind: "set", ...corner, rows: repeated(copied.rows, to) }
-          : { kind: "copy", ...copied, sheet, to },
+        : "rows" in cells
+          ? { kind: "set", ...corner, rows: repeated(cells.rows, to) }
+          : { kind: "copy", ...cells, sheet, to },
     );
     if (result?.ok && result.box) choose(result.box);
   });
@@ -520,11 +528,14 @@ function CellEditor(props: {
                 <ChevronDownIcon />
               </MenuTrigger>
               <MenuPopup align="end" finalFocus={input}>
-                {items.map((item) => (
-                  <MenuItem key={item} onClick={() => void enter(active, item)}>
-                    <bdi>{item}</bdi>
-                  </MenuItem>
-                ))}
+                {/* Two items can show the same. */}
+                {items
+                  .map((text, place) => ({ text, place }))
+                  .map(({ text, place }) => (
+                    <MenuItem key={place} onClick={() => void enter(active, text, place)}>
+                      <bdi>{text}</bdi>
+                    </MenuItem>
+                  ))}
               </MenuPopup>
             </Menu>
           </div>

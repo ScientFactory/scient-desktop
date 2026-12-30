@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  type CellValue,
   checkRule,
   general,
   type ReadReference,
@@ -29,13 +30,19 @@ const lists: ReadReference = (reference) =>
         { value: { kind: "text", value: "00123" }, shown: "00123" },
         { value: { kind: "text", value: "Liver" }, shown: "Liver" },
         { value: { kind: "number", value: 7 }, shown: "7", format: general },
+        { value: { kind: "number", value: 7.349 }, shown: "7.35", format: general },
+        { value: { kind: "text", value: "2.50" }, shown: "2.50" },
+        { value: { kind: "number", value: 2.5 }, shown: "2.5", format: general },
       ]
     : undefined;
 
-function enter(col: number, input: string) {
+function enter(col: number, input: string, how: { item?: number; value?: CellValue } = {}) {
   const rule = ruleAt(rules, { row: 1, col });
   if (!rule) throw new Error("no rule here");
-  return checkRule(rule, input, readTyped(input, context), lists, context);
+  const { value, ...item } = how;
+  const reading = readTyped(input, context);
+  const entered = value ? { reading: { ...reading, value } } : { input, ...item, reading };
+  return checkRule(rule, entered, lists, context);
 }
 
 describe("rules the file sets", () => {
@@ -55,10 +62,15 @@ describe("rules the file sets", () => {
       reading: { value: { kind: "text", value: "00123" } },
     });
     expect(enter(7, "liver")).toMatchObject({
-      reading: { value: { kind: "text", value: "Liver" } },
+      reading: { value: { kind: "text", value: "liver" } },
     });
     expect(enter(7, "7")).toMatchObject({ reading: { value: { kind: "number", value: 7 } } });
     expect(enter(7, "123")).toMatchObject({ kind: "refused" });
+    // 7.349 is shown as 7.35: chosen it is meant, typed it is not.
+    expect(enter(7, "7.35")).toMatchObject({ kind: "refused" });
+    expect(enter(7, "7.35", { item: 3 })).toMatchObject({ reading: { value: { value: 7.349 } } });
+    const value = { kind: "number", value: 2.5 } as const;
+    expect(enter(7, "2.50", { value })).toMatchObject({ kind: "ok", reading: { value } });
   });
 
   it("limits", () => {

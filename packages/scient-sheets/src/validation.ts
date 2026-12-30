@@ -107,14 +107,22 @@ export type Verdict =
   /** The rule needs a formula nobody evaluated, or the file only warns. The value went in. */
   | { readonly kind: "unchecked"; readonly reading: Reading; readonly reason: string };
 
+/** What goes in a cell. Without `input` nobody typed it, and it is only that very value. */
+interface Entered {
+  readonly input?: string;
+  /** The item of the list that was chosen. */
+  readonly item?: number;
+  readonly reading: Reading;
+}
+
 /**
- * Holds a reading against the cell's rule. A list decides how its own items are read, so 1/2 or 00123 from a
- * drop-down is that item; and when one reading of doubtful input is allowed and the other is not, the allowed one is it.
+ * Holds a reading against the cell's rule. A list decides which reading of its own items is meant, so 1/2 or 00123
+ * is that item, but never makes another value of what was typed; and when one reading of doubtful input is allowed
+ * and the other is not, the allowed one is it.
  */
 export function checkRule(
   rule: CellRule,
-  input: string | undefined,
-  reading: Reading,
+  { input, item, reading }: Entered,
   read: ReadReference,
   context: ReadingContext,
 ): Verdict {
@@ -136,22 +144,41 @@ export function checkRule(
   if (rule.type === "list") {
     const items = listValues(rule, read);
     if (!items) return { kind: "unchecked", reading, reason: "The list could not be read" };
-    const literal = rule.formula1.startsWith('"');
     const typed = (input ?? shown(reading)).trim();
-    const item =
-      // What was not typed is itself, however an item of the list shows.
-      (input === undefined ? items.find((one) => sameValue(one, reading.value)) : undefined) ??
-      items.find((one) => one.shown === typed) ??
-      items.find((one) => sameValue(one, reading.value)) ??
-      // Excel compares a list written in the rule by case, and one kept in cells without.
-      (literal ? undefined : items.find((one) => one.shown.toLowerCase() === typed.toLowerCase()));
-    if (!item) return refuse(`Allowed: ${preview(items)}`);
-    if (!literal) return { kind: "ok", reading: { ...asValue(item), others: [] } };
-    const again = readTyped(item.shown, context);
-    return {
-      kind: "ok",
-      reading: again.others.length === 0 ? again : { ...asText(item.shown), others: [] },
-    };
+    const allowed = `Allowed: ${preview(items)}`;
+    const another = "The file writes this value another way";
+    if (rule.formula1.startsWith('"')) {
+      // Excel compares a list written in the rule by case.
+      const one =
+        items.find((each) => each.shown === typed) ??
+        items.find((each) => writes(each.shown, reading.value));
+      if (!one) return refuse(allowed);
+      const again = readTyped(one.shown, context);
+      const means = again.others.length === 0 ? again : { ...asText(one.shown), others: [] };
+      if (input !== undefined) return { kind: "ok", reading: means };
+      return equal(means.value, reading.value) ? ok : refuse(another);
+    }
+    if (input === undefined) {
+      if (items.some((one) => equal(one.value, reading.value) || inOtherCase(one, reading.value)))
+        return ok;
+      return refuse(items.some((one) => one.shown === typed) ? another : allowed);
+    }
+    const picked = item === undefined ? undefined : items[item];
+    if (picked?.shown === input) return { kind: "ok", reading: { ...asValue(picked), others: [] } };
+    const alike = items.filter((one) => one.shown === typed);
+    for (const one of [...alike, ...items]) {
+      const readings = one.shown === typed ? [reading, ...reading.others] : [reading];
+      const meant =
+        one.shown === typed && one.value.kind === "text"
+          ? one
+          : readings.find(({ value }) => equal(one.value, value));
+      if (meant)
+        return { kind: "ok", reading: { ...asValue(one), value: meant.value, others: [] } };
+    }
+    if (items.some((one) => inOtherCase(one, { kind: "text", value: typed })))
+      return { kind: "ok", reading: { ...asText(typed), others: [] } };
+    // What is shown can be rounded, so it is not taken for the value behind it.
+    return refuse(alike.length > 0 ? `Another value of the list shows as ${typed}` : allowed);
   }
 
   if (rule.type === "custom")
@@ -201,16 +228,26 @@ function shown(reading: ReadingChoice): string {
       : reading.label;
 }
 
-function sameValue(item: ListedValue, value: CellValue): boolean {
-  if (value.kind === "number")
-    return item.value.kind === "number"
-      ? item.value.value === value.value
-      : /^-?\d+(\.\d+)?$/.test(item.shown) &&
-          !/^0\d/.test(item.shown) &&
-          Number(item.shown) === value.value;
-  if (value.kind === "text") return item.value.kind === "text" && item.value.value === value.value;
-  return value.kind === "bool" && item.value.kind === "bool" && item.value.value === value.value;
+/** Excel tells numbers apart by their first 15 digits. */
+const digits15 = (value: number) => Number(value.toPrecision(15));
+
+function equal(a: CellValue, b: CellValue): boolean {
+  if (a.kind === "number" && b.kind === "number") return digits15(a.value) === digits15(b.value);
+  return a.kind === b.kind && "value" in a && "value" in b && a.value === b.value;
 }
+
+/** Excel does not mind the case where a list is kept in cells. */
+function inOtherCase({ value: item }: ListedValue, value: CellValue): boolean {
+  if (item.kind !== "text" || value.kind !== "text") return false;
+  return item.value.toLowerCase() === value.value.toLowerCase();
+}
+
+/** Whether an item of a list written in the rule is this number. */
+const writes = (item: string, value: CellValue): boolean =>
+  value.kind === "number" &&
+  /^-?\d+(\.\d+)?$/.test(item) &&
+  !/^0\d/.test(item) &&
+  Number(item) === value.value;
 
 function bound(formula: string, read: ReadReference): number | undefined {
   if (formula === "") return undefined;

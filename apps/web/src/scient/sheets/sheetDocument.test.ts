@@ -79,7 +79,7 @@ async function open(resolve: Resolve = "ask") {
           layout: {},
           ...can,
         };
-      return { ran: list, refused: [], layout: {}, ...can };
+      return { ran: list, left: [], refused: [], layout: {}, ...can };
     },
   } as unknown as Engine;
   const document = new SheetDocument(original, file, resolve, send, newId);

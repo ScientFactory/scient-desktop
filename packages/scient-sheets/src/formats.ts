@@ -80,11 +80,14 @@ export function formatWords(format: NumberFormat): string {
 }
 const builtinDollars = new Set([5, 6, 7, 8, 42, 44]);
 
-/** Whether it shows numbers as days. Undefined when that depends on the number. */
+/** Whether it shows numbers as days. Undefined when some would show as something else, words or nothing included. */
 export function showsDays(format: NumberFormat): boolean | undefined {
   const day = (one: NumberFormat) => /^date/.test(formatKind(one));
   if (format.kind === "builtin") return day(format);
-  const sections = sectionsOf(format.pattern).filter((one) => one !== "" && one !== "@");
+  // The fourth section, and any other with an @, is for text.
+  const sections = sectionsOf(format.pattern)
+    .slice(0, 3)
+    .filter((one) => !one.includes("@"));
   const days = sections.filter((pattern) => day({ kind: "custom", pattern }));
   return days.length === 0 ? false : days.length === sections.length ? true : undefined;
 }

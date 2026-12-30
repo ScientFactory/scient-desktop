@@ -40,8 +40,8 @@ export function sheetEditing(
     },
     replay: ({ commands }) => {
       const { session, redrawn } = editing();
-      const { ran, refused } = replay(session, commands);
-      return { ...steps(session), ran, refused, layout: redrawn() };
+      const replayed = replay(session, commands);
+      return { ...steps(session), ...replayed, layout: redrawn() };
     },
     carry: (kept) => {
       const { session, redrawn } = editing();
@@ -53,8 +53,9 @@ export function sheetEditing(
     mine: ({ from, commands }) => {
       const session = openForEditing(from);
       try {
-        replay(session, commands);
-        return moved(session.save());
+        const { refused } = replay(session, commands);
+        const { value, transfer } = moved(session.save());
+        return new Transfer({ ...value, refused }, transfer);
       } finally {
         session.workbook.dispose();
       }

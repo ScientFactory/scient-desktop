@@ -68,7 +68,7 @@ export function carry(
 ): Carried {
   const { before, after, now } = books;
   replay(before, commands.slice(0, saved));
-  const { refused } = replay(after, commands);
+  const { refused } = replay(after, commands, saved);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };

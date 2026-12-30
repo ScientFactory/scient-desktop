@@ -45,6 +45,7 @@ export type SheetEditMethods = {
     { readonly commands: readonly SheetCommand[] },
     SheetSteps & {
       readonly ran: readonly SheetCommand[];
+      readonly left: readonly number[];
       readonly refused: readonly Refusal[];
       readonly layout: SheetLayout;
     }
@@ -55,7 +56,7 @@ export type SheetEditMethods = {
     { readonly carried: Carried; readonly layout: SheetLayout } & SheetSteps
   >;
   /** The workbook with the kept edits in it, as it would have been saved had the file not changed. */
-  readonly mine: Method<KeptEdits, SavedBytes>;
+  readonly mine: Method<KeptEdits, SavedBytes & { readonly refused: readonly Refusal[] }>;
   /** What the opened workbook has no result for, so that an empty cell is not taken for the result. */
   readonly left: Method<
     Record<string, never>,
