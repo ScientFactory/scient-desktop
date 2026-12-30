@@ -1,6 +1,6 @@
 import { formatDateOrder, formatKind, general, type NumberFormat } from "./formats.ts";
 import type { CellValue, ReadingContext } from "./choices.ts";
-import { parseNumber } from "./numbers.ts";
+import { parseNumber, readNumber } from "./numbers.ts";
 import type { DateOrder, Decimal, Region } from "./region.ts";
 
 /** What a column tells about how to read the next value in it. */
@@ -78,9 +78,11 @@ export function blockEvidence(
     }
     if (/^\d+:\d{2}$/.test(value)) shortTimes++;
     else if (/^\d+:\d{2}:\d{2}/.test(value)) times++;
-    const sign = decimalSign(value, region);
-    if (sign === ".") point++;
-    if (sign === ",") comma++;
+    const decimal = decimalSign(value, region);
+    // What is no number itself, like $1.234%, says nothing about the others.
+    const counts = decimal && readNumber(value, { region, decimal })?.choices.length;
+    if (counts && decimal === ".") point++;
+    if (counts && decimal === ",") comma++;
     if (Math.abs(Number(value.replace(",", "."))) >= 1) large++;
   }
   const decimal: Decimal | "mixed" | undefined =

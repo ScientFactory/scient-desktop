@@ -2,8 +2,10 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { queueRender } from "@pierre/diffs";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useShelfPlace } from "~/scient/documentShelf/ScientDocumentShelf";
+import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
@@ -38,6 +40,7 @@ const state = vi.hoisted(() => ({
   diffWorkersReady: true,
   wordEditing: null as boolean | null,
   excelEditing: false,
+  sheet: null as object | null,
 }));
 
 vi.mock(import("~/state/entities"), async (original) => {
@@ -208,7 +211,21 @@ vi.mock(import("~/scient/dataTable/DataFileTable"), () => ({
 }));
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
 vi.mock(import("./OfficeFilePreview"), () => ({
-  OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
+  OfficeFilePreview: function OfficeStandIn({ src }: { src: string }) {
+    const onDocument = use(SheetEditContext)?.onDocument;
+    const place = useShelfPlace();
+    // Kept out of sight once left, as a workbook is.
+    useEffect(
+      () => (state.sheet ? place?.keep({ hide: () => true, show: () => {} }) : undefined),
+      [place],
+    );
+    useEffect(() => {
+      if (!onDocument || !state.sheet) return;
+      onDocument(state.sheet as never);
+      return () => onDocument(null);
+    }, [onDocument]);
+    return <div data-testid="office-preview">{src}</div>;
+  },
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
@@ -306,6 +323,7 @@ function setup() {
   localStorage.removeItem(keys[3]!);
   state.wordEditing = null;
   state.excelEditing = false;
+  state.sheet = null;
   state.file = null;
   state.reading = false;
   state.canRead = true;
@@ -1207,6 +1225,87 @@ describe("reading and editing a project workbook", () => {
     await button("Edit").click();
     await expect.element(editor).toBeVisible();
   });
+
+  /** An open workbook whose edits can be stored or not. */
+  const openSheet = (stores: boolean) => {
+    let unkept = false;
+    const tell = new Set<() => void>();
+    const store = (works: boolean) => {
+      stores = works;
+      unkept = !works;
+      for (const one of tell) one();
+    };
+    state.sheet = {
+      subscribe: (one: () => void) => (tell.add(one), () => tell.delete(one)),
+      snapshot: () => ({ unkept }),
+      look: async () => false,
+      settled: async () => {
+        if (unkept === stores) store(stores);
+        return stores;
+      },
+    };
+    return store;
+  };
+
+  it("leaves an open workbook for the table when Excel editing is turned off behind it", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.excelEditing = true;
+    state.assetUrl = book;
+    openSheet(true);
+    await using screen = await render(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+    state.excelEditing = false;
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    // It is closed, not only out of sight, so that another window can edit the file.
+    await expect.poll(() => screen.getByTestId("office-preview").query()).toBeNull();
+    for (const name of ["Edit", "Read"])
+      expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
+    // Turned off is no choice to read.
+    state.excelEditing = true;
+    await screen.rerender(sized(filePreview("data.xlsx")));
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+  });
+
+  it.each(["once they are", "with a second Read"])(
+    "stays with edits that cannot be stored, and leaves %s",
+    async (how) => {
+      using _settings = setup();
+      state.wordEditing = true;
+      state.excelEditing = true;
+      state.assetUrl = book;
+      const store = openSheet(false);
+      await using screen = await render(sized(filePreview("data.xlsx")));
+      const editor = screen.getByTestId("office-preview");
+      const read = screen.getByRole("button", { name: "Read", exact: true });
+      await expect.element(editor).toBeVisible();
+      if (how === "once they are") {
+        state.excelEditing = false;
+        await screen.rerender(sized(filePreview("data.xlsx")));
+      } else await read.click();
+      await screen.rerender(sized(filePreview("data.xlsx")));
+      await expect.element(editor).toBeVisible();
+      expect(screen.getByTestId("data-table").query()).toBeNull();
+      if (how === "once they are") store(true);
+      else await read.click();
+      await expect.element(screen.getByTestId("data-table")).toBeVisible();
+      await expect.poll(() => editor.query()).toBeNull();
+      // Back in the editor, turning it off waits for the edits again.
+      store(false);
+      if (how === "once they are") {
+        state.excelEditing = true;
+        await screen.rerender(sized(filePreview("data.xlsx")));
+      } else await screen.getByRole("button", { name: /^(Edit|Recover edits)$/ }).click();
+      await expect.element(editor).toBeVisible();
+      state.excelEditing = false;
+      await screen.rerender(sized(filePreview("data.xlsx")));
+      await expect.element(editor).toBeVisible();
+      expect(screen.getByTestId("data-table").query()).toBeNull();
+      store(true);
+      await expect.element(screen.getByTestId("data-table")).toBeVisible();
+    },
+  );
 
   it.each([
     { name: "off in Labs", excelEditing: false, canWrite: true },

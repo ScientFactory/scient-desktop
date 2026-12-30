@@ -17,7 +17,7 @@ import { Transfer } from "~/components/files/office/worker-rpc";
 import { officeRevision } from "../office/officeRevision";
 import type { saveOfficeFile } from "../office/saveOfficeFile";
 import type { Clip } from "./sheetClipboard";
-import { type Resolve, SheetDocument, watchUnsaved } from "./sheetDocument";
+import { type Resolve, settledFile, SheetDocument, watchUnsaved } from "./sheetDocument";
 import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
 import { sheetMessage } from "./sheetMessages";
@@ -1109,6 +1109,58 @@ describe("keeping edits when the file changed", () => {
       expect(draft?.commands).toHaveLength(4);
       await arrives(document);
       expect(cell("B14")).toContain("<v>8</v>");
+    });
+
+    it.each<[string, readonly string[], string | undefined, readonly Write[]]>([
+      ["an edit", ["99"], undefined, ["begin", "append"]],
+      ["a later edit", ["55", "99"], undefined, ["append", "begin"]],
+      ["only a cell still being typed", [], "99", ["begin"]],
+      ["a cell still being typed after an edit", ["55"], "99", ["update", "append", "begin"]],
+    ])("is not to be left while %s cannot be stored", async (_, before, typed, writes) => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      expect(await document.settled()).toBe(true);
+      const earlier = typed === undefined ? before.slice(0, -1) : before;
+      for (const text of earlier) await run(document, enter("C3", text));
+      expect(await document.settled()).toBe(true);
+      const works = broken(...writes);
+      if (typed === undefined) await run(document, enter("C3", "99"));
+      else document.typed(enter("C3", typed) as SheetCommand & { kind: "enter" });
+      expect(await document.settled()).toBe(false);
+      expect(document.snapshot().message?.kind).toBe("unkept");
+      works();
+      expect(await document.settled()).toBe(true);
+      expect(document.snapshot().message).toBeUndefined();
+      if (typed !== undefined) {
+        document.typed(undefined);
+        await run(document, enter("C3", typed));
+      }
+      const next = await again(document);
+      expect(next.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+      await arrives(next);
+    });
+
+    it("is held here once it was left all the same, and settles after a save", async () => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      const { file } = document as unknown as { file: Parameters<typeof settledFile>[0] };
+      const works = broken("claim", "take", "begin", "append", "update", "remove");
+      await run(document, enter("C3", "99"));
+      expect(await document.settled()).toBe(false);
+      const closing = document.close();
+      expect(await settledFile(file)).toBe(false);
+      await closing;
+      const next = await open();
+      expect(await next.settled()).toBe(false);
+      works();
+      const saving = next.save();
+      // Left at once, the save would not have been sent.
+      expect(await next.settled()).toBe(true);
+      expect(next.snapshot()).toMatchObject({ dirty: false, saving: false });
+      expect(cell("C3")).toContain("<v>99</v>");
+      await saving;
+      await next.close();
+      expect(await settledFile(file)).toBe(true);
     });
 
     it("remembers a Discard when the store cannot be read at that moment", async () => {
@@ -2860,6 +2912,15 @@ describe("cells next to others", () => {
   });
 });
 
+/** Whether a reader of the file would offer to go on with edits. */
+async function waits(document: SheetDocument, watch = watchUnsaved): Promise<boolean> {
+  const heard = vi.fn<(unsaved: boolean) => void>();
+  const stop = watch(document["file"], heard);
+  await until(() => expect(heard).toHaveBeenCalled());
+  stop();
+  return heard.mock.lastCall![0];
+}
+
 describe("typing that was not entered", () => {
   const typed = (cell: string, text: string) => ({
     kind: "enter" as const,
@@ -2874,15 +2935,18 @@ describe("typing that was not entered", () => {
   };
 
   it.each([
-    ["alone", []],
-    ["after other edits", [enter("B2", "no")]],
-  ])("is there again after Scient closed, %s", async (_, commands) => {
+    ["alone", [], false],
+    ["alone and read since", [], true],
+    ["after other edits", [enter("B2", "no")], false],
+    ["after other edits and read since", [enter("B2", "no")], true],
+  ])("is there again after Scient closed, %s", async (_, commands, read) => {
     disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
     const document = await open();
     await run(document, ...commands);
     document.typed(typed("C2", "4"));
     document.typed(typed("C2", "42"));
     await document["keeping"];
+    if (read) expect(await document.settled()).toBe(true);
     gone(document);
     const again = await open();
     expect(again.snapshot()).toMatchObject({ dirty: true, canUndo: true, message: undefined });
@@ -2894,6 +2958,92 @@ describe("typing that was not entered", () => {
     expect(last.snapshot()).toMatchObject({ dirty: false, canUndo: false });
     await last.close();
   });
+
+  it.each([
+    ["alone", false],
+    ["after a stored edit", true],
+  ])("is there after Scient closed, left with a store that takes nothing: %s", async (_, edits) => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+    const document = await open();
+    if (edits) await run(document, enter("B2", "no"));
+    await document["keeping"];
+    const full = () => Promise.reject(new DOMException("full", "QuotaExceededError"));
+    const spies = (["begin", "append", "update"] as const).map((write) =>
+      vi.spyOn(sheetDrafts, write).mockImplementation(full),
+    );
+    document.typed(typed("C2", "42"));
+    const closing = document.close();
+    void document.enterLeft(typed("C2", "42"));
+    document.typed(undefined);
+    await closing;
+    // The reader has to offer it, and what is in this window goes with it.
+    expect(await waits(document)).toBe(true);
+    spies.forEach((spy) => spy.mockRestore());
+    window.dispatchEvent(new Event("scient:quit"));
+    vi.resetModules();
+    const { SheetDocument: Another, watchUnsaved: watch } = await import("./sheetDocument");
+    vi.stubGlobal("window", newWindow());
+    const again = await show(make("ask", store, Another as unknown as typeof SheetDocument));
+    expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+    await again.save();
+    await again.close();
+    expect(cell("C2")).toContain("<v>42</v>");
+    if (edits) expect(cell("B2")).toContain(">no<");
+    expect(await waits(document, watch)).toBe(false);
+  });
+
+  it("leaves no note behind once the store took it after all", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+    const document = await open();
+    await run(document, enter("B2", "no"));
+    await document["keeping"];
+    vi.spyOn(sheetDrafts, "append").mockRejectedValueOnce(new Error("busy"));
+    const closing = document.close();
+    void document.enterLeft(typed("C2", "42"));
+    await closing;
+    expect((await sheetDrafts.peek(document["key"]))?.commands).toHaveLength(2);
+    expect(localStorage.getItem(`scient:sheet-typing:${document["key"]}`)).toBeNull();
+  });
+
+  it.each(["still in its cell", "refused on leaving"])(
+    "is named once the file shows, when it was left before that: %s",
+    async (how) => {
+      const limited = `<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="C2"><formula1>50</formula1></dataValidation></dataValidations>`;
+      const refused = how === "refused on leaving";
+      disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) + (refused ? limited : "") }));
+      const document = await open();
+      const text = refused ? "99" : "42";
+      document.typed(typed("C2", text));
+      if (refused) {
+        const asked = document.run(typed("C2", text));
+        document.typed(undefined);
+        await Promise.all([asked, document.close()]);
+      } else gone(document);
+      disk = new Uint8Array(makeWorkbook({ Data: subjects(two, one) }));
+      for (const shows of [false, false, true]) {
+        const again = make("ask");
+        const { claim } = sheetDrafts;
+        let go = () => {};
+        const wait = new Promise<void>((resolve) => (go = resolve));
+        const asked = vi.fn();
+        vi.spyOn(sheetDrafts, "claim").mockImplementationOnce(async (...input) => {
+          asked();
+          await wait;
+          return claim(...input);
+        });
+        const opened = show(again).catch(() => undefined);
+        await until(() => expect(asked).toHaveBeenCalled());
+        const closing = shows ? undefined : again.close();
+        go();
+        await closing;
+        await opened;
+        expect(await waits(again)).toBe(!shows);
+        if (!shows) continue;
+        expect(sheetMessage(again.snapshot().message!, mSource).label).toContain(`C2 ${text}`);
+        await again.close();
+      }
+    },
+  );
 
   it("is named, not entered, when the file is another one now or does not take it", async () => {
     const limited = (mass: number) =>
@@ -3409,6 +3559,22 @@ describe("steps right after each other", () => {
     await again.close();
     expect(await read()).toEqual([false]);
     expect(values(1).slice(0, 3)).toEqual(["1", "102", "42"]);
+  });
+
+  it("tells it of the edits that another window left, once this one is back", async () => {
+    disk = new Uint8Array(limited());
+    const document = make("ask");
+    const tell = vi.fn();
+    const stop = watchUnsaved(document["file"], tell);
+    await until(() => expect(tell).toHaveBeenLastCalledWith(false));
+    vi.resetModules();
+    const { SheetDocument: Another } = await import("./sheetDocument");
+    const other = await show(make("ask", store, Another as unknown as typeof SheetDocument));
+    await run(other, enter("C1", "42"));
+    await other.close();
+    window.dispatchEvent(new Event("focus"));
+    await until(() => expect(tell).toHaveBeenLastCalledWith(true));
+    stop();
   });
 
   it("never takes the beginning of a number for it when the rest could not be written down", async () => {

@@ -32,9 +32,10 @@ export function parseNumber(
     const last = tail.pop() ?? "";
     // No thousands start with a zero, so 0.123 is a decimal number everywhere.
     if (!/^\d{3}$/.test(last) || !/^[1-9]\d{0,2}$/.test(head)) return undefined;
-    if (head.length > region.groupSize) return undefined;
-    if (!tail.every((part) => /^\d+$/.test(part) && part.length === region.groupSize))
-      return undefined;
+    const inGroupsOf = (size: number) =>
+      head.length <= size && tail.every((part) => /^\d+$/.test(part) && part.length === size);
+    // India writes 12,34,567, and gets data with 1,234,567.
+    if (!inGroupsOf(region.groupSize) && !inGroupsOf(3)) return undefined;
     whole = head + tail.join("") + last;
   }
   const negative = sign === "-" || sign === "\u2212";

@@ -197,6 +197,8 @@ const end = (event: Event) => {
  * written down.
  */
 const here = new Set<string>();
+/** What a file had to say to someone who left before it showed. */
+const untold = new Map<string, SheetMessage>();
 /** The last save of each file that is under way or has its turn to come, also by a document closed since. */
 const saving = new Map<string, Promise<void>>();
 
@@ -308,7 +310,10 @@ export class SheetDocument {
   private shown = false;
   /** Shows the cells of this worker. Edits are for what is on screen, so none is taken before that. */
   readonly attach = (grid: SheetGridHandle, engine: Engine) => {
-    if (this.opened === engine) this.engine = engine;
+    if (this.opened === engine) {
+      this.engine = engine;
+      this.showUntold();
+    }
     // Opened by Keep or Discard, whose button is gone. The keys, Save's among them, belong to the cells again.
     if (!this.shown && this.resolve !== "ask") {
       const now = grid.root.ownerDocument.activeElement;
@@ -321,6 +326,20 @@ export class SheetDocument {
       if (this.state.grid === grid) this.update({ grid: undefined });
     };
   };
+  /** Whether this opening came on show. What it has to say was not seen before that. */
+  private seen = false;
+  /** Whether that is about typing that the file does not take any more. Its note stays until it was seen. */
+  private outran = false;
+  private showUntold() {
+    if (this.seen || this.state.mode !== "editing") return;
+    this.seen = true;
+    if (this.outran) this.noteTyping();
+    this.outran = false;
+    const message = untold.get(this.key);
+    if (!message || this.state.message) return;
+    untold.delete(this.key);
+    this.update({ message });
+  }
   /** `navigate` shows another sheet, with these cells selected. */
   onNavigate(navigate: (sheet: number, box: CellBox) => void) {
     this.navigate = navigate;
@@ -355,6 +374,7 @@ export class SheetDocument {
     await closing.get(this.key);
     signal.throwIfAborted();
     this.closed = false;
+    this.seen = false;
     this.turnsKept = [];
     this.accepted = true;
     const value = await this.openWith(engine, input, signal);
@@ -619,7 +639,9 @@ export class SheetDocument {
       if (!unsaved || resolve === "discard") {
         this.before = namesOf(state, this.before);
         await this.drop();
-        const never = firstOf(found.commands.flatMap(({ refused }) => refused ?? []));
+        const never = firstOf(
+          found.commands.flatMap((one) => (one.refused ? withText(one.refused, one) : [])),
+        );
         if (this.leftover) this.update({ message: { kind: "leftover" } });
         else if (never && resolve !== "discard")
           this.update({ message: { kind: "refused", ...never } });
@@ -668,7 +690,7 @@ export class SheetDocument {
       const cell = `${cellName(first.at)} ${first.text}`;
       const reason = "The file changed since it was typed";
       this.update({ message: { kind: "refused", cell, reason, more: entries.length - 1 } });
-      this.noteTyping();
+      this.outran = true;
     }
   }
 
@@ -838,6 +860,8 @@ export class SheetDocument {
       const stored = async () => {
         await run.catch(() => undefined);
         await this.keeping;
+        // Left with this in the window alone, the note is all there is if Scient closes too.
+        if (this.closed && !this.kept && this.commands.some((one) => one.id === id)) return;
         this.entering.delete(id);
         this.noteTyping();
       };
@@ -922,9 +946,9 @@ export class SheetDocument {
   async enterLeft(command: SheetCommand & { readonly kind: "enter" }): Promise<void> {
     const result = await this.run(command);
     if (!result || result.ok) return;
-    const [{ cell, reason } = { cell: "", reason: "" }] = result.refused;
+    const { cell, reason } = withText(result.refused[0] ?? { cell: "", reason: "" }, command);
     this.update({
-      message: { kind: "refused", cell: `${cell} ${command.text}`.trim(), reason, more: 0 },
+      message: { kind: "refused", cell, reason, more: 0 },
     });
   }
 
@@ -1558,6 +1582,22 @@ export class SheetDocument {
   }
 
   /**
+   * Whether this can be left now with nothing that only this window would have. Tries again to store what is not. A
+   * cell still being typed is stored once it is left, so the store has to work for that too.
+   */
+  async settled(): Promise<boolean> {
+    do {
+      await this.saved();
+      await Promise.allSettled(this.running);
+      await this.keeping;
+    } while (this.running.size > 0 || this.writing > 0 || this.state.saving);
+    if (this.state.mode === "opening") return !unstored.has(this.key);
+    if (this.state.editable && !this.waits && (this.unsaved || this.state.typing))
+      await (this.kept ? this.setDraft(this.draft) : this.keepAll());
+    return !this.state.unkept;
+  }
+
+  /**
    * Called before the worker is closed. Edits that are not saved stay in the draft store. Those that it does not take
    * stay in this window, for when the file is opened again: by Keep, a reload, or coming back to it.
    */
@@ -1568,6 +1608,11 @@ export class SheetDocument {
     });
     closing.set(this.key, closed);
     return closed;
+  }
+
+  /** Whether this was left. What it did not store is held for the file then, not here. */
+  get gone(): boolean {
+    return this.closed;
   }
 
   /** Whether the cells are closing right now, and what they still hold is taken. */
@@ -1590,6 +1635,14 @@ export class SheetDocument {
     while (this.running.size > 0) await Promise.all(this.running);
     await this.keeping;
     if (this.commands.length > 0) await this.putAway();
+    if (!this.held && this.entering.size > 0) {
+      this.entering.clear();
+      this.noteTyping();
+    }
+    const { message } = this.state;
+    if (!this.seen && !this.outran && message?.kind === "refused") untold.set(this.key, message);
+    // For the button of a reader that looked while this was closing.
+    this.update({});
     // Until a save under way is over, there is something to be told, and to be noted if the page goes.
     if (!this.underWay) this.retire();
     release?.();
@@ -1621,12 +1674,19 @@ export class SheetDocument {
   }
 }
 
+/** Whether a file that is not open has nothing that only this window has. */
+export async function settledFile(file: SheetFile): Promise<boolean> {
+  const key = keyOf(file);
+  await closing.get(key);
+  return !unstored.has(key);
+}
 /** Whether edits of a file wait for its editor. This neither claims nor changes them. */
 async function waiting(key: string): Promise<boolean> {
   await closing.get(key);
-  const { mode, dirty, typing, changed } = active.get(key)?.snapshot() ?? opening;
-  if (mode === "editing") return dirty || typing || changed;
-  if (typingNotes.read(key)) return true;
+  const document = active.get(key);
+  const { mode, dirty, typing, changed } = document?.snapshot() ?? opening;
+  if (mode === "editing" && !document?.gone) return dirty || typing || changed;
+  if (typingNotes.read(key) || untold.has(key)) return true;
   const drafts = [
     ...(unstored.get(key) ?? []).map(({ draft }) => draft),
     await sheetDrafts.peek(key).catch(() => undefined),
@@ -1649,10 +1709,21 @@ export function watchUnsaved(file: SheetFile, tell: (unsaved: boolean) => void):
   void look();
   // Its editor can still be there out of sight, with a save under way.
   const stop = active.get(key)?.subscribe(() => void look());
+  // Another window can leave edits, or save them.
+  const signs = ["focus", "storage"];
+  const again = () => void look();
+  for (const sign of signs) window.addEventListener(sign, again);
   return () => {
     looks = -1;
     stop?.();
+    for (const sign of signs) window.removeEventListener(sign, again);
   };
+}
+
+/** Once the file was left, the message is all that is left of what was typed, so it has that too. */
+function withText({ cell, reason }: { cell: string; reason: string }, command: SheetCommand) {
+  const text = command.kind === "enter" ? command.text : "";
+  return { cell: `${cell} ${text}`.trim(), reason };
 }
 
 function textOf(cause: unknown): string {

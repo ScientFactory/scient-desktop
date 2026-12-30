@@ -60,7 +60,7 @@ replace. Turn on **Settings → Labs → Excel editing**, then open a project `.
 
 Type, paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
-off. To go on with them, choose **Recover edits**, or open the file again. If the file changed in
+off. If they can't be stored there, the workbook stays open and says so. To go on with them, choose **Recover edits**, or open the file again. If the file changed in
 the meantime, Scient asks whether to keep or discard them.
 
 Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work

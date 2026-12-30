@@ -2754,13 +2754,21 @@ function FilePreviewPanelContent({
     Schema.Boolean,
   );
   const isProjectWord = offersWordEditor && !readsWord;
-  // A project workbook opens in its editor only where Settings → Labs has Excel editing on.
-  const canEditSheets = canWriteFiles && wordHost?.settings.excelEditingEnabled === true;
-  const offersSheetEditor = canEditSheets && !isHostFile && /\.xlsx$/iu.test(relativePath ?? "");
+  // A project workbook opens in its editor only where Settings → Labs has Excel editing on. An open editor stays until
+  // its edits are stored.
+  const hostsSheet = canWriteFiles && !isHostFile && /\.xlsx$/iu.test(relativePath ?? "");
+  const offersSheetEditor = hostsSheet && wordHost?.settings.excelEditingEnabled === true;
   const [readsSheets, setReadsSheets] = useWindowPreference(
     "scient.readExcelFiles",
     false,
     Schema.Boolean,
+  );
+  const wantsSheetEditor = offersSheetEditor && !readsSheets;
+  const [openSheets, setOpenSheets] = useState<ReadonlySet<string>>(() => new Set());
+  const onSheetOpen = useStableCallback((key: string, open: boolean) =>
+    setOpenSheets((all) =>
+      open ? new Set(all).add(key) : new Set([...all].filter((one) => one !== key)),
+    ),
   );
   const [officeModeSlot, setOfficeModeSlot] = useState<HTMLElement | null>(null);
   // SCIENT-FORK:END
@@ -4119,7 +4127,7 @@ function FilePreviewPanelContent({
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
           header={officeModeSlot} // SCIENT-FORK: the file that shows puts its Edit or Read button there.
-          scope={JSON.stringify([threadRef.threadId, canEditSheets, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
+          scope={JSON.stringify([threadRef.threadId, canWriteFiles, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4235,7 +4243,9 @@ function FilePreviewPanelContent({
               )
             )
           ) : // SCIENT-FORK:START — a project workbook opens to be edited, unless this window chose to read
-          offersSheetEditor && !readsSheets && relativePath && absolutePath ? (
+          (wantsSheetEditor || (hostsSheet && openSheets.has(documentShelfKey))) &&
+            relativePath &&
+            absolutePath ? (
             <ShelfItem shelfKey={`sheet:${documentShelfKey}`}>
               <ScientSurfaceSuspense>
                 <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
@@ -4250,7 +4260,12 @@ function FilePreviewPanelContent({
                     )}
                     refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
                     reloadKey={`${documentReloads}`}
-                    onRead={() => setReadsSheets(true)}
+                    onOpen={(open) => onSheetOpen(documentShelfKey, open)}
+                    retire={wordHost !== undefined && !wantsSheetEditor}
+                    onLeave={(chosen) => {
+                      if (chosen) setReadsSheets(true);
+                      onSheetOpen(documentShelfKey, false);
+                    }}
                   />
                 </OfficeFileContext>
               </ScientSurfaceSuspense>

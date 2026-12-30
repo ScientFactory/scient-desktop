@@ -1,6 +1,6 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
@@ -12,11 +12,13 @@ import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 import { OfficeModeButton } from "../office/OfficeModeButton";
 import { officeRevision } from "../office/officeRevision";
 import { saveOfficeFile } from "../office/saveOfficeFile";
-import { SheetDocument } from "./sheetDocument";
+import { settledFile, SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
 import { SheetEditor } from "./SheetEditor";
 import { SheetToolbar } from "./SheetToolbar";
 import { useOpenedAddress } from "./useOpenedAddress";
+
+const never = () => () => undefined;
 
 /**
  * A project workbook, open to be edited in the Office preview. Its own saves leave it as it is; a change from
@@ -29,20 +31,26 @@ export function ScientSheetSurface(props: {
   readonly resource: AssetResource;
   readonly refreshToken: string;
   readonly reloadKey: string;
-  /** Goes to the reader. What is not saved stays here, and is there again on coming back. */
-  readonly onRead: () => void;
+  /** Told when this shows, and when it is gone. */
+  readonly onOpen: (open: boolean) => void;
+  /** Whether the workbook should only be read by now: Settings turned editing off, for one. */
+  readonly retire: boolean;
+  /** Goes to the reader, because someone `chose` to or this had to. What is not saved is there on coming back. */
+  readonly onLeave: (chosen: boolean) => void;
 }) {
   const { environmentId, cwd, relativePath, reloadKey } = props;
   const asset = useAssetUrlState(environmentId, props.resource, props.refreshToken);
   const url = asset._tag === "Success" ? asset.url : undefined;
   const revision = asset._tag === "Success" ? asset.fileRevision : undefined;
   const document = useRef<SheetDocument | null>(null);
+  const [shown, setShown] = useState<SheetDocument | null>(null);
   const { opened, reopen, setLoaded } = useOpenedAddress(url, reloadKey);
   const [view] = useState(randomUUID);
   const hidden = useShelfHidden();
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
     document.current = next;
+    setShown(next);
     setLoaded(next !== null);
   });
   const file = { environmentId, cwd, relativePath };
@@ -78,8 +86,51 @@ export function ScientSheetSurface(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the address can stay the same when the file changes
   }, [url, revision, reopen, hidden]);
 
+  const onOpen = useStableCallback(props.onOpen);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel keeps an open editor until it has left, and must know of one that the shelf let go of
+  useEffect(() => () => onOpen(false), [onOpen]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shelf can bring back this view after it was left
+  useEffect(() => {
+    if (!hidden) onOpen(true);
+  }, [hidden, onOpen]);
+
+  const settled = useStableCallback(() => document.current?.settled() ?? settledFile(file));
+  // Out of sight after that, it is closed: a file that is only read is free for another window to edit.
+  const [left, setLeft] = useState(false);
+  if (left && !hidden) setLeft(false);
+  const leave = useStableCallback((chosen: boolean) => {
+    setLeft(true);
+    props.onLeave(chosen);
+  });
+  const unkept = useSyncExternalStore(
+    shown?.subscribe ?? never,
+    () => shown?.snapshot().unkept ?? false,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings can end editing behind an open workbook. It goes once its edits are stored, or else stays with its notice until they are.
+  useEffect(() => {
+    if (!props.retire) return;
+    let live = true;
+    void settled().then((done) => {
+      if (live && done) leave(false);
+    });
+    return () => {
+      live = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- asked again for another document, and once the edits are stored
+  }, [props.retire, shown, unkept, settled, leave]);
+
+  const going = useRef(false);
+  // Told already that only this window has the edits, or asked a second time, it goes at once.
+  const onRead = async () => {
+    const now = going.current || unkept;
+    going.current = !now;
+    const done = now || (await settled());
+    if (done && (now || going.current)) leave(true);
+    going.current = false;
+  };
   // A workbook that does not open here can still be read.
-  const read = <OfficeModeButton to="read" onPress={props.onRead} />;
+  const read = <OfficeModeButton to="read" onPress={() => void onRead()} />;
+  if (left && hidden) return null;
   if (!opened)
     return (
       <>

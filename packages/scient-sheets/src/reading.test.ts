@@ -369,7 +369,20 @@ describe("a pasted column is read as a whole", () => {
     }
     const india = regionFromLocale("en-IN");
     expect(stored(column(["12,34,567.89", "1,234"], india))).toEqual([1234567.89, 1234]);
+    // Data from elsewhere has other groups there, and is as doubtful alone as it is anywhere.
+    const international = column(["1,234,567", "123,456", "1,234"], india);
+    expect(stored(international)).toEqual([1234567, 123456, 1234]);
+    expect(column(["123,456"], india)).toEqual(column(["123,456"]));
   });
+
+  it.each(["$1.234.567%", "€1.234.567 €", "1.234e-3%", "-$1,5%"])(
+    "%s is no number, and settles nothing for the others",
+    (value) => {
+      const alone = column(["5.678", "5,678"]);
+      expect(column([value, "5.678", "5,678"])).toEqual([...column([value]), ...alone]);
+      expect(stored(column([value]))).toEqual([value]);
+    },
+  );
 
   it("both decimal signs in one column stay text", () => {
     expect(stored(column(["1.5", "2,5", "7"]))).toEqual(["1.5", "2,5", 7]);
