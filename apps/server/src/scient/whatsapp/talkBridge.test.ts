@@ -1001,6 +1001,25 @@ it.effect("lets only the people the owner chose ask, and never give commands or 
   }),
 );
 
+it.effect("takes a stop or a command from the owner alone, wherever its tag stands", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    yield* f.bridge.command({ action: "chat", chat: family, people: "everyone" });
+    f.add("@scient mine", { chat: family });
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(1);
+    for (const text of ["stop @scient", "@scient! stop", "@scient,, /stop", "/connect b @scient"])
+      f.add(text, from(dana));
+    yield* f.bridge.tick;
+    expect(f.data.stops).toBe(0);
+    expect(f.calls).toHaveLength(1);
+    f.add("stop @scient", { chat: family });
+    yield* f.bridge.tick;
+    expect(f.data.stops).toBe(1);
+  }),
+);
+
 it.effect("stops answering one person who asks without end", () =>
   Effect.gen(function* () {
     const f = yield* fixture;

@@ -878,7 +878,6 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     (!rule ||
       !mayAsk(rule, message.from) ||
       message.at <= rule.at ||
-      /^\s*(?:@scient\s*[,:]?\s*)?(?:\/|stop[.!]?$)/iu.test(message.text) ||
       privateSignInMessage(message.text))
   )
     return;
@@ -961,6 +960,8 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
       body = "Summarize the quoted content.";
   }
   if (!body && !message.media && !message.forwarded) return;
+  // Read without its tag, wherever that stood: "stop @scient" is a stop too.
+  if (message.from && /^(?:\/|stop[.!]?$)/iu.test(body)) return;
   // A plain "stop" between people isn't a cancellation.
   if (external && !tagged && !message.quotedId && /^\/?stop[.!]?$/iu.test(body)) return;
   const stop =
