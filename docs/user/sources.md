@@ -1290,8 +1290,9 @@ merged paper itself is deleted for good.
 Every change to a source is kept as a version. Choose **History** from the
 source actions to see who changed what and when, and **Restore** an earlier
 version; restoring saves it as the newest version, so nothing is lost. Restoring
-brings back the paper's details only: **My note** and the paper's PDFs stay as
-they are now, so a version that changed only those offers no **Restore**. Typing in **My note** saves as you go, and one stretch of typing
+brings back the paper's details only: **My note**, the paper's PDFs and its Zotero
+link stay as they are now, so a version that changed only those offers no
+**Restore**. Typing in **My note** saves as you go, and one stretch of typing
 (up to ten minutes) is one version. Scient keeps the first version and the
 latest 49 of each source.
 

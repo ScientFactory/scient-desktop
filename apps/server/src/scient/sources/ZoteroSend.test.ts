@@ -16,6 +16,7 @@ import {
   importScientSource,
   readScientSourceRecord,
   readScientSourceZoteroSync,
+  revertScientSource,
   updateScientSourceMetadata,
   updateScientSourceNote,
   writeScientSourceZoteroSync,
@@ -968,6 +969,108 @@ describe("Send to Zotero", () => {
       expect(settled?.conflicts).toEqual([]);
       expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
       expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
+    });
+
+    /** A source whose title was changed both here and in Zotero, as the last refresh found. */
+    async function withClash() {
+      const setUp = await readFromZotero10(3);
+      await editHere(setUp.root, setUp.sourceId, { title: "Edited in Scient" });
+      const before = setUp.org.items.get(setUp.itemKey)!;
+      const inZotero = {
+        ...before,
+        data: { ...before.data, title: "Edited in Zotero", dateModified: "2031-01-01T00:00:00Z" },
+      };
+      const clash = (choices?: ZoteroRefreshChoices) =>
+        setUp.refresh(4, inZotero, "databaseA", choices);
+      return { ...setUp, before, clash };
+    }
+
+    const linksOf = async (root: string, sourceId: string) =>
+      (await readScientSourceRecord(root, sourceId))!.externalReferences;
+
+    it("keeps a clash open, or settled, when an earlier version is restored", async () => {
+      const { root, sourceId, org, send, clash, before, itemKey } = await withClash();
+      const revisionNow = async () => (await readScientSourceRecord(root, sourceId))!.revision;
+      const restoreOver = async (title: string, toRevision: number) => {
+        await editHere(root, sourceId, { title });
+        const expectedRevision = await revisionNow();
+        const { outcome } = await revertScientSource({
+          root,
+          sourceId,
+          expectedRevision,
+          toRevision,
+        });
+        expect(outcome).toBe("reverted");
+        return (await linksOf(root, sourceId))[0]?.zoteroClash;
+      };
+      const beforeClash = await revisionNow();
+      await clash();
+      const withOpenClash = await revisionNow();
+
+      expect(await restoreOver("Another title", beforeClash)).toBe(true);
+      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(org.items.get(itemKey)).toEqual(before);
+
+      expect((await clash({ keepLocal: new Set(["title"]) }))?.conflicts).toEqual([]);
+      expect(await restoreOver("A third title", withOpenClash)).toBeUndefined();
+    });
+
+    it.each(["read", "written"])(
+      "keeps a clash that a refresh finds after zotero.org is %s by a Send",
+      async (moment) => {
+        const { root, sourceId, org, send, clash, itemKey } = await withClash();
+        const method = moment === "read" ? "GET" : "PATCH";
+        let raced = false;
+        const during = afterEachRequest(org, async (request) => {
+          if (raced || request.method !== method || !request.url.pathname.includes(itemKey)) return;
+          raced = true;
+          expect((await clash())?.conflicts).toHaveLength(1);
+        });
+        await sendSourcesToZotero({ root, sourceIds: [sourceId], actor: "user", zotero: during });
+
+        expect(raced).toBe(true);
+        expect(await linksOf(root, sourceId)).toMatchObject([{ itemKey, zoteroClash: true }]);
+        expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      },
+    );
+
+    it("keeps a clash first when a refresh finds it as a group gets its item", async () => {
+      const { root, sourceId, clash, itemKey } = await withClash();
+      const lab = zoteroOrg({ groupId: "77", groups: { "77": { library: true, write: true } } });
+      let raced = false;
+      const during = afterEachRequest(lab, async (request) => {
+        if (raced || request.method !== "POST") return;
+        raced = true;
+        await clash();
+      });
+      const toGroup = () =>
+        sendSourcesToZotero({
+          root,
+          sourceIds: [sourceId],
+          groupId: "77",
+          actor: "user",
+          zotero: raced ? lab.zotero : during,
+        });
+      expect((await toGroup()).items[0]).toMatchObject({ outcome: "created" });
+
+      expect(await linksOf(root, sourceId)).toMatchObject([
+        { itemKey, zoteroClash: true },
+        { libraryId: "groups/77" },
+      ]);
+      expect((await clash())?.conflicts).toHaveLength(1);
+      const made = lab.items.size;
+      expect((await toGroup()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(lab.items.size).toBe(made);
+    });
+
+    it("sends a new item when the one a source clashed with was deleted in Zotero", async () => {
+      const { root, sourceId, org, send, clash, itemKey } = await withClash();
+      await clash();
+      org.items.delete(itemKey);
+
+      expect((await send()).items[0]).toMatchObject({ outcome: "created" });
+      expect((await linksOf(root, sourceId))[0]?.zoteroClash).toBeUndefined();
+      expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
     });
 
     it("refuses an old answer from a Zotero after reading zotero.org", async () => {

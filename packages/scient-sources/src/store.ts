@@ -1679,7 +1679,7 @@ const UNLISTED_CHANGE_FIELDS = new Set(["fieldProvenance", "hydratedCitationFiel
 
 /**
  * What a revert keeps as it is now: what identifies the source, the citation key documents may
- * already cite, and what is the person's rather than the paper's details: the note and the PDFs.
+ * already cite, its links with what was last read there, and the person's note and PDFs.
  */
 function revertPreservedFields(
   current: ScientSourceRecord,
@@ -1693,6 +1693,7 @@ function revertPreservedFields(
   | "citationKey"
   | "note"
   | "attachments"
+  | "externalReferences"
 > &
   Partial<ScientSourceReadingState> {
   return {
@@ -1705,6 +1706,7 @@ function revertPreservedFields(
     ...(current.citationKey ? { citationKey: current.citationKey } : {}),
     ...(current.note !== undefined ? { note: current.note } : {}),
     attachments: current.attachments,
+    externalReferences: current.externalReferences,
   };
 }
 

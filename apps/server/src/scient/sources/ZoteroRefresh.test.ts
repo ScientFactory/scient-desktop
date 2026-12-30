@@ -967,9 +967,15 @@ describe("Zotero refresh", () => {
       toRevision: firstRevision,
       actor: "user",
     });
-    expect(reverted.outcome).toBe("reverted");
-    expect(reverted.record.externalReferences[0]).toMatchObject({ libraryId: "475425" });
-    expect(reverted.record.origin?.operationId).toBe(second?.origin?.operationId);
+    expect(reverted.outcome).toBe("unchanged");
+    expect(reverted.record.externalReferences).toEqual(second!.externalReferences);
+    // An earlier Scient brought the prior owner's link back with the revision.
+    await commitScientSourceZoteroSync({
+      root,
+      sourceId: first.sourceId,
+      replacing: null,
+      externalReferences: () => first.externalReferences,
+    });
     library.items.set("ABCD2345", {
       item: zoteroItem("ABCD2345", { ...original.data, version: 4 }),
       children: [

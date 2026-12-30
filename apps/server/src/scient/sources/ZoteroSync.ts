@@ -1073,23 +1073,28 @@ async function syncAfterSend(input: {
           entry.system === "zotero" &&
           entry.itemKey === fresh.itemKey &&
           entry.libraryId === fresh.libraryId &&
-          // Or one read in Zotero on this computer what this Send did not know of.
+          // Or one found a clash, or read in Zotero on this computer what this Send did not know of.
           (newer(entry) ||
+            entry.zoteroClash ||
             (entry.zoteroServerId !== fresh.zoteroServerId &&
               entry.zoteroDigest !== input.reference?.zoteroDigest)),
       )
     ) {
       return;
     }
-    const base = baseAfterSend(previous);
+    // A clash with another library stays first, with its base, so Refresh can still settle it.
+    const clashElsewhere = (references: ReadonlyArray<ScientSourceExternalReference>) => {
+      const first = zoteroReference({ externalReferences: references });
+      return first?.zoteroClash === true && first.libraryId !== fresh.libraryId;
+    };
+    const base = now && clashElsewhere(now.externalReferences) ? null : baseAfterSend(previous);
     const result = await commitScientSourceZoteroSync({
       root: input.root,
       sourceId: record.sourceId,
       replacing: previous,
       ...(base ? { base } : {}),
-      externalReferences: (references) => [
-        linked,
-        ...references.filter(
+      externalReferences: (references) => {
+        const others = references.filter(
           (entry) =>
             !(
               entry.system === "zotero" &&
@@ -1098,8 +1103,9 @@ async function syncAfterSend(input: {
                   entry.libraryId === input.reference.libraryId &&
                   entry.itemKey === input.reference.itemKey))
             ),
-        ),
-      ],
+        );
+        return clashElsewhere(references) ? [...others, linked] : [linked, ...others];
+      },
       actor: input.actor,
     });
     if (result.outcome !== "stale") return;
@@ -1256,16 +1262,28 @@ async function sendOne(input: {
       if (sameZoteroLibrary(legacy.libraryId, libraryId, verifiedLocalOwner)) reference = legacy;
     }
   }
-  // Also for another library: sent there, the source would no longer be refreshed from this one.
-  if (zoteroReference(record)?.zoteroClash || reference?.zoteroClash) {
-    return {
-      ...summary,
-      outcome: "changed-in-zotero",
-      itemKey: reference?.itemKey ?? null,
-      message: CHANGED_ON_BOTH_SIDES,
-    };
-  }
   const current = reference ? await readTransportItem(library.transport, reference.itemKey) : null;
+  const clashOpen: ScientSourceZoteroSendItem = {
+    ...summary,
+    outcome: "changed-in-zotero",
+    itemKey: reference?.itemKey ?? null,
+    message: CHANGED_ON_BOTH_SIDES,
+  };
+  // Read again, as a refresh may have found the clash since. Also held back for another library:
+  // sent there, the source would no longer be refreshed from the one it clashes with. An item
+  // that is gone from this library has nothing left to clash with.
+  const hasOpenClash = async () => {
+    const now = await readScientSourceRecord(input.root, record.sourceId);
+    const first = now && zoteroReference(now);
+    return now?.externalReferences.some(
+      (entry) =>
+        entry.zoteroClash === true &&
+        (entry.itemKey === reference?.itemKey && entry.libraryId === reference.libraryId
+          ? current !== null
+          : entry === first),
+    );
+  };
+  if (await hasOpenClash()) return clashOpen;
   if (reference && current) {
     const base = await readScientSourceZoteroSync(input.root, record.sourceId);
     const ownBase =
@@ -1310,6 +1328,7 @@ async function sendOne(input: {
       }
       return { ...summary, outcome: "unchanged", itemKey: current.key, message: null };
     }
+    if (await hasOpenClash()) return clashOpen;
     // A refresh meanwhile may have read a change that this patch would undo.
     const now = await readScientSourceRecord(input.root, record.sourceId);
     if (
@@ -1318,8 +1337,7 @@ async function sendOne(input: {
           entry.system === "zotero" &&
           entry.libraryId === reference.libraryId &&
           entry.itemKey === reference.itemKey &&
-          entry.zoteroDigest === reference.zoteroDigest &&
-          !entry.zoteroClash,
+          entry.zoteroDigest === reference.zoteroDigest,
       )
     ) {
       return leftAlone(CHANGED_IN_ZOTERO);
@@ -1348,6 +1366,7 @@ async function sendOne(input: {
       creating: true,
     }),
   };
+  if (await hasOpenClash()) return clashOpen;
   const [created] = await library.createItems([data], writeToken(record, "item"));
   if (!created) {
     return {

@@ -4285,7 +4285,9 @@ refresh moved it. A link saved before digests were kept may hold a version of
 any database, so the user is asked to refresh once first; a second library's
 link, which Refresh does not read, still goes by its version. A clash of details
 that Refresh reported marks the link (`zoteroClash`), and nothing of the source
-is sent, to any library, until it is settled. A Send leaves the item's
+is sent, to any library, until it is settled, or the item is gone from Zotero.
+Restoring an earlier revision keeps the current links, so neither the mark nor
+the digest goes back with the details. A Send leaves the item's
 own `citationKey` field and the types of its tags as they are, and sends the
 unchanged entries of a list as Zotero holds them (`asZoteroHolds`).
 The base then moves only by what the Send wrote: to Zotero's item as read back
