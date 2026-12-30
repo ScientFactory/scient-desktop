@@ -156,7 +156,10 @@ export function movedFormula(formula: string, change: Lines, place: FormulaPlace
         ? named + move(there)
         : all;
     }
-    if (here !== undefined) return place.own ? move(here) : all;
+    if (here !== undefined) {
+      names ||= parseBox(here) === undefined;
+      return place.own ? move(here) : all;
+    }
     if (call !== undefined) {
       const known = call.replace(/^_xl(?:fn|ws|udf)\.(?:_xlws\.)?/i, "");
       if (computed.test(known)) other = true;
