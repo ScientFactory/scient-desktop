@@ -281,6 +281,8 @@ another paragraph to keep their formatting.
 Drop beside a link or form field. Dropping inside one could strip formatting,
 citations or footnotes, so Scient leaves the text in place. Keep both ends
 of the drag outside multi-paragraph fields such as a generated bibliography.
+If the source paragraph contains a tracked move, accept or reject that move
+before dragging text from the paragraph.
 Scient also stops moves that would lose a discussion, break a bookmark or
 section, or accept a pending suggestion. A hidden bookmark may mark the target
 of a cross-reference. If another writer changes the document during a drag,

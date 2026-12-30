@@ -872,13 +872,16 @@ const replacement =
   '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
   proposed("50") +
   run(" mg");
-const cite =
-  run("number ") +
+const citationField = (label: string) =>
   '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
   '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
-  run("(1)") +
-  '<w:r><w:fldChar w:fldCharType="end"/></w:r>' +
-  run(" ");
+  run(label) +
+  '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+const cite = run("number ") + citationField("(1)") + run(" ");
+const moved = (part: "From" | "To", id: number) =>
+  `<w:move${part}RangeStart w:id="${id}" w:author="Ada" w:name="move1"/>` +
+  `<w:move${part} w:id="${id + 1}" w:author="Ada">${run("old")}</w:move${part}>` +
+  `<w:move${part}RangeEnd w:id="${id}"/>`;
 
 it.each([
   ["first move", run("number "), ""],
@@ -887,6 +890,16 @@ it.each([
   ["copy comment", run("number "), ""],
   ["copy citation", cite, ""],
   ["move citation", cite, ""],
+  [
+    "pending after field",
+    run("number") + citationField("12") + proposed(",13") + run(" "),
+    "pending change",
+  ],
+  [
+    "suggested near tracked move citation",
+    cite + run("before ") + moved("From", 5) + run(" and ") + moved("To", 7) + run(" "),
+    "tracked move",
+  ],
   ["whole bookmark", bookmark("number") + run(" "), ""],
   ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
   ["adjacent space", run("number") + bookmark(" "), "bookmark"],

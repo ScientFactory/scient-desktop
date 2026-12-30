@@ -5,6 +5,7 @@ import {
   hasCommentPart,
   isContentRevisionKind,
   listBookmarks,
+  type OoxmlNode,
   type OoxmlParagraphNode,
   type OoxmlPart,
   paragraphOffsetIndex,
@@ -67,6 +68,17 @@ function hasPointComment(
   return found;
 }
 
+// The editor includes move range markers from the entire paragraph, even
+// outside the selection. Reusing a move name breaks the paste. In Suggesting,
+// an untrackable fragment can instead be pasted as plain text, losing fields.
+function hasTrackedMove(node: OoxmlNode): boolean {
+  return (
+    node.kind !== "textValue" &&
+    (/^move(?:From|To)(?:Range(?:Start|End))?$/u.test(node.localName) ||
+      node.children.some(hasTrackedMove))
+  );
+}
+
 // An edit can take a pending change anywhere in the same word or number.
 // In Suggesting it can instead leave just the deletion as a draft. An
 // ordinary move may carry an intact revision, but must not cut one in two.
@@ -75,7 +87,7 @@ function touchesRevision(
   p: OoxmlParagraphNode,
   start: number,
   end: number,
-  carries?: "copy" | ((mark: Span) => boolean),
+  carries?: (mark: Span) => boolean,
 ) {
   let found = false;
   let text: string | undefined;
@@ -86,17 +98,9 @@ function touchesRevision(
       found = true;
       return;
     }
-    const moved = node.kind === "revisionMoveFrom" || node.kind === "revisionMoveTo";
-    const overlaps = pos.start < end && start < pos.end;
-    // A copy leaves the original word untouched, but duplicating either
-    // half of a tracked move reuses its name and the room rejects the edit.
-    if (carries === "copy") {
-      found = moved && overlaps;
-      return;
-    }
-    if (overlaps) {
+    if (pos.start < end && start < pos.end) {
       const point = (offset: number) => ({ paragraphId: p.id, offset });
-      found = moved || !carries?.({ start: point(pos.start), end: point(pos.end) });
+      found = !carries?.({ start: point(pos.start), end: point(pos.end) });
       return;
     }
     // Only a separator that survives between the edit and the revision
@@ -105,7 +109,9 @@ function touchesRevision(
     // even at the end of a paragraph. Don't rely on automatic spacing.
     text ??= paragraphTextOf(part, p.id) ?? "";
     const [left, right] = pos.end <= start ? [pos.end, start] : [end, pos.start];
-    found = !/[\s\ufffc]/u.test(text.slice(left, right));
+    // A field is a single object here, but the room reads its result as
+    // letters. Only actual whitespace reliably separates a pending suffix.
+    found = !/\s/u.test(text.slice(left, right));
   });
   return found;
 }
@@ -231,11 +237,7 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
     if (touchesRevision(part, dest, span.drop.offset, span.drop.offset)) return revision;
     if (insideContainer(dest, span.drop.offset))
       return "Drop outside this link or embedded item to keep the content and formatting.";
-    const carries = suggest
-      ? undefined
-      : copy
-        ? "copy"
-        : (mark: Span) => contains({ start, end }, mark);
+    const carries = suggest ? undefined : (mark: Span) => contains({ start, end }, mark);
     const first = order.get(span.start.paragraphId)!;
     const last = order.get(span.end.paragraphId)!;
     const target = order.get(span.drop.paragraphId)!;
@@ -251,7 +253,9 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
       const a = rank === first ? span.start.offset : 0;
       const b = rank === last ? span.end.offset : index.length;
       if (ranged && hasPointComment(p, a, b, ranged)) return comment;
-      if (touchesRevision(part, p, a, b, carries)) return revision;
+      if (hasTrackedMove(p))
+        return "This paragraph contains a tracked move. Accept or reject the move first.";
+      if (!copy && touchesRevision(part, p, a, b, carries)) return revision;
       if (
         !keepsFields &&
         index.segments.some(
