@@ -4,7 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 import { initWasm, openWorkbook } from "@betteroffice/xlsx";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -282,5 +282,61 @@ describe("adding and deleting rows and columns", () => {
     const [before, after] = [open(study()), open(study())];
     expect(carry(commands, 0, { before, after, now })).toMatchObject({ ok: false });
     expect(now.edited).toBe(false);
+  });
+});
+
+describe("a chart whose cells the engine does not follow", () => {
+  /** The study, whose chart has these values stored. */
+  const withStored = (values: readonly number[], column = "B") => {
+    const parts = unzipSync(study());
+    const points = values.map((value, n) => `<c:pt idx="${n}"><c:v>${value}</c:v></c:pt>`);
+    const chart = strFromU8(parts["xl/charts/chart1.xml"] ?? new Uint8Array());
+    const stored = `</c:f><c:numCache>${points.join("")}</c:numCache>`;
+    return zipSync({
+      ...parts,
+      "xl/charts/chart1.xml": strToU8(
+        chart.replaceAll("$B$", () => `$${column}$`).replace("</c:f>", stored),
+      ),
+    });
+  };
+  const notes = (book: SheetBook) => book.charts(0).map(({ box: { top }, shows }) => [top, shows]);
+
+  it("is said to show older values, until it follows again", () => {
+    const book = open(withStored([20, 30, 40, 50]));
+    book.run(enter("B3", "99"));
+    expect(notes(book)).toEqual([]);
+    book.run(enter("B4", "late"));
+    expect(notes(book)).toEqual([[3, "earlier"]]);
+    book.run(enter("B4", "7"));
+    expect(notes(book)).toEqual([]);
+  });
+
+  it("is said not to be drawn right where the file has no values stored", () => {
+    const book = open(study());
+    book.run(change("insert", "row", 3));
+    expect(notes(book)).toEqual([[4, "wrong"]]);
+    book.run(change("remove", "row", 3));
+    expect(notes(book)).toEqual([]);
+  });
+
+  it("has a note too when its cells are deleted or hold TRUE", () => {
+    const book = open(withStored([20, 1, 40, 50]));
+    book.run(enter("B3", "FALSE"));
+    expect(notes(book)).toEqual([[3, "earlier"]]);
+    const other = open(withStored([1, 2, 3, 4], "E"));
+    expect(other.run(change("remove", "column", 4)).ok).toBe(true);
+    expect(notes(other)).toEqual([[3, "earlier"]]);
+  });
+
+  it("does not stop a workbook from opening when its drawing cannot be read", () => {
+    const parts = unzipSync(study());
+    const drawing = "xl/drawings/drawing1.xml";
+    const text = `\uFEFF${strFromU8(parts[drawing] ?? new Uint8Array())}`;
+    const wide = Uint8Array.from(
+      [...text].flatMap((one) => [one.charCodeAt(0) & 255, one.charCodeAt(0) >> 8]),
+    );
+    const book = open(zipSync({ ...parts, [drawing]: wide }));
+    expect(notes(book)).toEqual([]);
+    expect(book.run(enter("B4", "7")).ok).toBe(true);
   });
 });

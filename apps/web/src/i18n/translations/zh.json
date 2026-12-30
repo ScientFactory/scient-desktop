@@ -19081,6 +19081,8 @@
   "70eb1f196513318a": [["rows", "plural", { "other": ["删除 ", ["rows"], " 行"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "other": ["删除 ", ["columns"], " 列"] }]],
   "a7d42302b242090e": ["编辑栏，单元格 ", ["cell"]],
+  "e622474244095d91": "显示的是旧值，而不是单元格中的值",
+  "0d937b701f23bfa1": "其区域中有空单元格或文本时，无法正确绘制",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

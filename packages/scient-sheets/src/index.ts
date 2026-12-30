@@ -16,5 +16,6 @@ export * from "./saveCheck.ts";
 export * from "./session.ts";
 export * from "./taken.ts";
 export type { OpenWorkbook } from "./engineCopy.ts";
+export type { ChartNote } from "./charts.ts";
 export { type BlockMove, changesFile, type FileChange } from "./blocks.ts";
 export type { LineChange } from "./lines.ts";

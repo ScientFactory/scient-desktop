@@ -20194,6 +20194,8 @@
   "70eb1f196513318a": [["rows", "plural", { "other": [["rows"], "行を削除"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "other": [["columns"], "列を削除"] }]],
   "a7d42302b242090e": ["数式バー、セル ", ["cell"]],
+  "e622474244095d91": "セルの値ではなく、以前の値を表示しています",
+  "0d937b701f23bfa1": "範囲内に空のセルや文字列のセルがある間は正しく描画されません",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

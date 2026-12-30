@@ -5,7 +5,7 @@ import type { WorkbookView } from "../officePreviewProtocol";
 import type { Span } from "./sheet-cells";
 import type { Method } from "./worker-rpc";
 // SCIENT-FORK:START
-import type { SheetCommand } from "@scientfactory/scient-sheets";
+import type { ChartNote, SheetCommand } from "@scientfactory/scient-sheets";
 import type { SheetEditMethods, SheetEditSource } from "~/scient/sheets/sheetEditProtocol";
 import type { Cut } from "~/scient/sheets/sheetMark";
 // SCIENT-FORK:END
@@ -28,6 +28,8 @@ export type SheetLayout = {
   /** How far the charts reach, in the engine's scroll coordinates. */
   readonly chartWidth: number;
   readonly chartHeight: number;
+  /** SCIENT-FORK: the charts that do not show what their cells hold, in a workbook open for editing. */
+  readonly charts?: readonly ChartNote[] | undefined;
 };
 
 /** A viewport, in CSS pixels and the engine's scroll coordinates: the frozen panes, then the cells past them from `x`, `y`. */

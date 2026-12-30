@@ -22,8 +22,10 @@ export interface SheetGridHandle {
   /** The selected cells as a formula names them: a merged cell by its first. */
   picked(): CellRange;
   used(): CellRange | undefined;
-  /** Where cells are now, which may be past the edges; undefined when they are far away. */
-  rect(cells: CellRange): SheetRect | undefined;
+  /** The charts on the sheet that do not show what their cells hold. */
+  charts(): SheetLayout["charts"];
+  /** Where cells are now, which may be past the edges; undefined when they are far away. A merged cell is one whole. */
+  rect(cells: CellRange, exactly?: boolean): SheetRect | undefined;
   cellAt(event: MouseEvent): CellAddr | undefined;
   /** The row or column whose heading it is on. */
   headingAt(

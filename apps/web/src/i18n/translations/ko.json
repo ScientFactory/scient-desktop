@@ -19300,6 +19300,8 @@
   "70eb1f196513318a": [["rows", "plural", { "other": ["행 ", ["rows"], "개 삭제"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "other": ["열 ", ["columns"], "개 삭제"] }]],
   "a7d42302b242090e": ["수식 입력줄, 셀 ", ["cell"]],
+  "e622474244095d91": "셀의 값이 아닌 이전 값을 표시합니다",
+  "0d937b701f23bfa1": "범위에 빈 셀이나 텍스트가 있는 셀이 있는 동안에는 올바르게 그려지지 않습니다",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

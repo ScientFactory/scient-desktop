@@ -20219,6 +20219,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Supprimer la ligne", "other": ["Supprimer ", ["rows"], " lignes"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Supprimer la colonne", "other": ["Supprimer ", ["columns"], " colonnes"] }]],
   "a7d42302b242090e": ["Barre de formule, cellule ", ["cell"]],
+  "e622474244095d91": "Affiche d’anciennes valeurs, pas celles de ses cellules",
+  "0d937b701f23bfa1": "Mal tracé tant qu’une cellule de sa plage est vide ou contient du texte",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

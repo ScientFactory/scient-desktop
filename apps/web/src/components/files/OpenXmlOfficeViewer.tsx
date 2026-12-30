@@ -296,6 +296,12 @@ export default function OfficeViewer(
       />
     );
   // SCIENT-FORK:END
+  const limitedNotice =
+    prepared.truncated || limited ? (
+      <FileSurfaceNotice>
+        <T>Preview limited. Save it or open it in another app to read the full document.</T>
+      </FileSurfaceNotice>
+    ) : null;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* SCIENT-FORK:START — no details row; the page count stays announced for assistive tech. */}
@@ -305,15 +311,12 @@ export default function OfficeViewer(
         </span>
       ) : null}
       {/* SCIENT-FORK:END */}
-      {prepared.truncated || limited ? (
-        <FileSurfaceNotice>
-          <T>Preview limited. Save it or open it in another app to read the full document.</T>
-        </FileSurfaceNotice>
-      ) : null}
+      {prepared.view ? null : limitedNotice} {/* SCIENT-FORK: a workbook says it itself. */}
       {prepared.view ? (
         <Spreadsheet
           bytes={prepared.bytes}
           original={prepared.originalOfficeBytes} // SCIENT-FORK
+          limited={limitedNotice} // SCIENT-FORK
           view={prepared.view}
           onDetails={setDetails}
           onError={fail}

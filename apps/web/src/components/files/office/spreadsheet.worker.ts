@@ -18,7 +18,8 @@ import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
 // SCIENT-FORK:START
-import { copyable, type SheetBook, type SheetCommand } from "@scientfactory/scient-sheets";
+import { copyable, inBox, type SheetBook, type SheetCommand } from "@scientfactory/scient-sheets";
+import { markMissing, missingResult } from "~/scient/sheets/missingResults";
 import { openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
 // SCIENT-FORK:END
 
@@ -137,9 +138,12 @@ serveWorker<SheetMethods>({
     const opened = active(input.sheet);
     const frozen = { rows: opened.info.frozenRows, cols: opened.info.frozenCols };
     const viewport = { x: input.x, y: input.y, width: input.width, height: input.height };
-    const frame = drawFrame(opened.workbook, viewport, frozen, input.wider);
+    const plain = drawFrame(opened.workbook, viewport, frozen, input.wider);
 
-    if (!frame) return undefined;
+    if (!plain) return undefined;
+
+    // SCIENT-FORK
+    const frame = markMissing(plain, opened.book?.session.withoutResult(input.sheet) ?? []);
 
     const drawn = chartFonts(frame, opened.view.themeFonts);
 
@@ -194,12 +198,17 @@ serveWorker<SheetMethods>({
   cells: (input) => {
     const cells = read(required(), input.sheet, input.range);
     const range = input.range;
+    // SCIENT-FORK: only what is read out has the mark. A copy must not, as it can be pasted into a cell.
+    const missing = (required().book?.session.withoutResult(input.sheet) ?? []).filter(
+      (box) => box.bottom >= range.top && box.top <= range.bottom,
+    );
 
     return Array.from({ length: range.bottom - range.top + 1 }, (_, row) =>
-      Array.from(
-        { length: range.right - range.left + 1 },
-        (_, col) => cells?.[row]?.[col]?.displayText ?? "",
-      ),
+      Array.from({ length: range.right - range.left + 1 }, (_, col) => {
+        const at = { row: range.top + row, col: range.left + col };
+        if (missing.some((box) => inBox(at, box))) return missingResult; // SCIENT-FORK
+        return cells?.[row]?.[col]?.displayText ?? "";
+      }),
     );
   },
   // Copies the cells as they show, which is what a reader expects to paste, not the formulas behind them.
@@ -229,7 +238,7 @@ serveWorker<SheetMethods>({
 function redrawn(opened: Opened): SheetLayout {
   opened.ends.clear();
   opened.info = opened.workbook.sheetInfo();
-  return { info: opened.info, ...layout(opened.workbook, opened.info.activeSheet) };
+  return show(opened, opened.info.activeSheet);
 }
 // SCIENT-FORK:END
 
@@ -253,7 +262,8 @@ function show(opened: Opened, sheet: number): SheetLayout {
   opened.workbook.setActiveSheet(sheet);
   opened.info = opened.workbook.sheetInfo();
 
-  return { info: opened.info, ...layout(opened.workbook, sheet) };
+  const charts = opened.book?.charts(sheet); // SCIENT-FORK
+  return { info: opened.info, ...layout(opened.workbook, sheet), charts };
 }
 
 /**

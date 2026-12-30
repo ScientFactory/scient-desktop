@@ -20405,6 +20405,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Zeile löschen", "other": [["rows"], " Zeilen löschen"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Spalte löschen", "other": [["columns"], " Spalten löschen"] }]],
   "a7d42302b242090e": ["Bearbeitungsleiste, Zelle ", ["cell"]],
+  "e622474244095d91": "Zeigt ältere Werte, nicht die seiner Zellen",
+  "0d937b701f23bfa1": "Nicht richtig gezeichnet, solange eine Zelle des Bereichs leer ist oder Text enthält",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

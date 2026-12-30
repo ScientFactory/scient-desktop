@@ -62,6 +62,8 @@ Type in a cell or in the bar above the grid, which shows the selected cell's for
 While you write a formula, click or drag over cells to put them in it, also on another sheet.
 Right-click a cell or the heading of a row or column to add or delete rows and columns. Formulas,
 charts and tables follow, and Scient refuses when it can't move something in the workbook.
+A chart can't follow edits while its range has an empty cell or text. It then says so.
+A question mark in a cell means that only Excel can work out its result.
 Cut, paste, fill and undo as in Excel, then choose **Save**. Formulas follow the cells you cut and
 paste. Scient writes to the same file.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
