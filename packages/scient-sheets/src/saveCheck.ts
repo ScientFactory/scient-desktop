@@ -5,7 +5,7 @@ import { workbookNames } from "./names.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, columnName, inBox, parseBox, parseCell } from "./refs.ts";
 import type { Written } from "./session.ts";
-import { canonical, children, rootElement, textOf, type XmlElement } from "./xml.ts";
+import { canonical, children, childrenOf, rootElement, textOf, type XmlElement } from "./xml.ts";
 
 /** Something the saved file lost or changed although nobody edited it. */
 export interface SaveProblem {
@@ -302,7 +302,7 @@ function readSheet(source: string, strings: readonly string[], names: NameLookup
       const settings = attributesBut(line, new Set(["r", "spans"]));
       if (settings !== "") rows.set(row, settings);
       let next = 1;
-      for (const element of children(source, line.contentStart, line.contentEnd)) {
+      for (const element of childrenOf(source, line)) {
         const reference = element.attributes.get("r") ?? `${columnName(next - 1)}${row}`;
         next = columnNumber(reference) + 1;
         if (cells.has(reference)) twice.push(reference);
@@ -354,7 +354,7 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
   let written = "";
   let holds = false;
   let kind: ReadonlyMap<string, string> = new Map();
-  for (const part of children(source, element.contentStart, element.contentEnd)) {
+  for (const part of childrenOf(source, element)) {
     holds ||= part.name === "v" || part.name === "is" || part.name === "f";
     if (part.name === "v") value = textOf(source, part);
     else if (part.name === "is") value = stringContent(source, part);

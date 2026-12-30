@@ -99,8 +99,14 @@ export function moveBlock(
   });
 
   const added: Added = new Map();
-  const cells = incoming(files[from.sheet], texts[from.sheet], block);
-  checkHidden(source, block, leaves);
+  const placed = new Map<number, Placed>();
+  const rowsOf = (sheet: number): Placed => {
+    const known = placed.get(sheet) ?? placedRows(files[sheet]?.source ?? "");
+    placed.set(sheet, known);
+    return known;
+  };
+  const cells = incoming(files[from.sheet], rowsOf(from.sheet), texts[from.sheet], block);
+  checkHidden(source, block, rowsOf, leaves);
   // What goes to another sheet is found on its own first.
   const order = [...source.sheets.keys()].toSorted(
     (a, b) => Number(b === from.sheet) - Number(a === from.sheet),
@@ -113,7 +119,8 @@ export function moveBlock(
     const near = sheet === from.sheet || sheet === to.sheet;
     const rows = near
       ? movedRows(file.source, formulas, goes(sheet), leaves.bind(undefined, sheet), {
-          rows: sheet === to.sheet ? cells : new Map(),
+          placed: rowsOf(sheet),
+          come: sheet === to.sheet ? cells : new Map(),
         })
       : undefined;
     const base = near ? file.source : withFormulas(file, formulas);
@@ -217,11 +224,12 @@ function movedTable(source: string, block: Block, sheet: number): string {
 function checkHidden(
   source: WorkbookPackage,
   { from, to, by }: Block,
+  rowsOf: (sheet: number) => Placed,
   leaves: (sheet: number, cell: CellPoint) => boolean,
 ): void {
   const [before, after] = [from, to].map(({ sheet }) => {
     const part = source.sheets[sheet]?.part ?? "";
-    return { rows: placedRows(source.text(part)).rows, locks: readLocks(source, part, []) };
+    return { rows: rowsOf(sheet).rows, locks: readLocks(source, part, []) };
   });
   if (!before || !after) return;
   const filledIn = (rows: typeof before.rows, box: CellBox) =>
@@ -238,17 +246,19 @@ function checkHidden(
   if (cell) throw new CannotMove("hidden", cellName(cell));
 }
 
+type Placed = ReturnType<typeof placedRows>;
 type NewCells = Map<number, { readonly col: number; readonly text: string }[]>;
 
 /** The cells that move, written for the rows they come to. */
 function incoming(
   file: FileSheet | undefined,
+  placed: Placed,
   formulas: ReadonlyMap<number, string> = new Map(),
   { from, by }: Block,
 ): NewCells {
   const rows: NewCells = new Map();
   if (!file) return rows;
-  for (const { row, cells } of placedRows(file.source).rows) {
+  for (const { row, cells } of placed.rows) {
     const taken = cells.filter(({ at }) => inBox(at, from.box));
     if (taken.length === 0) continue;
     rows.set(
@@ -273,9 +283,9 @@ function movedRows(
   formulas: ReadonlyMap<number, string>,
   goes: (cell: CellPoint) => CellPoint | undefined,
   leaves: (cell: CellPoint) => boolean,
-  { rows: come }: { readonly rows: NewCells },
+  { placed, come }: { readonly placed: Placed; readonly come: NewCells },
 ): MovedRows {
-  const { data, rows } = placedRows(source);
+  const { data, rows } = placed;
   if (!data) throw new CannotMove("unknown", "sheetData");
   const prefix = /^<((?:[^\s/>:]+:)?)/.exec(source.slice(data.start, data.start + 100))?.[1] ?? "";
   if ([...come.values()].some(([one]) => one && !one.text.startsWith(`<${prefix}c`)))

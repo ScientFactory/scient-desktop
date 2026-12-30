@@ -104,6 +104,7 @@ describe("the check on a saved workbook", () => {
   });
 
   it("notices a missing part and an unreadable file", () => {
+    expect(found(changed(sheet, (xml) => xml.replace("</row>", "</rows>")))).toHaveLength(1);
     const { "xl/styles.xml": _, ...rest } = unzipSync(original);
     expect(found(zipSync(rest))).toContain("The part is missing");
     expect(found(new Uint8Array([1, 2, 3]))[0]).toContain("cannot be read");

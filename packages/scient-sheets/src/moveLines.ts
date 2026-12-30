@@ -220,7 +220,8 @@ export function written(
   const files = new Map([...all].filter(([part, text]) => text !== textIn(source, part)));
   const next: WorkbookPackage = { ...rest, text: (part) => files.get(part) ?? rest.text(part) };
   const stale = withoutResults(source, next, follow, changed, excels, files);
-  return { bytes: rebuild(rest, files), stale };
+  // With results to put in, it is written once more.
+  return { bytes: rebuild(rest, files, stale.size > 0), stale };
 }
 
 const holdsFilter = (sheet: string) => /<(?:\w+:)?autoFilter[\s>]/.test(sheet);
