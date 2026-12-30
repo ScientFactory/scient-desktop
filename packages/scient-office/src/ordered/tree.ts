@@ -389,7 +389,7 @@ export class WordTree {
         id: parts.get(name)?.id ?? name,
         name,
         contentType:
-          (overrides ?? this.pkg.contentTypes.overrides).get(name) ??
+          (overrides ?? this.pkg.contentTypes.overrides).get(partNameKey(name)) ??
           parts.get(name)?.contentType ??
           "",
         root: build(root) as never,
