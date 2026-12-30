@@ -19,7 +19,7 @@ describe("MacUpdatePreparation reversible staging vs consent authorization", () 
     const native = makeFakeNative();
     const fastActivator = {
       canActivate: vi.fn(async () => true),
-      activate: vi.fn(),
+      activate: vi.fn(() => true),
     };
     const prep = new MacUpdatePreparation(native, fastActivator);
 
@@ -61,7 +61,7 @@ describe("MacUpdatePreparation reversible staging vs consent authorization", () 
     const native = makeFakeNative();
     const fastActivator = {
       canActivate: vi.fn(async () => true),
-      activate: vi.fn(),
+      activate: vi.fn(() => true),
     };
     const prep = new MacUpdatePreparation(native, fastActivator);
 
@@ -94,7 +94,7 @@ describe("MacUpdatePreparation reversible staging vs consent authorization", () 
     const native = makeFakeNative();
     const fastActivator = {
       canActivate: vi.fn(async () => false),
-      activate: vi.fn(),
+      activate: vi.fn(() => true),
     };
     const prep = new MacUpdatePreparation(native, fastActivator);
 

@@ -21,6 +21,14 @@ const windows = jobsOf("windows-packaging");
 const release = jobsOf("release").jobs;
 const installer: Step[] = windows.jobs.package_windows.steps;
 
+it("builds the updater launcher even on a resource monitor cache hit", () => {
+  const rust = (steps: Step[]) =>
+    steps.find((step) => step.uses?.startsWith("dtolnay/rust-toolchain@"));
+  expect(rust(installer)?.with?.targets).toBe("x86_64-pc-windows-msvc");
+  expect(rust(installer)?.if).toBeUndefined();
+  expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
+});
+
 it("sets archive compression only for the PR slim installer command", () => {
   const level = "ELECTRON_BUILDER_COMPRESSION_LEVEL";
   const slim = installer.find(

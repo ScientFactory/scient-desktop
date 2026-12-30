@@ -85,18 +85,35 @@ export const reportReady = DesktopIpc.makeIpcMethod({
         restartConfirmedAt: Option.isSome(timing) ? yield* timing.value.confirmedAt : undefined,
       });
     }
-    // SCIENT-FORK:START — close the independent update progress surface once workspace is usable,
-    // and confirm the running release healthy to prune verified macOS backups / old Windows releases.
+    // SCIENT-FORK:START — strictly gate update session completion and backup pruning by genuine
+    // target readiness. Never clear an outgoing old-version session, a mismatched attempt, or an
+    // active background stage on unrelated/late/multi-window acknowledgements.
+    const interactionHealthy =
+      interaction === undefined ||
+      (interaction.projectControlsVisible &&
+        interaction.composerUsable &&
+        interaction.windowUnlocked);
     const coordinator = yield* Effect.serviceOption(
       DesktopUpdateCoordinator.DesktopUpdateCoordinator,
     );
-    if (Option.isSome(coordinator)) {
-      yield* coordinator.value.completeWorkspaceUsable;
+    let completedSession = false;
+    if (
+      Option.isSome(coordinator) &&
+      interactionHealthy &&
+      (restartCompleted || (attemptId === undefined && launchId === undefined))
+    ) {
+      completedSession = yield* coordinator.value.completeWorkspaceUsable(
+        attemptId !== undefined ? { attemptId } : undefined,
+      );
     }
     const backgroundPrep = yield* Effect.serviceOption(
       BackgroundUpdatePreparation.BackgroundUpdatePreparation,
     );
-    if (Option.isSome(backgroundPrep)) {
+    if (
+      Option.isSome(backgroundPrep) &&
+      interactionHealthy &&
+      (restartCompleted || completedSession || (attemptId === undefined && projectRestored))
+    ) {
       yield* Effect.forkDetach(backgroundPrep.value.confirmRunningVersionHealthy);
     }
     // SCIENT-FORK:END

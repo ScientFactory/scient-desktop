@@ -46,6 +46,7 @@ describe("BackgroundUpdatePreparation & fast-activation lifecycle", () => {
       canActivate: async () => true,
       activate: (staged, relaunch) => {
         activated.push({ version: staged.version, relaunch });
+        return true;
       },
     });
 
@@ -86,6 +87,7 @@ describe("BackgroundUpdatePreparation & fast-activation lifecycle", () => {
       canActivate: async () => true,
       activate: (staged, relaunch) => {
         activated.push({ version: staged.version, relaunch });
+        return true;
       },
     });
 

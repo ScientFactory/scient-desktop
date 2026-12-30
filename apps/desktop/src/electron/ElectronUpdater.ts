@@ -25,12 +25,17 @@ let macPreparation: MacUpdatePreparation | undefined;
 let macFastActivator: MacFastActivator | undefined;
 export function configureMacFastActivator(activator: MacFastActivator | undefined): void {
   macFastActivator = activator;
-  macPreparation = undefined;
+  macPreparation?.setFastActivator(activator);
 }
-const getMacPreparation = () =>
-  (macPreparation ??= new MacUpdatePreparation(Electron.autoUpdater, macFastActivator));
+const getMacPreparation = () => {
+  if (macPreparation === undefined) {
+    macPreparation = new MacUpdatePreparation(Electron.autoUpdater, macFastActivator);
+    macPreparation.setFallbackProgressLauncher(fallbackProgressLauncher);
+  }
+  return macPreparation;
+};
 
-// SCIENT-FORK:START — Windows fast versioned-pointer activator (falls back to NSIS when unavailable).
+// SCIENT-FORK:START — Windows fast versioned-pointer activator & fallback progress hook.
 export interface WindowsFastActivator {
   readonly canActivate: (version: string) => boolean;
   readonly activate: (version: string, isForceRunAfter: boolean) => boolean;
@@ -38,6 +43,13 @@ export interface WindowsFastActivator {
 let windowsFastActivator: WindowsFastActivator | undefined;
 export function configureWindowsFastActivator(activator: WindowsFastActivator | undefined): void {
   windowsFastActivator = activator;
+}
+let fallbackProgressLauncher: ((version: string, isForceRunAfter: boolean) => void) | undefined;
+export function configureFallbackProgressLauncher(
+  launcher: ((version: string, isForceRunAfter: boolean) => void) | undefined,
+): void {
+  fallbackProgressLauncher = launcher;
+  macPreparation?.setFallbackProgressLauncher(launcher);
 }
 // SCIENT-FORK:END
 
@@ -437,6 +449,8 @@ export const make = ElectronUpdater.of({
           ) {
             return;
           }
+          // Spawn detached native progress before NSIS/Squirrel fallback exits the Electron process.
+          fallbackProgressLauncher?.(expectedVersion, isForceRunAfter);
           // SCIENT-FORK:END
           // electron-updater reports a failed installer launch as an "error" event and returns
           // normally; surface it here so the install fails with its recovery awaited.

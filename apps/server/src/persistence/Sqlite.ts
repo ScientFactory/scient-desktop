@@ -4,12 +4,15 @@ import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as CliError from "effect/cli/CliError";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import {
@@ -32,7 +35,19 @@ import * as ScientSearchRebuildRecovery from "./ScientSearchRebuildRecovery.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import packageJson from "../../package.json" with { type: "json" };
+
+// SCIENT-FORK:START — the launcher compares desktop releases, not server package versions.
+const migrationGuardJson = Schema.fromJsonString(
+  Schema.Struct({
+    schemaVersion: Schema.Literal(1),
+    writtenByAppVersion: Schema.String,
+    highestAppliedMigration: Schema.Int,
+    incompatibleBelowVersion: Schema.String,
+  }),
+);
+const encodeMigrationGuard = Schema.encodeSync(migrationGuardJson);
+const decodeMigrationGuard = Schema.decodeUnknownOption(migrationGuardJson);
+// SCIENT-FORK:END
 
 export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
@@ -114,7 +129,10 @@ const makeLayerSetup = <E, R>(
   filesystemPaths?: RetiredThreadFilesystemPaths,
   options?: {
     readonly cli?: boolean;
-    readonly writeMigrationGuard?: (highestAppliedMigration: number) => Effect.Effect<void>;
+    readonly writeMigrationGuard?: (input: {
+      readonly highestAppliedMigration: number;
+      readonly migrationsApplied: boolean;
+    }) => Effect.Effect<void>;
   },
 ) =>
   Layer.effectDiscard(
@@ -170,16 +188,16 @@ const makeLayerSetup = <E, R>(
         () => import("../orchestration-v2/scient-fork/scientMigrationFastCheck.ts"),
       );
       const scientExecuted = yield* ensureScientSchemaReady(sql);
-      // Record migration high-water mark beside the database when schema migrations ran so
-      // Windows versioned-release rollback never rolls back across an incompatible migration.
-      if (
-        options?.writeMigrationGuard !== undefined &&
-        (latest < BUILD_MIGRATION_HEAD || scientExecuted.length > 0)
-      ) {
+      // Record migration guard on every startup so Windows versioned-release rollback can
+      // fail closed unless compatibility is proven, and never rolls back across applied migrations.
+      if (options?.writeMigrationGuard !== undefined) {
         const { SCIENT_MIGRATION_HEAD } = yield* Effect.promise(
           () => import("../orchestration-v2/scient-fork/scientMigrationManifest.ts"),
         );
-        yield* options.writeMigrationGuard(BUILD_MIGRATION_HEAD + SCIENT_MIGRATION_HEAD);
+        yield* options.writeMigrationGuard({
+          highestAppliedMigration: BUILD_MIGRATION_HEAD + SCIENT_MIGRATION_HEAD,
+          migrationsApplied: latest < BUILD_MIGRATION_HEAD || scientExecuted.length > 0,
+        });
       }
       // SCIENT-FORK:END
       if (filesystemPaths !== undefined) {
@@ -196,7 +214,10 @@ const makeLayerFromPath = <E, R>(
   makeSetup: (
     dbPath: string,
     filesystemPaths: RetiredThreadFilesystemPaths,
-    writeMigrationGuard: (highestAppliedMigration: number) => Effect.Effect<void>,
+    writeMigrationGuard: (input: {
+      readonly highestAppliedMigration: number;
+      readonly migrationsApplied: boolean;
+    }) => Effect.Effect<void>,
   ) => Layer.Layer<never, E, R>,
   options?: { readonly workers?: boolean },
 ) =>
@@ -231,19 +252,45 @@ const makeLayerFromPath = <E, R>(
         Effect.mapError(openError),
       );
     }
-    const writeMigrationGuard = (highestAppliedMigration: number): Effect.Effect<void> => {
+    // SCIENT-FORK:START — fail closed after a crash between migration and guard publication.
+    const writeMigrationGuard = Effect.fn("Sqlite.writeMigrationGuard")(function* (input: {
+      readonly highestAppliedMigration: number;
+      readonly migrationsApplied: boolean;
+    }) {
+      const version = (yield* HostProcess.Environment).SCIENT_DESKTOP_RELEASE_VERSION;
+      if (!version || !parseSemver(version)) return;
       const guardPath = path.join(stateDir, "database-migration-version.json");
       const guardTmp = `${guardPath}.tmp`;
-      const payload = `${JSON.stringify({
+      const existing = yield* fs.readFileString(guardPath).pipe(
+        Effect.map((raw) => Option.getOrUndefined(decodeMigrationGuard(raw))),
+        Effect.orElseSucceed(() => undefined),
+      );
+      let incompatibleBelowVersion = version;
+      if (
+        existing &&
+        parseSemver(existing.incompatibleBelowVersion) &&
+        parseSemver(existing.writtenByAppVersion)
+      ) {
+        if (
+          compareSemverVersions(existing.incompatibleBelowVersion, version) > 0 ||
+          (!input.migrationsApplied &&
+            existing.highestAppliedMigration === input.highestAppliedMigration)
+        ) {
+          incompatibleBelowVersion = existing.incompatibleBelowVersion;
+        }
+      }
+      const payload = `${encodeMigrationGuard({
         schemaVersion: 1,
-        writtenByAppVersion: packageJson.version,
-        highestAppliedMigration,
+        writtenByAppVersion: version,
+        highestAppliedMigration: input.highestAppliedMigration,
+        incompatibleBelowVersion,
       })}\n`;
-      return fs.writeFileString(guardTmp, payload).pipe(
+      yield* fs.writeFileString(guardTmp, payload).pipe(
         Effect.andThen(fs.rename(guardTmp, guardPath)),
         Effect.catch(() => fs.remove(guardTmp, { force: true }).pipe(Effect.ignore)),
       );
-    };
+    });
+    // SCIENT-FORK:END
     return Layer.provideMerge(
       makeSetup(
         dbPath,

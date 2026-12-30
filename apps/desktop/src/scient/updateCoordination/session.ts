@@ -61,10 +61,13 @@ export const UpdateInstallSessionSchema = Schema.Struct({
   reopenAfterInstall: Schema.Boolean,
   visibleProgress: Schema.Boolean,
   preserveQuietRelaunch: Schema.Boolean,
+  explicitReopenRequested: Schema.optionalKey(Schema.Boolean),
   quietWindowMode: Schema.optionalKey(QuietRelaunchWindowModeSchema),
   startedAt: Schema.Number,
   stageStartedAt: Schema.Number,
   updatedAt: Schema.Number,
+  /** Last heartbeat from the owning app or native helper/installer (never bumped by user click retries). */
+  progressUpdatedAt: Schema.optionalKey(Schema.Number),
   expiresAt: Schema.Number,
   ownerPid: Schema.Number,
   helperPid: Schema.optionalKey(Schema.Number),
@@ -84,7 +87,7 @@ export function sessionFilePath(baseDir: string): string {
   return NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_SESSION_FILE);
 }
 
-function isProcessAlive(pid: number | undefined): boolean {
+export function isProcessAlive(pid: number | undefined): boolean {
   if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -156,6 +159,95 @@ export function removeUpdateInstallSessionSync(path: string): void {
   }
 }
 
+const SESSION_LOCK_STALE_MS = 5_000;
+const SESSION_LOCK_WAIT_MS = 350;
+
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    // Fallback when SharedArrayBuffer is unavailable in restricted contexts.
+    // oxlint-disable-next-line effecttsgo/global-date -- bounded synchronous lock retry
+    const end = Date.now() + ms;
+    // oxlint-disable-next-line effecttsgo/global-date -- bounded synchronous lock retry
+    while (Date.now() < end) {
+      // spin briefly
+    }
+  }
+}
+
+/**
+ * Serialized atomic read-modify-write for cross-process updates to the session file.
+ * Prevents concurrent updates (e.g. exiting app, helper progress, second-instance activation)
+ * from clobbering `pendingActivations` or `explicitReopenRequested`.
+ */
+export function mutateUpdateInstallSessionSync(
+  path: string,
+  updater: (current: UpdateInstallSession | null) => UpdateInstallSession | null,
+): UpdateInstallSession | null {
+  const dir = NodePath.dirname(path);
+  const lockPath = `${path}.lock`;
+  try {
+    NodeFS.mkdirSync(dir, { recursive: true });
+  } catch {
+    // Best effort; write will handle failure.
+  }
+
+  let lockAcquired = false;
+  // oxlint-disable-next-line effecttsgo/global-date -- lock timeout
+  const deadline = Date.now() + SESSION_LOCK_WAIT_MS;
+  while (true) {
+    try {
+      const fd = NodeFS.openSync(lockPath, "wx");
+      try {
+        NodeFS.writeSync(fd, `${process.pid}\n`);
+      } finally {
+        NodeFS.closeSync(fd);
+      }
+      lockAcquired = true;
+      break;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "EEXIST") break;
+      try {
+        const stat = NodeFS.statSync(lockPath);
+        // oxlint-disable-next-line effecttsgo/global-date -- stale lock detection
+        if (Date.now() - stat.mtimeMs > SESSION_LOCK_STALE_MS) {
+          NodeFS.rmSync(lockPath, { force: true });
+          continue;
+        }
+      } catch {
+        // Lock was just released.
+        continue;
+      }
+      // oxlint-disable-next-line effecttsgo/global-date -- lock timeout
+      if (Date.now() >= deadline) break;
+      sleepSync(12);
+    }
+  }
+
+  try {
+    const current = readUpdateInstallSessionSync(path);
+    const next = updater(current);
+    if (next === null) {
+      removeUpdateInstallSessionSync(path);
+      return null;
+    }
+    if (next !== current) {
+      writeUpdateInstallSessionSync(path, next);
+    }
+    return next;
+  } finally {
+    if (lockAcquired) {
+      try {
+        NodeFS.rmSync(lockPath, { force: true });
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+  }
+}
+
 export type SessionLivenessDecision =
   | { readonly kind: "inactive" }
   | { readonly kind: "stale"; readonly reason: string; readonly session: UpdateInstallSession }
@@ -194,7 +286,9 @@ export function evaluateSessionLiveness(input: {
     return { kind: "stale", reason: "invalid-timestamps", session };
   }
 
-  const ownerAlive = session.ownerPid !== currentPid && checkAlive(session.ownerPid);
+  // The installing app itself (currentPid === session.ownerPid) is alive while it handles
+  // open-url/open-file/second-instance events during saving, preparing, or stopping!
+  const ownerAlive = session.ownerPid === currentPid || checkAlive(session.ownerPid);
   const helperAlive = session.helperPid !== undefined && checkAlive(session.helperPid);
   const newAppAlive =
     session.newAppPid !== undefined &&
@@ -228,19 +322,20 @@ export function evaluateSessionLiveness(input: {
   }
 
   // During installing/launching, either helperPid or a detached OS installer (Squirrel/NSIS)
-  // may be running. If helperPid was recorded and is dead (and no newAppPid alive) AND
-  // we're past a short handoff grace window (15s since last update), treat as stale.
+  // may be running. Measure grace strictly from owner/helper progress heartbeat (NOT user clicks!)
+  // so repeated reopen attempts on a dead installer never extend the grace window forever.
+  const lastHeartbeat = session.progressUpdatedAt ?? session.stageStartedAt;
   if (
     (session.stage === "installing" || session.stage === "launching") &&
     !ownerAlive &&
     !helperAlive &&
     !newAppAlive
   ) {
-    if (session.helperPid !== undefined && now - session.updatedAt > 15_000) {
+    if (session.helperPid !== undefined && now - lastHeartbeat > 15_000) {
       return { kind: "stale", reason: "helper-exited-without-target", session };
     }
-    // For OS installers without helperPid (e.g. Squirrel/NSIS), respect updatedAt + 3m grace.
-    if (session.helperPid === undefined && now - session.updatedAt > 180_000) {
+    // For OS installers without helperPid (e.g. Squirrel/NSIS), respect heartbeat + 3m grace.
+    if (session.helperPid === undefined && now - lastHeartbeat > 180_000) {
       return { kind: "stale", reason: "installer-grace-elapsed", session };
     }
   }
@@ -251,7 +346,7 @@ export function evaluateSessionLiveness(input: {
 /**
  * Pure update to append an activation request without dropping files/links or creating duplicates.
  * Explicit user activation during a silent Quit or quiet background install flips the session
- * to show progress and reopen once cleanly.
+ * to show progress and reopen once cleanly, WITHOUT refreshing `progressUpdatedAt`.
  */
 export function appendPendingActivation(
   session: UpdateInstallSession,
@@ -275,10 +370,12 @@ export function appendPendingActivation(
   }
 
   const reveal = options.revealProgress !== false;
+  const nextExplicitReopen = reveal ? true : session.explicitReopenRequested;
   return {
     ...session,
     reopenAfterInstall: true,
     visibleProgress: reveal ? true : session.visibleProgress,
+    ...(nextExplicitReopen !== undefined ? { explicitReopenRequested: nextExplicitReopen } : {}),
     // Once the person explicitly clicked/opened Scient, do not hide the window on relaunch.
     preserveQuietRelaunch: reveal ? false : session.preserveQuietRelaunch,
     updatedAt: activation.receivedAt,
@@ -301,21 +398,38 @@ export function transitionSessionStage(
   } = {},
 ): UpdateInstallSession {
   const stageChanged = session.stage !== stage;
+  // Once the user explicitly requested reopen/progress (e.g. clicking Scient during a silent Quit
+  // install), NEVER allow a subsequent stage update to downgrade reopenAfterInstall/visibleProgress
+  // back to false!
+  const explicitReopen =
+    session.explicitReopenRequested === true || session.pendingActivations.length > 0;
+  const nextReopen =
+    extra.reopenAfterInstall !== undefined
+      ? explicitReopen
+        ? true
+        : extra.reopenAfterInstall
+      : session.reopenAfterInstall;
+  const nextVisible =
+    extra.visibleProgress !== undefined
+      ? explicitReopen
+        ? true
+        : extra.visibleProgress
+      : session.visibleProgress;
+
   return {
     ...session,
     stage,
     stageStartedAt: stageChanged ? now : session.stageStartedAt,
     updatedAt: now,
+    progressUpdatedAt: now,
     expiresAt: Math.max(session.expiresAt, now + DESKTOP_UPDATE_SESSION_TTL_MS),
+    reopenAfterInstall: nextReopen,
+    visibleProgress: nextVisible,
     ...(extra.detail !== undefined ? { detail: extra.detail } : {}),
     ...(extra.progressPercent !== undefined ? { progressPercent: extra.progressPercent } : {}),
     ...(extra.errorMessage !== undefined ? { errorMessage: extra.errorMessage } : {}),
     ...(extra.helperPid !== undefined ? { helperPid: extra.helperPid } : {}),
     ...(extra.newAppPid !== undefined ? { newAppPid: extra.newAppPid } : {}),
-    ...(extra.reopenAfterInstall !== undefined
-      ? { reopenAfterInstall: extra.reopenAfterInstall }
-      : {}),
-    ...(extra.visibleProgress !== undefined ? { visibleProgress: extra.visibleProgress } : {}),
   };
 }
 

@@ -28,12 +28,14 @@ Scient can also restart automatically in two idle scenarios when **Automatically
 
 - After **30 minutes without activity on your computer**. Move the pointer or
   press a key during the 30-second notice to postpone it.
-- After **2 hours of continuous Scient inactivity in the background** (while
-  you work in other apps, or while Scient is hidden, minimized, or running in
-  the tray) once the update is pre-staged for fast activation on supported
-  platforms. Scient rechecks before committing, aborts cleanly if you return to
-  Scient beforehand, and relaunches quietly without stealing focus or popping
-  hidden/minimized windows to the front.
+- On platforms where the progressive rollout is enabled, after **2 hours of
+  continuous Scient inactivity in the background** (while you work in other
+  apps, or while Scient is hidden, minimized, or running in the tray) once the
+  update is pre-staged for fast activation. Scient rechecks before committing,
+  aborts cleanly if you return to Scient beforehand, and relaunches quietly
+  without stealing focus or popping hidden/minimized windows to the front. This
+  background-inactivity restart rolls out progressively per platform after
+  native qualification and starts off until enabled for your platform.
 
 In both cases, Scient waits if it detects running or queued agent work, active
 Compute or terminal commands, pending approvals/questions/prompts, an active

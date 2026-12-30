@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import { SCIENT_CODEX_SUBSCRIPTION_SHARING_ENABLED } from "@t3tools/shared/scientCodexPolicy";
 import { createClerkBridge } from "@clerk/electron";
 import * as NodeURL from "node:url";
@@ -45,9 +46,9 @@ import { noteExternalActivation } from "../scient/automaticUpdates/launchActivat
 import {
   appendPendingActivation,
   evaluateSessionLiveness,
+  mutateUpdateInstallSessionSync,
   readUpdateInstallSessionSync,
   sessionFilePath,
-  writeUpdateInstallSessionSync,
 } from "../scient/updateCoordination/session.ts";
 import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -163,6 +164,95 @@ export const make = Effect.gen(function* () {
     (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
     (yield* HostProcess.ExecutablePath);
   const { baseName, stageLabel } = environment.branding;
+  // SCIENT-FORK:START — if the old version is launched while an update install is actively running,
+  // record the user's activation atomically, ensure detached native progress is visible, and exit
+  // immediately BEFORE acquiring Electron's single-instance lock so we never deadlock target launch
+  // or hold Windows file locks against the installer.
+  const preReadySessionPath =
+    typeof environment.baseDir === "string" && environment.baseDir.length > 0
+      ? sessionFilePath(environment.baseDir)
+      : null;
+  if (preReadySessionPath !== null) {
+    const preReadyDisk = readUpdateInstallSessionSync(preReadySessionPath);
+    const preReadyNow = yield* Clock.currentTimeMillis;
+    const preReadyDecision = evaluateSessionLiveness({
+      session: preReadyDisk,
+      now: preReadyNow,
+      runningVersion: environment.appVersion,
+      currentPid: process.pid,
+    });
+    if (preReadyDecision.kind === "active-old-version") {
+      const launchArgs = yield* HostProcess.Arguments;
+      const schemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      const recordPreReadyActivation = (
+        kind: "open-url" | "open-file" | "activate",
+        value?: string,
+        source?: string,
+      ) =>
+        mutateUpdateInstallSessionSync(preReadySessionPath, (current) => {
+          const base = current ?? preReadyDecision.session;
+          return appendPendingActivation(
+            base,
+            {
+              kind,
+              ...(value !== undefined ? { value } : {}),
+              ...(source !== undefined ? { source } : {}),
+              receivedAt: preReadyNow,
+            },
+            { revealProgress: true },
+          );
+        });
+      let recordedFromArgv = false;
+      for (const arg of launchArgs.slice(1)) {
+        if (arg.toLowerCase().startsWith(schemePrefix)) {
+          recordPreReadyActivation("open-url", arg, "pre-ready-argv");
+          recordedFromArgv = true;
+        } else if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".scic")) {
+          recordPreReadyActivation("open-file", arg, "pre-ready-argv");
+          recordedFromArgv = true;
+        }
+      }
+      if (!recordedFromArgv) {
+        recordPreReadyActivation("activate", undefined, "pre-ready-launch");
+      }
+      // On real macOS Electron launches, Finder delivers open-file / open-url via AppleEvents
+      // shortly after startup without passing them in argv; listen briefly WITHOUT acquiring the
+      // single-instance lock so those activations are captured before exiting.
+      if (
+        environment.platform === "darwin" &&
+        !recordedFromArgv &&
+        typeof process.versions.electron === "string"
+      ) {
+        yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
+          event.preventDefault();
+          recordPreReadyActivation("open-url", url, "pre-ready-open-url");
+        });
+        yield* electronApp.on(
+          "open-file",
+          (event: { preventDefault: () => void }, file: string) => {
+            event.preventDefault();
+            recordPreReadyActivation("open-file", file, "pre-ready-open-file");
+          },
+        );
+        yield* Effect.sleep("100 millis");
+      }
+      const updatedSession =
+        readUpdateInstallSessionSync(preReadySessionPath) ?? preReadyDecision.session;
+      DesktopUpdateCoordinator.ensureDetachedNativeProgress({
+        platform: environment.platform,
+        isPackaged: environment.isPackaged,
+        resourcesPath: environment.resourcesPath,
+        execPath,
+        envInstallDir: env.SCIENT_INSTALL_DIR,
+        logDir: environment.logDir,
+        sessionPath: preReadySessionPath,
+        session: updatedSession,
+      });
+      yield* electronApp.exit(0);
+      return yield* Effect.interrupt;
+    }
+  }
+  // SCIENT-FORK:END
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
     yield* preReady.completeForwardedLaunch;
@@ -404,27 +494,30 @@ export const make = Effect.gen(function* () {
         source?: string,
       ): boolean => {
         if (updateSessionPath === null) return false;
-        const disk = readUpdateInstallSessionSync(updateSessionPath);
         // oxlint-disable-next-line effecttsgo/global-date -- synchronous Electron activation handler
         const nowMs = Date.now();
-        const decision = evaluateSessionLiveness({
-          session: disk,
-          now: nowMs,
-          runningVersion: environment.appVersion,
-          currentPid: process.pid,
+        let intercepted = false;
+        mutateUpdateInstallSessionSync(updateSessionPath, (disk) => {
+          const decision = evaluateSessionLiveness({
+            session: disk,
+            now: nowMs,
+            runningVersion: environment.appVersion,
+            currentPid: process.pid,
+          });
+          if (decision.kind !== "active-old-version") return disk;
+          intercepted = true;
+          return appendPendingActivation(
+            decision.session,
+            {
+              kind,
+              ...(value !== undefined ? { value } : {}),
+              ...(source !== undefined ? { source } : {}),
+              receivedAt: nowMs,
+            },
+            { revealProgress: true },
+          );
         });
-        if (decision.kind !== "active-old-version") return false;
-        const next = appendPendingActivation(
-          decision.session,
-          {
-            kind,
-            ...(value !== undefined ? { value } : {}),
-            ...(source !== undefined ? { source } : {}),
-            receivedAt: nowMs,
-          },
-          { revealProgress: true },
-        );
-        writeUpdateInstallSessionSync(updateSessionPath, next);
+        if (!intercepted) return false;
         if (Option.isSome(coordinatorOption)) {
           void runPromise(coordinatorOption.value.revealProgressIfActive.pipe(Effect.ignore));
         }

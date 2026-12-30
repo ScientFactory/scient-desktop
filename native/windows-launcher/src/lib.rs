@@ -3,6 +3,7 @@
 //! taskbar pins, `.scic` file associations, protocol handlers, and ACLs stay intact while
 //! activating pre-unpacked `$INSTDIR\releases\app-<version>\` payloads in milliseconds.
 
+use std::cmp::Ordering;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -10,9 +11,11 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_POINTER_FILE: &str = "current.json";
+pub const CURRENT_POINTER_BACKUP_FILE: &str = "current.json.bak";
 pub const RELEASES_DIR: &str = "releases";
 pub const STAGING_DIR: &str = "staging";
 pub const STAGE_RECEIPT_FILE: &str = "stage-receipt.json";
+pub const ACTIVATED_MARKER_FILE: &str = ".scient-activated";
 pub const MIGRATION_GUARD_FILE: &str = "database-migration-version.json";
 pub const SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE: i32 = 76;
 
@@ -25,12 +28,29 @@ pub struct ReleasePointer {
     pub rolled_back_from: Option<String>,
     pub activated_at_ms: u64,
     pub launcher_version: u32,
+    pub uninstall_registry_key: Option<String>,
+    pub install_scope: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationGuard {
     pub written_by_version: String,
     pub incompatible_below_version: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSnapshot {
+    pub stage: String,
+    pub target_version: String,
+    pub reopen_after_install: bool,
+    pub visible_progress: bool,
+    pub preserve_quiet_relaunch: bool,
+    pub explicit_reopen_requested: bool,
+    pub detail: Option<String>,
+    pub error_message: Option<String>,
+    pub new_app_pid: Option<u32>,
+    pub stage_started_at: u64,
+    pub expires_at: u64,
 }
 
 pub fn now_ms() -> u64 {
@@ -53,6 +73,68 @@ pub fn is_safe_version_component(version: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'+')
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSemver {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    prerelease: Vec<String>,
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedSemver> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let without_build = trimmed.split('+').next()?;
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let prerelease = pre
+        .map(|p| p.split('.').map(|s| s.to_string()).collect())
+        .unwrap_or_default();
+    Some(ParsedSemver {
+        major,
+        minor,
+        patch,
+        prerelease,
+    })
+}
+
+/// Proper SemVer 2.0 comparison (`0.6.10` > `0.6.9`, release > prerelease).
+pub fn compare_semver(a: &str, b: &str) -> Ordering {
+    match (parse_semver(a), parse_semver(b)) {
+        (Some(pa), Some(pb)) => {
+            let core = (pa.major, pa.minor, pa.patch).cmp(&(pb.major, pb.minor, pb.patch));
+            if core != Ordering::Equal {
+                return core;
+            }
+            match (pa.prerelease.is_empty(), pb.prerelease.is_empty()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (false, false) => {
+                    for (ia, ib) in pa.prerelease.iter().zip(pb.prerelease.iter()) {
+                        let cmp = match (ia.parse::<u64>(), ib.parse::<u64>()) {
+                            (Ok(na), Ok(nb)) => na.cmp(&nb),
+                            (Ok(_), Err(_)) => Ordering::Less,
+                            (Err(_), Ok(_)) => Ordering::Greater,
+                            (Err(_), Err(_)) => ia.cmp(ib),
+                        };
+                        if cmp != Ordering::Equal {
+                            return cmp;
+                        }
+                    }
+                    pa.prerelease.len().cmp(&pb.prerelease.len())
+                }
+            }
+        }
+        _ => a.cmp(b),
+    }
+}
+
 pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     if !is_safe_version_component(version) {
         return None;
@@ -60,7 +142,6 @@ pub fn release_dir_for(install_dir: &Path, version: &str) -> Option<PathBuf> {
     let dir = install_dir
         .join(RELEASES_DIR)
         .join(format!("app-{version}"));
-    // Reject any relative traversal components defensively.
     if dir.components().any(|c| matches!(c, Component::ParentDir)) {
         return None;
     }
@@ -72,7 +153,7 @@ pub fn release_executable_for(install_dir: &Path, version: &str) -> Option<PathB
     Some(dir.join("Scient.exe"))
 }
 
-fn escape_json_str(value: &str) -> String {
+pub fn escape_json_str(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
@@ -91,7 +172,10 @@ fn escape_json_str(value: &str) -> String {
 pub fn serialize_pointer(ptr: &ReleasePointer) -> String {
     let mut fields = vec![
         format!("\"schemaVersion\":{}", ptr.schema_version),
-        format!("\"activeVersion\":\"{}\"", escape_json_str(&ptr.active_version)),
+        format!(
+            "\"activeVersion\":\"{}\"",
+            escape_json_str(&ptr.active_version)
+        ),
     ];
     if let Some(prev) = &ptr.previous_version {
         fields.push(format!("\"previousVersion\":\"{}\"", escape_json_str(prev)));
@@ -103,14 +187,26 @@ pub fn serialize_pointer(ptr: &ReleasePointer) -> String {
         ));
     }
     if let Some(rolled) = &ptr.rolled_back_from {
-        fields.push(format!("\"rolledBackFrom\":\"{}\"", escape_json_str(rolled)));
+        fields.push(format!(
+            "\"rolledBackFrom\":\"{}\"",
+            escape_json_str(rolled)
+        ));
     }
     fields.push(format!("\"activatedAt\":{}", ptr.activated_at_ms));
     fields.push(format!("\"launcherVersion\":{}", ptr.launcher_version));
+    if let Some(key) = &ptr.uninstall_registry_key {
+        fields.push(format!(
+            "\"uninstallRegistryKey\":\"{}\"",
+            escape_json_str(key)
+        ));
+    }
+    if let Some(scope) = &ptr.install_scope {
+        fields.push(format!("\"installScope\":\"{}\"", escape_json_str(scope)));
+    }
     format!("{{{}}}\n", fields.join(","))
 }
 
-fn extract_json_string(raw: &str, key: &str) -> Option<String> {
+pub fn extract_json_string(raw: &str, key: &str) -> Option<String> {
     let pattern = format!("\"{key}\"");
     let start = raw.find(&pattern)?;
     let rest = &raw[start + pattern.len()..];
@@ -141,7 +237,7 @@ fn extract_json_string(raw: &str, key: &str) -> Option<String> {
     None
 }
 
-fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
+pub fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
     let pattern = format!("\"{key}\"");
     let start = raw.find(&pattern)?;
     let rest = &raw[start + pattern.len()..];
@@ -158,6 +254,21 @@ fn extract_json_u64(raw: &str, key: &str) -> Option<u64> {
     }
 }
 
+pub fn extract_json_bool(raw: &str, key: &str) -> Option<bool> {
+    let pattern = format!("\"{key}\"");
+    let start = raw.find(&pattern)?;
+    let rest = &raw[start + pattern.len()..];
+    let colon = rest.find(':')?;
+    let after = rest[colon + 1..].trim_start();
+    if after.starts_with("true") {
+        Some(true)
+    } else if after.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 pub fn parse_pointer(raw: &str) -> Option<ReleasePointer> {
     let schema_version = extract_json_u64(raw, "schemaVersion")? as u32;
     if schema_version != 1 {
@@ -167,14 +278,17 @@ pub fn parse_pointer(raw: &str) -> Option<ReleasePointer> {
     if !is_safe_version_component(&active_version) {
         return None;
     }
-    let previous_version = extract_json_string(raw, "previousVersion")
-        .filter(|v| is_safe_version_component(v));
-    let pending_health_version = extract_json_string(raw, "pendingHealthVersion")
-        .filter(|v| is_safe_version_component(v));
-    let rolled_back_from = extract_json_string(raw, "rolledBackFrom")
-        .filter(|v| is_safe_version_component(v));
+    let previous_version =
+        extract_json_string(raw, "previousVersion").filter(|v| is_safe_version_component(v));
+    let pending_health_version =
+        extract_json_string(raw, "pendingHealthVersion").filter(|v| is_safe_version_component(v));
+    let rolled_back_from =
+        extract_json_string(raw, "rolledBackFrom").filter(|v| is_safe_version_component(v));
     let activated_at_ms = extract_json_u64(raw, "activatedAt").unwrap_or(0);
     let launcher_version = extract_json_u64(raw, "launcherVersion").unwrap_or(1) as u32;
+    let uninstall_registry_key =
+        extract_json_string(raw, "uninstallRegistryKey").filter(|s| !s.is_empty());
+    let install_scope = extract_json_string(raw, "installScope").filter(|s| !s.is_empty());
     Some(ReleasePointer {
         schema_version,
         active_version,
@@ -183,33 +297,50 @@ pub fn parse_pointer(raw: &str) -> Option<ReleasePointer> {
         rolled_back_from,
         activated_at_ms,
         launcher_version,
+        uninstall_registry_key,
+        install_scope,
     })
 }
 
 pub fn read_pointer(install_dir: &Path) -> Option<ReleasePointer> {
-    let raw = fs::read_to_string(install_dir.join(CURRENT_POINTER_FILE)).ok()?;
-    parse_pointer(&raw)
+    if let Ok(raw) = fs::read_to_string(install_dir.join(CURRENT_POINTER_FILE)) {
+        if let Some(ptr) = parse_pointer(&raw) {
+            return Some(ptr);
+        }
+    }
+    if let Ok(raw) = fs::read_to_string(install_dir.join(CURRENT_POINTER_BACKUP_FILE)) {
+        if let Some(ptr) = parse_pointer(&raw) {
+            return Some(ptr);
+        }
+    }
+    None
 }
 
-/// Writes `current.json` atomically with retry backoff to handle transient Windows AV/Explorer locks.
+/// Writes `current.json` (and `current.json.bak`) atomically with retry backoff for AV locks.
 pub fn write_pointer_atomic(install_dir: &Path, ptr: &ReleasePointer) -> io::Result<()> {
     let target = install_dir.join(CURRENT_POINTER_FILE);
+    let backup = install_dir.join(CURRENT_POINTER_BACKUP_FILE);
     let tmp = install_dir.join(format!("{CURRENT_POINTER_FILE}.{}.tmp", std::process::id()));
     let content = serialize_pointer(ptr);
+
+    if target.is_file() {
+        let _ = fs::copy(&target, &backup);
+    }
     fs::write(&tmp, &content)?;
 
     let backoffs_ms = [50_u64, 150, 350, 750, 1500, 2500];
     let mut last_err: Option<io::Error> = None;
     for (idx, delay) in backoffs_ms.iter().enumerate() {
         match fs::rename(&tmp, &target) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                let _ = fs::write(&backup, &content);
+                return Ok(());
+            }
             Err(err) => {
-                // On Windows, fs::rename can fail when target exists or is transiently held by AV.
-                if target.exists() {
-                    if let Ok(()) = fs::copy(&tmp, &target).map(|_| ()) {
-                        let _ = fs::remove_file(&tmp);
-                        return Ok(());
-                    }
+                if target.exists() && fs::copy(&tmp, &target).is_ok() {
+                    let _ = fs::remove_file(&tmp);
+                    let _ = fs::write(&backup, &content);
+                    return Ok(());
                 }
                 last_err = Some(err);
                 if idx + 1 < backoffs_ms.len() {
@@ -223,6 +354,8 @@ pub fn write_pointer_atomic(install_dir: &Path, ptr: &ReleasePointer) -> io::Res
 }
 
 /// Recovers a valid target release if `current.json` was lost or corrupted during a power outage.
+/// NEVER picks an uncommitted staged folder — only releases carrying `.scient-activated`, sorted
+/// by real SemVer order (`0.6.10` > `0.6.9`).
 pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
     if let Some(ptr) = read_pointer(install_dir) {
         if let Some(exe) = release_executable_for(install_dir, &ptr.active_version) {
@@ -239,7 +372,8 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
         }
     }
 
-    // Power-loss fallback: scan `releases/app-*` and pick the newest valid release with Scient.exe.
+    // Power-loss fallback: scan `releases/app-*` and consider ONLY committed releases
+    // (those containing `.scient-activated`, `Scient.exe`, and `resources/app.asar`).
     let releases_root = install_dir.join(RELEASES_DIR);
     let entries = fs::read_dir(releases_root).ok()?;
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
@@ -254,16 +388,20 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
         if !is_safe_version_component(version) {
             continue;
         }
-        let exe = entry.path().join("Scient.exe");
-        if exe.is_file() {
+        let dir = entry.path();
+        let marker = dir.join(ACTIVATED_MARKER_FILE);
+        let exe = dir.join("Scient.exe");
+        let asar = dir.join("resources").join("app.asar");
+        if marker.is_file() && exe.is_file() && asar.is_file() {
             candidates.push((version.to_string(), exe));
         }
     }
-    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    candidates.sort_by(|a, b| compare_semver(&a.0, &b.0));
     candidates.pop()
 }
 
-/// Activates a pre-staged and verified release atomically by advancing `current.json`.
+/// Activates a pre-staged and verified release atomically by marking `.scient-activated`
+/// and advancing `current.json`, preserving uninstall registry metadata.
 pub fn activate_staged_release(
     install_dir: &Path,
     target_version: &str,
@@ -273,16 +411,21 @@ pub fn activate_staged_release(
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Unsafe target version"))?;
     let target_exe = target_dir.join("Scient.exe");
     let target_asar = target_dir.join("resources").join("app.asar");
-    if !target_exe.is_file() || !target_asar.is_file() {
+    let target_update_yml = target_dir.join("resources").join("app-update.yml");
+    if !target_exe.is_file() || !target_asar.is_file() || !target_update_yml.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "Staged release payload is incomplete (missing Scient.exe or resources/app.asar)",
+            "Staged release payload is incomplete (missing Scient.exe, resources/app.asar, or resources/app-update.yml)",
         ));
     }
 
-    let previous = read_pointer(install_dir)
-        .map(|p| p.active_version)
+    let existing = read_pointer(install_dir);
+    let previous = existing
+        .as_ref()
+        .map(|p| p.active_version.clone())
         .filter(|v| v != target_version);
+
+    fs::write(target_dir.join(ACTIVATED_MARKER_FILE), target_version)?;
 
     let next = ReleasePointer {
         schema_version: 1,
@@ -291,14 +434,18 @@ pub fn activate_staged_release(
         pending_health_version: Some(target_version.to_string()),
         rolled_back_from: None,
         activated_at_ms: now,
-        launcher_version: 1,
+        launcher_version: existing.as_ref().map(|p| p.launcher_version).unwrap_or(1),
+        uninstall_registry_key: existing
+            .as_ref()
+            .and_then(|p| p.uninstall_registry_key.clone()),
+        install_scope: existing.as_ref().and_then(|p| p.install_scope.clone()),
     };
     write_pointer_atomic(install_dir, &next)?;
     Ok(next)
 }
 
 /// Decides whether rolling back from a crashed `target_version` to `previous_version` is safe.
-/// NEVER rolls back across incompatible database migrations!
+/// FAILS CLOSED unless migration guard explicitly proves `previous_version >= incompatibleBelowVersion`.
 pub fn can_safely_roll_back(
     ptr: &ReleasePointer,
     exit_code: i32,
@@ -313,20 +460,26 @@ pub fn can_safely_roll_back(
     if pending != &ptr.active_version {
         return false;
     }
-    if ptr.previous_version.is_none() {
+    let Some(prev) = &ptr.previous_version else {
+        return false;
+    };
+    let Some(guard) = migration_guard else {
+        return false;
+    };
+    let Some(min_version) = &guard.incompatible_below_version else {
+        return false;
+    };
+    if guard.written_by_version != ptr.active_version
+        || parse_semver(&ptr.active_version).is_none()
+        || parse_semver(prev).is_none()
+        || parse_semver(min_version).is_none()
+    {
         return false;
     }
-    if let Some(guard) = migration_guard {
-        if guard.written_by_version == ptr.active_version
-            && guard.incompatible_below_version.is_some()
-        {
-            return false;
-        }
-    }
-    true
+    compare_semver(prev, min_version) != Ordering::Less
 }
 
-/// Atomically rolls back `current.json` to `previous_version` when safe.
+/// Rolls back `current.json` to `previous_version` ONLY when `can_safely_roll_back` proves it safe.
 pub fn rollback_to_previous(
     install_dir: &Path,
     exit_code: i32,
@@ -339,6 +492,29 @@ pub fn rollback_to_previous(
     if !can_safely_roll_back(&ptr, exit_code, migration_guard) {
         return Ok(None);
     }
+    apply_rollback_pointer(install_dir, &ptr, now)
+}
+
+/// Rolls back `current.json` when `Command::spawn()` failed BEFORE any target process executed
+/// (so no database migration code could possibly have run).
+pub fn rollback_before_target_executed(
+    install_dir: &Path,
+    now: u64,
+) -> io::Result<Option<ReleasePointer>> {
+    let Some(ptr) = read_pointer(install_dir) else {
+        return Ok(None);
+    };
+    if ptr.pending_health_version.as_deref() != Some(ptr.active_version.as_str()) {
+        return Ok(None);
+    }
+    apply_rollback_pointer(install_dir, &ptr, now)
+}
+
+fn apply_rollback_pointer(
+    install_dir: &Path,
+    ptr: &ReleasePointer,
+    now: u64,
+) -> io::Result<Option<ReleasePointer>> {
     let Some(prev) = ptr.previous_version.clone() else {
         return Ok(None);
     };
@@ -353,153 +529,338 @@ pub fn rollback_to_previous(
         active_version: prev,
         previous_version: None,
         pending_health_version: None,
-        rolled_back_from: Some(ptr.active_version),
+        rolled_back_from: Some(ptr.active_version.clone()),
         activated_at_ms: now,
         launcher_version: ptr.launcher_version,
+        uninstall_registry_key: ptr.uninstall_registry_key.clone(),
+        install_scope: ptr.install_scope.clone(),
     };
     write_pointer_atomic(install_dir, &rolled)?;
     Ok(Some(rolled))
 }
 
-/// Removes obsolete release folders and orphaned staging trees after health is confirmed.
-pub fn prune_obsolete_releases(install_dir: &Path) -> io::Result<Vec<String>> {
-    let Some(ptr) = read_pointer(install_dir) else {
-        return Ok(Vec::new());
-    };
-    // Never prune while health of the active release is still pending!
-    if ptr.pending_health_version.is_some() {
-        return Ok(Vec::new());
+pub fn read_migration_guard(state_dir: &Path) -> Option<MigrationGuard> {
+    let raw = fs::read_to_string(state_dir.join(MIGRATION_GUARD_FILE)).ok()?;
+    // Only accept the complete, canonical record emitted by Sqlite.writeMigrationGuard.
+    let writer = extract_json_string(&raw, "writtenByAppVersion")?;
+    let head = extract_json_u64(&raw, "highestAppliedMigration")?;
+    let floor = extract_json_string(&raw, "incompatibleBelowVersion")?;
+    let canonical = format!(
+        r#"{{"schemaVersion":1,"writtenByAppVersion":"{writer}","highestAppliedMigration":{head},"incompatibleBelowVersion":"{floor}"}}"#
+    );
+    if raw.trim() != canonical
+        || !is_safe_version_component(&writer)
+        || !is_safe_version_component(&floor)
+    {
+        return None;
     }
-    let releases_root = install_dir.join(RELEASES_DIR);
-    let mut removed = Vec::new();
-    let keep_active = format!("app-{}", ptr.active_version);
-    let keep_previous = ptr.previous_version.as_ref().map(|v| format!("app-{v}"));
+    Some(MigrationGuard {
+        written_by_version: writer,
+        incompatible_below_version: Some(floor),
+    })
+}
 
-    if let Ok(entries) = fs::read_dir(&releases_root) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name == keep_active || keep_previous.as_deref() == Some(name.as_str()) {
-                continue;
-            }
-            if name == STAGING_DIR || name.starts_with("app-") {
-                if fs::remove_dir_all(entry.path()).is_ok() {
-                    removed.push(name);
+pub fn read_session_snapshot(session_path: &Path) -> Option<SessionSnapshot> {
+    let raw = fs::read_to_string(session_path).ok()?;
+    Some(SessionSnapshot {
+        stage: extract_json_string(&raw, "stage").unwrap_or_else(|| "installing".to_string()),
+        target_version: extract_json_string(&raw, "targetVersion").unwrap_or_default(),
+        reopen_after_install: extract_json_bool(&raw, "reopenAfterInstall").unwrap_or(true),
+        visible_progress: extract_json_bool(&raw, "visibleProgress").unwrap_or(false),
+        preserve_quiet_relaunch: extract_json_bool(&raw, "preserveQuietRelaunch").unwrap_or(false),
+        explicit_reopen_requested: extract_json_bool(&raw, "explicitReopenRequested")
+            .unwrap_or(false),
+        detail: extract_json_string(&raw, "detail"),
+        error_message: extract_json_string(&raw, "errorMessage"),
+        new_app_pid: extract_json_u64(&raw, "newAppPid").map(|v| v as u32),
+        stage_started_at: extract_json_u64(&raw, "stageStartedAt").unwrap_or(0),
+        expires_at: extract_json_u64(&raw, "expiresAt").unwrap_or(0),
+    })
+}
+
+/// Replaces or inserts a string/number field in a flat JSON object cleanly so helper progress
+/// updates preserve `pendingActivations` and `explicitReopenRequested` written by other processes.
+fn patch_json_session(raw: &str, stage: &str, now: u64, error_message: Option<&str>) -> String {
+    let trimmed = raw.trim();
+    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+        let mut fields = vec![
+            "\"schemaVersion\":1".to_string(),
+            format!("\"stage\":\"{}\"", escape_json_str(stage)),
+            format!("\"updatedAt\":{now}"),
+            format!("\"progressUpdatedAt\":{now}"),
+        ];
+        if let Some(msg) = error_message {
+            fields.push(format!("\"errorMessage\":\"{}\"", escape_json_str(msg)));
+        }
+        return format!("{{{}}}\n", fields.join(","));
+    }
+
+    // Replace existing stage/updatedAt/progressUpdatedAt fields or append before final '}'.
+    let mut out = trimmed.to_string();
+    for (key, replacement) in [
+        ("stage", format!("\"stage\":\"{}\"", escape_json_str(stage))),
+        ("updatedAt", format!("\"updatedAt\":{now}")),
+        ("progressUpdatedAt", format!("\"progressUpdatedAt\":{now}")),
+    ] {
+        out = replace_or_insert_json_field(&out, key, &replacement);
+    }
+    if let Some(msg) = error_message {
+        out = replace_or_insert_json_field(
+            &out,
+            "errorMessage",
+            &format!("\"errorMessage\":\"{}\"", escape_json_str(msg)),
+        );
+    }
+    format!("{out}\n")
+}
+
+fn replace_or_insert_json_field(json: &str, key: &str, replacement: &str) -> String {
+    let pattern = format!("\"{key}\":");
+    if let Some(idx) = json.find(&pattern) {
+        let value_start = idx + pattern.len();
+        let bytes = json.as_bytes();
+        let mut end = value_start;
+        while end < bytes.len() && bytes[end].is_ascii_whitespace() {
+            end += 1;
+        }
+        if end < bytes.len() && bytes[end] == b'"' {
+            end += 1;
+            while end < bytes.len() {
+                if bytes[end] == b'\\' {
+                    end += 2;
+                    continue;
                 }
+                if bytes[end] == b'"' {
+                    end += 1;
+                    break;
+                }
+                end += 1;
+            }
+        } else {
+            while end < bytes.len() && bytes[end] != b',' && bytes[end] != b'}' {
+                end += 1;
             }
         }
+        let mut next = String::with_capacity(json.len() + replacement.len());
+        next.push_str(&json[..idx]);
+        next.push_str(replacement);
+        next.push_str(&json[end..]);
+        return next;
     }
-    Ok(removed)
+    let body = json.trim_end_matches('}');
+    if body.trim().ends_with('{') {
+        format!("{body}{replacement}}}")
+    } else {
+        format!("{body},{replacement}}}")
+    }
+}
+
+pub fn update_session_stage_atomic(
+    session_path: &Path,
+    stage: &str,
+    now: u64,
+    error_message: Option<&str>,
+) {
+    let Ok(raw) = fs::read_to_string(session_path) else {
+        return;
+    };
+    let next = patch_json_session(&raw, stage, now, error_message);
+    let tmp = session_path.with_extension(format!("{}.tmp", std::process::id()));
+    if fs::write(&tmp, &next).is_ok() {
+        if fs::rename(&tmp, session_path).is_err() {
+            let _ = fs::copy(&tmp, session_path);
+            let _ = fs::remove_file(&tmp);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
-    fn temp_install_dir(label: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "scient-win-launcher-{label}-{}-{}",
-            std::process::id(),
-            now_ms()
+            "scient-launcher-test-{name}-{}-{id}",
+            std::process::id()
         ));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn seed_release(install_dir: &Path, version: &str) {
+    fn seed_release(install_dir: &Path, version: &str, activated: bool) {
         let dir = release_dir_for(install_dir, version).unwrap();
         fs::create_dir_all(dir.join("resources")).unwrap();
-        fs::write(dir.join("Scient.exe"), b"MZ-synthetic").unwrap();
-        fs::write(dir.join("resources").join("app.asar"), b"asar").unwrap();
-    }
-
-    #[test]
-    fn rejects_path_traversal_versions() {
-        assert!(!is_safe_version_component("../evil"));
-        assert!(!is_safe_version_component("0.6.25\\..\\foo"));
-        assert!(!is_safe_version_component(""));
-        assert!(is_safe_version_component("0.6.25-beta.1"));
-    }
-
-    #[test]
-    fn activates_rolls_back_and_blocks_rollback_on_incompatible_migration() {
-        let dir = temp_install_dir("activate");
-        seed_release(&dir, "0.6.24");
-        seed_release(&dir, "0.6.25");
-
-        // Initial activation of 0.6.24, then confirm healthy.
-        let p24 = activate_staged_release(&dir, "0.6.24", 1000).unwrap();
-        assert_eq!(p24.active_version, "0.6.24");
-        write_pointer_atomic(
-            &dir,
-            &ReleasePointer {
-                pending_health_version: None,
-                ..p24
-            },
+        fs::write(dir.join("Scient.exe"), format!("exe-{version}")).unwrap();
+        fs::write(dir.join("resources").join("app.asar"), "asar").unwrap();
+        fs::write(
+            dir.join("resources").join("app-update.yml"),
+            "provider: github\n",
         )
         .unwrap();
+        if activated {
+            fs::write(dir.join(ACTIVATED_MARKER_FILE), version).unwrap();
+        }
+    }
 
-        // Fast activation of 0.6.25 preserves 0.6.24 as previousVersion.
-        let p25 = activate_staged_release(&dir, "0.6.25", 2000).unwrap();
-        assert_eq!(p25.active_version, "0.6.25");
-        assert_eq!(p25.previous_version.as_deref(), Some("0.6.24"));
-        assert_eq!(p25.pending_health_version.as_deref(), Some("0.6.25"));
-
-        // Incompatible DB exit code (76) MUST prevent rollback!
-        assert!(!can_safely_roll_back(&p25, SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE, None));
-        assert!(
-            rollback_to_previous(&dir, SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE, None, 2500)
-                .unwrap()
-                .is_none()
+    #[test]
+    fn compares_semver_numerically_not_lexically() {
+        assert_eq!(compare_semver("0.6.10", "0.6.9"), Ordering::Greater);
+        assert_eq!(compare_semver("0.6.9", "0.6.10"), Ordering::Less);
+        assert_eq!(compare_semver("0.6.10", "0.6.10-beta.1"), Ordering::Greater);
+        assert_eq!(
+            compare_semver("0.6.10-beta.10", "0.6.10-beta.2"),
+            Ordering::Greater
         );
+    }
 
-        // Migration guard written by 0.6.25 MUST also prevent rollback!
-        let guard = MigrationGuard {
-            written_by_version: "0.6.25".to_string(),
-            incompatible_below_version: Some("0.6.25".to_string()),
+    #[test]
+    fn activates_preserves_uninstall_metadata_and_recovers_only_committed_semver_newest() {
+        let dir = temp_dir("semver-recovery");
+        seed_release(&dir, "0.6.9", true);
+        seed_release(&dir, "0.6.10", true);
+        // Uncommitted staged version 0.6.99 (no .scient-activated marker!) must NEVER be picked.
+        seed_release(&dir, "0.6.99", false);
+
+        // Seed initial pointer with Uninstall registry key & install scope.
+        let initial = ReleasePointer {
+            schema_version: 1,
+            active_version: "0.6.9".to_string(),
+            previous_version: None,
+            pending_health_version: None,
+            rolled_back_from: None,
+            activated_at_ms: 100,
+            launcher_version: 1,
+            uninstall_registry_key: Some("{12345678-ABCD-EF00-1111-222233334444}".to_string()),
+            install_scope: Some("perUser".to_string()),
         };
-        assert!(!can_safely_roll_back(&p25, 1, Some(&guard)));
+        write_pointer_atomic(&dir, &initial).unwrap();
 
-        // Ordinary early startup crash without incompatible migration rolls back cleanly to 0.6.24.
-        let rolled = rollback_to_previous(&dir, 1, None, 3000).unwrap().unwrap();
-        assert_eq!(rolled.active_version, "0.6.24");
-        assert_eq!(rolled.rolled_back_from.as_deref(), Some("0.6.25"));
-        assert_eq!(rolled.pending_health_version, None);
+        let activated = activate_staged_release(&dir, "0.6.10", 200).unwrap();
+        assert_eq!(activated.active_version, "0.6.10");
+        assert_eq!(activated.previous_version.as_deref(), Some("0.6.9"));
+        assert_eq!(
+            activated.uninstall_registry_key.as_deref(),
+            Some("{12345678-ABCD-EF00-1111-222233334444}")
+        );
+        assert_eq!(activated.install_scope.as_deref(), Some("perUser"));
+
+        // Corrupt both current.json and current.json.bak to simulate power loss.
+        fs::write(dir.join(CURRENT_POINTER_FILE), "{corrupted").unwrap();
+        fs::remove_file(dir.join(CURRENT_POINTER_BACKUP_FILE)).unwrap();
+
+        // Must pick 0.6.10 (NOT 0.6.9 lexically and NOT uncommitted 0.6.99!).
+        let (ver, _) = resolve_launch_target(&dir).unwrap();
+        assert_eq!(ver, "0.6.10");
 
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn recovers_from_missing_pointer_after_power_loss_and_prunes_obsolete_after_health() {
-        let dir = temp_install_dir("recover");
-        seed_release(&dir, "0.6.23");
-        seed_release(&dir, "0.6.24");
-        seed_release(&dir, "0.6.25");
-        fs::create_dir_all(dir.join(RELEASES_DIR).join(STAGING_DIR).join("orphan")).unwrap();
+    fn fails_closed_on_missing_or_incompatible_migration_guard_and_allows_proven_compatible() {
+        let dir = temp_dir("fail-closed-rollback");
+        seed_release(&dir, "0.6.9", true);
+        seed_release(&dir, "0.6.10", false);
 
-        // Missing current.json recovers newest valid release on disk.
-        let (ver, exe) = resolve_launch_target(&dir).unwrap();
-        assert_eq!(ver, "0.6.25");
-        assert!(exe.is_file());
+        activate_staged_release(&dir, "0.6.9", 100).unwrap();
+        activate_staged_release(&dir, "0.6.10", 200).unwrap();
 
-        // While pendingHealthVersion is set, pruning keeps everything intact.
-        let p25 = activate_staged_release(&dir, "0.6.25", 4000).unwrap();
-        assert!(prune_obsolete_releases(&dir).unwrap().is_empty());
+        // 1) Missing migration guard -> FAIL CLOSED (no rollback!).
+        let blocked_missing = rollback_to_previous(&dir, 1, None, 250).unwrap();
+        assert!(blocked_missing.is_none());
+        assert_eq!(read_pointer(&dir).unwrap().active_version, "0.6.10");
 
-        // After health confirmation, obsolete 0.6.23 and staging/ are cleaned while active + previous survive.
-        write_pointer_atomic(
-            &dir,
-            &ReleasePointer {
-                previous_version: Some("0.6.24".to_string()),
-                pending_health_version: None,
-                ..p25
-            },
+        // 2) Guard missing incompatibleBelowVersion -> FAIL CLOSED.
+        let guard_no_floor = MigrationGuard {
+            written_by_version: "0.6.10".to_string(),
+            incompatible_below_version: None,
+        };
+        let blocked_no_floor = rollback_to_previous(&dir, 1, Some(&guard_no_floor), 260).unwrap();
+        assert!(blocked_no_floor.is_none());
+
+        // 3) Guard says incompatible below 0.6.10 -> previous 0.6.9 BLOCKED.
+        let guard_incompatible = MigrationGuard {
+            written_by_version: "0.6.10".to_string(),
+            incompatible_below_version: Some("0.6.10".to_string()),
+        };
+        let blocked_incompat =
+            rollback_to_previous(&dir, 1, Some(&guard_incompatible), 270).unwrap();
+        assert!(blocked_incompat.is_none());
+
+        let stale = MigrationGuard {
+            written_by_version: "0.6.9".to_string(),
+            incompatible_below_version: Some("0.6.0".to_string()),
+        };
+        assert!(rollback_to_previous(&dir, 1, Some(&stale), 275)
+            .unwrap()
+            .is_none());
+        let record = r#"{"schemaVersion":1,"writtenByAppVersion":"0.6.10","highestAppliedMigration":42,"incompatibleBelowVersion":"0.6.0"}"#;
+        fs::write(dir.join(MIGRATION_GUARD_FILE), record.trim_end_matches('}')).unwrap();
+        assert!(read_migration_guard(&dir).is_none());
+        fs::write(dir.join(MIGRATION_GUARD_FILE), record).unwrap();
+        // 4) Guard proves previous 0.6.9 >= 0.6.0 -> rollback ALLOWED!
+        let guard_compatible = read_migration_guard(&dir).unwrap();
+        let rolled = rollback_to_previous(&dir, 1, Some(&guard_compatible), 280).unwrap();
+        assert!(rolled.is_some());
+        let ptr = rolled.unwrap();
+        assert_eq!(ptr.active_version, "0.6.9");
+        assert_eq!(ptr.rolled_back_from.as_deref(), Some("0.6.10"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allows_pre_spawn_rollback_before_any_target_code_executes() {
+        let dir = temp_dir("pre-spawn-rollback");
+        seed_release(&dir, "0.6.9", true);
+        seed_release(&dir, "0.6.10", false);
+        activate_staged_release(&dir, "0.6.9", 100).unwrap();
+        activate_staged_release(&dir, "0.6.10", 200).unwrap();
+
+        let rolled = rollback_before_target_executed(&dir, 250).unwrap();
+        assert!(rolled.is_some());
+        assert_eq!(rolled.unwrap().active_version, "0.6.9");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_incomplete_staged_payloads() {
+        let dir = temp_dir("security");
+        assert!(!is_safe_version_component("../evil"));
+        assert!(!is_safe_version_component("0.6.10\\..\\bad"));
+        assert!(release_dir_for(&dir, "../evil").is_none());
+        assert!(activate_staged_release(&dir, "0.6.99", 100).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patches_session_stage_without_clobbering_pending_activations_or_reopen_flag() {
+        let dir = temp_dir("session-patch");
+        let path = dir.join("session.json");
+        fs::write(
+            &path,
+            "{\"schemaVersion\":1,\"stage\":\"installing\",\"targetVersion\":\"0.6.10\",\"reopenAfterInstall\":true,\"explicitReopenRequested\":true,\"visibleProgress\":true,\"pendingActivations\":[{\"kind\":\"open-url\",\"value\":\"scient://thread/1\",\"receivedAt\":100}],\"updatedAt\":100,\"progressUpdatedAt\":100}\n",
         )
         .unwrap();
-        let pruned = prune_obsolete_releases(&dir).unwrap();
-        assert!(pruned.contains(&"app-0.6.23".to_string()));
-        assert!(pruned.contains(&STAGING_DIR.to_string()));
-        assert!(release_executable_for(&dir, "0.6.25").unwrap().is_file());
-        assert!(release_executable_for(&dir, "0.6.24").unwrap().is_file());
+
+        update_session_stage_atomic(&path, "failed", 500, Some("Staged payload missing"));
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("scient://thread/1"));
+        assert!(raw.contains("\"explicitReopenRequested\":true"));
+        let snap = read_session_snapshot(&path).unwrap();
+        assert_eq!(snap.stage, "failed");
+        assert_eq!(
+            snap.error_message.as_deref(),
+            Some("Staged payload missing")
+        );
+        assert!(snap.reopen_after_install);
+        assert!(snap.explicit_reopen_requested);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1683,12 +1683,14 @@ export const make = Effect.gen(function* () {
       clearAwaitingFirstReveal(window);
       // SCIENT-FORK:START — keep a taskbar entry without requesting foreground activation.
       if (!quietWindow) window.webContents.setBackgroundThrottling(true);
+      let stayedHidden = false;
       if (quietLaunch && quietWindow) {
         quietLaunch = false;
         const mode = quietRelaunchMode;
         quietRelaunchMode = null;
-        if (mode === "hidden") {
-          // Keep painted and hidden without stealing foreground focus.
+        if (mode === "hidden" || mode === "windowless") {
+          // Keep painted and hidden without stealing foreground focus or clearing background state.
+          stayedHidden = true;
         } else if (mode === "minimized") {
           window.showInactive();
           window.minimize();
@@ -1702,12 +1704,14 @@ export const make = Effect.gen(function* () {
       }
       // SCIENT-FORK:END
       // SCIENT-FORK:START — a startup sub-phase; only the first window shown in this process counts.
-      if (Option.isSome(startupTiming)) yield* startupTiming.value.windowShown;
+      if (!stayedHidden && Option.isSome(startupTiming)) yield* startupTiming.value.windowShown;
       // SCIENT-FORK:END
       // SCIENT-FORK:START — a shown app window ends running in the background.
-      yield* Ref.set(desktopState.background, false);
-      windowRequestedInBackground = false;
-      if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowShown;
+      if (!stayedHidden) {
+        yield* Ref.set(desktopState.background, false);
+        windowRequestedInBackground = false;
+        if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowShown;
+      }
       // SCIENT-FORK:END
       yield* dismissConnectingSplash;
     });
@@ -2041,8 +2045,17 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(restartTiming)) yield* restartTiming.value.backendReady;
       // SCIENT-FORK:START — a startup sub-phase for this launch's startup timing.
       if (Option.isSome(startupTiming)) yield* startupTiming.value.backendReady;
+      const isWindowlessQuiet =
+        quietRelaunchMode === "windowless" ||
+        ((yield* Ref.get(desktopState.background)) && !windowRequestedInBackground);
       if (Option.isSome(updateCoordinator)) {
-        yield* updateCoordinator.value.updateStage("restoring-workspace");
+        if (isWindowlessQuiet) {
+          // Windowless quiet relaunch opens no renderer window; complete the adopted update
+          // session once the backend is ready so Dock/tray activations open Scient normally.
+          yield* updateCoordinator.value.completeWorkspaceUsable({ windowless: true });
+        } else {
+          yield* updateCoordinator.value.updateStage("restoring-workspace");
+        }
       }
       // SCIENT-FORK:END
       if (!mainClosedDuringStartup) yield* createMainIfBackendReady;
@@ -2166,8 +2179,9 @@ export const make = Effect.gen(function* () {
     }),
     // SCIENT-FORK:END
   });
-  // SCIENT-FORK:START — Command-Tab activates the app without a Dock reopen event.
-  if (environment.platform === "darwin" && environment.quietDevLaunch) {
+  // SCIENT-FORK:START — Command-Tab activates the app without a Dock reopen event (covers both
+  // quiet dev launches and quiet background update relaunches).
+  if (environment.platform === "darwin") {
     yield* electronApp.on("did-become-active", () => {
       if (quietLaunch) runFork(service.activate);
     });

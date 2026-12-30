@@ -83,7 +83,7 @@ it.effect(
         updateStage: () => Effect.void,
         failSession: () => Effect.void,
         cancelSession: Effect.void,
-        completeWorkspaceUsable: Effect.void,
+        completeWorkspaceUsable: () => Effect.succeed(false),
         recordActivation: () => Effect.succeed(false),
         coordinateLaunch: () =>
           Effect.succeed({ action: "continue" as const, adoptedSession: null }),
@@ -101,7 +101,7 @@ it.effect(
         yield* updates.configure;
         yield* startAutomaticUpdates(Effect.succeed(true), {
           rolloutBucketOverride: 0,
-          rolloutEnv: {},
+          rolloutEnv: { SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64,mac-x64" },
         });
         const { changes } = yield* updates.subscribe;
         harness.emit("update-downloaded", { version: "1.2.4" });
@@ -155,7 +155,7 @@ it.effect(
         yield* updates.configure;
         yield* startAutomaticUpdates(Effect.succeed(true), {
           rolloutBucketOverride: 0,
-          rolloutEnv: {},
+          rolloutEnv: { SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64,mac-x64" },
         });
         const { changes } = yield* updates.subscribe;
         harness.emit("update-downloaded", { version: "1.2.4" });
@@ -202,7 +202,10 @@ it.effect(
           ),
           {
             rolloutBucketOverride: 10,
-            rolloutEnv: { SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "50" },
+            rolloutEnv: {
+              SCIENT_BACKGROUND_UPDATE_PLATFORMS: "win-x64,win-arm64",
+              SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "50",
+            },
           },
         );
         const { changes } = yield* updates.subscribe;
@@ -235,6 +238,38 @@ it.effect(
       Effect.provide(
         Layer.mergeAll(TestClock.layer(), makeFakeTracker(machine), sshLayer, harness.layer),
       ),
+    );
+  },
+);
+
+it.effect(
+  "defaults 2h background-idle install OFF until a platform is explicitly opted in (preserves legacy behavior)",
+  () => {
+    const machine = new ScientActivityStateMachine(0, false);
+    const harness = makeHarness({
+      platform: "darwin",
+      idleSeconds: () => 0,
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates;
+        yield* updates.configure;
+        yield* startAutomaticUpdates(Effect.succeed(true), {
+          rolloutBucketOverride: 0,
+          rolloutEnv: {},
+        });
+        const { changes } = yield* updates.subscribe;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* Stream.runHead(changes);
+        yield* updates.setPreparedForRestart("1.2.4");
+
+        // Even well past 2 hours with preparedForRestart set, default-OFF rollout must not install!
+        yield* TestClock.adjust("180 minutes");
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(TestClock.layer(), makeFakeTracker(machine), harness.layer)),
     );
   },
 );

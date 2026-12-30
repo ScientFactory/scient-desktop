@@ -88,6 +88,11 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
   const firstReadyRef = useRef<{ version: string; at: number } | null>(null);
   const awaySinceRef = useRef<number | null>(null);
   const lastActivitySentRef = useRef(0);
+  const pendingReturnRef = useRef<{
+    readonly version: string;
+    readonly awayMs: number;
+    readonly returnedAt: number;
+  } | null>(null);
 
   const downloadedVersion = state ? getDesktopUpdateDownloadedVersion(state) : null;
 
@@ -107,19 +112,53 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
       };
     }
     const readySince = state.readySince ?? firstReadyRef.current.at;
+    const qualifiesWithoutWorkBlock = shouldRevealUpdateReadyCardOnReturn({
+      state,
+      managedDenial: updatesDenial,
+      dismissedUntil,
+      now: returnedAt,
+      awayMs,
+      readySince,
+      activeWorkBlocking: false,
+    });
+    if (!qualifiesWithoutWorkBlock) return;
     const activeWorkBlocking =
       localWorkBlocksRestart() || isActiveEditingElement(document.activeElement);
+    if (activeWorkBlocking) {
+      // Remember the qualifying foreground return so composer focus or briefly-finishing work
+      // defers rather than permanently suppressing the ready card.
+      pendingReturnRef.current = { version: downloadedVersion, awayMs, returnedAt };
+      return;
+    }
+    pendingReturnRef.current = null;
+    setRevealedVersion(downloadedVersion);
+  });
+
+  const recheckPendingReturn = useStableCallback(() => {
+    const pending = pendingReturnRef.current;
+    if (!pending || !state || !downloadedVersion) return;
+    if (pending.version !== downloadedVersion) {
+      pendingReturnRef.current = null;
+      return;
+    }
+    const activeWorkBlocking =
+      localWorkBlocksRestart() || isActiveEditingElement(document.activeElement);
+    if (activeWorkBlocking) return;
+    const now = Date.now();
+    setNowMs(now);
+    const readySince = state.readySince ?? firstReadyRef.current?.at ?? pending.returnedAt;
     if (
       shouldRevealUpdateReadyCardOnReturn({
         state,
         managedDenial: updatesDenial,
         dismissedUntil,
-        now: returnedAt,
-        awayMs,
+        now,
+        awayMs: pending.awayMs,
         readySince,
-        activeWorkBlocking,
+        activeWorkBlocking: false,
       })
     ) {
+      pendingReturnRef.current = null;
       setRevealedVersion(downloadedVersion);
     }
   });
@@ -170,9 +209,17 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
       void bridge.reportUserActivity().catch(() => undefined);
     };
 
+    const onFocusOut = () => {
+      // Wait one microtask so document.activeElement reflects the newly focused target after blur.
+      queueMicrotask(() => {
+        recheckPendingReturn();
+      });
+    };
+
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("focusout", onFocusOut, true);
     window.addEventListener("storage", onStorage);
     window.addEventListener("pointerdown", reportActivity, { passive: true });
     window.addEventListener("keydown", reportActivity, { passive: true });
@@ -181,11 +228,12 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("focusout", onFocusOut, true);
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("pointerdown", reportActivity);
       window.removeEventListener("keydown", reportActivity);
     };
-  }, [evaluateForegroundReturn]);
+  }, [evaluateForegroundReturn, recheckPendingReturn]);
 
   // Clear revealed state if the downloaded version changes, is dismissed, or stops being eligible.
   const eligible = isUpdateReadyCardEligible({
@@ -195,6 +243,12 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
     now: nowMs,
   });
   const activeWorkNow = localWorkBlocksRestart();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals deferred return card once blocking work settles
+  useEffect(() => {
+    if (!activeWorkNow) {
+      recheckPendingReturn();
+    }
+  }, [activeWorkNow, recheckPendingReturn]);
   const visible =
     eligible &&
     downloadedVersion !== null &&
@@ -211,6 +265,7 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
   const handleDismiss = () => {
     const now = Date.now();
     const until = now + UPDATE_READY_CARD_DISMISS_DURATION_MS;
+    pendingReturnRef.current = null;
     setNowMs(now);
     setLocalDismissedUntil(until);
     setRevealedVersion(null);

@@ -55,11 +55,3 @@
   !endif
   ; SCIENT-FORK:END
 !macroend
-
-; SCIENT-FORK:START — clean versioned release directories and pointer on uninstall.
-!macro customUnInstall
-  !ifmacrodef scientVersionedLayoutUninstall
-    !insertmacro scientVersionedLayoutUninstall
-  !endif
-!macroend
-; SCIENT-FORK:END

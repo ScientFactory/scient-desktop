@@ -876,6 +876,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "file-limit-exceeded",
   "component-inventory-invalid",
   // SCIENT-FORK
+  "windows-launcher-missing",
   "license-notices-missing",
 ]);
 
@@ -900,6 +901,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
       return `Windows payload inventory is invalid (${this.breakdown ?? ""}); missing: ${(this.missingFiles ?? []).join(", ")}; unexpected: ${(this.unexpectedFiles ?? []).join(", ")}.`;
     }
     // SCIENT-FORK:START
+    if (this.reason === "windows-launcher-missing") {
+      return `Windows packaged payload is missing required updater tools: ${(this.missingFiles ?? []).join(", ")}.`;
+    }
     if (this.reason === "license-notices-missing") {
       return this.missingFiles === undefined
         ? "The packaged open source license list could not be checked."
@@ -1342,6 +1346,10 @@ export const WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/cursor-sdk/**/*",
   "!apps/desktop/prod-resources/cursor-sdk",
   "!apps/desktop/prod-resources/cursor-sdk/**/*",
+  "!apps/desktop/resources/windows-launcher",
+  "!apps/desktop/resources/windows-launcher/**/*",
+  "!apps/desktop/prod-resources/windows-launcher",
+  "!apps/desktop/prod-resources/windows-launcher/**/*",
 ] as const;
 
 // Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal
@@ -4768,6 +4776,27 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles: missingSyncTexFiles,
     });
   }
+  // SCIENT-FORK:START — require both the stable Windows launcher and arch-matched 7z.exe extractor.
+  const windowsLauncherFiles = [
+    "windows-launcher/scient-win-launcher.exe",
+    "windows-launcher/7z.exe",
+    "windows-launcher/7z.dll",
+    "windows-launcher/LICENSE.7zip",
+  ];
+  const missingWindowsLauncherFiles: string[] = [];
+  for (const file of windowsLauncherFiles) {
+    if (!(yield* isFile(path.join(resourcesDir, file)))) {
+      missingWindowsLauncherFiles.push(file);
+    }
+  }
+  if (missingWindowsLauncherFiles.length > 0) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "windows-launcher-missing",
+      packagedAppDir,
+      missingFiles: missingWindowsLauncherFiles,
+    });
+  }
+  // SCIENT-FORK:END
 
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
@@ -5320,36 +5349,18 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     );
   }
   if (options.platform === "win") {
-    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
-    const rustTarget =
-      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
-    yield* fs.makeDirectory(launcherDestination, { recursive: true });
-    const builtLauncher = path.join(
-      repoRoot,
-      "native/windows-launcher/target",
-      rustTarget,
-      "release/scient-win-launcher.exe",
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-windows-update-tools.ts"),
+          `--arch=${options.arch === "arm64" ? "arm64" : "x64"}`,
+          `--destination=${path.join(stageResourcesDir, "windows-launcher")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: `stage Windows launcher and 7-Zip (${options.arch})`, verbose: options.verbose },
     );
-    if (!(yield* fs.exists(builtLauncher))) {
-      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
-      const spawnCmd = yield* resolveSpawnCommand("cargo", [
-        ...cargoSubcommand,
-        "--release",
-        "--manifest-path",
-        launcherManifest,
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
-          cwd: repoRoot,
-          shell: spawnCmd.shell,
-        }),
-        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
-      );
-    }
-    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
   }
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
@@ -5420,52 +5431,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         stderrTail: cause instanceof Error ? cause.message : String(cause),
       }),
   });
-  if (options.platform === "mac") {
-    yield* runCommand(
-      ChildProcess.make(
-        process.execPath,
-        [
-          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
-          `--arch=${options.arch}`,
-          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
-        ],
-        { cwd: repoRoot },
-      ),
-      { label: "stage macOS update helper", verbose: options.verbose },
-    );
-  }
-  if (options.platform === "win") {
-    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
-    const rustTarget =
-      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
-    yield* fs.makeDirectory(launcherDestination, { recursive: true });
-    const builtLauncher = path.join(
-      repoRoot,
-      "native/windows-launcher/target",
-      rustTarget,
-      "release/scient-win-launcher.exe",
-    );
-    if (!(yield* fs.exists(builtLauncher))) {
-      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
-      const spawnCmd = yield* resolveSpawnCommand("cargo", [
-        ...cargoSubcommand,
-        "--release",
-        "--manifest-path",
-        launcherManifest,
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
-          cwd: repoRoot,
-          shell: spawnCmd.shell,
-        }),
-        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
-      );
-    }
-    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
-  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -5804,52 +5769,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       delete buildEnv[key];
     }
   }
-  if (options.platform === "mac") {
-    yield* runCommand(
-      ChildProcess.make(
-        process.execPath,
-        [
-          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
-          `--arch=${options.arch}`,
-          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
-        ],
-        { cwd: repoRoot },
-      ),
-      { label: "stage macOS update helper", verbose: options.verbose },
-    );
-  }
-  if (options.platform === "win") {
-    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
-    const rustTarget =
-      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
-    yield* fs.makeDirectory(launcherDestination, { recursive: true });
-    const builtLauncher = path.join(
-      repoRoot,
-      "native/windows-launcher/target",
-      rustTarget,
-      "release/scient-win-launcher.exe",
-    );
-    if (!(yield* fs.exists(builtLauncher))) {
-      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
-      const spawnCmd = yield* resolveSpawnCommand("cargo", [
-        ...cargoSubcommand,
-        "--release",
-        "--manifest-path",
-        launcherManifest,
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
-          cwd: repoRoot,
-          shell: spawnCmd.shell,
-        }),
-        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
-      );
-    }
-    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
-  }
   if (options.platform === "linux") {
     // fpm uses system xz through tar; threading cuts compression time on many-core runners.
     buildEnv.XZ_DEFAULTS = "-T0";
@@ -6048,52 +5967,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         stderrTail: "Qualified preview DLL missing from packaged resources.",
       });
     }
-  }
-  if (options.platform === "mac") {
-    yield* runCommand(
-      ChildProcess.make(
-        process.execPath,
-        [
-          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
-          `--arch=${options.arch}`,
-          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
-        ],
-        { cwd: repoRoot },
-      ),
-      { label: "stage macOS update helper", verbose: options.verbose },
-    );
-  }
-  if (options.platform === "win") {
-    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
-    const rustTarget =
-      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
-    yield* fs.makeDirectory(launcherDestination, { recursive: true });
-    const builtLauncher = path.join(
-      repoRoot,
-      "native/windows-launcher/target",
-      rustTarget,
-      "release/scient-win-launcher.exe",
-    );
-    if (!(yield* fs.exists(builtLauncher))) {
-      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
-      const spawnCmd = yield* resolveSpawnCommand("cargo", [
-        ...cargoSubcommand,
-        "--release",
-        "--manifest-path",
-        launcherManifest,
-        "--target",
-        rustTarget,
-      ]);
-      yield* runCommand(
-        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
-          cwd: repoRoot,
-          shell: spawnCmd.shell,
-        }),
-        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
-      );
-    }
-    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
   }
   if (options.platform === "linux") {
     yield* validateLinuxPackagedPayload({ stageDistDir, verbose: options.verbose });

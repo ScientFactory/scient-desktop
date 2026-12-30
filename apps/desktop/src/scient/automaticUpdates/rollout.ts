@@ -21,13 +21,15 @@ export interface PlatformRolloutPolicy {
   readonly requirePreparedForRestart: boolean;
 }
 
+// Every platform defaults OFF until quiet fast activation is proven by signed native qualification.
+// Opt in per platform for qualification or progressive rollout via SCIENT_BACKGROUND_UPDATE_PLATFORMS
+// (and optional SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT).
 const DEFAULT_BACKGROUND_IDLE_ROLLOUT: Readonly<Record<RolloutPlatformKey, PlatformRolloutPolicy>> =
   {
-    "mac-arm64": { enabled: true, rolloutPercent: 100, requirePreparedForRestart: true },
-    "mac-x64": { enabled: true, rolloutPercent: 100, requirePreparedForRestart: true },
-    "win-x64": { enabled: true, rolloutPercent: 100, requirePreparedForRestart: true },
-    "win-arm64": { enabled: true, rolloutPercent: 100, requirePreparedForRestart: true },
-    // Linux AppImage/deb swaps are not yet proven for zero-focus-theft quiet background relaunch.
+    "mac-arm64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
+    "mac-x64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
+    "win-x64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
+    "win-arm64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
     "linux-x64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
     "linux-arm64": { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
     other: { enabled: false, rolloutPercent: 0, requirePreparedForRestart: true },
@@ -80,9 +82,11 @@ export function evaluateBackgroundIdleRollout(input: {
   const requirePreparedForRestart =
     override?.requirePreparedForRestart ?? base.requirePreparedForRestart;
 
-  // Environment kill-switch / progressive canary percentage overrides.
+  // Environment kill-switch / explicit opt-in / progressive canary percentage overrides.
   const env = input.env ?? {};
   const rawPlatforms = env.SCIENT_BACKGROUND_UPDATE_PLATFORMS;
+  const rawPercent = env.SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT;
+  let explicitPlatformOptIn = false;
   if (rawPlatforms !== undefined) {
     const trimmed = rawPlatforms.trim().toLowerCase();
     if (trimmed === "none" || trimmed === "off" || trimmed === "0") {
@@ -93,14 +97,21 @@ export function evaluateBackgroundIdleRollout(input: {
       .map((entry) => entry.trim())
       .filter(Boolean);
     enabled = allowlist.includes(platformKey) || allowlist.includes("all");
+    explicitPlatformOptIn = enabled;
   }
 
-  const rawPercent = env.SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT;
   if (rawPercent !== undefined && rawPercent.trim().length > 0) {
     const parsed = Number(rawPercent.trim());
     if (Number.isFinite(parsed)) {
       rolloutPercent = Math.max(0, Math.min(100, Math.floor(parsed)));
     }
+  } else if (
+    explicitPlatformOptIn &&
+    rolloutPercent === 0 &&
+    override?.rolloutPercent === undefined
+  ) {
+    // Explicit platform opt-in (e.g. qualification run) enables 100% unless capped by rolloutPercent.
+    rolloutPercent = 100;
   }
 
   if (!enabled) {

@@ -202,9 +202,9 @@ describe("SidebarUpdateReadyCard", () => {
       .poll(() => screen.container.querySelector("[data-scient-update-ready-card]"))
       .toBeNull();
 
-    // Once user blurs the editor, next foreground return surfaces the card cleanly.
+    // Blurring the composer reveals the deferred qualifying return immediately without requiring
+    // another foreground-return transition (fixes composer focus permanently suppressing the card).
     composer.blur();
-    fixture.triggerForegroundReturn(10_000, FIXED_NOW + 5_000);
     await expect
       .poll(() => screen.container.querySelector("[data-scient-update-ready-card]"))
       .not.toBeNull();

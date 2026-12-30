@@ -1,3 +1,4 @@
+import * as NodeURL from "node:url";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Deferred from "effect/Deferred";
@@ -64,7 +65,9 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 // event is captured from module load.
 import {
   captureConversationFileOpens,
+  enqueueOpenedConversationFile,
   installConversationFileOpening,
+  setConversationFileUpdateInterceptor,
 } from "../scient/conversationImport/openedConversationFiles.ts";
 
 captureConversationFileOpens();
@@ -511,8 +514,60 @@ const startup = Effect.gen(function* () {
   const coordinator = yield* Effect.serviceOption(
     DesktopUpdateCoordinator.DesktopUpdateCoordinator,
   );
+  const replayContext = yield* Effect.context<
+    DesktopWebLinks.DesktopWebLinks | DesktopWindow.DesktopWindow
+  >();
+  const replayQueuedActivations = Effect.fn("desktop.app.replayQueuedActivations")(function* (
+    queued: ReadonlyArray<PendingUpdateActivation>,
+  ) {
+    if (queued.length === 0) return;
+    const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
+    let wantsActivate = false;
+    for (const item of queued) {
+      if (item.kind === "open-url" && item.value) {
+        yield* webLinks.receive(item.value).pipe(Effect.ignore);
+        wantsActivate = true;
+      } else if (item.kind === "open-file" && item.value) {
+        if (item.value.toLowerCase().endsWith(".scic")) {
+          // Route `.scic` conversation archives through the real conversation review/import flow.
+          enqueueOpenedConversationFile(item.value);
+        } else {
+          yield* webLinks.receive(NodeURL.pathToFileURL(item.value).href).pipe(Effect.ignore);
+        }
+        wantsActivate = true;
+      } else if (item.kind === "activate") {
+        wantsActivate = true;
+      }
+    }
+    if (wantsActivate) {
+      yield* desktopWindow.activate.pipe(Effect.ignore);
+    }
+  });
+  let adoptedWindowlessQuietRelaunch = false;
   if (Option.isSome(coordinator)) {
-    yield* coordinator.value.registerPowerListeners;
+    const coord = coordinator.value;
+    yield* coord.registerPowerListeners;
+    if (coord.registerCancelReplay) {
+      yield* coord.registerCancelReplay((activations) =>
+        replayQueuedActivations(activations).pipe(Effect.provide(replayContext)),
+      );
+    }
+    // Divert `.scic` opens during an active install into the session so they replay on target.
+    const appContext = yield* Effect.context<never>();
+    setConversationFileUpdateInterceptor((filePath) => {
+      if (!Effect.runSyncWith(appContext)(coord.hasActiveSession)) return false;
+      void Effect.runPromiseWith(appContext)(
+        coord
+          .recordActivation(
+            { kind: "open-file", value: filePath, source: "open-file" },
+            { revealProgress: true },
+          )
+          .pipe(Effect.ignore),
+      );
+      return true;
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => setConversationFileUpdateInterceptor(null)));
     const launchArgs = yield* HostProcess.Arguments;
     const schemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
     const initialActivations: Array<Omit<PendingUpdateActivation, "receivedAt">> = [];
@@ -523,17 +578,21 @@ const startup = Effect.gen(function* () {
         initialActivations.push({ kind: "open-file", value: arg, source: "launch-argv" });
       }
     }
-    const coordination = yield* coordinator.value.coordinateLaunch(initialActivations);
+    const coordination = yield* coord.coordinateLaunch(initialActivations);
     if (coordination.action === "wait-and-exit") {
       yield* electronApp.exit(0);
       return;
     }
+    const desktopWindow = yield* DesktopWindow.DesktopWindow;
     if (coordination.adoptedSession !== null) {
-      const quietMode = yield* coordinator.value.quietRelaunchMode;
+      const quietMode = yield* coord.quietRelaunchMode;
       if (quietMode !== null) {
-        yield* (yield* DesktopWindow.DesktopWindow).setQuietRelaunchMode(quietMode);
+        adoptedWindowlessQuietRelaunch = quietMode === "windowless";
+        yield* desktopWindow.setQuietRelaunchMode(quietMode);
       }
-      yield* coordinator.value.updateStage("starting-backend");
+      yield* coord.updateStage("starting-backend");
+    } else if (launchArgs.includes("--scient-quiet-relaunch")) {
+      yield* desktopWindow.setQuietRelaunchMode("unfocused-background");
     }
   }
   // SCIENT-FORK:END
@@ -576,28 +635,13 @@ const startup = Effect.gen(function* () {
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
-  // SCIENT-FORK:START — replay any links/files/activations captured while an update was in flight.
+  // SCIENT-FORK:START — complete windowless quiet update health & replay queued activations.
   if (Option.isSome(coordinator)) {
-    const queued = yield* coordinator.value.drainPendingActivations;
-    if (queued.length > 0) {
-      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
-      const desktopWindow = yield* DesktopWindow.DesktopWindow;
-      let wantsActivate = false;
-      for (const item of queued) {
-        if (item.kind === "open-url" && item.value) {
-          yield* webLinks.receive(item.value).pipe(Effect.ignore);
-          wantsActivate = true;
-        } else if (item.kind === "open-file" && item.value) {
-          yield* webLinks.receive(`file://${encodeURI(item.value)}`).pipe(Effect.ignore);
-          wantsActivate = true;
-        } else if (item.kind === "activate") {
-          wantsActivate = true;
-        }
-      }
-      if (wantsActivate) {
-        yield* desktopWindow.activate.pipe(Effect.ignore);
-      }
+    if (adoptedWindowlessQuietRelaunch && Option.isSome(backgroundPrep)) {
+      yield* Effect.forkDetach(backgroundPrep.value.confirmRunningVersionHealthy);
     }
+    const queued = yield* coordinator.value.drainPendingActivations;
+    yield* replayQueuedActivations(queued);
   }
   // SCIENT-FORK:END
 }).pipe(Effect.withSpan("desktop.startup"));

@@ -128,6 +128,13 @@ describe("WindowsUpdateStaging", () => {
           targetVersion: "0.6.26",
           migrationGuard: guard,
         }),
+      ).toBe(false);
+      expect(
+        canRollbackAcrossMigrations({
+          previousVersion: "0.6.25",
+          targetVersion: "0.6.26",
+          migrationGuard: guard && { ...guard, writtenByAppVersion: "0.6.26" },
+        }),
       ).toBe(true);
     } finally {
       await NodeFSP.rm(stateDir, { recursive: true, force: true });

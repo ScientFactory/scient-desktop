@@ -173,7 +173,9 @@ const make = Effect.gen(function* () {
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const nowMs = yield* Clock.currentTimeMillis;
-  const machine = new ScientActivityStateMachine(nowMs, true);
+  // Start conservatively in background until a visible, non-minimized window actually takes focus
+  // (critical for quiet/windowless/hidden relaunches so inactivity tracking never stalls).
+  const machine = new ScientActivityStateMachine(nowMs, false);
   const returns = yield* PubSub.sliding<ForegroundReturnEvent>(8);
   const registered = yield* Ref.make(false);
 
@@ -188,7 +190,9 @@ const make = Effect.gen(function* () {
 
   const syncFocusedWindow = Effect.gen(function* () {
     const appWindows = yield* electronWindow.appWindows;
-    const focused = appWindows.find((win) => !win.isDestroyed() && win.isFocused());
+    const focused = appWindows.find(
+      (win) => !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused(),
+    );
     const now = yield* Clock.currentTimeMillis;
     if (focused) {
       yield* emitReturn(machine.noteWindowFocus(focused.id, now));
@@ -201,10 +205,48 @@ const make = Effect.gen(function* () {
     if (yield* Ref.getAndSet(registered, true)) return;
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
 
+    yield* syncFocusedWindow;
+
+    yield* electronApp.on(
+      "browser-window-created",
+      (
+        _event: unknown,
+        window: {
+          readonly id?: number;
+          readonly on?: (ev: string, listener: () => void) => void;
+        },
+      ) => {
+        if (!window || typeof window.id !== "number" || typeof window.on !== "function") return;
+        const windowId = window.id;
+        const markWindowAway = () => {
+          runFork(
+            Clock.currentTimeMillis.pipe(
+              Effect.map((now) => {
+                machine.noteWindowBlurOrClose(windowId, now);
+              }),
+            ),
+          );
+        };
+        window.on("minimize", markWindowAway);
+        window.on("hide", markWindowAway);
+        window.on("closed", markWindowAway);
+      },
+    );
     yield* electronApp.on(
       "browser-window-focus",
-      (_event: unknown, window: { readonly id?: number; readonly isDestroyed?: () => boolean }) => {
+      (
+        _event: unknown,
+        window: {
+          readonly id?: number;
+          readonly isDestroyed?: () => boolean;
+          readonly isVisible?: () => boolean;
+          readonly isMinimized?: () => boolean;
+        },
+      ) => {
         if (!window || typeof window.id !== "number") return;
+        if (window.isDestroyed?.() || window.isVisible?.() === false || window.isMinimized?.()) {
+          return;
+        }
         const windowId = window.id;
         runFork(
           Clock.currentTimeMillis.pipe(
@@ -244,6 +286,18 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+    });
+    yield* electronApp.on("did-resign-active", () => {
+      runFork(
+        Clock.currentTimeMillis.pipe(
+          Effect.map((now) => {
+            machine.noteAllWindowsBackgrounded(now);
+          }),
+        ),
+      );
+    });
+    yield* electronApp.on("did-become-active", () => {
+      runFork(syncFocusedWindow);
     });
     yield* powerMonitor.onSimpleEvent("suspend", () => {
       runFork(

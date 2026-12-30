@@ -25,22 +25,33 @@ describe("automaticUpdates rollout gate", () => {
     expect(b1).toBeLessThan(100);
   });
 
-  it("gates Linux off by default and requires preparedForRestart on macOS/Windows", () => {
-    expect(
-      evaluateBackgroundIdleRollout({
-        platform: "linux",
-        arch: "x64",
-        bucket: 0,
-        preparedForRestart: true,
-      }),
-    ).toMatchObject({ allowed: false, reason: "platform-disabled" });
+  it("defaults OFF across all platforms until explicitly opted in for qualified platforms", () => {
+    for (const [platform, arch] of [
+      ["darwin", "arm64"],
+      ["darwin", "x64"],
+      ["win32", "x64"],
+      ["win32", "arm64"],
+      ["linux", "x64"],
+    ] as const) {
+      expect(
+        evaluateBackgroundIdleRollout({
+          platform,
+          arch,
+          bucket: 0,
+          preparedForRestart: true,
+        }),
+      ).toMatchObject({ allowed: false, reason: "platform-disabled" });
+    }
+  });
 
+  it("requires preparedForRestart even when a platform is explicitly enabled", () => {
     expect(
       evaluateBackgroundIdleRollout({
         platform: "darwin",
         arch: "arm64",
         bucket: 10,
         preparedForRestart: false,
+        env: { SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64" },
       }),
     ).toMatchObject({ allowed: false, reason: "unprepared-fast-activation" });
 
@@ -50,6 +61,7 @@ describe("automaticUpdates rollout gate", () => {
         arch: "arm64",
         bucket: 10,
         preparedForRestart: true,
+        env: { SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64" },
       }),
     ).toMatchObject({ allowed: true, platformKey: "mac-arm64" });
 
@@ -59,6 +71,7 @@ describe("automaticUpdates rollout gate", () => {
         arch: "x64",
         bucket: 50,
         preparedForRestart: true,
+        env: { SCIENT_BACKGROUND_UPDATE_PLATFORMS: "win-x64" },
       }),
     ).toMatchObject({ allowed: true, platformKey: "win-x64" });
   });
@@ -70,7 +83,10 @@ describe("automaticUpdates rollout gate", () => {
         arch: "arm64",
         bucket: 24,
         preparedForRestart: true,
-        env: { SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "25" },
+        env: {
+          SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64",
+          SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "25",
+        },
       }),
     ).toMatchObject({ allowed: true });
 
@@ -80,7 +96,10 @@ describe("automaticUpdates rollout gate", () => {
         arch: "arm64",
         bucket: 25,
         preparedForRestart: true,
-        env: { SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "25" },
+        env: {
+          SCIENT_BACKGROUND_UPDATE_PLATFORMS: "mac-arm64",
+          SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "25",
+        },
       }),
     ).toMatchObject({ allowed: false, reason: "outside-rollout-bucket" });
 
@@ -90,7 +109,10 @@ describe("automaticUpdates rollout gate", () => {
         arch: "x64",
         bucket: 0,
         preparedForRestart: true,
-        env: { SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "0" },
+        env: {
+          SCIENT_BACKGROUND_UPDATE_PLATFORMS: "win-x64",
+          SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT: "0",
+        },
       }),
     ).toMatchObject({ allowed: false, reason: "kill-switch" });
 

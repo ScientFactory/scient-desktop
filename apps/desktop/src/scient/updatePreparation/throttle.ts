@@ -30,8 +30,8 @@ export interface PreparationResourceSample {
   readonly freeDiskBytes: number | null;
   /** Estimated unpacked payload size in bytes (used to compute safe disk headroom). */
   readonly estimatedPayloadBytes: number;
-  /** Number of active Compute / analysis runs currently executing. */
-  readonly activeComputeCount: number;
+  /** Number of active Compute / analysis runs currently executing, or null when unknown (fail closed). */
+  readonly activeComputeCount: number | null;
   /** True when the user explicitly consented (click) — only hard disk safety still blocks. */
   readonly urgentConsented?: boolean;
 }
@@ -77,7 +77,7 @@ export function evaluatePreparationThrottle(
     return { allowed: true, priority: "normal" };
   }
 
-  if (sample.activeComputeCount > 0) {
+  if (sample.activeComputeCount === null || sample.activeComputeCount > 0) {
     return {
       allowed: false,
       reason: "active-compute",

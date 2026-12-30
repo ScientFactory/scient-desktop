@@ -26,14 +26,16 @@ export interface StagedMacRelease {
 
 export interface MacFastActivator {
   readonly canActivate: (staged: StagedMacRelease) => Promise<boolean>;
-  readonly activate: (staged: StagedMacRelease, relaunch: boolean) => void;
+  /** Spawns detached native helper and initiates authorized quit. Returns false if helper could not launch. */
+  readonly activate: (staged: StagedMacRelease, relaunch: boolean) => boolean;
 }
 // SCIENT-FORK:END
 
 /** Electron's native preparation arms install-on-quit, so prepare is called only after consent. */
 export class MacUpdatePreparation {
   readonly #native: NativeUpdater;
-  readonly #fastActivator: MacFastActivator | undefined;
+  #fastActivator: MacFastActivator | undefined;
+  #fallbackProgressLauncher: ((version: string, relaunch: boolean) => void) | undefined;
   #receipt: Receipt | undefined;
   #preparation: Preparation | undefined;
   // SCIENT-FORK:START — reversible stage vs consented fast-activation authorization.
@@ -45,6 +47,18 @@ export class MacUpdatePreparation {
     this.#native = native;
     this.#fastActivator = fastActivator;
   }
+
+  // SCIENT-FORK:START — attach or detach fast activator / fallback progress without discarding receipts.
+  setFastActivator(fastActivator: MacFastActivator | undefined): void {
+    this.#fastActivator = fastActivator;
+  }
+
+  setFallbackProgressLauncher(
+    launcher: ((version: string, relaunch: boolean) => void) | undefined,
+  ): void {
+    this.#fallbackProgressLauncher = launcher;
+  }
+  // SCIENT-FORK:END
 
   get authorizedVersion(): string | null {
     if (this.#authorizedFast !== undefined) return this.#authorizedFast.version;
@@ -220,7 +234,11 @@ export class MacUpdatePreparation {
       if (this.#authorizedFast.version !== expectedVersion || !this.#fastActivator) {
         throw new Error("The authorized update is not natively ready to install.");
       }
-      this.#fastActivator.activate(this.#authorizedFast, relaunch);
+      const started = this.#fastActivator.activate(this.#authorizedFast, relaunch);
+      if (!started) {
+        this.#authorizedFast = undefined;
+        throw new Error("The native macOS update helper could not be launched.");
+      }
       return;
     }
     const preparation = this.#preparation;
@@ -231,7 +249,11 @@ export class MacUpdatePreparation {
     ) {
       throw new Error("The authorized update is not natively ready to install.");
     }
-    // SCIENT-FORK: normal quit continues through DesktopLifecycle.
-    if (relaunch) this.#native.quitAndInstall();
+    // SCIENT-FORK: normal quit continues through DesktopLifecycle; visible Squirrel fallback
+    // spawns the detached native progress helper before Electron exits.
+    if (relaunch) {
+      this.#fallbackProgressLauncher?.(expectedVersion, true);
+      this.#native.quitAndInstall();
+    }
   }
 }

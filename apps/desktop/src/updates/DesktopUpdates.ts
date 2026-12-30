@@ -56,7 +56,10 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopUpdateOutcomes from "../scient/updateOutcomes/DesktopUpdateOutcomes.ts";
 import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
-import type { QuietRelaunchWindowMode } from "../scient/updateCoordination/session.ts";
+import {
+  readUpdateInstallSessionSync,
+  type QuietRelaunchWindowMode,
+} from "../scient/updateCoordination/session.ts";
 // SCIENT-FORK:END
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -158,6 +161,8 @@ interface DesktopPreparedUpdateInstallOptions {
   readonly stop?: Deferred.Deferred<void>;
   /** Asked once the install holds the updater and before it starts; false gives the updater back. */
   readonly admitted?: Effect.Effect<boolean>;
+  /** Wall-clock timestamp captured when the user clicked Restart in the renderer. */
+  readonly clickedAtMs?: number | undefined;
 }
 
 export interface LaunchInstallInputs {
@@ -401,7 +406,7 @@ export class DesktopUpdates extends Context.Service<
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
-      expectedVersion: string,
+      expectedVersion: string | undefined,
       // SCIENT-FORK:START — startup recovery has no loaded app whose work could need saving.
       options?: DesktopPreparedUpdateInstallOptions,
       // SCIENT-FORK:END
@@ -422,6 +427,8 @@ export class DesktopUpdates extends Context.Service<
     readonly dismissReadyCard: (version: string) => Effect.Effect<DesktopUpdateState>;
     /** Records whether a downloaded release is reversibly staged and verified for fast activation. */
     readonly setPreparedForRestart: (version: string | null) => Effect.Effect<void>;
+    /** Resolves the downloaded update file path for `version`, if known and present on disk. */
+    readonly downloadedFileFor?: (version: string) => Effect.Effect<string | null>;
     // SCIENT-FORK:END
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -832,7 +839,14 @@ export const make = Effect.gen(function* () {
   );
   // SCIENT-FORK:END
   const setStateLocked = (state: DesktopUpdateState) =>
-    decorateScientUpdateState(state).pipe(
+    Ref.get(preparedVersionRef).pipe(
+      Effect.flatMap((prepared) =>
+        Option.isSome(prepared) &&
+        (state.downloadedVersion === null || prepared.value !== state.downloadedVersion)
+          ? Ref.set(preparedVersionRef, Option.none())
+          : Effect.void,
+      ),
+      Effect.andThen(decorateScientUpdateState(state)),
       Effect.tap((decorated) =>
         Ref.set(updateStateRef, decorated).pipe(
           Effect.andThen(
@@ -2057,7 +2071,26 @@ export const make = Effect.gen(function* () {
           });
           // SCIENT-FORK:END
           const quitting = automatic?.reason === "quit";
-          const admissionStartedAt = performance.now();
+          // SCIENT-FORK:START — recheck automatic safety right after acquiring admission and BEFORE
+          // recording an install attempt, creating a session, or interrupting active work.
+          if (automatic && !(yield* stillSafe)) {
+            yield* finishUpdateAction("install");
+            return {
+              accepted: false,
+              completed: false,
+              failed: false,
+              ...(workVeto ? { quitFallback: "confirm" as const } : {}),
+            };
+          }
+          const admissionWallMs = yield* Clock.currentTimeMillis;
+          const admissionMonoMs = performance.now();
+          const clickAnchorWallMs =
+            options?.clickedAtMs !== undefined &&
+            Number.isFinite(options.clickedAtMs) &&
+            options.clickedAtMs <= admissionWallMs &&
+            admissionWallMs - options.clickedAtMs <= 30_000
+              ? options.clickedAtMs
+              : admissionWallMs;
           const preparedForRestart =
             Option.getOrNull(yield* Ref.get(preparedVersionRef)) === targetVersion;
           // SCIENT-FORK: the attempt starts at consent, so a failed native preparation counts.
@@ -2068,24 +2101,51 @@ export const make = Effect.gen(function* () {
           // SCIENT-FORK:START — show independent visible progress immediately (<100ms) on explicit
           // restarts; keep silent on ordinary Quit and quiet background installs until reopened.
           const preserveQuietRelaunch = automatic?.preserveQuietRelaunch === true;
+          const wantVisibleProgress = !quitting && !preserveQuietRelaunch;
           const attemptTimestamp = yield* Clock.currentTimeMillis;
+          const attemptId = installAttemptRef ?? `${targetVersion}-${attemptTimestamp}`;
+          let ackConfirmedVisible = false;
           yield* withCoordinator((c) =>
             c
               .beginSession({
-                attemptId: installAttemptRef ?? `${targetVersion}-${attemptTimestamp}`,
+                attemptId,
                 targetVersion,
                 installMode: automatic?.reason ?? "click",
                 reopenAfterInstall: !quitting,
-                visibleProgress: !quitting && !preserveQuietRelaunch,
+                visibleProgress: wantVisibleProgress,
                 preserveQuietRelaunch,
                 ...(automatic?.quietWindowMode !== undefined
                   ? { quietWindowMode: automatic.quietWindowMode }
                   : {}),
               })
-              .pipe(Effect.asVoid),
+              .pipe(
+                Effect.andThen(c.ackConfirmedVisible ?? Effect.succeed(false)),
+                Effect.tap((confirmed) =>
+                  Effect.sync(() => {
+                    ackConfirmedVisible = confirmed;
+                  }),
+                ),
+                Effect.asVoid,
+              ),
           );
-          const clickToAckMs = Math.max(0, Math.round(performance.now() - admissionStartedAt));
-          yield* restartTiming.begin(targetVersion, { preparedForRestart, clickToAckMs });
+          const ackFinishedWallMs = yield* Clock.currentTimeMillis;
+          const clickToAckMs =
+            wantVisibleProgress && ackConfirmedVisible
+              ? Math.max(
+                  0,
+                  Math.round(
+                    options?.clickedAtMs !== undefined
+                      ? ackFinishedWallMs - clickAnchorWallMs
+                      : performance.now() - admissionMonoMs,
+                  ),
+                )
+              : undefined;
+          yield* restartTiming.begin(targetVersion, {
+            attemptId,
+            preparedForRestart,
+            clickedAtMs: clickAnchorWallMs,
+            ...(clickToAckMs !== undefined ? { clickToAckMs } : {}),
+          });
           // SCIENT-FORK:END
           yield* updateState((state) => ({
             ...state,
@@ -2300,7 +2360,11 @@ export const make = Effect.gen(function* () {
           // closed: the update installs as at any Quit, without reopening Scient. Decided with
           // nothing left to await before the installer starts.
           const quitTookOver = automatic?.reason === "launch" && (yield* shutdownRequested);
-          if (quitTookOver) {
+          const liveSession = Option.isSome(coordinator)
+            ? readUpdateInstallSessionSync(coordinator.value.sessionPath)
+            : null;
+          const explicitReopenRequested = liveSession?.explicitReopenRequested === true;
+          if (quitTookOver && !explicitReopenRequested) {
             yield* removeUpdateRestartMarker;
             yield* withCoordinator((c) =>
               c.updateStage("installing", { reopenAfterInstall: false, visibleProgress: false }),
@@ -2308,12 +2372,14 @@ export const make = Effect.gen(function* () {
             yield* logUpdaterInfo("Quit took over the launch update install", { targetVersion });
           }
           // SCIENT-FORK:END
+          const effectiveForceRunAfter =
+            (automatic?.reason !== "quit" && !quitTookOver) || explicitReopenRequested;
           yield* electronUpdater
             .quitAndInstall({
               expectedVersion: targetVersion,
               isSilent: true,
-              // SCIENT-FORK: ordinary Quit must leave the app closed.
-              isForceRunAfter: automatic?.reason !== "quit" && !quitTookOver,
+              // SCIENT-FORK: ordinary Quit leaves the app closed unless the user explicitly reopened it.
+              isForceRunAfter: effectiveForceRunAfter,
             })
             .pipe(Effect.ensuring(Ref.set(handingOffRef, false)));
           return { accepted: true, completed: false, failed: false };
@@ -3332,12 +3398,41 @@ export const make = Effect.gen(function* () {
       version: string | null,
     ) {
       yield* Ref.set(preparedVersionRef, Option.fromNullishOr(version));
-      yield* updateState((current) => ({
-        ...current,
-        ...(current.downloadedVersion !== null && version === current.downloadedVersion
-          ? { preparedForRestart: true }
-          : {}),
-      }));
+      yield* updateState((current) => {
+        const wantPrepared =
+          current.downloadedVersion !== null &&
+          version !== null &&
+          version === current.downloadedVersion;
+        const hasPrepared = current.preparedForRestart === true;
+        if (wantPrepared === hasPrepared) return current;
+        if (wantPrepared) return { ...current, preparedForRestart: true };
+        const { preparedForRestart: _cleared, ...rest } = current;
+        return rest;
+      });
+    }),
+    downloadedFileFor: Effect.fn("DesktopUpdates.downloadedFileFor")(function* (version: string) {
+      const state = yield* Ref.get(updateStateRef);
+      if (state.downloadedVersion === version) {
+        const direct = yield* Ref.get(downloadedFileRef);
+        if (Option.isSome(direct)) {
+          const exists = yield* fileSystem
+            .exists(direct.value)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (exists) return direct.value;
+        }
+      }
+      const ready = yield* Ref.get(readyRecordRef);
+      if (
+        Option.isSome(ready) &&
+        ready.value.version === version &&
+        ready.value.downloadedFile !== undefined
+      ) {
+        const exists = yield* fileSystem
+          .exists(ready.value.downloadedFile)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (exists) return ready.value.downloadedFile;
+      }
+      return null;
     }),
     // SCIENT-FORK:END
   });

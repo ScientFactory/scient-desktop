@@ -243,5 +243,166 @@ describe.runIf(HostProcess.Platform.defaultValue() === "darwin")(
         await NodeFSP.rm(scratch, { recursive: true, force: true });
       }
     });
+
+    it("relaunches the intact old app on post-exit verification failure and refuses read-only swap", async () => {
+      const scratch = await NodeFSP.mkdtemp(
+        NodePath.join(NodeOS.tmpdir(), "scient-mac-helper-recovery-"),
+      );
+      try {
+        const helperDir = NodePath.join(scratch, "helper");
+        const { executable: helperPath } = await stageMacUpdateHelper({
+          arch: HostProcess.Architecture.defaultValue() === "x64" ? "x64" : "arm64",
+          destination: helperDir,
+        });
+        const installDir = NodePath.join(scratch, "Applications");
+        const stageDir = NodePath.join(scratch, "staged");
+        const baseDir = NodePath.join(scratch, "base");
+        const markerPath = NodePath.join(scratch, "old-app-relaunched.txt");
+        await NodeFSP.mkdir(installDir, { recursive: true });
+        await NodeFSP.mkdir(stageDir, { recursive: true });
+
+        // Build an old 0.6.24 bundle whose executable writes a marker file when relaunched!
+        const currentApp = NodePath.join(installDir, "Scient.app");
+        await NodeFSP.mkdir(NodePath.join(currentApp, "Contents", "MacOS"), { recursive: true });
+        const markerSrc = NodePath.join(scratch, "old-stub.c");
+        await NodeFSP.writeFile(
+          markerSrc,
+          `#include <stdio.h>
+int main(void) {
+  FILE *f = fopen("${markerPath.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}", "w");
+  if (f) { fputs("relaunched-old-0.6.24", f); fclose(f); }
+  return 0;
+}
+`,
+          "utf8",
+        );
+        NodeChildProcess.execFileSync(
+          "cc",
+          [markerSrc, "-o", NodePath.join(currentApp, "Contents", "MacOS", "Scient")],
+          { stdio: "pipe" },
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(currentApp, "Contents", "Info.plist"),
+          `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.scientfactory.scient.recovery</string>
+  <key>CFBundleName</key><string>Scient</string>
+  <key>CFBundleExecutable</key><string>Scient</string>
+  <key>CFBundleShortVersionString</key><string>0.6.24</string>
+  <key>CFBundleVersion</key><string>0.6.24</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>`,
+          "utf8",
+        );
+        NodeChildProcess.execFileSync(
+          "codesign",
+          ["--force", "--deep", "--sign", "-", currentApp],
+          {
+            stdio: "pipe",
+          },
+        );
+
+        // Build mismatched staged bundle (says 0.6.25, apply expects 0.6.28!).
+        const wrongStagedApp = await createSyntheticAppBundle({
+          dir: stageDir,
+          bundleId: "com.scientfactory.scient.recovery",
+          version: "0.6.25",
+          adHocSign: true,
+        });
+
+        // Permission preflight refuses read-only target bundle.
+        await NodeFSP.chmod(currentApp, 0o555);
+        expect(
+          await canFastSwapMacBundle({
+            helperPath,
+            targetAppPath: currentApp,
+            stagedAppPath: wrongStagedApp,
+          }),
+        ).toBe(false);
+        await NodeFSP.chmod(currentApp, 0o755);
+
+        const sPath = sessionFilePath(baseDir);
+        const fixedNow = 1_700_000_000_000;
+        writeUpdateInstallSessionSync(sPath, {
+          schemaVersion: 1,
+          attemptId: "post-exit-fail-1",
+          fromVersion: "0.6.24",
+          targetVersion: "0.6.28",
+          installMode: "click",
+          stage: "installing",
+          reopenAfterInstall: true,
+          explicitReopenRequested: true,
+          visibleProgress: true,
+          preserveQuietRelaunch: false,
+          startedAt: fixedNow,
+          stageStartedAt: fixedNow,
+          progressUpdatedAt: fixedNow,
+          updatedAt: fixedNow,
+          expiresAt: fixedNow + DESKTOP_UPDATE_SESSION_TTL_MS,
+          ownerPid: 999999,
+          pendingActivations: [],
+        });
+
+        const res = NodeChildProcess.spawnSync(
+          helperPath,
+          [
+            "apply",
+            "--session",
+            sPath,
+            "--target-app",
+            currentApp,
+            "--staged-app",
+            wrongStagedApp,
+            "--expected-version",
+            "0.6.28",
+            "--old-pid",
+            "0",
+            "--reference-app",
+            currentApp,
+            "--no-ui",
+          ],
+          { encoding: "utf8" },
+        );
+        expect(res.status).toBe(1);
+
+        // Session marked failed, old bundle untouched, AND intact old app relaunched!
+        const failedSession = readUpdateInstallSessionSync(sPath);
+        expect(failedSession?.stage).toBe("failed");
+        expect(failedSession?.errorMessage).toContain("Version mismatch");
+        const plistAfter = await NodeFSP.readFile(
+          NodePath.join(currentApp, "Contents", "Info.plist"),
+          "utf8",
+        );
+        expect(plistAfter).toContain("<string>0.6.24</string>");
+
+        // LaunchServices returns before the relaunched process writes its marker.
+        const watcher = NodeFSP.watch(scratch, { signal: AbortSignal.timeout(5000) });
+        try {
+          if (!(await NodeFSP.stat(markerPath).catch(() => null))) {
+            for await (const event of watcher) {
+              if (event.filename === NodePath.basename(markerPath)) break;
+            }
+          }
+          expect((await NodeFSP.stat(markerPath)).isFile()).toBe(true);
+        } finally {
+          await watcher.return?.();
+        }
+
+        // Verify `progress` subcommand exits cleanly once session reaches usable or is removed.
+        writeUpdateInstallSessionSync(sPath, {
+          ...failedSession!,
+          stage: "usable",
+        });
+        const progRes = NodeChildProcess.spawnSync(
+          helperPath,
+          ["progress", "--session", sPath, "--no-ui"],
+          { encoding: "utf8", timeout: 10_000 },
+        );
+        expect(progRes.status).toBe(0);
+      } finally {
+        await NodeFSP.rm(scratch, { recursive: true, force: true });
+      }
+    });
   },
 );

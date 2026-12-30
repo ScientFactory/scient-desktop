@@ -65,7 +65,8 @@ export function macRollbackRecordPath(baseDir: string): string {
 
 /**
  * Checks whether the helper can atomically swap `targetAppPath` without elevation or symlink traps.
- * If not writable (e.g. admin-owned `/Applications/Scient.app`), caller falls back to Squirrel.Mac.
+ * Preflights parent writability, bundle writability, and sticky-bit ownership. If not writable
+ * (e.g. admin-owned `/Applications/Scient.app`), caller falls back to Squirrel.Mac.
  */
 export async function canFastSwapMacBundle(input: {
   readonly helperPath: string;
@@ -82,7 +83,15 @@ export async function canFastSwapMacBundle(input: {
     const parent = NodePath.dirname(input.targetAppPath);
     const parentStat = await NodeFSP.lstat(parent);
     if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) return false;
-    await NodeFSP.access(parent, NodeFS.constants.W_OK);
+    await NodeFSP.access(parent, NodeFS.constants.W_OK | NodeFS.constants.X_OK);
+    await NodeFSP.access(input.targetAppPath, NodeFS.constants.W_OK);
+    if (typeof process.getuid === "function") {
+      const uid = process.getuid();
+      const isSticky = (parentStat.mode & 0o1000) !== 0;
+      if (isSticky && targetStat.uid !== uid && parentStat.uid !== uid && uid !== 0) {
+        return false;
+      }
+    }
     return true;
   } catch {
     return false;
@@ -248,34 +257,75 @@ export function spawnMacFastApplyHelper(input: {
   readonly expectedVersion: string;
   readonly oldPid: number;
   readonly rollbackRecordPath: string;
+  readonly logDir?: string;
   readonly allowUnsigned?: boolean;
   readonly noUi?: boolean;
 }): number | undefined {
-  const args = [
-    "apply",
-    "--session",
-    input.sessionPath,
-    "--target-app",
-    input.targetAppPath,
-    "--staged-app",
-    input.stagedAppPath,
-    "--expected-version",
-    input.expectedVersion,
-    "--old-pid",
-    String(input.oldPid),
-    "--reference-app",
-    input.targetAppPath,
-    "--rollback-record",
-    input.rollbackRecordPath,
-    ...(input.allowUnsigned ? ["--allow-unsigned"] : []),
-    ...(input.noUi ? ["--no-ui"] : []),
-  ];
-  const child = NodeChildProcess.spawn(input.helperPath, args, {
-    detached: true,
-    stdio: "ignore",
-  });
-  child.unref();
-  return child.pid;
+  try {
+    NodeFS.accessSync(input.helperPath, NodeFS.constants.X_OK);
+    const args = [
+      "apply",
+      "--session",
+      input.sessionPath,
+      "--target-app",
+      input.targetAppPath,
+      "--staged-app",
+      input.stagedAppPath,
+      "--expected-version",
+      input.expectedVersion,
+      "--old-pid",
+      String(input.oldPid),
+      "--reference-app",
+      input.targetAppPath,
+      "--rollback-record",
+      input.rollbackRecordPath,
+      ...(input.logDir ? ["--log-dir", input.logDir] : []),
+      ...(input.allowUnsigned ? ["--allow-unsigned"] : []),
+      ...(input.noUi ? ["--no-ui"] : []),
+    ];
+    const child = NodeChildProcess.spawn(input.helperPath, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+    return child.pid;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Spawns the detached native macOS helper in progress-only mode so Squirrel.Mac fallback installs
+ * and post-exit reopens retain a durable native progress and recovery window after Electron exits.
+ */
+export function spawnMacFallbackProgressHelper(input: {
+  readonly helperPath: string;
+  readonly sessionPath: string;
+  readonly fallbackAppPath: string | null;
+  readonly logDir?: string;
+  readonly noUi?: boolean;
+}): number | undefined {
+  try {
+    NodeFS.accessSync(input.helperPath, NodeFS.constants.X_OK);
+    const args = [
+      "progress",
+      "--session",
+      input.sessionPath,
+      ...(input.fallbackAppPath ? ["--fallback-app", input.fallbackAppPath] : []),
+      ...(input.logDir ? ["--log-dir", input.logDir] : []),
+      ...(input.noUi ? ["--no-ui"] : []),
+    ];
+    const child = NodeChildProcess.spawn(input.helperPath, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.on("error", () => {});
+    child.unref();
+    return child.pid;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

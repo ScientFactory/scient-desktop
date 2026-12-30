@@ -76,7 +76,12 @@ export type RestartTimingEvent = {
 export interface RestartTiming {
   readonly begin: (
     targetVersion: string,
-    metadata?: { readonly preparedForRestart?: boolean; readonly clickToAckMs?: number },
+    metadata?: {
+      readonly attemptId?: string;
+      readonly preparedForRestart?: boolean;
+      readonly clickToAckMs?: number;
+      readonly clickedAtMs?: number;
+    },
   ) => Effect.Effect<void>;
   readonly shutdownStarted: Effect.Effect<void>;
   readonly nativeHandoff: Effect.Effect<void>;
@@ -187,18 +192,32 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
     begin: Effect.fn("DesktopRestartTiming.begin")(
       (
         targetVersion: string,
-        metadata?: { readonly preparedForRestart?: boolean; readonly clickToAckMs?: number },
+        metadata?: {
+          readonly attemptId?: string;
+          readonly preparedForRestart?: boolean;
+          readonly clickToAckMs?: number;
+          readonly clickedAtMs?: number;
+        },
       ) =>
         mutex.withPermits(1)(
           Effect.gen(function* () {
             if (attempt !== null) yield* abandon("superseded");
             const now = yield* input.now;
+            // Anchor click-to-usable timing to the renderer click when finite and sane (<= 60s old).
+            const preBeginDeltaMs =
+              metadata?.clickedAtMs !== undefined &&
+              Number.isFinite(metadata.clickedAtMs) &&
+              metadata.clickedAtMs <= now.wall &&
+              now.wall - metadata.clickedAtMs <= 60_000
+                ? now.wall - metadata.clickedAtMs
+                : 0;
+            const confirmedAt = now.wall - preBeginDeltaMs;
             attempt = {
               schemaVersion: 1,
-              attemptId: yield* input.randomId,
+              attemptId: metadata?.attemptId ?? (yield* input.randomId),
               fromVersion: input.appVersion,
               targetVersion,
-              confirmedAt: now.wall,
+              confirmedAt,
               phase: "confirmed",
               ...(metadata?.preparedForRestart !== undefined
                 ? { preparedForRestart: metadata.preparedForRestart }
@@ -207,7 +226,7 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
                 ? { clickToAckMs: metadata.clickToAckMs }
                 : {}),
             };
-            confirmedMonotonic = now.monotonic;
+            confirmedMonotonic = now.monotonic - preBeginDeltaMs;
             launched = false;
             backendAfterLaunch = undefined;
             settling = null;
