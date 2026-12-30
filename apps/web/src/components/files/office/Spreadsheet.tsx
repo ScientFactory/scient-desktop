@@ -4,6 +4,7 @@ import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react"; // SCIENT-FORK
 import { textDirection } from "~/textDirection";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
   normalizeRange,
@@ -177,8 +178,11 @@ export default function Spreadsheet(props: {
     return () => {
       controller.abort();
       picking.current?.abort();
-      void editing?.close(); // SCIENT-FORK
-      engine.close();
+      // SCIENT-FORK: what was asked of the workbook until now is still done.
+      const busy = editing?.busy();
+      void editing?.close();
+      if (busy) void busy.finally(() => engine.close());
+      else engine.close();
     };
   }, [source, view, onDetails, onError, resume, editing]);
   // SCIENT-FORK: `selection` replaces the target's own cell, as a quote's range does.
@@ -920,22 +924,27 @@ function SpreadsheetGrid(props: {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
-      // SCIENT-FORK:START — while editing, going to another sheet does not stop a copy, and pasted into the same
-      // workbook the cells keep their formulas and looks.
-      const signal = editing ? undefined : controller.signal;
-      const read = async () => {
-        const text = await engine.call("copy", { sheet, range: clipped }, signal ? { signal } : {});
-        if (text === undefined) throw new Error("No cells");
-        return text;
-      };
-      const clip = editing
-        ? editing.copying(sheet, clipped, cut, read)
-        : read().then((text) => ({ text, mark: "" }));
-      void copyCells(root.ownerDocument, clip).catch(() => {
-        // SCIENT-FORK:END
-        if (!controller.signal.aborted)
-          setNotice(readMessages()(msg("The selected cells could not be copied.")));
-      });
+      // SCIENT-FORK:START — pasted into the same workbook, the cells keep their formulas and looks. Going to another
+      // sheet does not stop the copy.
+      if (editing) {
+        const read = () => engine.call("copy", { sheet, range: clipped });
+        void copyCells(root.ownerDocument, editing.copying(sheet, clipped, cut, read)).catch(() => {
+          if (!controller.signal.aborted)
+            setNotice(readMessages()(msg("The selected cells could not be copied.")));
+        });
+        return;
+      }
+      // SCIENT-FORK:END
+      void engine
+        .call("copy", { sheet, range: clipped }, { signal: controller.signal })
+        .then((text) => {
+          if (text === undefined) throw new Error("No cells");
+          return writeTextToClipboard(text);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted)
+            setNotice(readMessages()(msg("The selected cells could not be copied.")));
+        });
     };
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
     const offer = (anchorLeft: number | null) => {

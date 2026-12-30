@@ -23,14 +23,21 @@ const paste = async (into: HTMLElement) => {
   return brought;
 };
 
+const whole = (text: string): Clip => ({ text, mark: `${text} whole` });
+const clip = (text: string, coming = Promise.resolve(whole(text))) => ({
+  text: "",
+  mark: text,
+  coming,
+});
+
 describe("cells on the clipboard", () => {
   it("carry their mark with nothing selected, and lose it when anything else is copied", async () => {
     using into = field();
     // A browser lets a page copy only on behalf of someone who just pressed something.
     await userEvent.keyboard("{Shift}");
-    await copyCells(document, Promise.resolve({ text: "1\t2", mark: "mark" }));
+    await copyCells(document, clip("1\t2"));
     expect(document.activeElement).toBe(into.made);
-    expect(await paste(into.made)).toEqual({ text: "1\t2", mark: "mark" });
+    expect(await paste(into.made)).toEqual({ text: "1\t2", mark: "1\t2 whole" });
 
     using other = field();
     other.made.value = "1\t2";
@@ -39,26 +46,35 @@ describe("cells on the clipboard", () => {
     expect(await paste(other.made)).toEqual({ text: "1\t2", mark: "" });
   });
 
-  it("are those copied last, also while they are still on their way", async () => {
+  it("are those copied last, also while they are still being read", async () => {
     using into = field();
     await userEvent.keyboard("{Shift}");
-    await copyCells(document, Promise.resolve({ text: "old", mark: "0" }));
-    const slow = Promise.withResolvers<Clip>();
-    const [first, last] = ["first", "last"].map((text) => ({ text, mark: text }));
+    await copyCells(document, clip("old"));
+    const [first, last] = [Promise.withResolvers<Clip>(), Promise.withResolvers<Clip>()];
     const copying = [
-      copyCells(document, slow.promise),
-      copyCells(document, Promise.resolve(last!)),
+      copyCells(document, clip("first", first.promise)),
+      copyCells(document, clip("last", last.promise)),
     ];
-    const meanwhile = paste(into.made);
-    await copying[1];
-    slow.resolve(first!);
-    await copying[0];
-    expect(await meanwhile).toEqual(last);
-    expect(await paste(into.made)).toEqual(last);
+    const meanwhile = await paste(into.made);
+    expect(meanwhile?.mark).toBe("last");
+    first.resolve(whole("first"));
+    last.resolve(whole("last"));
+    expect(await meanwhile?.coming).toEqual(whole("last"));
+    await Promise.all(copying);
+    expect(await paste(into.made)).toEqual(whole("last"));
+  });
 
-    const failed = copyCells(document, Promise.reject(new Error("stopped")));
-    const nothing = pasted(new DataTransfer());
-    await expect(failed).rejects.toThrow("stopped");
-    expect(await nothing).toBeUndefined();
+  it("give way to anything copied while they are still being read", async () => {
+    using other = field();
+    const slow = Promise.withResolvers<Clip>();
+    await userEvent.keyboard("{Shift}");
+    const copying = copyCells(document, clip("cells", slow.promise));
+    other.made.value = "new";
+    other.made.select();
+    await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+    expect(await paste(other.made)).toEqual({ text: "new", mark: "" });
+    slow.resolve(whole("cells"));
+    await copying;
+    expect(await paste(other.made)).toEqual({ text: "new", mark: "" });
   });
 });

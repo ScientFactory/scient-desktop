@@ -220,9 +220,9 @@ async function unplaced(
 /** Nothing was selected to the end of the sheet. */
 const cut = { rows: false, columns: false };
 const copy = (document: SheetDocument, cells: string) =>
-  document.copying(0, box(cells), cut, async () => "shown");
+  document.copying(0, box(cells), cut, async () => "shown").coming!;
 /** Pastes at a place, and gives what the cells were taken from too. */
-async function paste(document: SheetDocument, clip: Clip | Promise<Clip | undefined>, to: string) {
+async function paste(document: SheetDocument, clip: Clip, to: string) {
   const { top, left } = box(to);
   let cells: CopiedCells["cells"] | undefined;
   const result = await document.paste(clip, (text, copied) => {
@@ -2893,32 +2893,76 @@ describe("steps right after each other", () => {
     expect(cell("B3")).toContain("<f>A3*2</f>");
   });
 
-  it("does what comes after a paste after it, though its cells are still being copied", async () => {
+  const values = (row: number) =>
+    ["A", "B", "C", "D", "E"].map((col) => /<v>(.*)<\/v>/.exec(cell(`${col}${row}`))?.[1] ?? "");
+
+  it("does what comes after a paste after it, though the paste still waits", async () => {
     disk = new Uint8Array(
       makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),
     );
     const document = await open();
-    const slow = Promise.withResolvers<Clip | undefined>();
-    const clip = copy(document, "A1:B1");
-    const pasting = paste(document, slow.promise, "A2:B2");
-    const typed = document.run(enter("A2", "5"));
+    const slow = Promise.withResolvers<Clip>();
+    const elsewhere = {
+      text: "",
+      mark: JSON.stringify({ mark: "other", cut }),
+      coming: slow.promise,
+    };
+    const pasting = paste(document, elsewhere, "A2:A2");
+    const pressed = document.press(undo);
+    const typed = document.run(enter("B2", "5"));
     const next = copy(document, "A2:B2");
-    const saved = document.save();
-    slow.resolve(await clip);
-    expect((await pasting).cells).toEqual({ from: { sheet: 0, box: box("A1:B1") } });
+    slow.resolve({ text: "9", mark: "" });
+    expect((await pasting).result).toMatchObject({ ok: true });
+    await pressed;
     expect(await typed).toMatchObject({ ok: true });
-    await saved;
-    expect([cell("A2"), cell("B2")].map((xml) => /<v>(.*)<\/v>/.exec(xml)?.[1])).toEqual([
-      "5",
-      "2",
-    ]);
-    expect(JSON.parse((await next).mark)).toMatchObject({ rows: [[{ number: 5 }, { number: 2 }]] });
-    const failed = paste(document, Promise.resolve(undefined), "A2:B2");
+    expect(JSON.parse((await next).mark)).toMatchObject({ rows: [[null, { number: 5 }]] });
+    await document.save();
+    expect(values(2)).toEqual(["", "5", "", "", ""]);
+    const failed = { ...elsewhere, coming: Promise.reject(new Error("stopped")) };
+    const refused = paste(document, failed, "A2:B2");
     const after = document.run(enter("A3", "6"));
-    expect((await failed).result).toMatchObject({ ok: false, refused: [{}] });
+    expect((await refused).result).toMatchObject({ ok: false, refused: [{}] });
     expect(await after).toMatchObject({ ok: true });
-    expect(document["commands"]).toHaveLength(3);
     await document.close();
+  });
+
+  it("pastes what was copied, though that is pasted over and other cells are copied since", async () => {
+    disk = new Uint8Array(
+      makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),
+    );
+    const document = await open();
+    const copying = document.copying(0, box("A1:B1"), cut, async () => "shown");
+    const pasting = [paste(document, copying, "B1:C1"), paste(document, copying, "D1:E1")];
+    void copy(document, "F1:F1");
+    await Promise.all(pasting);
+    await document.save();
+    expect(values(1)).toEqual(["1", "1", "2", "1", "2"]);
+    await document.close();
+  });
+
+  it("keeps what waits in its order, though the file is left right after", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
+    const document = await open();
+    const slow = Promise.withResolvers<Clip>();
+    const unread = async () => Promise.reject(new Error("closed"));
+    const copying = document.copying(0, box("A1:A1"), cut, unread);
+    const asked = [
+      paste(document, { text: "", mark: "other", coming: slow.promise }, "D1:D1"),
+      document.run(enter("A1", "7")),
+      paste(document, copying, "B1:B1"),
+    ];
+    const closed = document.close();
+    slow.resolve({ text: "9", mark: "" });
+    await Promise.all([...asked, closed]);
+    expect(document.busy()).toBeUndefined();
+    const again = await open();
+    const under = again.run(enter("E1", "5"));
+    const left = again.close();
+    await Promise.all([under, again.run(enter("E1", "6")), left]);
+    const last = await open();
+    await last.save();
+    await last.close();
+    expect(values(1)).toEqual(["7", "1", "", "9", "6"]);
   });
 });
 

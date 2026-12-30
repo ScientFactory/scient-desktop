@@ -295,7 +295,7 @@ function CellEditor(props: {
       focus: { row: box.bottom, col: box.right },
     }),
   );
-  const paste = useEffectEvent(async (clip: Clip | Promise<Clip | undefined>) => {
+  const paste = useEffectEvent(async (clip: Clip) => {
     const range = grid.range();
     const ran = editing.paste(clip, (text, copied) => pasting(sheet, range, text, copied));
     const result = await told(ran, grid.active());

@@ -53,6 +53,17 @@ export interface CopiedCells {
     | { readonly rows: readonly (readonly SetValue[])[] };
   readonly cut: Cut;
 }
+/** Cells that were copied from this workbook. */
+interface OwnCells {
+  readonly mark: string;
+  readonly sheet: number;
+  readonly box: CellBox;
+  readonly cut: Cut;
+  /** What was in them, unless there are very many. */
+  readonly cells: Promise<readonly CellState[] | undefined> | undefined;
+  /** Whether any of them was edited since. */
+  changed: boolean;
+}
 /** Why there are none. */
 interface Uncopied {
   readonly refused: Refusal;
@@ -749,40 +760,59 @@ export class SheetDocument {
     return entered;
   }
 
-  /** Runs a command from outside the cells, after what is being typed in one. */
-  async press(command: SheetCommand): Promise<void> {
-    if (await this.settled()) await this.run(command);
-  }
-
-  /** A paste that still waits for what was copied. What is done after it waits for it. */
+  /** The last command that has to know something first. What is done after it waits for it. */
   private turn: Promise<unknown> | undefined;
   private inTurn<T>(act: () => Promise<T>): Promise<T> {
     return this.turn ? this.turn.then(act, act) : act();
   }
+  /** Finds out what to do once all before it is done, and does it before anything that is asked for later. */
+  private async takeTurn(
+    find: () => Promise<SheetCommand | Uncopied | undefined>,
+  ): Promise<SheetResult | undefined> {
+    const before = Promise.allSettled(this.running);
+    const act = async (): Promise<SheetResult | undefined> => {
+      await before;
+      const found = await find();
+      if (found && "refused" in found) return { ok: false, refused: [found.refused], count: 1 };
+      return found && this.runNow(found);
+    };
+    const run = act();
+    this.turn = run;
+    this.running.add(run);
+    try {
+      return await run;
+    } finally {
+      this.running.delete(run);
+      if (this.turn === run) this.turn = undefined;
+    }
+  }
 
-  /** Pastes what is on the clipboard, or on its way to it. Nothing is changed if it does not come. */
+  /** Runs a command from outside the cells, after what is being typed in one. */
+  async press(command: SheetCommand): Promise<void> {
+    const entered = this.enterTyping?.();
+    await this.takeTurn(async () => ((await entered) === false ? undefined : command));
+  }
+
+  /** Pastes what is on the clipboard. Cells of this workbook do not have to be read for it first. */
   paste(
-    clip: Clip | Promise<Clip | undefined>,
+    clip: Clip,
     command: (text: string, copied: CopiedCells | undefined) => SheetCommand,
   ): Promise<SheetResult | undefined> {
     const { copied } = this;
-    const before = [...this.running];
-    const paste = async () => {
-      const found = await clip;
-      await Promise.allSettled(before);
-      if (found?.text === "" && found.mark === "") return undefined;
-      const from = found ? await this.source(found.mark, copied) : copyAgain;
-      if (from && "refused" in from)
-        return { ok: false, refused: [from.refused], count: 1 } as const;
-      return this.runNow(command(found?.text ?? "", from));
-    };
-    const run = paste();
-    this.turn = run;
-    this.running.add(run);
-    return run.finally(() => {
-      this.running.delete(run);
-      if (this.turn === run) this.turn = undefined;
+    return this.takeTurn(async () => {
+      const own = copied !== undefined && readMark(clip.mark)?.mark === copied.mark;
+      const found = own || !clip.coming ? clip : await clip.coming.catch(() => undefined);
+      if (!found) return copyAgain;
+      if (found.text === "" && found.mark === "") return undefined;
+      const from = await this.source(found.mark, own ? copied : undefined);
+      return from && "refused" in from ? from : command(found.text, from);
     });
+  }
+
+  /** Until what was asked for so far is done, if there is any. Without the worker it could not be. */
+  busy(): Promise<unknown> | undefined {
+    const asked = [...this.running, ...this.reading];
+    return asked.length > 0 ? Promise.allSettled(asked) : undefined;
   }
 
   run(command: SheetCommand): Promise<SheetResult | undefined> {
@@ -817,13 +847,15 @@ export class SheetDocument {
         return { ok: false, refused: [{ cell: "", reason: failure ?? "" }], count: 1 };
       // The file was left with something still being typed: it is there when the file is opened again.
       this.keep(command);
+      for (const copied of this.copies) copied.changed = true;
       return undefined;
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
     if (!result.ok) return result;
     if (result.box) this.keep(outcome === undefined ? command : { ...command, outcome });
-    if (this.copied && result.box && result.sheet === this.copied.sheet)
-      this.copied.changed ||= touching(result.box, this.copied.box);
+    for (const copied of this.copies)
+      if (result.box && result.sheet === copied.sheet)
+        copied.changed ||= touching(result.box, copied.box);
     this.update({
       canUndo,
       canRedo,
@@ -869,31 +901,31 @@ export class SheetDocument {
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. */
-  private copied:
-    | {
-        readonly mark: string;
-        readonly sheet: number;
-        readonly box: CellBox;
-        readonly cut: Cut;
-        /** What was in them, unless there are very many. */
-        readonly cells: Promise<readonly CellState[] | undefined> | undefined;
-        /** Whether any of them was edited since. */
-        changed: boolean;
-      }
-    | undefined;
+  private copied: OwnCells | undefined;
+  /** That, and those before it that a paste may still be waiting to take. */
+  private readonly copies = new Set<OwnCells>();
+  private readonly reading = new Set<Promise<unknown>>();
   /**
-   * Gives the cells' text and the mark that has to go on the clipboard with it. The mark has the values themselves,
-   * for other workbooks: the text is rounded as the cells show it. All are asked for in one moment, so that no edit
-   * comes in between.
+   * Gives the mark that cells go on the clipboard with, and then their text and, for other workbooks, the values
+   * themselves: the text is rounded as the cells show it. All are asked for in one moment, so that no edit comes in
+   * between.
    */
-  async copying(sheet: number, box: CellBox, cut: Cut, read: () => Promise<string>): Promise<Clip> {
+  copying(sheet: number, box: CellBox, cut: Cut, read: () => Promise<string | undefined>): Clip {
     const mark = this.newId();
     const was = async () => this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
     const now = async () => this.engine?.call("values", { sheet, box }).catch(() => undefined);
     const cells = boxCells(box) > 20_000 ? undefined : this.inTurn(was);
     this.copied = { mark, sheet, box, cut, cells, changed: false };
-    const [text, values] = await this.inTurn(() => Promise.all([read(), now()]));
-    return { text, mark: JSON.stringify({ mark, cut, ...values }) };
+    if (!this.turn) this.copies.clear();
+    this.copies.add(this.copied);
+    const coming = this.inTurn(() => Promise.all([read(), now()])).then(([text, values]) => {
+      if (text === undefined) throw new Error("No cells");
+      return { text, mark: JSON.stringify({ mark, cut, ...values }) };
+    });
+    const reading = Promise.allSettled([coming, cells]);
+    this.reading.add(reading);
+    void reading.then(() => this.reading.delete(reading));
+    return { text: "", mark: JSON.stringify({ mark, cut }), coming };
   }
   /**
    * What the clipboard's mark says was copied: cells of this workbook, with what they held if they were edited since,
@@ -902,11 +934,11 @@ export class SheetDocument {
    */
   private async source(
     marked: string,
-    copied: SheetDocument["copied"],
+    copied: OwnCells | undefined,
   ): Promise<CopiedCells | Uncopied | undefined> {
     if (marked === "") return undefined;
     const mark = readMark(marked);
-    if (copied && copied.mark === mark?.mark) {
+    if (copied) {
       const { cut } = copied;
       const from = { sheet: copied.sheet, box: copied.box };
       if (!copied.changed) return { cells: { from }, cut };
@@ -1432,6 +1464,8 @@ export class SheetDocument {
   private async leave(): Promise<void> {
     this.closed = true;
     this.engine = undefined;
+    // What is only kept from now on comes after the edits that the worker still carries out.
+    if (this.running.size > 0) this.turn = Promise.allSettled(this.running);
     const release = this.unlock;
     this.unlock = undefined;
     // What is still being typed is kept in the same moment, before the file is let go.
