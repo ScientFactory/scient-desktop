@@ -290,7 +290,7 @@ it("keeps what is typed right after a formula out of the sheet it took cells fro
   bar().setSelectionRange(1, bar().value.length);
   tab("Mia's mice").click();
   await shows("1");
-  expect(cell("B1")).toBe("8");
+  await until(() => expect(cell("B1")).toBe("8"));
   press(["ArrowRight"]);
   await until(() => expect(bar().value).toMatch(/^='Mia''s mice'![A-C]1$/));
 });
