@@ -40,12 +40,13 @@ const newId = () => `id-${++ids}`;
 
 let disk: Uint8Array<ArrayBuffer>;
 /** The engine runs in the test itself, so a busy computer can hold everything up for seconds. */
-const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 });
+const until = (check: () => void) => vi.waitFor(check, { interval: 5, timeout: 10_000 });
 
 const newWindow = () =>
   Object.assign(new EventTarget(), { desktopBridge: { getSystemLocale: () => "en-US" } });
 let name = 0;
 beforeEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.stubGlobal("window", newWindow());
@@ -3054,6 +3055,7 @@ describe("typing that was not entered", () => {
     spies.forEach((spy) => spy.mockRestore());
     // The same view opens it again, as after its worker stopped.
     await show(document);
+    expect(localStorage.getItem(`scient:sheet-typing:${document["key"]}`)).toBeNull();
     await run(document, undo);
     await run(document, enter("C2", "73"));
     await document.save();
@@ -3387,6 +3389,9 @@ describe("steps right after each other", () => {
     "takes nothing while it opens again, but what was being typed, with the file then %s",
     async (what) => {
       disk = new Uint8Array(limited());
+      const beside = await open();
+      await run(beside, enter("B1", "42"));
+      name++;
       const document = await open();
       await run(document, enter("A1", "7"));
       await document.save();
@@ -3429,8 +3434,8 @@ describe("steps right after each other", () => {
         // The next view may only have the file once this one is done with it.
         const left = vi.fn();
         void document.close().then(left);
-        let looks = 0;
-        await until(() => expect(++looks).toBeGreaterThan(3));
+        // Another file, closed after it, goes through the same steps and is done.
+        await beside.close();
         expect(left).not.toHaveBeenCalled();
       }
       release();
