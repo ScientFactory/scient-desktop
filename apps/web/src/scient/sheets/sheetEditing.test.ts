@@ -3087,6 +3087,25 @@ describe("steps right after each other", () => {
     ]);
   });
 
+  it.each(["answers", "fails"])(
+    "keeps an edit when the same view opens the file again at once and the worker before %s",
+    async (what) => {
+      disk = new Uint8Array(limited());
+      const { document, stops } = await failing();
+      if (what === "fails") stops();
+      const asked = document.run(enter("C1", "999"));
+      void document.close();
+      const bytes = document["original"].slice(0);
+      const input = { bytes } as Parameters<SheetDocument["open"]>[1];
+      await document.open(worker() as Engine, input, new AbortController().signal);
+      await asked;
+      expect(document.snapshot().dirty).toBe(true);
+      await document.save();
+      await document.close();
+      expect(values(1).slice(0, 3)).toEqual(["1", "102", "999"]);
+    },
+  );
+
   it("does not undo another step when the entry before the undo was refused and the worker failed then", async () => {
     disk = new Uint8Array(limited());
     const { document, stops } = await failing();

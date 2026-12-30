@@ -13,8 +13,6 @@ export type KeptCommand = SheetCommand & {
   /** It is only meant if the edit just before it is accepted. */
   readonly afterEntry?: boolean;
 };
-/** The outcome of a new size that is not known. It is only for the screen, but it was a step. */
-export const unknownSize = "";
 /** Whether it takes carrying it out to know what it comes to. */
 const unanswered = ({ kind, outcome, refused }: KeptCommand) =>
   outcome === undefined && !refused && kind !== "undo" && kind !== "redo" && kind !== "size";
@@ -75,12 +73,6 @@ export function replay(
       accepted = true;
       continue;
     }
-    if (asked.kind === "size" && outcome === unknownSize) {
-      left.push(index);
-      done.push(false);
-      undone = [];
-      continue;
-    }
     const { steps } = session;
     const command = pastes && asked.kind === "copy" ? taken.get(kept)?.pasted(asked) : asked;
     const result: SheetResult = command
@@ -106,6 +98,7 @@ export function replay(
     if (!here && index >= saved && unanswered(kept)) continue;
     done.push(here);
     undone = [];
+    if (!here) session.forgetUndone();
   }
   return { ran, left, refused };
 }

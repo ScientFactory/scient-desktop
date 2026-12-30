@@ -158,8 +158,8 @@ export type SheetCommand =
       readonly sheet: number;
       readonly axis: "row" | "column";
       readonly index: number;
-      /** Characters for a column, points for a row, as Excel counts them. */
-      readonly size: number;
+      /** Characters for a column, points for a row, as Excel counts them. Without it the step changes nothing. */
+      readonly size?: number;
     }
   | { readonly kind: "undo" }
   | { readonly kind: "redo" };
@@ -434,6 +434,11 @@ export class SheetSession {
   /** Undoes the last step as if it was never made. */
   takeBack(): void {
     this.step(this.done, this.undone);
+    this.forgetUndone();
+  }
+
+  /** What was undone cannot be done again, as after any edit. */
+  forgetUndone(): void {
     this.undone.length = 0;
   }
 
@@ -1338,11 +1343,13 @@ export class SheetSession {
   }
 
   private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
-    const stepped = this.apply([
-      axis === "column"
-        ? { type: "setColWidth", sheet, col: index, width: size }
-        : { type: "setRowHeight", sheet, row: index, height: size },
-    ]);
+    const stepped =
+      size !== undefined &&
+      this.apply([
+        axis === "column"
+          ? { type: "setColWidth", sheet, col: index, width: size }
+          : { type: "setRowHeight", sheet, row: index, height: size },
+      ]);
     const at = axis === "column" ? { row: 0, col: index } : { row: index, col: 0 };
     // A step of the engine's own history, so it has to be one here as well.
     this.remember({ sheet, box: boxOf(at), after: new Map(), readings: new Map(), stepped });

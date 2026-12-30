@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { type KeptCommand, placeOf, replay, unknownSize, unsavedAfter } from "./replay.ts";
+import { type KeptCommand, placeOf, replay, unsavedAfter } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -108,7 +108,7 @@ describe("edits kept from an earlier window", () => {
       refused: { cell: "B4", reason: "Too much" },
     };
     const nothing: SheetCommand = { kind: "clear", sheet: 0, box: parseBox("B4:B4")! };
-    const wide = { kind: "size", sheet: 0, axis: "column", index: 0, size: 0 } as const;
+    const wide = { kind: "size", sheet: 0, axis: "column", index: 0 } as const;
     const pressed: KeptCommand = { ...undo, afterEntry: true };
     for (const [commands, text, told] of [
       [[none, undo], "", ["B4"]],
@@ -116,7 +116,9 @@ describe("edits kept from an earlier window", () => {
       // Those that got no answer.
       [[nothing, undo], "", []],
       [[enter("B4", "999"), undo], "", ["B4"]],
-      [[{ ...wide, outcome: unknownSize }, undo], "7", []],
+      [[wide, undo], "7", []],
+      // It ends what could be done again.
+      [[undo, wide, redo], "", []],
       // Pressed while B4 was still being typed in.
       [[enter("B4", "999"), pressed], "7", ["B4"]],
       [[none, pressed], "7", ["B4"]],
@@ -127,6 +129,23 @@ describe("edits kept from an earlier window", () => {
       expect(refused.map(({ cell }) => cell)).toEqual(told);
       expect(texts(session, "B3", "B4")).toEqual([text, ""]);
     }
+    // What was undone before an edit stays undone, also if that edit is left out or was a size without an answer.
+    for (const later of [wide, { ...enter("B4", "999"), outcome: "then" }]) {
+      const session = open(book(30));
+      replay(session, [seven!, undo, later]);
+      expect(session.canRedo).toBe(false);
+    }
+    // So many cells are only known until something is done to them. That was so for the worker, too.
+    const many: KeptCommand = {
+      kind: "copy",
+      sheet: 0,
+      from: { sheet: 0, box: parseBox("A1:A20001")! },
+      to: parseBox("C1:C1")!,
+      pastes: { after: 0, cut: { rows: false, columns: false } },
+    };
+    const reason = "Copy these cells again";
+    expect(replay(open(book(30)), [wide, undo, many]).refused).toMatchObject([{ reason }]);
+    expect(replay(open(book(30)), [wide, many]).refused).toEqual([]);
     expect(unsavedAfter([seven!, none, undo], 0)).toBe(false);
     expect(unsavedAfter([seven!, nothing, undo], 1)).toBe(true);
   });

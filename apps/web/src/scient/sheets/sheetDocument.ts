@@ -13,7 +13,6 @@ import {
   type SheetNote,
   type SheetResult,
   standing,
-  unknownSize,
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
@@ -342,14 +341,14 @@ export class SheetDocument {
     input: OpenInput,
     signal: AbortSignal,
   ): Promise<OpenOutput> {
+    // The view this one replaces may still be putting its edits away, also with this same document.
+    await closing.get(this.key);
+    signal.throwIfAborted();
     this.closed = false;
     this.engine = engine;
     this.leaving = new AbortController();
-    // The view this one replaces may still be putting its edits away.
-    await closing.get(this.key);
     this.turnsKept = [];
     this.accepted = true;
-    signal.throwIfAborted();
     const free = await this.lock(signal);
     signal.throwIfAborted();
     if (!free) {
@@ -893,10 +892,10 @@ export class SheetDocument {
     const before = [...this.running];
     const reply = await sized.catch(() => undefined);
     if (reply?.command) this.keep(reply.command, turn);
-    // An undo that was asked for after it is its own.
+    // How wide it became is not known, but an undo that was asked for after it is its own.
     else if (!reply && this.closed) {
       await Promise.allSettled(before);
-      this.keep({ kind: "size", sheet, axis, index, size: 0, outcome: unknownSize }, turn);
+      this.keep({ kind: "size", sheet, axis, index }, turn);
     }
     if (!this.closed && reply?.command) this.update({ canUndo: true, canRedo: false });
   }
@@ -1511,14 +1510,12 @@ export class SheetDocument {
     this.unlock = undefined;
     // What is still being typed is kept in the same moment, before the file is let go.
     await new Promise((resolve) => setTimeout(resolve));
-    if (this.closed) {
-      await this.loading?.catch(() => undefined);
-      while (this.running.size > 0) await Promise.all(this.running);
-      await this.keeping;
-      if (this.commands.length > 0) await this.putAway();
-      // Until a save under way is over, there is something to be told, and to be noted if the page goes.
-      if (!this.underWay) this.retire();
-    }
+    await this.loading?.catch(() => undefined);
+    while (this.running.size > 0) await Promise.all(this.running);
+    await this.keeping;
+    if (this.commands.length > 0) await this.putAway();
+    // Until a save under way is over, there is something to be told, and to be noted if the page goes.
+    if (!this.underWay) this.retire();
     release?.();
   }
   private retire() {
