@@ -168,7 +168,7 @@ const digitsOfYear = new Intl.DateTimeFormat("en-US", { year: "numeric", calenda
 export interface TypingAside {
   readonly entry: Entry;
   readonly how: "over" | "into";
-  readonly was: string;
+  readonly was: string | undefined;
   /** Where the next cell pointed at goes. */
   readonly spot: Span;
 }
