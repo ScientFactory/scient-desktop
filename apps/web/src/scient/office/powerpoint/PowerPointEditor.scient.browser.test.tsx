@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from "react";
 import { observeResize } from "~/lib/observeResize";
 import { addObject } from "./slides";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
@@ -12,12 +13,24 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../../test/render";
 import { officeRevision } from "../officeRevision";
 import { A, P, main, openParts, pack, read, shape, shapeText, R } from "./package";
-import PowerPointEditor from "./PowerPointEditor";
+import Editor from "./PowerPointEditor";
+import { ShelfHeaderContext } from "~/scient/documentShelf/ScientDocumentShelf";
 import "~/index.css";
 
 import { drafts } from "./recovery";
 import { officeReaderPlaceKey } from "../officeReaderPlace";
 const part = "ppt/slides/slide1.xml";
+
+/** The editor as the file panel shows it, with a header for its Read button. */
+function PowerPointEditor(props: ComponentProps<typeof Editor>) {
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  return (
+    <ShelfHeaderContext value={header}>
+      <div ref={setHeader} style={{ position: "fixed", bottom: 0, right: 0 }} />
+      <Editor {...props} />
+    </ShelfHeaderContext>
+  );
+}
 
 const media = new Uint8Array([1, 2, 3]);
 function example(text: string, center = false, rtl = true) {
@@ -159,7 +172,7 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   expect(shapeText(shape(read(saved, part), 2))).toBe("Results • שלום");
   expect(saved.get("ppt/media/image.png")).toEqual(media);
   await expect.element(save).toBeEnabled();
-  await button("Done").click();
+  await button("Read").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
 });
@@ -261,7 +274,7 @@ it("isolates slide paint failure from verified edits and allows navigation and r
   await button("Next slide").click();
   await button("Retry slide").click();
   await expect.element(button("Edit Title")).toBeEnabled();
-  await button("Done").click();
+  await button("Read").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toEqual([]));
 });
@@ -308,7 +321,7 @@ const saveUnconfirmed = async () => {
   await vi.waitFor(() =>
     expect(page.getByRole("status").query()?.textContent).toContain("Save unconfirmed"),
   );
-  await expect.element(button("Done")).toBeEnabled();
+  await expect.element(button("Read")).toBeEnabled();
 };
 it.each(["before publication", "after publication", "during the second save", "external change"])(
   "keeps the guarded base and exact retry after losing a reply and a failure %s",
@@ -349,7 +362,7 @@ it.each(["before publication", "after publication", "during the second save", "e
       await enterTitle("AB");
       await button("Save").click();
       await vi.waitFor(() => expect(calls).toHaveLength(2));
-      await expect.element(button("Done")).toBeEnabled();
+      await expect.element(button("Read")).toBeEnabled();
       if (mode === "external change") {
         await expect.element(button("Save")).toBeDisabled();
         await vi.waitFor(() =>
@@ -361,7 +374,7 @@ it.each(["before publication", "after publication", "during the second save", "e
       await expect.element(button("Save")).toBeEnabled();
       await button("Save").click();
       await vi.waitFor(() => expect(calls).toHaveLength(3));
-      await expect.element(button("Done")).toBeEnabled();
+      await expect.element(button("Read")).toBeEnabled();
       await expect.element(button("Save")).toBeDisabled();
       const [first, second, last] = calls;
       expect(last!.expectedRevision).toBe((await saved(first!)).revision);
@@ -426,7 +439,7 @@ it("removes the last durable draft after an aborted intermediate edit and a conf
   );
   await enterTitle("three");
   await button("Save").click();
-  await expect.element(button("Done")).toBeEnabled();
+  await expect.element(button("Read")).toBeEnabled();
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
 });
 
@@ -454,7 +467,7 @@ it.each([false, true])(
           "Local recovery unavailable",
         ),
       );
-      await button("Done").click();
+      await button("Read").click();
       await button("Discard").click();
       if (stored) {
         await vi.waitFor(() =>
@@ -588,7 +601,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
         await vi.waitFor(() =>
           expect(page.getByRole("status").query()?.textContent).toContain("project file changed"),
         );
-        await expect.element(button("Done")).toBeEnabled();
+        await expect.element(button("Read")).toBeEnabled();
         await expect.element(button("Save")).toBeDisabled();
         if (scenario === "marker write aborted")
           expect(page.getByRole("status").element().textContent).toContain(
@@ -607,7 +620,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
         const disabledOnReopen = button("Save").element().hasAttribute("disabled");
         await enterTitle("second");
         await userEvent.keyboard("{Control>}s{/Control}");
-        await expect.element(button("Done")).toBeEnabled();
+        await expect.element(button("Read")).toBeEnabled();
         if (!blocked) {
           await vi.waitFor(() => expect(calls).toHaveLength(2));
           expect(shapeText(shape(read(await openParts(disk), part), 2))).toBe("second");
@@ -626,7 +639,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
       await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "second");
       await expect.element(button("Save")).toBeDisabled();
       await expect.element(button("Download edited copy")).toBeEnabled();
-      await button("Done").click();
+      await button("Read").click();
       await button("Discard").click();
       await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
       expect(await drafts(key)).toEqual([]);
@@ -732,4 +745,66 @@ it("keeps the visible slide content or active text in place as the panel resizes
   viewport.scrollTop += 12 - edge();
   await resize(900);
   expect(edge()).toBeGreaterThan(0);
+});
+
+it("leaves an open editor for the reader when editing is turned off, and keeps its draft", async () => {
+  const doc = { ...file, path: "Retired.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  await button("Edit Title").click();
+  await page.getByRole("textbox", { name: "Title" }).fill("not saved");
+  await screen.rerender(view(true));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledExactlyOnceWith(undefined));
+  const [draft] = await drafts(officeReaderPlaceKey(doc));
+  expect(shapeText(shape(read(draft!.parts, part), 2))).toBe("not saved");
+});
+
+it("keeps an open editor when editing is turned off but its draft cannot be stored", async () => {
+  const doc = { ...file, path: "Unstored.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  await expect.element(button("Edit Title")).toBeEnabled();
+  const transaction = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    await button("Edit Title").click();
+    await page.getByRole("textbox", { name: "Title" }).fill("only here");
+    await screen.rerender(view(true));
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(
+        "Local recovery unavailable. Save to the project or download a copy before closing.",
+      );
+    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("textbox", { name: "Title" })).toHaveValue("only here");
+  } finally {
+    transaction.mockRestore();
+  }
 });

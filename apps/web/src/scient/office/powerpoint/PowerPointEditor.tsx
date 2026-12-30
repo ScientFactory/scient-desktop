@@ -38,6 +38,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { OFFICE_PREVIEW_MAX_BYTES } from "~/components/files/officePreviewProtocol";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import { OfficeModeButton } from "../OfficeModeButton";
 import { OfficeThumbnails } from "../OfficeThumbnails";
 import type { OfficeFile } from "../officeQuote";
 import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
@@ -139,6 +140,8 @@ type Props = {
   renderDeck?: typeof preview;
   saveProject?: typeof saveOfficeFile;
   onClose: (bytes?: ArrayBuffer) => void;
+  /** Editing was turned off: go to the reader, and leave what is not saved as a draft. */
+  retire?: boolean;
 };
 type View = Awaited<ReturnType<typeof preview>>;
 type Point = { parts: Parts; index: number };
@@ -235,6 +238,7 @@ function Editor({
   recovered,
   writable,
   onClose,
+  retire = false,
   renderDeck = preview,
   saveProject = saveOfficeFile,
 }: Props & { start: Start; recovered: Draft | undefined }) {
@@ -703,6 +707,24 @@ function Editor({
     if (owner.current !== closing) return;
     onClose(latest === source ? undefined : latest);
   }
+  const retired = useEffectEvent(() => onClose(latest === source ? undefined : latest));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings can turn editing off behind an open editor, which leaves only once IndexedDB has its draft.
+  useEffect(() => {
+    if (!retire || saving || loadingPicture) return;
+    let live = true;
+    void writeDraft(owner.current).then(
+      () => {
+        if (live) retired();
+      },
+      // The notice asks to save or download. Read then leaves as usual.
+      () => {
+        if (live) setStorageFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [retire, saving, loadingPicture, writeDraft]);
   const [row, setRow] = useState<HTMLDivElement | null>(null);
   const actions = [
     {
@@ -840,14 +862,11 @@ function Editor({
               />
             ) : null}
           </ReaderButton>
-          <button
-            type="button"
-            className="rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          <OfficeModeButton
+            to="read"
             disabled={saving || loadingPicture}
-            onClick={() => void close()}
-          >
-            <T>Done</T>
-          </button>
+            onPress={() => void close()}
+          />
           <DropdownMenu>
             <DropdownMenuTrigger render={<ReaderButton label={gt`More editing actions`} />}>
               <Ellipsis />
@@ -994,8 +1013,8 @@ function Editor({
                 ? gt`Cannot draw this version. Undo the last change.`
                 : conflict
                   ? dirty
-                    ? gt`The project file changed. Saving is blocked. Choose Done to discard your edits.`
-                    : gt`The project file changed. Choose Done to see the new version.`
+                    ? gt`The project file changed. Saving is blocked. Choose Read to discard your edits.`
+                    : gt`The project file changed. Choose Read to see the new version.`
                   : recovered && dirty
                     ? gt`Recovered unsaved edits.`
                     : null)}

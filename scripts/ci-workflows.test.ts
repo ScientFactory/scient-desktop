@@ -826,6 +826,35 @@ describe("CI workflow decisions", () => {
     expect(unexpected).toEqual([]);
   });
 
+  // Git asks for a sparse checkout's file contents once per remote, so without the second one a
+  // dropped or silent download fails the job.
+  it("gives every checkout in CI a silence limit and a second download", () => {
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    const read = (file: string) =>
+      YAML.parse(NodeFS.readFileSync(new URL(file, directory), "utf8")) as {
+        jobs: Record<string, Job>;
+      };
+    const called = Object.values(workflow.jobs).flatMap(
+      ({ uses }) => uses?.match(/^\.\/\.github\/workflows\/(.+)$/)?.[1] ?? [],
+    );
+    expect(called.length).toBeGreaterThan(0);
+    const bare: string[] = [];
+    for (const file of ["ci.yml", ...called])
+      for (const [id, job] of Object.entries(read(file).jobs))
+        for (const step of job.steps ?? [])
+          if (
+            step.uses?.startsWith("actions/checkout@") &&
+            !(
+              step.env?.GIT_HTTP_LOW_SPEED_LIMIT &&
+              step.env.GIT_HTTP_LOW_SPEED_TIME &&
+              step.env.GIT_CONFIG_KEY_0 === "remote.retry.url" &&
+              step.env.GIT_CONFIG_KEY_1 === "remote.retry.promisor"
+            )
+          )
+            bare.push(`${file}: ${id}`);
+    expect(bare).toEqual([]);
+  });
+
   it("saves packaging's large caches only from main", () => {
     type Step = { name?: string; if?: string; uses?: string; with?: { path?: string } };
     const LARGE = /scient-speech-probe|msvc\.outputs\.spectre|electron-builder/;

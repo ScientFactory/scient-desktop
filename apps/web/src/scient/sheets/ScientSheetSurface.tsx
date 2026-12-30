@@ -9,6 +9,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { useShelfHidden } from "../documentShelf/ScientDocumentShelf";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
+import { OfficeModeButton } from "../office/OfficeModeButton";
 import { officeRevision } from "../office/officeRevision";
 import { saveOfficeFile } from "../office/saveOfficeFile";
 import { SheetDocument } from "./sheetDocument";
@@ -28,6 +29,8 @@ export function ScientSheetSurface(props: {
   readonly resource: AssetResource;
   readonly refreshToken: string;
   readonly reloadKey: string;
+  /** Goes to the reader. What is not saved stays here, and is there again on coming back. */
+  readonly onRead: () => void;
 }) {
   const { environmentId, cwd, relativePath, reloadKey } = props;
   const asset = useAssetUrlState(environmentId, props.resource, props.refreshToken);
@@ -75,9 +78,18 @@ export function ScientSheetSurface(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the address can stay the same when the file changes
   }, [url, revision, reopen, hidden]);
 
-  if (!opened) return <FileSurfaceLoading />;
+  // A workbook that does not open here can still be read.
+  const read = <OfficeModeButton to="read" onPress={props.onRead} />;
+  if (!opened)
+    return (
+      <>
+        {read}
+        <FileSurfaceLoading />
+      </>
+    );
   return (
     <SheetEditContext value={host}>
+      {read}
       {/* The shelf keeps this opening while another file is shown. No other one may take it over. */}
       <DocumentIdentityContext value={`${view}:${opened.count}`}>
         <OfficeFilePreview

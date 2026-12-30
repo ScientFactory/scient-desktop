@@ -30,6 +30,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { documentCache } from "../documentCache/documentCache";
 import { useShelfPlace } from "../documentShelf/ScientDocumentShelf";
 import { FileNotice } from "../fileSurfaces/FileNotice";
+import { OfficeModeButton } from "../office/OfficeModeButton";
 import { joinOffice, officeAgain, officeLine, officeSend } from "./officeAtoms";
 import "./ownCopies";
 import "./wordToolbar.css";
@@ -180,6 +181,8 @@ interface Address {
   readonly cwd: string;
   readonly relativePath: string;
   readonly onPendingChange: (path: string, pending: boolean) => void;
+  /** Goes to the reader, once what is pending is in the file. */
+  readonly onRead: () => void;
 }
 
 /** A project's Word file, edited in place. The server holds the document and saves it. */
@@ -188,6 +191,7 @@ export default function ScientWordSurface({
   cwd,
   relativePath: path,
   onPendingChange,
+  onRead,
 }: Address) {
   const send = useAtomCommand(officeSend, { reportFailure: false });
   const [line, setLine] = useState<{ clientId: string; word: WordClient } | null>(null);
@@ -225,7 +229,7 @@ export default function ScientWordSurface({
   ) : (
     <WordEditor
       key={line.clientId}
-      address={{ environmentId, cwd, relativePath: path, onPendingChange }}
+      address={{ environmentId, cwd, relativePath: path, onPendingChange, onRead }}
       clientId={line.clientId}
       word={line.word}
     />
@@ -313,7 +317,23 @@ function WordEditor(props: {
   const notice =
     problem ??
     (recovery && dismissedRecovery === opened?.documentId ? undefined : status?.saveProblem);
-  if (opened === null) return notice === undefined ? <Opening /> : <FileNotice label={notice} />;
+  const read = (
+    <OfficeModeButton
+      to="read"
+      onPress={() => {
+        word.save();
+        address.onRead();
+      }}
+    />
+  );
+  // A document that does not open here can still be read.
+  if (opened === null)
+    return (
+      <>
+        {read}
+        {notice === undefined ? <Opening /> : <FileNotice label={notice} />}
+      </>
+    );
   const notAdded = status?.notAdded ?? 0;
   return (
     <div
@@ -321,6 +341,7 @@ function WordEditor(props: {
       data-scient-word-editor=""
       data-office-editor=""
     >
+      {read}
       {notice === undefined ? null : (
         <FileNotice label={notice}>
           {recovery ? (

@@ -18,6 +18,8 @@ import {
   workspaceResolverForTest,
   workspaceScopeForTest,
 } from "../projectScope/WorkspaceBindingTestUtils.ts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { inspectionHint, viewWord } from "../../mcp/toolkits/office/view.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import * as DocumentBroker from "../documents/DocumentHostBroker.ts";
@@ -1785,6 +1787,7 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
   on: Fixture,
   store: Store,
   project = "test",
+  settings: Partial<ServerSettings> = {},
 ) {
   const resolver = workspaceResolverForTest(
     new Map([[on.cwd, { projectId: project, scope: workspaceScopeForTest(project, on.cwd) }]]),
@@ -1805,6 +1808,7 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
       Effect.map((items) => items.at(-1)!.encodedResult),
       Effect.provide(broker),
       Effect.provideService(OfficeStore.OfficeStore, store),
+      Effect.provide(ServerSettingsService.layerTest(settings)),
       Effect.provideService(WorkspaceBindingResolver, resolver),
       Effect.provideService(AgentInvocationContext, {
         environmentId: workspace.binding.environmentId,
@@ -1816,6 +1820,44 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
         workspace,
       }),
     );
+});
+
+describe("Word editing turned off", () => {
+  it.live("refuses an agent's edit and undo, still reads, and changes nothing in the file", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const path = NodePath.basename(on.file);
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg"]));
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const allowed = yield* wordToolsFor(on, store);
+          const off = yield* wordToolsFor(on, store, "test", { wordEditingEnabled: false });
+          const paragraph = readWord(NodeFS.readFileSync(on.file))[0]!.id;
+          yield* allowed("scient_word_read", { path });
+          const edited = yield* allowed("scient_word_edit", {
+            path,
+            paragraph,
+            old: "10",
+            new: "12",
+          });
+          expect(textIn(on.file)).toBe("Dose 12 mg");
+          const { edit } = yield* decodeEditReceipt(edited);
+          const before = NodeFS.readFileSync(on.file);
+          expect(yield* off("scient_word_read", { path })).toMatchObject({
+            paragraphs: [{ text: "Dose 12 mg" }],
+          });
+          for (const request of [
+            off("scient_word_edit", { path, paragraph, old: "12", new: "14" }),
+            off("scient_word_undo", { path, edit }),
+          ])
+            expect(yield* Effect.flip(Effect.asVoid(request))).toMatchObject({
+              message: expect.stringContaining("Settings → Labs → Word editing"),
+            });
+          expect(NodeFS.readFileSync(on.file)).toEqual(before);
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
 });
 
 describe("Word selection edits", () => {
