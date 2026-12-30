@@ -373,6 +373,8 @@ export function WordReviewCards(props: {
   const rail = useContext(ReviewRailContext);
   const roomy = useReviewGutter().inlineEnd === REVIEW_PANE_GUTTER;
   const open = useEditorState((snapshot) => snapshot.reviewPaneOpen ?? true);
+  // The cards mount before the pages of a document that is still opening, and measure once they are in.
+  const opening = useEditorState(({ isLoading, isOpening }) => isLoading || isOpening === true);
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [replying, setReplying] = useState<{ key: string; failed: boolean } | null>(null);
@@ -431,7 +433,7 @@ export function WordReviewCards(props: {
       : draft.from !== JSON.stringify(editor?.getSelectionRange()));
   const place = usePlace(
     root,
-    editor,
+    opening ? null : editor,
     [
       ...(open ? threads.map(({ key }) => key) : []),
       ...kept.map(({ key }) => key),
