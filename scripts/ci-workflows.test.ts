@@ -636,7 +636,8 @@ describe("CI workflow decisions", () => {
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
     ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 46],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 46],
+    // Without the five Ghostty targets, which do not read the lockfile.
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 41],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
