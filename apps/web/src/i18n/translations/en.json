@@ -20363,6 +20363,7 @@
   "3c8a9bd88338b8f9": ["In Zotero: ", ["value"]],
   "0729a780f42029b3": "Changed both here and in Zotero. Your version was kept.",
   "58845e5de4ecea15": "Use Zotero's",
+  "0409e271173453ca": "Use Zotero's copy",
   "cf57a2aa2c1c3afb": [["count", "plural", { "one": [["shown"], " other source was not changed."], "other": [["shown"], " other sources were not changed."] }]],
   "9e2ddab3840b5ff3": [["count", "plural", { "one": [["shown"], " other source was not added."], "other": [["shown"], " other sources were not added."] }]],
   "5fa3e903453b9979": [["count", "plural", { "one": ["No answer came back for ", ["shown"], " source, so whether it was changed is unknown."], "other": ["No answer came back for ", ["shown"], " sources, so whether they were changed is unknown."] }]],

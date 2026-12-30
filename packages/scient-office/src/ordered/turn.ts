@@ -16,6 +16,8 @@ export interface Waiting {
   readonly run: (isLate: boolean) => void;
   /** It can wait for a pause. Without this it is what someone does right now. */
   readonly patient?: boolean;
+  /** It asks for the turn and does nothing of its own: nothing is left undone while it waits. */
+  readonly isRequest?: boolean;
   /** The turn does not come now. Without this it then waits for a pause. */
   readonly beside?: () => void;
   /** The editor closes before the turn comes. */
@@ -37,11 +39,15 @@ export class Turn {
   readonly #isBusy: () => boolean;
   readonly #isAgent: boolean;
   readonly #whenFree: (run: () => void) => void;
+  readonly #onWaiting: () => void;
   #waiting: Waiting[] = [];
+  #saidWaiting = false;
   #asked: "patient" | "now" | null = null;
   #wanted: { readonly patient: boolean; readonly since: number } | null = null;
   #last = -Infinity;
   #running = false;
+  /** What runs now is more than a request. */
+  #isDoing = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #holding: ReturnType<typeof setTimeout> | null = null;
 
@@ -53,12 +59,15 @@ export class Turn {
     readonly isAgent?: boolean;
     /** Does this now, or after the word that is being composed. */
     readonly whenFree?: (run: () => void) => void;
+    /** Something waits now, or nothing does any more. */
+    readonly onWaiting?: () => void;
   }) {
     this.#say = options.say;
     this.#flush = options.flush;
     this.#isBusy = options.isBusy ?? (() => false);
     this.#isAgent = options.isAgent ?? false;
     this.#whenFree = options.whenFree ?? ((run) => run());
+    this.#onWaiting = options.onWaiting ?? (() => {});
   }
   destroy() {
     for (const timer of [this.#timer, this.#holding]) if (timer !== null) clearTimeout(timer);
@@ -71,6 +80,15 @@ export class Turn {
   /** Whether something they just did waits, so that what comes next has to wait behind it. */
   get isHeld() {
     return this.#waiting.some(({ patient }) => !patient);
+  }
+  /** Whether anything they did is not done yet. */
+  get isWaiting() {
+    return this.#isDoing || this.#waiting.some(({ isRequest }) => !isRequest);
+  }
+  #tellWaiting() {
+    if (this.isWaiting === this.#saidWaiting) return;
+    this.#saidWaiting = this.isWaiting;
+    this.#onWaiting();
   }
   /** The person did something. */
   touch = () => void (this.#last = Date.now());
@@ -85,6 +103,7 @@ export class Turn {
     }
     this.#waiting.push(what);
     this.#ask();
+    this.#tellWaiting();
   }
   #ask() {
     if (this.number !== null) return;
@@ -110,11 +129,13 @@ export class Turn {
     this.#asked = null;
     for (const { beside } of aside) beside!();
     this.#ask();
+    this.#tellWaiting();
   }
   /** Nothing that waits can be done any more. */
   drop() {
     this.#stop();
     for (const { drop } of this.#waiting.splice(0)) drop?.();
+    this.#tellWaiting();
   }
   #stop() {
     if (this.#holding !== null) clearTimeout(this.#holding);
@@ -137,13 +158,16 @@ export class Turn {
   }
   #run() {
     const hasTyped = this.isHeld;
+    this.#isDoing = this.isWaiting;
     this.#running = true;
     try {
       // What one of them asks for goes behind the others.
       for (let next; (next = this.#waiting.shift()) !== undefined;) next.run(next.patient === true);
     } finally {
       this.#running = false;
+      this.#isDoing = false;
     }
+    this.#tellWaiting();
     if (hasTyped) this.touch();
     if (this.#isAgent) this.#give();
     else this.#pass();
@@ -190,7 +214,7 @@ export class Turn {
     this.number = null;
     this.#asked = null;
     // That work waits like anything else, until it is in or a draft.
-    if (hasWork && this.#waiting.length === 0) this.do({ run: () => {} });
+    if (hasWork && this.#waiting.length === 0) this.do({ run: () => {}, isRequest: true });
     else if (this.#waiting.length > 0) this.#ask();
     else if (had) {
       this.#asked = "now";

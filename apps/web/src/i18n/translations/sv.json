@@ -20589,6 +20589,7 @@
   "3c8a9bd88338b8f9": ["I Zotero: ", ["value"]],
   "0729a780f42029b3": "Ändrad både här och i Zotero. Din version behölls.",
   "58845e5de4ecea15": "Använd Zoteros",
+  "0409e271173453ca": "Använd Zoteros kopia",
   "cf57a2aa2c1c3afb": [["count", "plural", { "one": [["shown"], " annan källa ändrades inte."], "other": [["shown"], " andra källor ändrades inte."] }]],
   "9e2ddab3840b5ff3": [["count", "plural", { "one": [["shown"], " annan källa lades inte till."], "other": [["shown"], " andra källor lades inte till."] }]],
   "5fa3e903453b9979": [["count", "plural", { "one": ["Inget svar kom tillbaka för ", ["shown"], " källa, så det är okänt om den ändrades."], "other": ["Inget svar kom tillbaka för ", ["shown"], " källor, så det är okänt om de ändrades."] }]],
