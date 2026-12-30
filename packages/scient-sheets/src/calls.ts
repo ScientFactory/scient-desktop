@@ -26,6 +26,13 @@ interface Open {
 const token =
   /"(?:[^"]|"")*"|'(?:[^']|'')*'|\{(?:"(?:[^"]|"")*"|[^"}])*\}|\[(?:[^[\]]|\[[^\]]*\])*\]|(?<![\p{L}\p{N}_.$])\d+(?:\.\d*)?(?:E[-+]?\d+)?|([\p{L}_\\][\p{L}\p{N}_.\\]*)\s*\(|[(),]|[-+*/^&=<>%]/giu;
 
+/** Without the space in SUM (A1), which Excel takes away as well: a file that has it is damaged to Excel. */
+export const tightCalls = (formula: string): string =>
+  formula.replace(
+    /"(?:[^"]|"")*"|'(?:[^']|'')*'|\[(?:'.|[^[\]'])*\]|(?<![\p{L}\p{N}_.$])\$?[A-Z]{1,3}\$?\d+\s+\(|([\p{L}\p{N}_.])\s+(?=\()/giu,
+    (all, last?: string) => last ?? all,
+  );
+
 /** The names LET and LAMBDA give to values inside the formula, in small letters. Those of the workbook step back. */
 export function boundNames(formula: string): ReadonlySet<string> {
   if (!/\b(?:LET|LAMBDA)\s*\(/i.test(formula)) return noNames;

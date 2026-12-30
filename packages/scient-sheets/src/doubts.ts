@@ -1,3 +1,4 @@
+import { isLine } from "./arrayMark.ts";
 import { callsIn, type FormulaCall, type FormulaPart } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
 import type { CellPoint } from "./refs.ts";
@@ -10,6 +11,8 @@ export interface ArgumentCells {
   /** Whether it is one range and nothing else, so that places in it can be told. */
   exact(arg: FormulaPart): boolean;
   count(arg: FormulaPart): number;
+  /** Whether all it names are single cells. */
+  single(arg: FormulaPart): boolean;
   /** The rows and columns of its cells, when all it names more than one cell of have the same. */
   size(arg: FormulaPart): string | undefined;
   has(arg: FormulaPart, what: "error" | "number as text" | "wildcard"): boolean;
@@ -32,11 +35,13 @@ const unknown = new Set(
 const checked = new Set([
   ...unknown,
   ...(
-    "AGGREGATE AVERAGEIF AVERAGEIFS COLUMNS CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "AGGREGATE AVERAGEIF AVERAGEIFS COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
     "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LET LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
-    "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT VALUE VLOOKUP XLOOKUP XMATCH"
+    "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT TEXTJOIN VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
 ]);
+const word =
+  /(?<![\p{L}\p{N}_.\\!$])[\p{L}_\\][\p{L}\p{N}_.\\]*(?![\p{L}\p{N}_.\\(![])|"(?:[^"]|"")*"/gu;
 const names = (text: string): ReadonlySet<string> => new Set(text.split(" "));
 /** Their result fills several cells, from the first argument on. */
 const lists = names("FILTER SORT UNIQUE");
@@ -108,8 +113,21 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       return (
         !cells.exact(first) && !(first.calls.length === 1 && lists.has(first.calls[0]?.name ?? ""))
       );
-    case "LET":
-      return !args.every((one, index) => index % 2 === 0 || oneValue(one, cells));
+    case "CONCAT":
+    case "TEXTJOIN":
+      return args.some((one) => one.text.includes("{"));
+    case "LET": {
+      const known: string[] = [];
+      return !args.every((one, index) => {
+        const last = index === args.length - 1;
+        if (index % 2 === 0 && !last) known.push(one.text.toLowerCase());
+        // Those before it have one value each.
+        const text = one.text.replace(word, (all) =>
+          known.includes(all.toLowerCase()) ? "0" : all,
+        );
+        return index % 2 === 0 || last || oneValue({ ...one, text }, cells);
+      });
+    }
     case "SUMPRODUCT":
       // Excel wants one size of all, the engine repeats the smaller.
       return (
@@ -135,14 +153,17 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       return wild();
     case "XLOOKUP":
       return (
-        empty() || !/^0?$/.test(args[4]?.text ?? "") || !/^(?:-?1)?$/.test(args[5]?.text ?? "")
+        empty() ||
+        (third !== undefined && !isLine(third.text)) ||
+        !/^0?$/.test(args[4]?.text ?? "") ||
+        !/^(?:-?1)?$/.test(args[5]?.text ?? "")
       );
     case "XMATCH":
       return !/^(?:0|-?1)?$/.test(third?.text ?? "") || !/^(?:-?1)?$/.test(args[3]?.text ?? "");
     case "RANK":
     case "RANK.AVG":
     case "RANK.EQ":
-      return second !== undefined && (cells.unsure(second) || cells.has(second, "error"));
+      return second !== undefined && !(cells.exact(second) && !cells.has(second, "error"));
     case "CONVERT":
       return result.kind === "error";
     case "NUMBERVALUE":
@@ -192,7 +213,7 @@ function ofEach(arg: FormulaPart, cells: ArgumentCells): boolean {
 /** Whether it has one value and not several. */
 function oneValue(arg: FormulaPart, cells: ArgumentCells): boolean {
   const left = withoutTotals(arg, cells);
-  return cells.count(left) < 2 && !cells.unsure(left) && !left.text.includes("{");
+  return cells.single(left) && !cells.unsure(left) && !left.text.includes("{");
 }
 
 /** An argument with a number in place of the functions in it that make one value of several. */

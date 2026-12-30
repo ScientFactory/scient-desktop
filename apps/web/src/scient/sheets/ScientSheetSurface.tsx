@@ -6,9 +6,13 @@ import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
-import { officeRevision } from "../office/saveOfficeFile";
-import type { SheetDocument } from "./sheetDocument";
+import { randomUUID } from "~/lib/utils";
+import { officeRevision } from "../office/officeRevision";
+import { saveOfficeFile } from "../office/saveOfficeFile";
+import { SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
+import { SheetEditor } from "./SheetEditor";
+import { SheetToolbar } from "./SheetToolbar";
 import { useOpenedAddress } from "./useOpenedAddress";
 
 /**
@@ -34,9 +38,13 @@ export function ScientSheetSurface(props: {
     document.current = next;
     setLoaded(next !== null);
   });
+  const file = { environmentId, cwd, relativePath };
   const host = {
-    file: { environmentId, cwd, relativePath },
-    resolve: opened?.resolve ?? "ask",
+    file,
+    open: (original: ArrayBuffer) =>
+      new SheetDocument(original, file, opened?.resolve ?? "ask", saveOfficeFile, randomUUID),
+    Editor: SheetEditor,
+    Toolbar: SheetToolbar,
     reload: reopen,
     onDocument,
   };

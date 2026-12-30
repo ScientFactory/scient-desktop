@@ -3,13 +3,16 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { officeRevision, type saveOfficeFile } from "../office/saveOfficeFile";
+import { officeRevision } from "../office/officeRevision";
+import type { saveOfficeFile } from "../office/saveOfficeFile";
 import { type Resolve, SheetDocument } from "./sheetDocument";
 
 const send = vi.fn<typeof saveOfficeFile>();
 
 type Engine = Parameters<SheetDocument["open"]>[0];
 type Sent = Parameters<typeof saveOfficeFile>[0];
+let ids = 0;
+const newId = () => `id-${++ids}`;
 
 /** The project file, and a workbook whose bytes are the file's first byte and the entries made in it. */
 let disk: Uint8Array<ArrayBuffer>;
@@ -79,7 +82,7 @@ async function open(resolve: Resolve = "ask") {
       return { ran: list, refused: [], layout: {}, ...can };
     },
   } as unknown as Engine;
-  const document = new SheetDocument(original, file, resolve, send);
+  const document = new SheetDocument(original, file, resolve, send, newId);
   const input = { bytes: original.slice(0) } as Parameters<SheetDocument["open"]>[1];
   await document.open(engine, input, new AbortController().signal);
   return document;

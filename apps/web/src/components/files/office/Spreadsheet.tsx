@@ -52,8 +52,7 @@ import {
 import { CellQuoteActions, type CellQuotable } from "~/scient/office/cellQuote";
 import { tableText } from "~/scient/dataTable/dataGridModel";
 import { copyCells } from "~/scient/sheets/sheetClipboard";
-import { SheetEditor } from "~/scient/sheets/SheetEditor";
-import { SheetToolbar } from "~/scient/sheets/SheetToolbar";
+import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 import { sheetSaveKeys } from "~/scient/sheets/sheetSaveKeys";
 import type { SheetDocument } from "~/scient/sheets/sheetDocument";
 import { useSheetDocument } from "~/scient/sheets/useSheetDocument";
@@ -100,6 +99,7 @@ export default function Spreadsheet(props: {
   const [quotable, setQuotable] = useState<CellQuotable | null>(null);
   const pending = useOfficeReveal(use(OfficeFileContext));
   const quotedCells = pending?.unit === "cells" ? pending : null;
+  const host = use(SheetEditContext); // SCIENT-FORK
   const editing = useSheetDocument(props.original);
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the workbook worker and cancel workbook and sheet requests when the source changes or unmounts.
@@ -260,7 +260,7 @@ export default function Spreadsheet(props: {
   return (
     // SCIENT-FORK: sheetSaveKeys.
     <div className="flex min-h-0 flex-1 flex-col" {...sheetSaveKeys(editing)}>
-      {editing ? <SheetToolbar editing={editing} /> : null} {/* SCIENT-FORK */}
+      {editing && host ? <host.Toolbar editing={editing} /> : null} {/* SCIENT-FORK */}
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
@@ -361,6 +361,7 @@ function SpreadsheetGrid(props: {
     scroller,
     editing, // SCIENT-FORK
   } = props;
+  const host = use(SheetEditContext); // SCIENT-FORK
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -1200,7 +1201,7 @@ function SpreadsheetGrid(props: {
           <div ref={columnHeaderBand} className="absolute start-11 top-0 h-5 touch-none" />
           <div ref={rowHeaderBand} className="absolute start-0 top-5 w-11 touch-none" />
         </div>
-        {editing ? <SheetEditor editing={editing} /> : null} {/* SCIENT-FORK */}
+        {editing && host ? <host.Editor editing={editing} /> : null} {/* SCIENT-FORK */}
         <div className="sr-only">
           {[...new Set(reader.map((cell) => cell.row))].map((row) => (
             <div key={row} role="row" aria-rowindex={row + 1}>

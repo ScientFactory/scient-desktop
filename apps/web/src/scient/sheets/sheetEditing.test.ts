@@ -14,7 +14,8 @@ import { mSource } from "gt-react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Transfer } from "~/components/files/office/worker-rpc";
 
-import { officeRevision, type saveOfficeFile } from "../office/saveOfficeFile";
+import { officeRevision } from "../office/officeRevision";
+import type { saveOfficeFile } from "../office/saveOfficeFile";
 import { type Resolve, SheetDocument } from "./sheetDocument";
 import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
@@ -33,6 +34,8 @@ beforeAll(async () => {
 
 type Engine = Parameters<SheetDocument["open"]>[0];
 type Sent = Parameters<typeof saveOfficeFile>[0];
+let ids = 0;
+const newId = () => `id-${++ids}`;
 
 let disk: Uint8Array<ArrayBuffer>;
 /** The engine runs in the test itself, so a busy computer can hold everything up for seconds. */
@@ -117,7 +120,7 @@ function make(
     cwd: "/project",
     relativePath: `${name}.xlsx`,
   };
-  return new Document(new Uint8Array(disk).buffer, file, resolve, save);
+  return new Document(new Uint8Array(disk).buffer, file, resolve, save, newId);
 }
 /** Shows it in a new worker, as is also done with one that was closed. */
 async function show(document: SheetDocument, signal = new AbortController().signal) {

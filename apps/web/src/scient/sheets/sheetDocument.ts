@@ -18,8 +18,8 @@ import * as Schema from "effect/Schema";
 import type { SheetMethods } from "~/components/files/office/sheet-protocol";
 import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
-import { randomUUID } from "~/lib/utils";
-import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
+import { officeRevision } from "../office/officeRevision";
+import type { saveOfficeFile } from "../office/saveOfficeFile";
 import {
   type ClaimedDraft,
   type DraftState,
@@ -237,15 +237,26 @@ export class SheetDocument {
 
   private readonly store: typeof saveOfficeFile;
 
-  constructor(original: ArrayBuffer, file: SheetFile, resolve: Resolve, store = saveOfficeFile) {
+  private readonly newId: () => string;
+  private readonly owner: string;
+
+  constructor(
+    original: ArrayBuffer,
+    file: SheetFile,
+    resolve: Resolve,
+    store: typeof saveOfficeFile,
+    newId: () => string,
+  ) {
     this.store = store;
+    this.newId = newId;
+    this.owner = newId();
     this.original = original;
     this.file = file;
     this.resolve = resolve;
     this.base = original;
     this.key = JSON.stringify([file.environmentId, file.cwd, file.relativePath]);
     this.draft = {
-      by: randomUUID(),
+      by: this.newId(),
       revision: "",
       saved: 0,
       locale: window.desktopBridge?.getSystemLocale() ?? navigator.language,
@@ -292,7 +303,6 @@ export class SheetDocument {
   }
 
   /** Tells the drafts of this session from those of any other. */
-  private readonly owner = randomUUID();
 
   /** Opens the workbook in a new worker, with the edits it should have. */
   async open(engine: Engine, input: OpenInput, signal: AbortSignal): Promise<OpenOutput> {
@@ -395,7 +405,7 @@ export class SheetDocument {
     else if (changed) {
       // The save that was sent holds other edits than the first of these.
       this.before = namesOf(this.draft, this.before);
-      this.draft = { ...this.draft, by: randomUUID(), was: undefined, sends: undefined };
+      this.draft = { ...this.draft, by: this.newId(), was: undefined, sends: undefined };
       await this.keepAll();
     } else if (!this.kept) await this.keepAll();
     this.noteTyping();
@@ -445,7 +455,7 @@ export class SheetDocument {
     for (const ending of endings) window.addEventListener(ending, end);
     const revision = await officeRevision(new Uint8Array(this.original));
     const { locale, year } = this.draft;
-    const fresh = { by: randomUUID(), revision, saved: 0, locale, year };
+    const fresh = { by: this.newId(), revision, saved: 0, locale, year };
     let stored: ClaimedDraft | undefined = await sheetDrafts
       .claim(this.key, this.owner)
       .catch(() => undefined);
@@ -789,7 +799,7 @@ export class SheetDocument {
     | undefined;
   /** Gives the mark that has to go on the clipboard with the cells' text. */
   copying(sheet: number, box: CellBox): string {
-    const mark = randomUUID();
+    const mark = this.newId();
     const cells =
       boxCells(box) > 20_000
         ? undefined
@@ -1087,7 +1097,7 @@ export class SheetDocument {
       const { bytes } = outcome;
       const revision = await officeRevision(bytes);
       const sends = this.draft.sends;
-      this.attempt = { bytes, revision, mutationId: randomUUID(), count, before: sends };
+      this.attempt = { bytes, revision, mutationId: this.newId(), count, before: sends };
       await this.send();
     } catch (cause) {
       const attempt = this.attempt && unanswered(this.attempt);
@@ -1200,7 +1210,7 @@ export class SheetDocument {
       if (before) {
         // The save before this one did arrive. These bytes hold its edits too.
         await this.landed(before.revision, before.count);
-        this.attempt = { ...attempt, mutationId: randomUUID(), before: undefined };
+        this.attempt = { ...attempt, mutationId: this.newId(), before: undefined };
         return this.send();
       }
       const conflict = failure === "revision_conflict";

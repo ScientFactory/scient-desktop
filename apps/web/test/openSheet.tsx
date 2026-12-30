@@ -5,8 +5,10 @@ import { expect, vi } from "vite-plus/test";
 import Spreadsheet from "~/components/files/office/Spreadsheet";
 import { randomUUID } from "~/lib/utils";
 import { startWorkspaceFocusIn } from "~/lib/workspaceFocus";
-import type { SheetDocument } from "~/scient/sheets/sheetDocument";
+import { SheetDocument } from "~/scient/sheets/sheetDocument";
 import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
+import { SheetEditor } from "~/scient/sheets/SheetEditor";
+import { SheetToolbar } from "~/scient/sheets/SheetToolbar";
 import { render } from "./render";
 
 import "~/index.css";
@@ -34,16 +36,19 @@ export async function openSheet() {
   cleanup.defer(() => panel.remove());
   cleanup.defer(startWorkspaceFocusIn(document));
   let sheet: SheetDocument | null = null;
+  const file = {
+    environmentId: EnvironmentId.make("local"),
+    cwd: "/project",
+    relativePath: `resize-${randomUUID()}.xlsx`,
+  };
   cleanup.use(
     await render(
       <SheetEditContext
         value={{
-          file: {
-            environmentId: EnvironmentId.make("local"),
-            cwd: "/project",
-            relativePath: `resize-${randomUUID()}.xlsx`,
-          },
-          resolve: "ask",
+          file,
+          open: (original) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
+          Editor: SheetEditor,
+          Toolbar: SheetToolbar,
           reload: vi.fn(),
           onDocument: (opened) => {
             sheet = opened;

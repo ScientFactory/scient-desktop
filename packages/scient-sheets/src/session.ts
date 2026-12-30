@@ -21,7 +21,7 @@ import {
 import { CellFacts } from "./cellFacts.ts";
 import { canDiffer, differsFromExcel } from "./doubts.ts";
 import { needsArrayMark, readsName } from "./arrayMark.ts";
-import { boundNames } from "./calls.ts";
+import { boundNames, tightCalls } from "./calls.ts";
 import { type FormulaUses, formulaUses, type NameLookup, namesOutside } from "./formulas.ts";
 import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
@@ -221,6 +221,8 @@ interface Waits {
 }
 const namesDiffer = ({ definitions, misread }: FormulaUses) =>
   misread || definitions.some(canDiffer);
+/** Without these, only a name can stand for several cells. */
+const withSeveral = /[:{]|\b(?:INDIRECT|OFFSET)\s*\(/i;
 const noNames: ReadonlySet<string> = new Set();
 const noWaits: Waits = { all: new Map(), stuck: new Set(), doubted: new Set() };
 
@@ -323,6 +325,7 @@ export class SheetSession {
   private readonly opened: Waits;
   /** A name in the file stands for something the engine can get wrong. */
   private readonly namesCanDiffer: boolean;
+  private readonly anyName: boolean;
   private get waiting(): Waiting {
     return this.waits.all;
   }
@@ -345,7 +348,9 @@ export class SheetSession {
     this.workbook = this.engine.workbook;
     this.region = options.region;
     this.year = options.year;
-    this.namesCanDiffer = definitionsIn(this.source).some(
+    const definitions = definitionsIn(this.source);
+    this.anyName = definitions.length > 0 || this.tables.size > 0;
+    this.namesCanDiffer = definitions.some(
       (one) => canDiffer(one) || !readsName(one, this.names(0)),
     );
     const waits = this.waitingInFile();
@@ -643,6 +648,10 @@ export class SheetSession {
     return saved.text(saved.linked(saved.workbookPart, "/styles")[0] ?? "");
   }
 
+  private writtenPlaces(): SheetBox[] {
+    return [...this.placesOf(this.expected())];
+  }
+
   private *placesOf(
     written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
   ): Generator<SheetBox> {
@@ -669,7 +678,12 @@ export class SheetSession {
     ));
   }
   private canDiffer(sheet: number, formula: string): boolean {
-    return canDiffer(formula) || (this.namesCanDiffer && namesDiffer(this.usesOf(sheet, formula)));
+    return (
+      canDiffer(formula) ||
+      (this.namesCanDiffer && namesDiffer(this.usesOf(sheet, formula))) ||
+      ((this.anyName || withSeveral.test(formula)) &&
+        needsArrayMark(formula, this.names(sheet)) !== false)
+    );
   }
   /** `bound` are the names of values in the formula this is a part of. */
   private usesOf(sheet: number, formula: string, bound = noNames): FormulaUses {
@@ -868,7 +882,13 @@ export class SheetSession {
         return { boxes, uses };
       });
       const result = facts.value(Number(on), at);
-      if (differsFromExcel(formula, result, cells) || namesDiffer(this.usesOf(Number(on), formula)))
+      const file = this.written.has(key) ? undefined : this.engine.formulas.get(key);
+      const holds = (text: string) => cells.values({ text, operator: false, calls: [] })[0];
+      if (
+        differsFromExcel(formula, result, cells) ||
+        namesDiffer(this.usesOf(Number(on), formula)) ||
+        (file?.plain !== false && needsArrayMark(formula, this.names(Number(on)), holds) !== false)
+      )
         found.add(key);
     }
     return found;
@@ -1275,11 +1295,15 @@ export class SheetSession {
       ...file.filter((node) => !node.kept && !this.replaced(node)),
       ...typed.filter(({ uses }) => uses.late || uses.chance),
     ];
+    if (nodes.length === 0) return [];
     const late = nodes.filter(({ uses }) => uses.late);
-    if (late.length === 0) return [];
     const chances = nodes.filter(({ uses }) => uses.chance);
     const random = this.following(typed, true)(chances);
-    return workOutLate(this.workbook, late, random, chances.length > 0).map(nodeKey);
+    const unsure = workOutLate(this.workbook, late, random, chances.length > 0);
+    if (random.size === 0) return unsure.map(nodeKey);
+    // The file keeps the random numbers it has, which are others than the engine has now.
+    const changed = new Set<FormulaNode>([...typed, ...this.reached(this.writtenPlaces())]);
+    return [...unsure, ...[...random].filter((node) => changed.has(node))].map(nodeKey);
   }
   private special: readonly KnownFormula[] | undefined;
 
@@ -1315,8 +1339,9 @@ export class SheetSession {
   private withTables(one: Pending): Pending {
     const { value } = one.reading;
     if (value.kind !== "formula") return one;
-    const formula = withTablesSpelled(value.formula, this.tables);
-    return formula === undefined || formula === value.formula
+    const tight = tightCalls(value.formula);
+    const formula = withTablesSpelled(tight, this.tables) ?? tight;
+    return formula === value.formula
       ? one
       : { ...one, reading: { ...one.reading, value: { ...value, formula } } };
   }
@@ -1342,7 +1367,7 @@ export class SheetSession {
     const cells = pending.map((given): Pending => {
       const one = this.withTables(given);
       const { value } = one.reading;
-      if (value.kind === "formula" && needsArrayMark(value.formula, this.names(sheet))) {
+      if (value.kind === "formula" && needsArrayMark(value.formula, this.names(sheet)) === true) {
         refused.push({
           cell: cellName(one.at),
           reason: "Formulas that work on several cells at once cannot be saved for Excel yet",

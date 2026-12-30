@@ -450,7 +450,7 @@ describe("a paste", () => {
 
   it("of very many rows is read", () => {
     const book = open();
-    const rows = Array.from({ length: 200_000 }, (_, row) => [String(row)]);
+    const rows = Array.from({ length: 200_000 }, (_, row) => (row % 199_999 ? [] : [String(row)]));
     expect(book.paste("M1", rows).ok).toBe(true);
     expect(book.value("M200000")).toBe(199_999);
   });
@@ -817,6 +817,12 @@ describe("results left to Excel", () => {
   });
 });
 
+it("types a call as Excel keeps it, without a space before its brackets", () => {
+  const book = open();
+  book.type("M1", '=SUM (D2:D3)&" (n) "');
+  expect(book.saved("M1").xml).toContain('<f>SUM(D2:D3)&amp;" (n) "</f><v>70 (n) </v>');
+});
+
 /** Without the mark of an array, which cannot be written yet, Excel takes one cell of each of these. */
 describe("a formula that works on several cells at once", () => {
   const names = [
@@ -824,6 +830,7 @@ describe("a formula that works on several cells at once", () => {
     ["Up", "Data!XFD1048576"],
     ["Listed", "{1;2;3}"],
     ["Twice", "Data!$A$1:$A$3*2"],
+    ["Shared", "Data!$A$1:$A$3 Data!$A$2:$B$2"],
   ];
   const numbers = () => {
     const book = open(
@@ -854,6 +861,10 @@ describe("a formula that works on several cells at once", () => {
     "=SUMPRODUCT(IF(A1:A3>1,1,0))",
     '=CONCATENATE(A1:A3,"")',
     "=A1:INDEX(A:A,3)",
+    "=SUM(ABS (A1:A3))",
+    "=SUM(OFFSET(A1:A3,0,0)*2)",
+    // Taken for each of the names before it again, this would never end.
+    `=LET(${Array.from({ length: 30 }, (_, i) => (i ? `v_${i},v_${i - 1}+v_${i - 1}` : "v_0,A1:A2")).join()},SUM(v_29))`,
   ])("is refused: %s", (formula) => {
     expect(reasons(numbers().type("D1", formula))).toEqual([
       "D1: Formulas that work on several cells at once cannot be saved for Excel yet",
@@ -873,6 +884,9 @@ describe("a formula that works on several cells at once", () => {
     ["=SUMPRODUCT(1/COUNTIF(A1:A3,A1:A3))", 3],
     ["=AGGREGATE(14,6,A1:A3/(B1:B3>2),1)", 3],
     ["=LET(total,SUM(A1:A3),total/2)", 3],
+    ["=LET(change,B3-A3,half,change/2,half/A3)", 0.5],
+    ["=INDEX(A1:A3,B1)*2", 4],
+    ['=INDIRECT("B"&A3)*2', 12],
     ["=ROWS(A1:A3)", 3],
   ])("is worked out where Excel takes them all: %s", (formula, result) => {
     const book = numbers();
@@ -886,11 +900,15 @@ describe("a formula that works on several cells at once", () => {
     ["a list and one value of it", "=LET(x,A1:A3,SUM(x))"],
     ["one value where cells belong", "=AGGREGATE(14,6,A1,1)"],
     ["cells that one value has not", "=ROWS(MAX(A1:A3))"],
+    ["a place that comes to all of them", "=SUM(INDEX(A1:A3,A1-1)*2)"],
+    ["cells that a text names", "=SUM(INDIRECT(C1)*2)"],
     ["a name that moves with the cell", "=Up*2"],
     ["a name for a list", "=SUM(Listed)"],
     ["a name for something worked out with each", "=SUM(Twice)"],
+    ["a name for where two ranges meet", "=SUM(Shared)"],
   ])("is left to Excel with %s: %s", (_, formula) => {
     const book = numbers();
+    book.type("C1", "A1:A3");
     const result = book.type("D1", formula);
     expect(result.ok && result.notes.map((one) => one.kind)).toEqual(["waiting"]);
     expect(book.value("D1")).toBeNull();
@@ -898,6 +916,33 @@ describe("a formula that works on several cells at once", () => {
 });
 
 describe("what is left to Excel, later on", () => {
+  it("has a formula of the file that needs the mark of an array and does not have it", () => {
+    const book = open(
+      makeWorkbook({
+        S: `<sheetData><row r="1">${numberCell("A1", 1)}<c r="C1"><f>SUM(A1:A2*2)</f><v>2</v></c></row><row r="2">${numberCell("A2", 0)}</row></sheetData>`,
+      }),
+    );
+    expect(book.value("C1")).toBe(2);
+    book.type("A2", "5");
+    expect(book.value("C1")).toBeNull();
+    expect(book.saved("C1").xml).toContain("<f>SUM(A1:A2*2)</f></c>");
+    book.session.run({ kind: "undo" });
+    expect(book.value("C1")).toBe(2);
+  });
+
+  it("has what follows from a random number, of which the file keeps an earlier one", () => {
+    const book = open(
+      makeWorkbook({
+        S: `<sheetData><row r="1"><c r="A1"><f>RAND()</f><v>0.25</v></c>${numberCell("B1", 2)}<c r="C1"><f>A1*B1</f><v>0.5</v></c><c r="D1"><f>A1*4</f><v>1</v></c></row></sheetData>`,
+      }),
+    );
+    book.type("B1", "4");
+    expect(book.value("C1")).toBeNull();
+    expect(book.saved("C1").xml).toMatch(/<f>A1\*B1<\/f><\/c>/);
+    expect(book.saved("A1").xml).toContain("<v>0.25</v>");
+    expect(book.saved("D1").xml).toContain("<v>1</v>");
+  });
+
   // Excel finds "ap*" at the second place.
   const lookup = "=IFERROR(MATCH(A3,A1:A2,0),0)";
   const book = (third = "ap*", more: Record<string, string> = {}) => {

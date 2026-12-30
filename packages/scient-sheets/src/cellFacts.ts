@@ -57,6 +57,8 @@ export class CellFacts {
           (sum, { box }) => sum + (box.bottom - box.top + 1) * (box.right - box.left + 1),
           0,
         ),
+      single: (arg) =>
+        boxes(arg).every(({ box }) => box.top === box.bottom && box.left === box.right),
       size: ({ text }) => {
         const { boxes, uses } = find(text);
         const sizes = new Set(

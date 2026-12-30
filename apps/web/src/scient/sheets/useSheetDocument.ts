@@ -1,13 +1,12 @@
 import { use, useEffect, useState } from "react";
 
-import { SheetDocument } from "./sheetDocument";
+import type { SheetDocument } from "./sheetDocument";
 import { type SheetEditHost, SheetEditContext } from "./sheetEditContext";
 
 /** The document to edit, when the preview is of a project workbook that may be edited. */
 export function useSheetDocument(original: ArrayBuffer | undefined): SheetDocument | null {
   const host = use(SheetEditContext);
-  const create = (one: SheetEditHost | null) =>
-    one && original ? new SheetDocument(original, one.file, one.resolve) : null;
+  const create = (one: SheetEditHost | null) => (one && original ? one.open(original) : null);
   const [held, setHeld] = useState(() => ({ original, document: create(host) }));
   let { document } = held;
   // The surface opens the preview anew for each file and each decision, so only the bytes can change here.
