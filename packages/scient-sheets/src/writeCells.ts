@@ -245,7 +245,7 @@ function escapeText(text: string): string {
   );
 }
 
-export function rawAttributes(source: string, element: XmlElement): [string, string][] {
+function rawAttributes(source: string, element: XmlElement): [string, string][] {
   const tag = source.slice(element.start, element.contentStart);
   return [...tag.matchAll(/\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, name, value]) => [
     name ?? "",
