@@ -239,12 +239,12 @@ function CellEditor(props: {
     const { from, to } = filling.current ?? {};
     const filled = from && to && rect(around(from, to));
     frame(outline.current, filled);
-    for (const [index, { box, x, y }] of (charts ?? []).entries()) {
+    charts?.forEach(({ box, x, y }, index) => {
       const label = labels.current?.children[index];
       const place = rect(box, true);
       if (label instanceof HTMLElement)
         put(label, place && { left: place.left + x + 1, top: place.top + y + 1 });
-    }
+    });
     const { cutting } = state;
     frame(cut.current, cutting?.sheet === sheet ? rect(cutting.box) : undefined);
     put(
