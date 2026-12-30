@@ -13,6 +13,7 @@ import {
 } from "./lines.ts";
 import {
   boxName,
+  boxOf,
   type CellBox,
   type CellPoint,
   cellName,
@@ -40,8 +41,8 @@ export interface CellMoves {
   readonly parts: (box: CellBox) => boolean;
   /** Whether what lies here can be moved at all along with a what-if table. */
   readonly near: (box: CellBox) => boolean;
-  /** It does not stay with the others that share its formula. */
-  readonly apart: (cell: CellPoint) => boolean;
+  /** It does not stay with the others that share its formula, which are in these cells. */
+  readonly apart: (cell: CellPoint, group: CellBox) => boolean;
 }
 
 export const stays: CellMoves = {
@@ -80,7 +81,7 @@ export function movedFormulas(
   const leaders = new Map<string, { at: CellPoint; text: string }>();
   const kept = formulas.flatMap((one) => {
     const at = moves.at(one.at);
-    if (one.fills === "dataTable" && moves.near(one.box))
+    if (one.fills === "dataTable" && [one.box, ...inputs(one.element)].some(moves.near))
       throw new CannotMove("whatIf", cellName(one.at));
     if (one.fills === "array" && moves.parts(one.box))
       throw new CannotMove("arrayFormula", boxName(one.box));
@@ -95,11 +96,23 @@ export function movedFormulas(
     if (!box) return [];
     const moved = move(text, one.at);
     cells.push({ ...moved, before: { at: one.at, text, box: one.box }, at });
-    const shared = moves.apart(one.at) ? undefined : one.shared;
+    const group = parseBox(first?.element.attributes.get("ref") ?? "") ?? one.box;
+    const shared = moves.apart(one.at, group) ? undefined : one.shared;
     return [{ one, at, box, shared, text: moved.text, leads: first === one }];
   });
-  for (const { shared, at, text, leads } of kept)
-    if (shared !== undefined && (leads || !leaders.has(shared))) leaders.set(shared, { at, text });
+  /** All cells that share it. */
+  const groups = new Map<string, CellBox>();
+  for (const { shared, at, text, leads } of kept) {
+    if (shared === undefined) continue;
+    if (leads || !leaders.has(shared)) leaders.set(shared, { at, text });
+    const { top, left, bottom, right } = groups.get(shared) ?? boxOf(at);
+    groups.set(shared, {
+      top: Math.min(top, at.row),
+      left: Math.min(left, at.col),
+      bottom: Math.max(bottom, at.row),
+      right: Math.max(right, at.col),
+    });
+  }
   const alone = { t: undefined, si: undefined, ref: undefined };
   for (const { one, at, box, shared, text } of kept) {
     const { element } = one;
@@ -107,9 +120,8 @@ export function movedFormulas(
     const leader = shared === undefined ? undefined : leaders.get(shared);
     if (shared !== undefined && leader) {
       if (leader.at === at) {
-        const all = parseBox(firsts.get(shared)?.element.attributes.get("ref") ?? "");
-        const ref = all && moves.box(all);
-        next = remade(source, element, { ref: boxName(ref ?? box) }, encodeXml(text));
+        const ref = boxName(groups.get(shared) ?? box);
+        next = remade(source, element, { ref }, encodeXml(text));
       } else {
         const by = { rows: at.row - leader.at.row, columns: at.col - leader.at.col };
         if (shiftFormula(leader.text, by) === text) {
@@ -127,6 +139,10 @@ export function movedFormulas(
   }
   return { texts, cells };
 }
+
+/** The cells that a what-if table puts its values in. */
+const inputs = ({ attributes }: XmlElement): CellBox[] =>
+  ["r1", "r2"].flatMap((name) => parseBox(attributes.get(name) ?? "") ?? []);
 
 /** Whether the change goes through the middle of these cells. */
 function cuts(change: LineChange, box: CellBox): boolean {

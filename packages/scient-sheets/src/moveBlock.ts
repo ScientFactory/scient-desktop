@@ -7,7 +7,8 @@ import {
   shifted,
   touches,
 } from "./blocks.ts";
-import { CannotMove, shiftFormula } from "./lines.ts";
+import { CannotMove, shiftFormula, token } from "./lines.ts";
+import { readLocks } from "./locks.ts";
 import { filled, movedCell, movedFormulas, withFormulas } from "./moveCells.ts";
 import {
   type ChangedCell,
@@ -21,7 +22,7 @@ import { rewrittenPart } from "./moveObjects.ts";
 import { boxNames, ordered, readBoxes, within, withTexts } from "./moveRules.ts";
 import { shapeOf } from "./moveTables.ts";
 import type { WorkbookPackage } from "./package.ts";
-import { boxName, type CellBox, type CellPoint, inBox, parseBox } from "./refs.ts";
+import { boxName, type CellBox, type CellPoint, cellName, inBox, parseBox } from "./refs.ts";
 import { fileSheet, type FileSheet } from "./results.ts";
 import { type Attributes, remade, retagged, rewritten, type Visit } from "./rewrite.ts";
 import { placedRows, splice } from "./sheetCells.ts";
@@ -66,6 +67,9 @@ export function moveBlock(
     leaves(sheet, cell) ? moved(cell, by) : lost(sheet, cell) ? undefined : cell;
 
   const files = source.sheets.map(({ part }) => fileSheet(source, part, []));
+  const fills = files[from.sheet]?.formulas.some(
+    ({ fills, box: cells }) => fills !== "cell" && touches(from.box, cells),
+  );
   const changed: ChangedCell[] = [];
   const texts = files.map((file, sheet) => {
     const whole = (cells: CellBox) => sheet === from.sheet && contains(from.box, cells);
@@ -79,7 +83,8 @@ export function moveBlock(
         parts: (cells) =>
           !whole(cells) && (taken(cells) || (covered(cells) && !contains(to.box, cells))),
         near: (cells) => taken(cells) || covered(cells),
-        apart: (cell) => leaves(sheet, cell),
+        // Cells that share a formula cannot have one between them that fills several.
+        apart: (cell, group) => leaves(sheet, cell) || (fills === true && covered(group)),
       },
       (text, cell) =>
         blockFormula(text, block, {
@@ -95,6 +100,7 @@ export function moveBlock(
 
   const added: Added = new Map();
   const cells = incoming(files[from.sheet], texts[from.sheet], block);
+  checkHidden(source, block, leaves);
   // What goes to another sheet is found on its own first.
   const order = [...source.sheets.keys()].toSorted(
     (a, b) => Number(b === from.sheet) - Number(a === from.sheet),
@@ -205,6 +211,31 @@ function movedTable(source: string, block: Block, sheet: number): string {
     return next + content + source.slice(at, one.end);
   };
   return rewrittenPart(source, visit);
+}
+
+/** Nothing goes out of sight, and nothing that is there is lost without being seen. */
+function checkHidden(
+  source: WorkbookPackage,
+  { from, to, by }: Block,
+  leaves: (sheet: number, cell: CellPoint) => boolean,
+): void {
+  const [before, after] = [from, to].map(({ sheet }) => {
+    const part = source.sheets[sheet]?.part ?? "";
+    return { rows: placedRows(source.text(part)).rows, locks: readLocks(source, part, []) };
+  });
+  if (!before || !after) return;
+  const filledIn = (rows: typeof before.rows, box: CellBox) =>
+    rows
+      .filter(({ row }) => row >= box.top && row <= box.bottom)
+      .flatMap(({ cells }) => cells)
+      .filter(({ at, element }) => inBox(at, box) && element.contentStart !== element.contentEnd)
+      .map(({ at }) => at);
+  const gone = filledIn(before.rows, from.box)
+    .filter((at) => !before.locks.hidden(at))
+    .map((at) => moved(at, by));
+  const lost = filledIn(after.rows, to.box).filter((at) => !leaves(to.sheet, at));
+  const [cell] = [...lost, ...gone].filter(after.locks.hidden);
+  if (cell) throw new CannotMove("hidden", cellName(cell));
 }
 
 type NewCells = Map<number, { readonly col: number; readonly text: string }[]>;
@@ -341,7 +372,13 @@ function sheetVisit(
   const formats = (one: XmlElement) => {
     const boxes = readBoxes(one.attributes.get("sqref") ?? "");
     return both(boxes, "conditionalFormatting", (cells, moves, alone) => {
-      const read = (texts: readonly string[]) => formulasFor(texts, boxes, cells, moves);
+      const read = (texts: readonly string[]) => {
+        const next = formulasFor(texts, boxes, cells, moves);
+        // Written like this, a rule cannot take values from another sheet.
+        if (next.some((text, index) => sheetsIn(text) > sheetsIn(texts[index] ?? "")))
+          throw new CannotMove("rule");
+        return next;
+      };
       let content = "";
       for (const rule of children(source, one.contentStart, one.contentEnd)) {
         if (rule.name !== "cfRule") {
@@ -458,6 +495,9 @@ function sheetVisit(
   return visit;
 }
 
+const sheetsIn = (formula: string): number =>
+  [...formula.matchAll(token)].filter(({ groups }) => groups?.named !== undefined).length;
+
 const around = (boxes: readonly CellBox[]): CellBox => ({
   top: Math.min(...boxes.map((box) => box.top)),
   left: Math.min(...boxes.map((box) => box.left)),
@@ -500,11 +540,26 @@ const earlier =
 /** The sheet with what came from the other one. */
 function withAdded(sheet: string, added: Added): string {
   let text = sheet;
-  for (const [name, pieces] of added) {
+  for (const [name, all] of added) {
     const root = rootElement(text);
     const prefix = /^<((?:[^\s/>:]+:)?)/.exec(text.slice(root.start, root.start + 100))?.[1] ?? "";
+    // Excel gives new ones a number like this itself.
+    const pieces = all.map((one) => one.replace(/\s(?:\w+:)?uid="[^"]*"/g, ""));
+    const fresh = pieces.join("");
+    const known = new Set(["xml:", "xmlns:"]);
+    for (const [, one] of `${[...root.attributes.keys()].join("=")}=${fresh}`.matchAll(
+      /xmlns:([\w.-]+)=/g,
+    ))
+      known.add(`${one}:`);
+    const elements = [...fresh.matchAll(/<([\w.-]+:)?\w/g)].map(([, one = ""]) => one);
+    const attributes = [...fresh.matchAll(/\s([\w.-]+:)[\w.-]+="/g)].map(([, one = ""]) => one);
+    if (
+      elements.some((one) => one !== prefix && !known.has(one)) ||
+      attributes.some((one) => !known.has(one))
+    )
+      throw new CannotMove("unknown", name);
     const holder = name === "conditionalFormatting" ? undefined : child(text, root, name);
-    let content = pieces.join("");
+    let content = fresh;
     if (name === "conditionalFormatting") {
       // They come after the rules that are there.
       const rules = /(<(?:\w+:)?cfRule\s[^>]*?priority=")(\d+)/g;
@@ -512,11 +567,11 @@ function withAdded(sheet: string, added: Added): string {
       content = content.replace(rules, (_, tag: string, own: string) => tag + (Number(own) + last));
     }
     if (holder) {
-      const all = text.slice(holder.contentStart, holder.contentEnd) + content;
+      const whole = text.slice(holder.contentStart, holder.contentEnd) + content;
       const count = holder.attributes.has("count")
-        ? { count: String([...children(all)].length) }
+        ? { count: String([...children(whole)].length) }
         : {};
-      const next = remade(text, holder, count, all);
+      const next = remade(text, holder, count, whole);
       text = splice(text, [{ start: holder.start, end: holder.end, text: next }]);
       continue;
     }

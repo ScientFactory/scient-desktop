@@ -3189,6 +3189,37 @@ describe("steps right after each other", () => {
   const values = (row: number) =>
     ["A", "B", "C", "D", "E"].map((col) => /<v>(.*)<\/v>/.exec(cell(`${col}${row}`))?.[1] ?? "");
 
+  it("moves cells that were cut once, when there is room, and only copies them after another step", async () => {
+    disk = new Uint8Array(
+      makeWorkbook({ Data: sheetOf([[numberCell("A1", 42), numberCell("B1", 5)]]) }),
+    );
+    const document = await open();
+    Object.assign(document.snapshot().grid ?? {}, { active: () => at("A1"), refresh: () => {} });
+    const took = async (cells: string) => {
+      const { whole } = copy(document, cells);
+      document.cutCopied();
+      return whole;
+    };
+    const first = await took("A1:B1");
+    expect(await paste(document, first, "XFD1")).toMatchObject({ ok: false });
+    expect(await paste(document, first, "A3")).toMatchObject({ ok: true });
+    const second = await took("A3");
+    expect(await paste(document, second, "A5")).toMatchObject({ ok: true });
+    for (const clip of [first, second])
+      expect(await paste(document, clip, "A7")).toMatchObject({ ok: false });
+    const third = await took("A5");
+    await document.resize({ sheet: 0, axis: "column", index: 0, delta: 10 });
+    expect(await paste(document, third, "A9")).toMatchObject({ ok: true });
+    await document.save();
+    expect(["A1", "A3", "A5", "A7", "A9"].map((place) => />42</.test(cell(place)))).toEqual([
+      false,
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+
   it("does everything in the order it was asked for, without waiting for a copy", async () => {
     disk = new Uint8Array(
       makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),

@@ -1122,6 +1122,7 @@ export class SheetDocument {
   /** Gives a row or column another size. That is a step like any other, also once the sheet or the file is left. */
   resize(to: SheetMethods["resize"]["input"]): Promise<SheetMethods["resize"]["output"]> {
     if (!this.engine) return Promise.reject(new Error("The workbook is not open"));
+    this.uncut();
     const sized = this.engine.call("resize", to);
     const run = this.sizing(to, sized, ++this.turns);
     this.running.add(run);
@@ -1165,7 +1166,8 @@ export class SheetDocument {
         readonly turn: number;
       }
     | undefined;
-  private spent: string | undefined;
+  /** The marks of cells that were cut and pasted. */
+  private readonly spent = new Set<string>();
   private reading: Promise<unknown> | undefined;
   /**
    * Gives the mark that this workbook knows the cells by, and all that goes on the clipboard. For other workbooks the
@@ -1229,13 +1231,22 @@ export class SheetDocument {
         const last = { row: at.row + box.bottom - box.top, col: at.col + box.right - box.left };
         // They are not where they were copied any more, and are pasted once.
         this.copied = undefined;
-        this.spent = known.mark;
-        return this.run(move, {}, { anchor: at, focus: last });
+        this.spent.add(copied.mark);
+        const moving = this.run(move, {}, { anchor: at, focus: last });
+        const turn = this.turns;
+        const result = await moving;
+        if (result?.ok === false && !this.copied && this.turns === turn) {
+          // Nothing moved, so they can still go elsewhere.
+          this.spent.delete(copied.mark);
+          this.copied = copied;
+          this.cutCopied();
+        }
+        return result;
       }
       return this.run(asked, { pastes: copied.mark });
     }
     if (clip.coming) return refuse(stillCopying);
-    if (known && known.mark === this.spent) return refuse(copyAgain);
+    if (known && this.spent.has(known.mark)) return refuse(copyAgain);
     // The text of marked cells is never taken in their place, for it is rounded.
     if (known && "rows" in known)
       return this.run(command(text, { cells: { rows: known.rows }, cut: known.cut }));

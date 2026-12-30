@@ -156,9 +156,12 @@ export function blockFormula(formula: string, block: Block, place: BlockPlace): 
   const text = formula.replace(token, (all: string, ...rest: unknown[]) => {
     const groups = rest.at(-1) as Partial<Record<string, string>>;
     const { named, quoted, bare, there, here: plain, brackets, call, name } = groups;
-    if (brackets !== undefined) {
-      const lost = moves && !place.tabled && (after !== here || block.by.rows !== 0);
-      if (lost && /^\[@|#This Row/i.test(brackets)) throw new CannotMove("tableRow", formula);
+    if (brackets !== undefined && moves && !place.tabled) {
+      const away = after !== here || block.by.rows !== 0;
+      // Without a table's name it is about the one the cell is in, which it may leave.
+      const own = !/[\p{L}\p{N}_.\\]$/u.test(formula.slice(0, Number(rest.at(-3))));
+      if (own || (away && /^\[@|#This Row/i.test(brackets)))
+        throw new CannotMove("tableRow", formula);
     }
     const prefix = quoted?.replaceAll("''", "'") ?? bare;
     // Another workbook's.
@@ -166,14 +169,16 @@ export function blockFormula(formula: string, block: Block, place: BlockPlace): 
     const range = prefix?.includes(":") ? undefined : (there ?? plain);
     const box = range === undefined ? undefined : parseBox(range);
     if (range === undefined || !box) {
+      // P0 and XFE1 look like cells, but are names.
+      const word = name ?? plain;
       if (named !== undefined) names = true;
       else if (call !== undefined) {
         const kind = asks(call);
         other ||= kind === "computed";
-        asking ||= kind === "placed";
+        asking ||= kind === "placed" || /^(?:_xlfn\.)?SHEET$/i.test(call);
         names ||= kind === "sized";
-      } else if (name !== undefined && !/^(?:TRUE|FALSE)$/i.test(name)) {
-        const known = name.toLowerCase();
+      } else if (word !== undefined && !/^(?:TRUE|FALSE)$/i.test(word)) {
+        const known = word.toLowerCase();
         if (bound.has(known.replace(/^_xlpm\./, ""))) return all;
         if (after !== here && block.names.has(known)) throw new CannotMove("name", formula);
         names = true;
@@ -186,6 +191,8 @@ export function blockFormula(formula: string, block: Block, place: BlockPlace): 
         : sheets.findIndex((one) => one.toLowerCase() === prefix.toLowerCase());
     if (sheet === undefined || sheet < 0) return all;
     other ||= changes(block, sheet, box);
+    // It may take the one cell of the range that is beside it.
+    asking ||= range.includes(":");
     const written = (next: Cells | undefined): string => {
       if (!next) return `${named ?? ""}#REF!`;
       const cells = renamed(range, box, next.box);

@@ -200,23 +200,46 @@ describe("adding and deleting rows and columns", () => {
       "=B6*2",
     ]);
     expect(text(book, "A1", 1)).toBe("=SUM(Doses!B2:B6)");
-    expect(move("A7:C10", 1, "D3")).toMatchObject({ ok: true, sheet: 1 });
-    expect(text(book, "E3", 1)).toBe("=SUM(Doses!B2:B6)");
+    expect(move("C4:C5", 1, "D9")).toMatchObject({ ok: true, sheet: 1 });
+    expect(text(book, "D9", 1)).toBe("=Doses!B5*2");
+    expect(move("A9:C10", 1, "D5")).toMatchObject({ ok: true, sheet: 1 });
     const part = saved(book);
     expect(part("xl/worksheets/sheet1.xml")).not.toContain("mergeCell");
-    expect(part("xl/worksheets/sheet1.xml")).toContain("B2&gt;Summary!$E$3");
     expect(part("xl/worksheets/sheet2.xml")).toContain(
       '<mergeCells count="1"><mergeCell ref="D5:F6"/></mergeCells>',
     );
     expect(part("xl/worksheets/sheet2.xml")).toContain("<f>SUM(Doses!B2:B6)</f><v>140</v>");
-    expect(move("A1:A2", 0, "E1")).toMatchObject({
-      refused: [
-        { cell: "Doses", reason: "A table would lose its headings or go to another sheet" },
-      ],
-    });
-    for (let step = 0; step < 2; step++) book.run({ kind: "undo" });
+    const reasonFor = (...asked: Parameters<typeof move>) => {
+      const result = move(...asked);
+      return result.ok ? "" : result.refused[0]?.reason;
+    };
+    expect(reasonFor("A1:A2", 0, "E1")).toContain("A table would lose its headings");
+    // A rule reads this cell, and cannot read one on another sheet.
+    expect(reasonFor("B7", 1, "E3")).toContain("A conditional format or validation rule");
+    for (let step = 0; step < 3; step++) book.run({ kind: "undo" });
     const outcome = book.save();
     expect(outcome.ok && outcome.bytes).toEqual(original);
+  });
+
+  it("does not overwrite hidden cells, and works out what depends on a formula's place", () => {
+    const cells = (name: string) => ({ sheet: 0, box: parseBox(name)! });
+    const book = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${numberCell("A1", 1)}${formula("B1", "A1:A3*10", 10)}${formula("C1", "SHEET()", 1)}${formula("D1", "C1*5", 5)}</row><row r="2" hidden="1">${numberCell("A2", 2)}</row><row r="3">${numberCell("A3", 7)}</row></sheetData>`,
+        Out: "<sheetData/>",
+      }),
+    );
+    const move = (box: string, sheet: number, to: string) =>
+      book.run({ kind: "move", ...cells(box), to: { sheet, at: at(to) } });
+    expect(move("D1:E3", 0, "A1")).toMatchObject({
+      refused: [{ cell: "Data!A2", reason: "This cell is hidden" }],
+    });
+    expect(move("C1", 1, "A1")).toMatchObject({ ok: true });
+    expect(move("B1", 0, "B3")).toMatchObject({ ok: true });
+    const part = saved(book);
+    expect(part("xl/worksheets/sheet2.xml")).not.toContain("<v>1</v>");
+    expect(part("xl/worksheets/sheet1.xml")).not.toContain("<v>5</v>");
+    expect(part("xl/worksheets/sheet1.xml")).not.toMatch(/A1:A3\*10<\/f><v>10</);
   });
 
   it("comes back from kept edits, and is not brought to a file that changed", () => {

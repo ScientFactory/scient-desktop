@@ -126,7 +126,9 @@ export class SheetBook {
     } catch (error) {
       if (!(error instanceof CannotMove)) throw error;
       const { obstacle, detail } = error;
-      return refuse(reasons[obstacle], obstacle === "arrayFormula" ? `${sheet}!${detail}` : sheet);
+      const on = obstacle === "hidden" ? (now.sheets[place.sheet]?.name ?? "") : sheet;
+      const named = obstacle === "arrayFormula" || obstacle === "hidden";
+      return refuse(reasons[obstacle], named ? `${on}!${detail}` : sheet);
     }
     this.forget();
     this.stretches.push({ base: next.base, change, sizes, commands: [], done: 0 });
@@ -264,6 +266,7 @@ const reasons: Readonly<Record<Obstacle, string>> = {
   controls: "The sheet has buttons or other controls",
   end: "Cells at the end of the sheet would be lost",
   filter: "The sheet is filtered by headings that would go",
+  hidden: "This cell is hidden",
   link: "A link here cannot be moved to another sheet",
   merged: "Merged cells would be parted",
   name: "A name in the workbook uses these cells in a way that cannot be moved",

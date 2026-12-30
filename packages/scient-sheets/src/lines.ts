@@ -108,6 +108,7 @@ export type Obstacle =
   | "controls"
   | "end"
   | "filter"
+  | "hidden"
   | "name"
   | "picture"
   | "pivotTable"

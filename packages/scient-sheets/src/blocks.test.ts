@@ -21,7 +21,7 @@ function block(cells: string, target: string): Block {
     to: { sheet, box: to },
     by,
     sheets: ["Data", "Out"],
-    names: new Set(["local"]),
+    names: new Set(["local", "p0"]),
   };
 }
 
@@ -61,5 +61,8 @@ it("a moved formula keeps its cells, also from another sheet", () => {
   expect(read("A1+B2+Out!A1+rate", "Out!F6")).toBe("Data!A1+F6+Out!A1+rate");
   expect(() => read("local*2", "Out!F6")).toThrow("name");
   expect(() => read("Doses[[#This Row],[v]]", "F6")).toThrow("tableRow");
+  expect(read("Doses[[#This Row],[v]]", "F2")).toBe("Doses[[#This Row],[v]]");
+  expect(() => read("2*[[#This Row],[v]]", "F2")).toThrow("tableRow");
+  expect(() => read("P0*2", "Out!F6")).toThrow("name");
   expect(() => read("SUM(A1:INDEX(A:A,3))", "Out!F6")).toThrow("range");
 });
