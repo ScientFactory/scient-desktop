@@ -25,12 +25,14 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { observeResize } from "~/lib/observeResize";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { randomUUID } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { documentCache } from "../documentCache/documentCache";
 import { useShelfHidden, useShelfPlace } from "../documentShelf/ScientDocumentShelf";
 import { FileNotice } from "../fileSurfaces/FileNotice";
+import { registerShortcutClaim } from "../keyboard/ownership";
 import { OfficeModeButton } from "../office/OfficeModeButton";
 import { joinOffice, officeAgain, officeLine, officeSend } from "./officeAtoms";
 import "./ownCopies";
@@ -118,6 +120,16 @@ function keepPlace(editor: Editor, root: Element) {
   };
 }
 
+/** The document's own keys, which Scient uses for something else: ⌘B also toggles the sidebar. */
+const FORMATTING_KEYS: ReadonlySet<string | null> = new Set(["b", "i", "u"]);
+const isFormatting = (event: KeyboardEvent) =>
+  (event.metaKey || event.ctrlKey) &&
+  !event.altKey &&
+  !event.shiftKey &&
+  event.target instanceof Element &&
+  event.target.closest(".docx-pages") !== null &&
+  FORMATTING_KEYS.has(surfaceShortcutKey(event));
+
 /** Connects the editor, which is known only inside it, to what waits for its turn. */
 export function Hands(props: {
   readonly word: WordClient;
@@ -141,7 +153,9 @@ export function Hands(props: {
     const root = here?.closest("[data-office-editor]");
     if (editor === null || !root) return;
     const stop = word.watch(editor, root);
+    const release = registerShortcutClaim(root, isFormatting);
     return () => {
+      release();
       stop();
       onLeave(MODES[editor.getEditingMode()]);
     };

@@ -17,6 +17,7 @@ import { OfficeFileContext, openOfficeCitation } from "../office/officeQuote";
 import { fakeTimers, render } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
 import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import {
   Hands,
   pendingWord,
@@ -251,6 +252,31 @@ it("routes the editor save shortcut to Scient once without downloading a copy", 
     save.mockClear();
   }
   expect(download).not.toHaveBeenCalled();
+});
+
+it("keeps the formatting keys of the document from the rest of the app", async () => {
+  const { screen, placeCaret } = await opened({ turn: 1 });
+  await using _ = screen;
+  placeCaret("Plain line");
+  const pages = document.activeElement!;
+  const outside = screen.container.querySelector<HTMLButtonElement>("button")!;
+  const owned: string[] = [];
+  const listen = (event: KeyboardEvent) => {
+    if (surfaceOwnsShortcut(event)) owned.push(event.code);
+  };
+  window.addEventListener("keydown", listen, true);
+  const press = (target: Element, key: string, code: string) =>
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, code, ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  // The key of B types נ on a Hebrew keyboard.
+  press(pages, "נ", "KeyB");
+  press(pages, "i", "KeyI");
+  press(pages, "u", "KeyU");
+  press(pages, "j", "KeyJ");
+  press(outside, "b", "KeyB");
+  window.removeEventListener("keydown", listen, true);
+  expect(owned).toEqual(["KeyB", "KeyI", "KeyU"]);
 });
 
 it.each([
