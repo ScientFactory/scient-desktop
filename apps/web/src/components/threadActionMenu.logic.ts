@@ -765,8 +765,10 @@ export function buildThreadActionMenuItems(
     // SCIENT-FORK:START — keep the computer awake until a thread is done.
     ...keepAwakeMenu(state.keepAwakeChosen, resolve),
     // SCIENT-FORK:END
-    // SCIENT-FORK:START — the conversation's browser profile and WhatsApp chats.
+    // SCIENT-FORK:START — the conversation's browser profile.
     ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — the conversation's WhatsApp chats.
     ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
     // SCIENT-FORK:END
     {
