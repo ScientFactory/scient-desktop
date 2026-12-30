@@ -452,5 +452,6 @@ export function rebuild(source: WorkbookPackage, parts: ReadonlyMap<string, stri
           ? [bytes, { level: 0 }]
           : bytes;
   }
-  return zipSync(files);
+  // The time of Excel's own files, so that the same content is always the same file.
+  return zipSync(files, { mtime: "1980-01-01T00:00:00" });
 }
