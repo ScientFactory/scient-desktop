@@ -77,16 +77,21 @@ async function open(resolve: Resolve = "ask") {
       if (method === "carry")
         return {
           carried: { ok: true, refused: [], commands: list, clashes: [], titles: [] },
-          layout: {},
+          layout: { info: {} },
           ...can,
         };
-      return { ran: list, left: [], refused: [], layout: {}, ...can };
+      return { ran: list, left: [], refused: [], layout: { info: {} }, ...can };
     },
   } as unknown as Engine;
   const document = new SheetDocument(original, file, resolve, send, newId);
   const input = { bytes: original.slice(0) } as Parameters<SheetDocument["open"]>[1];
   await document.open(engine, input, new AbortController().signal);
-  document.attach({ root: { focus: () => undefined, ownerDocument: {} } } as never, engine);
+  const grid = {
+    root: { focus: () => undefined, ownerDocument: {} },
+    sheet: 0,
+    active: () => ({ row: 0, col: 0 }),
+  };
+  document.attach(grid as never, engine);
   return document;
 }
 const type = (document: SheetDocument, text: string) =>
@@ -220,6 +225,19 @@ describe("saving a workbook", () => {
     await kept.save();
     expect([...disk]).toEqual([9, 5]);
     await kept.close();
+  });
+
+  it("keeps what was typed while rows were on their way, also when the file is closed then", async () => {
+    send.mockImplementation(store);
+    const document = await open();
+    void document.run({ kind: "insert", sheet: 0, axis: "row", at: 0, count: 1 });
+    const steps = ["7", "8"].map((text) => ({ text, down: 1, across: 0 }));
+    document.goingBack({ ...document.comingBack!, steps });
+    await document.close();
+    const again = await open();
+    await again.save();
+    expect([...disk]).toEqual([1, 7, 8]);
+    await again.close();
   });
 
   it("has unsaved edits again after closing, and not those of a save that arrived", async () => {

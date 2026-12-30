@@ -479,9 +479,10 @@ it("adds rows from a heading's menu, takes what is typed meanwhile, and undoes i
   press(3, true);
   menu(3);
   (await item("Insert 2 rows below")).click();
-  await userEvent.keyboard("new{Tab}5{Enter}");
+  await userEvent.keyboard("nex{Backspace}w{Tab}5{Enter}{ArrowRight}late{Enter}");
   await until(() => expect(cell("A5")?.textContent).toBe("new"));
   await until(() => expect(cell("B5")?.textContent).toBe("5"));
+  await until(() => expect(cell("B6")?.textContent).toBe("late"));
   expect(cell("A4")?.textContent).toBe("401");
   expect(cell("A7")?.textContent).toBe("501");
 

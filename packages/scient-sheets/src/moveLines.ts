@@ -2,6 +2,7 @@ import { rebuild, readNodes } from "./engineCopy.ts";
 import { Dependents, nodeKey } from "./dependents.ts";
 import { formulaUses } from "./formulas.ts";
 import {
+  asksPlace,
   CannotMove,
   type FormulaPlace,
   type LineChange,
@@ -36,7 +37,7 @@ import {
   readBoxes,
 } from "./moveRules.ts";
 import { lostColumns, movedTable, type NewCell, usesLost } from "./moveTables.ts";
-import { workbookNames } from "./names.ts";
+import { definitionsIn, workbookNames } from "./names.ts";
 import type { WorkbookPackage } from "./package.ts";
 import { boxOf, type CellBox, inBox, lastCol, lastRow, parseBox } from "./refs.ts";
 import { fileSheet, type FileSheet, holdsFormulas, pointKey } from "./results.ts";
@@ -122,8 +123,7 @@ export function moveLines(
     const added: (readonly NewCell[])[] = [];
     for (const table of source.linked(part, "/table"))
       if (own) {
-        const at = new Map(cells.map((cell) => [pointKey(cell.before.at), cell]));
-        const moved = movedTable(source.text(table), change, at, move, { ...place, own });
+        const moved = movedTable(source.text(table), change, move, { ...place, own });
         parts.set(table, moved.text);
         added.push(moved.cells);
       } else
@@ -399,9 +399,11 @@ function withoutResults(
 ): ReadonlySet<string> {
   const [before, after] = [workbookNames(source), workbookNames(next)];
   const sheets = source.sheets.map(({ name }) => name.toLowerCase());
+  const asked = definitionsIn(source).some(asksPlace);
   const same = (sheet: number, cell: MovedCell) => {
     if (cell.other) return false;
     if (!cell.names) return true;
+    if (asked) return false;
     const [was, is] = [
       formulaUses(cell.before.text, undefined, before(sheet)),
       formulaUses(cell.text, undefined, after(sheet)),

@@ -61,6 +61,8 @@ export function replay(book: SheetBook, commands: readonly KeptCommand[], saved 
     if (never || (afterEntry && !accepted)) {
       left.push(index);
       if (never) refused.push(refusalOf(asked, never));
+      else if (asked.kind === "enter")
+        refused.push({ cell: placeOf(asked), reason: `(${asked.text})` });
       accepted = false;
       continue;
     }

@@ -100,6 +100,31 @@ describe("adding and deleting rows and columns", () => {
     );
   });
 
+  it("gives new rows of a table the formula of their column, not that of a neighbour", () => {
+    const book = open(study());
+    book.run(enter("C3", "=B3*9"));
+    book.run(change("remove", "row", 1));
+    book.run(change("insert", "row", 2));
+    expect(["C2", "C3", "C4"].map((cell) => text(book, cell))).toEqual(["=B2*9", "=B3*2", "=B4*2"]);
+    expect(saved(book)("xl/tables/table1.xml")).toContain("<calculatedColumnFormula>B2*2<");
+  });
+
+  it("works out again what was joined of two cells or asks a name where it is", () => {
+    const summary = (names: string) =>
+      makeWorkbook(
+        {
+          Data: `<sheetData>${[1, 2, 3, 4].map((row) => `<row r="${row}">${numberCell(`A${row}`, row)}</row>`).join("")}</sheetData>`,
+          Sums: `<sheetData><row r="1">${formula("A1", "SUM(Data!A1:Data!A4)", 10)}${formula("B1", "ROW(last)", 4)}</row></sheetData>`,
+        },
+        { names: `<definedNames>${names}</definedNames>` },
+      );
+    const book = open(summary('<definedName name="last">Data!$A$4</definedName>'));
+    expect(book.run(change("remove", "row", 1)).ok).toBe(true);
+    const sheet = saved(book)("xl/worksheets/sheet2.xml");
+    expect(sheet).toContain("<v>8</v>");
+    expect(sheet).not.toContain("<v>4</v>");
+  });
+
   it("is undone and done again among other edits, and undone to the last it leaves the file as it was", () => {
     const original = study();
     const book = open(original);

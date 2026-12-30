@@ -5,6 +5,8 @@ import {
   type CellPoint,
   cellName,
   copyAgain,
+  lastCol,
+  lastRow,
   type Refusal,
   type SaveProblem,
   type SetValue,
@@ -41,6 +43,7 @@ import { type Entry, type TypingNote, typingNotes } from "./typingNotes";
 type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
 type OpenInput = SheetMethods["open"]["input"];
 type OpenOutput = SheetMethods["open"]["output"];
+type Opened = NonNullable<OpenOutput>;
 
 export interface SheetFile {
   readonly environmentId: EnvironmentId;
@@ -184,14 +187,35 @@ export interface ComingBack {
   readonly at: CellPoint;
   /** What was entered there, if anything. */
   readonly entered?: { readonly text: string; readonly ran: Promise<SheetResult | undefined> };
-  /** Where Enter and Tab went from there, and what was typed before each after the first. */
+  /** Where Enter, Tab and the arrows went from there, and what was typed before each after the first. */
   readonly steps: readonly {
     readonly text?: string;
     readonly down: number;
     readonly across: number;
+    readonly arrow?: boolean;
   }[];
-  /** Rows or columns move, and the sheet stays. */
-  readonly moved?: { readonly select?: Selection | undefined; readonly refused?: boolean };
+  /** Rows or columns move, and the sheet stays. `refused` is why they did not. */
+  readonly moved?: { readonly select?: Selection | undefined; readonly refused?: string };
+}
+/** The entries that were typed ahead for cells that are not on show any more. */
+function typedAhead({ sheet, at, steps, moved }: ComingBack): Entry[] {
+  const first = moved?.select;
+  // A whole row or column is selected from its far end.
+  let row = first ? Math.min(first.anchor.row, first.focus.row) : at.row;
+  let col = first ? Math.min(first.anchor.col, first.focus.col) : at.col;
+  let home: number | undefined;
+  return steps.flatMap(({ text, down, across, arrow }) => {
+    const here = { row, col };
+    if (arrow) home = undefined;
+    else if (across !== 0) home ??= col;
+    else if (down !== 0 && home !== undefined) {
+      col = home;
+      home = undefined;
+    }
+    row = Math.max(0, Math.min(lastRow, row + down));
+    col = Math.max(0, Math.min(lastCol, col + across));
+    return text === undefined ? [] : [{ kind: "enter", sheet, at: here, text } as const];
+  });
 }
 
 interface Unstored {
@@ -543,7 +567,7 @@ export class SheetDocument {
               },
         ),
       });
-      return { ...value, layout: { ...layout, info: value.layout.info } };
+      return opened(value, layout);
     }
     if (this.commands.length === 0) {
       this.update({ mode: "editing", dirty: false, canUndo: false, canRedo: false });
@@ -588,7 +612,7 @@ export class SheetDocument {
         refused ? { kind: "refused", ...refused } : (this.state.message ?? this.told),
       ),
     });
-    return { ...value, layout: { ...again.layout, info: value.layout.info } };
+    return opened(value, again.layout);
   }
 
   /** Whether this session can go on after a close. What the store was told then must not hold any longer. */
@@ -936,21 +960,42 @@ export class SheetDocument {
     this.update({ moving: command });
     const result = await ran.catch(() => undefined);
     const { comingBack: back } = this;
+    // With no reason of its own, it was only left out after something else that was refused.
+    const [why = { cell: "", reason: "" }] = result?.ok === false ? result.refused : [];
+    const no = (result ? !result.ok : !this.closed) ? why : undefined;
+    const refused = no && [no.cell, no.reason].filter(Boolean).join(": ");
     if (back?.moved) {
-      const here = this.state.grid?.sheet;
+      const here = this.closed ? undefined : this.state.grid?.sheet;
       const to = result?.ok && result.box ? result.sheet : here;
       const undone = command.kind === "undo" || command.kind === "redo";
       const { top: row = 0, left: col = 0 } = (result?.ok && result.box) || {};
+      const moved = { select, ...(refused !== undefined && { refused }) };
       if (undone && to !== undefined && to !== here)
         this.comingBack = { ...back, sheet: to, at: { row, col } };
-      else if (back.sheet === here)
-        this.comingBack = { ...back, moved: { select, refused: !result?.ok } };
-      else this.comingBack = undefined;
+      else if (back.sheet === here) this.comingBack = { ...back, moved };
+      else {
+        this.comingBack = undefined;
+        this.enterAhead(typedAhead({ ...back, moved }), no);
+      }
     }
     this.update({ moving: undefined });
-    const [refused] = result?.ok === false && command.kind !== "insert" ? result.refused : [];
-    if (refused && command.kind !== "remove")
-      this.update({ message: { kind: "refused", ...refused, more: 0 } });
+    if (refused && !this.comingBack && this.state.message?.kind !== "refused")
+      this.update({ message: { kind: "refused", ...no, more: 0 } });
+  }
+
+  /** Enters what was typed for a sheet or a file that was left since, or tells of it if its lines did not move. */
+  private enterAhead(entries: readonly Entry[], refused: Refusal | undefined) {
+    if (this.closed)
+      for (const entry of entries)
+        this.keep(
+          { ...entry, id: this.newId(), ...(refused ? { refused } : { afterEntry: true }) },
+          ++this.turns,
+        );
+    else if (!refused) for (const entry of entries) void this.enterLeft(entry);
+    else if (entries.length > 0) {
+      const reason = `${refused.reason} (${entries.map(({ text }) => text).join(", ")})`;
+      this.update({ message: { kind: "refused", cell: refused.cell, reason, more: 0 } });
+    }
   }
 
   /** Sent to the worker in the same moment, which carries out everything in the order it was asked for. */
@@ -965,7 +1010,11 @@ export class SheetDocument {
     const id = command.kind === "enter" ? this.newId() : undefined;
     const run = this.runNow(command, how, ++this.turns, id);
     this.running.add(run);
-    if (this.movesLines(command)) void this.movingLines(command, run, select);
+    if (this.movesLines(command)) {
+      const moved = this.movingLines(command, run, select);
+      this.running.add(moved);
+      void moved.finally(() => this.running.delete(moved));
+    }
     if (command.kind === "enter" && id !== undefined) {
       this.entering.set(id, command);
       this.noteTyping();
@@ -1842,6 +1891,13 @@ export function watchUnsaved(file: SheetFile, tell: (unsaved: boolean) => void):
 }
 
 /** Once the file was left, the message is all that is left of what was typed, so it has that too. */
+/** What was opened, with the cells as kept edits left them. It still begins where the file does. */
+function opened(value: Opened, layout: Opened["layout"]): Opened {
+  const { frozenRows, frozenCols, contentWidth, contentHeight } = layout.info;
+  const info = { ...value.layout.info, frozenRows, frozenCols, contentWidth, contentHeight };
+  return { ...value, layout: { ...layout, info } };
+}
+
 function withText({ cell, reason }: { cell: string; reason: string }, command: SheetCommand) {
   const text = command.kind === "enter" ? command.text : "";
   return { cell: `${cell} ${text}`.trim(), reason };

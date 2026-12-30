@@ -3,11 +3,12 @@ import {
   isDeleted,
   type LineChange,
   movedBox,
+  movedLine,
   seenFrom,
   shiftFormula,
   staysWhole,
 } from "./lines.ts";
-import type { MovedCell, NewContent } from "./moveCells.ts";
+import type { NewContent } from "./moveCells.ts";
 import { deletes, movedFilter, movedSort, rewrittenPart } from "./moveObjects.ts";
 import type { MoveFormula } from "./moveRules.ts";
 import { boxName, type CellBox, type CellPoint, parseBox } from "./refs.ts";
@@ -70,16 +71,18 @@ const spelled = (name: string) =>
     .replace(/['#[\]@]/g, "'$&")
     .toLowerCase();
 
+/** Inside its table, a formula can leave out the name. */
 const tablePart =
-  /([\p{L}_\\][\p{L}\p{N}_.\\]*)(\[(?:[^[\]']|'.|\[(?:[^[\]']|'.)*\])*\])|"(?:[^"]|"")*"/gu;
+  /([\p{L}_\\][\p{L}\p{N}_.\\]*)?(\[(?:[^[\]']|'.|\[(?:[^[\]']|'.)*\])*\])|"(?:[^"]|"")*"/gu;
 
 /** Whether the formula names a column that goes. */
 export function usesLost(formula: string, lost: readonly LostColumns[]): boolean {
   if (lost.length === 0 || !formula.includes("[")) return false;
   for (const [, table = "", part = ""] of formula.matchAll(tablePart))
     for (const one of lost)
-      if (one.table === table.toLowerCase())
-        for (const name of one.columns) if (part.toLowerCase().includes(`[${name}]`)) return true;
+      if (table === "" || one.table === table.toLowerCase())
+        for (const name of one.columns)
+          if (part.toLowerCase().replace("[@", "[").includes(`[${name}]`)) return true;
   return false;
 }
 
@@ -87,7 +90,6 @@ export function usesLost(formula: string, lost: readonly LostColumns[]): boolean
 export function movedTable(
   source: string,
   change: LineChange,
-  cells: ReadonlyMap<string, MovedCell>,
   move: MoveFormula,
   own: { readonly sheet: string; readonly own: true },
 ): MovedTable {
@@ -118,6 +120,23 @@ export function movedTable(
       fresh.push({ at: { row: to.top, col }, content: { kind: "text", text: name } });
     return name;
   };
+  /** The first data row, whose formula a calculated column keeps for all of them. */
+  const top = to.top + body.top - box.top;
+  const definition = (formula: string) => {
+    let first: string | undefined;
+    for (let line = body.top; line <= body.bottom; line++) {
+      if (isDeleted(change, line)) continue;
+      const at = movedLine(change, line);
+      const before = shiftFormula(formula, { rows: line - body.top, columns: 0 });
+      const after = move(before, own);
+      const text = shiftFormula(after, { rows: top - at, columns: 0 });
+      const [was, is] = [seenFrom(before, line, "row"), seenFrom(after, at, "row")];
+      if (was.offsets.join() === is.offsets.join()) return { text, certain: true };
+      first ??= text;
+    }
+    // It takes cells that are elsewhere now from every row, so what a new one should say is not certain.
+    return { text: first ?? formula, certain: false };
+  };
   const list = child(source, root, "tableColumns");
   const text = rewrittenPart(source, (one) => {
     if (one.name === "autoFilter") {
@@ -126,7 +145,9 @@ export function movedTable(
       return movedFilter(source, one, change, filter && { ...to, bottom: until });
     }
     if (one.name === "sortState") return movedSort(source, one, change);
-    if (one.name === "calculatedColumnFormula" || one.name === "totalsRowFormula")
+    if (one.name === "calculatedColumnFormula" && row)
+      return remade(source, one, {}, encodeXml(definition(textOf(source, one)).text));
+    if (one.name === "totalsRowFormula" || one.name === "calculatedColumnFormula")
       return remade(source, one, {}, encodeXml(move(textOf(source, one), own)));
     if (one.start === list?.start && !row && to.right - to.left !== box.right - box.left) {
       const tag =
@@ -152,22 +173,16 @@ export function movedTable(
   });
   if (grows && row)
     for (const [index, column] of columns.entries()) {
-      if (!child(source, column, "calculatedColumnFormula")) continue;
-      const col = box.left + index;
-      const like = cells.get(`${change.at > body.top ? change.at - 1 : change.at},${col}`);
-      if (!like) continue;
-      const [before, after] = [
-        seenFrom(like.before.text, like.before.at.row, "row"),
-        seenFrom(like.text, like.at.row, "row"),
-      ].map(({ offsets }) => offsets.join());
-      // It takes cells that are elsewhere now, so what a new row should say is not certain.
-      if (before !== after) continue;
+      const calculated = child(source, column, "calculatedColumnFormula");
+      if (!calculated) continue;
+      const { text: formula, certain } = definition(textOf(source, calculated));
+      if (!certain) continue;
       for (let line = change.at; line < change.at + change.count; line++)
         fresh.push({
-          at: { row: line, col },
+          at: { row: line, col: box.left + index },
           content: {
             kind: "formula",
-            text: shiftFormula(like.text, { rows: line - like.at.row, columns: 0 }),
+            text: shiftFormula(formula, { rows: line - top, columns: 0 }),
           },
         });
     }

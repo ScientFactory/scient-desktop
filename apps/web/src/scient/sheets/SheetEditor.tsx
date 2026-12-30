@@ -65,6 +65,12 @@ interface Typing {
 
 type Entering = Promise<SheetResult | undefined>;
 const still = { down: 0, across: 0 };
+const arrows: Readonly<Record<string, readonly [down: number, across: number]>> = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
 const boxOf = ({ row, col }: CellPoint): CellBox => ({
   top: row,
   left: col,
@@ -406,18 +412,27 @@ function CellEditor(props: {
   );
   /** Keys that come before the sheet is back are kept for the cells there. */
   const ahead = useEffectEvent((event: KeyboardEvent, back: ComingBack) => {
-    const text = event.key.length === 1 && !(event.metaKey || event.ctrlKey);
     const field = input.current;
     event.stopImmediatePropagation();
-    if (text || !field) return;
+    if (!field) return;
+    const { key } = event;
+    const combined = event.metaKey || event.ctrlKey;
+    if (key === "Dead" || key === "Process" || (key.length === 1 && !combined)) return;
+    if (key === "Backspace" && field.value !== "") return;
     event.preventDefault();
-    if (event.key === "Escape") field.value = "";
-    if (event.key !== "Enter" && event.key !== "Tab") return;
+    if (key === "Escape") field.value = "";
+    const arrow = !event.shiftKey && !event.altKey ? arrows[key] : undefined;
+    if (combined || (key !== "Enter" && key !== "Tab" && !arrow)) return;
+    if (key === "Enter" && event.altKey) {
+      field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+      return;
+    }
     const by = event.shiftKey ? -1 : 1;
-    const [down, across] = event.key === "Enter" ? [by, 0] : [0, by];
+    const [down, across] = arrow ?? (key === "Enter" ? [by, 0] : [0, by]);
+    const step = { down, across, ...(arrow && { arrow: true }) };
     const typed = field.value === "" ? {} : { text: field.value };
     field.value = "";
-    editing.goingBack({ ...back, steps: [...back.steps, { ...typed, down, across }] });
+    editing.goingBack({ ...back, steps: [...back.steps, { ...typed, ...step }] });
   });
   /** Whether an arrow or a page key points at a cell now instead of moving the cursor or entering the text. */
   const aimed = useEffectEvent((event: KeyboardEvent) => {
@@ -453,7 +468,9 @@ function CellEditor(props: {
         ? { ...range, top: range.top + by, bottom: range.bottom + by }
         : { ...range, left: range.left + by, right: range.right + by },
     );
-    void told(editing.press(command, kind === "insert" && by > 0 ? select : undefined));
+    // What comes of it is told once what was typed meanwhile has its cells.
+    setRefused(undefined);
+    void editing.press(command, kind === "insert" && by > 0 ? select : undefined);
   });
   const lineItems = (range: CellBox) => {
     const lines = wholeLines(range);
@@ -752,20 +769,24 @@ function CellEditor(props: {
   });
   const arrive = useEffectEvent(({ at, entered: first, steps, moved }: ComingBack) => {
     const held = input.current?.value ?? "";
-    if (moved?.refused) {
-      // It was meant for other cells. The first of it is there to go on with, over nothing yet.
-      const text = steps.find((one) => one.text)?.text ?? held;
+    if (moved?.refused !== undefined) {
+      // It was meant for other cells. The first of it is there to go on with, and the rest is told.
+      const [text, ...others] = [...steps.map((one) => one.text), held].filter(Boolean);
       if (text) type(grid.active(), text);
+      const rest = others.length > 0 ? ` (${others.join(", ")})` : "";
+      if (moved.refused || rest)
+        setRefused({ at: grid.active(), reason: `${moved.refused}${rest}`.trim() });
       return;
     }
     if (!moved) grid.select(at);
     else if (moved.select) grid.select(moved.select);
     if (first) void entered(at, first.text, first.ran);
-    for (const { text, down, across } of steps) {
+    for (const { text, down, across, arrow } of steps) {
       const here = grid.active();
       if (down === 0 && across === 0 && text !== undefined) type(here, text);
       else if (text !== undefined) void enter(here, text);
-      grid.step(down, across);
+      if (arrow) home.current = undefined;
+      if (down !== 0 || across !== 0) step(down, across);
     }
     if (moved && held) type(grid.active(), held);
     if (!moved || steps.length > 0) input.current?.focus({ preventScroll: true });

@@ -141,6 +141,7 @@ export function movedFormula(formula: string, change: Lines, place: FormulaPlace
   const text = formula.replace(token, (all: string, ...rest: unknown[]) => {
     const groups = rest.at(-1) as Partial<Record<string, string>>;
     const { named, quoted, bare, there, here, call, name } = groups;
+    if (!/^["[]/.test(all)) other ||= isEnd(formula, Number(rest.at(-3)), all.length);
     if (named !== undefined) {
       const sheet = quoted?.replaceAll("''", "'") ?? bare ?? "";
       // Another workbook's.
@@ -165,8 +166,20 @@ export function movedFormula(formula: string, change: Lines, place: FormulaPlace
       names ||= !bound.has(name.toLowerCase().replace(/^_xlpm\./, ""));
     return all;
   });
-  return { text, other: other || (asks && (place.own || text !== formula)), names };
+  return { text, other: other || (asks && (place.own || names || text !== formula)), names };
 }
+
+/** Whether the colon beside it makes it one end of a range, whose other cells are not looked up here. */
+const isEnd = (formula: string, start: number, length: number): boolean =>
+  formula.includes(":") &&
+  (/:[\s(]*$/.test(formula.slice(0, start)) || /^[\s)]*:/.test(formula.slice(start + length)));
+
+/** Whether what the formula of a name gives can change without its cells doing so. */
+export const asksPlace = (formula: string): boolean =>
+  [...formula.matchAll(token)].some(
+    ({ 0: all, index, groups }) =>
+      placed.test(groups?.call ?? "") || isEnd(formula, index, all.length),
+  );
 
 function wholeAfter(text: string, change: Lines): boolean {
   const box = parseBox(text);

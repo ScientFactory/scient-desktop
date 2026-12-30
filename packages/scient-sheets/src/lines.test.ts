@@ -60,9 +60,9 @@ describe("formulas when rows and columns are added or deleted", () => {
     expect(["A9*2", "SUM(A5:A8)", "SUM(B1:B3)", 'IF(A9="x5",TRUE)'].map(of)).toEqual(
       Array(4).fill("same"),
     );
-    expect(["SUM(A1:A8)", "ROW(A9)", "SUM(A:A)", 'INDIRECT("A9")'].map(of)).toEqual(
-      Array(4).fill("other"),
-    );
+    expect(
+      ["SUM(A1:A8)", "ROW(A9)", "SUM(A:A)", 'INDIRECT("A9")', "SUM(A1:(Data!A8))"].map(of),
+    ).toEqual(Array(5).fill("other"));
     expect(
       ["rate*A9", "SUM(Doses[v])", 'SUMIF(A5:A9,">1",B5)', "SUM(Data:Last!A1)"].map(of),
     ).toEqual(Array(4).fill("names"));
