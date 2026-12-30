@@ -13,6 +13,8 @@ export interface SheetLocks {
   readonly merges: readonly CellBox[];
   readonly arrays: readonly CellBox[];
   readonly headings: readonly CellBox[];
+  /** The cells of each filter that is in use, with their headings. */
+  readonly filters: readonly CellBox[];
   /** Whether the file hides the cell's row or column. */
   readonly hidden: (at: CellPoint) => boolean;
   /** What hides rows of the box, when any is hidden. On a sheet with a filter it can be that. */
@@ -59,6 +61,9 @@ export function readLocks(
     merges,
     arrays,
     headings: tableHeadings(source, part),
+    filters: [sheet, ...source.linked(part, "/table").map((table) => source.text(table))].flatMap(
+      filterIn,
+    ),
     hidden: (at) => rows.has(at.row) === shownRows || columns.some((box) => inBox(at, box)),
     hiddenRows: ({ top, bottom }) => {
       const unlike = firstFrom(inOrder, bottom + 1) - firstFrom(inOrder, top);
@@ -66,6 +71,18 @@ export function readLocks(
       return filtered ? "filter" : "hand";
     },
   };
+}
+
+function filterIn(text: string): CellBox[] {
+  const root = rootElement(text);
+  return [...children(text, root.contentStart, root.contentEnd)].flatMap((element) => {
+    if (element.name !== "autoFilter") return [];
+    const used = [...children(text, element.contentStart, element.contentEnd)].some(
+      (one) => one.name === "filterColumn",
+    );
+    const box = used ? parseBox(element.attributes.get("ref") ?? "") : undefined;
+    return box ? [box] : [];
+  });
 }
 
 const on = ({ attributes }: XmlElement, name: string) =>

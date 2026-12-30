@@ -1,4 +1,5 @@
 import { custom, formatKind, type FormatKind, type NumberFormat } from "./formats.ts";
+import type { CellPoint } from "./refs.ts";
 import type { Region } from "./region.ts";
 import type { Captured } from "./session.ts";
 
@@ -14,6 +15,11 @@ export interface LookChange {
   readonly numberFormat?: NumberFormat;
   /** One decimal more or fewer than each number shows now. */
   readonly decimals?: 1 | -1;
+}
+/** Gives cells what this one does not have, or takes it from them. */
+export interface LookToggle {
+  readonly toggle: "bold" | "italic" | "underline";
+  readonly as: CellPoint;
 }
 export type Align = "left" | "center" | "right";
 
@@ -171,6 +177,22 @@ function colorOf(color: Captured["font"]["color"]): string | null {
 export const sameTrait = (a: Captured, b: Captured, trait: Trait) =>
   traits[trait](a) === traits[trait](b);
 export const traitsOf = (change: LookChange): Trait[] => Object.keys(change).filter(isTrait);
+
+/** Whether a cell looks as this change makes it. */
+export function hasLook(look: Captured, change: LookChange): boolean {
+  const { bold, italic, underline, textColor, fillColor, align, numberFormat } = change;
+  const is = (trait: Trait, wanted: string | boolean | null | undefined) =>
+    wanted === undefined || traits[trait](look) === wanted;
+  return (
+    is("bold", bold) &&
+    is("italic", italic) &&
+    is("underline", underline) &&
+    is("textColor", textColor && textColor.toLowerCase()) &&
+    is("fillColor", fillColor && fillColor.toLowerCase()) &&
+    (align === undefined || alignments.get(traits.align(look)) === align) &&
+    is("numberFormat", numberFormat && JSON.stringify(numberFormat))
+  );
+}
 
 /** What to change to get from one look to another. Undefined where that takes more than `LookChange` can. */
 export function changeBetween(

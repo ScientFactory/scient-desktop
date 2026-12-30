@@ -187,13 +187,15 @@ function changed(
 function newCell(
   prefix: string,
   name: string,
-  { value, style }: Written,
+  { value: held, style, styleOnly }: Written,
   now: {
     readonly result: CellValue | "none" | undefined;
     readonly formula: string | undefined;
     readonly existed: boolean;
   },
 ): string {
+  // The file has nothing here. What shows in it comes from a formula elsewhere, which fills several cells.
+  const value: CellValue = styleOnly ? { kind: "empty" } : held;
   // A cell without a style would take its column's once it is no longer in the file.
   if (value.kind === "empty" && !now.existed && !style) return "";
   const start = `<${prefix}c r="${name}"${style ? ` s="${style}"` : ""}`;

@@ -1,6 +1,7 @@
 import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office";
 import type {
   LookChange,
+  LookToggle,
   Refusal,
   RefusalWhy,
   SheetCommand,
@@ -47,7 +48,8 @@ function actionOf(command: SheetCommand): OfficeAction {
       return ACTIONS[command.kind];
   }
 }
-function formatOf(change: LookChange): OfficeAction {
+function formatOf(change: LookChange | LookToggle): OfficeAction {
+  if ("toggle" in change) return change.toggle;
   if (change.bold !== undefined) return "bold";
   if (change.italic !== undefined) return "italic";
   if (change.underline !== undefined) return "underline";

@@ -1,6 +1,6 @@
 import { changesFile } from "./blocks.ts";
 import type { SheetBook } from "./book.ts";
-import { changeBetween, sameTrait, traitsOf } from "./cellLook.ts";
+import { changeBetween, hasLook, sameTrait, traitsOf } from "./cellLook.ts";
 import { general, type NumberFormat, sameFormat, textFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
@@ -59,6 +59,8 @@ interface Edit {
   readonly change?: Change;
   /** Whether it got a value. Otherwise only its look changed, and its value is the file's. */
   readonly entered: boolean;
+  /** Its column was marked as text, and it is not. */
+  readonly unmarked: boolean;
 }
 type Change = NonNullable<ReturnType<typeof changeBetween>>;
 
@@ -110,8 +112,12 @@ export function carry(
   const causes = new Set<string>();
   const clashes: string[] = [];
   const titles: string[] = [];
-  const dressed: { readonly from: number; readonly to: number; readonly edits: readonly Edit[] }[] =
-    [];
+  const dressed: {
+    readonly from: number;
+    readonly to: number;
+    readonly looked: readonly { readonly at: CellPoint; readonly change: Change }[];
+    readonly cells: readonly PutCell[];
+  }[] = [];
   const planned: { readonly from: number; readonly command: CellCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
@@ -152,12 +158,26 @@ export function carry(
       edits.map((edit) => edit.at),
     );
     const has = (at: CellPoint) => there.get(cellName(at));
-    const cells = edits.flatMap(({ at, is, look, entered }): PutCell[] => {
+    const cells: PutCell[] = [];
+    const looked: { readonly at: CellPoint; readonly change: Change }[] = [];
+    for (const { at, is, look, entered, change = {}, unmarked } of edits) {
       const now = has(at);
-      if (!entered) return [];
-      if (now && sameContent(now.value, is.value) && sameLook(now.look, is.look, look)) return [];
-      return [{ at, value: is.value, look }];
-    });
+      const there = now && sameContent(now.value, is.value) && sameLook(now.look, is.look, look);
+      const written = entered && !there;
+      if (written) {
+        const own = { format: formatOf(is.look), quote: quoteOf(is.look) };
+        cells.push({ at, value: is.value, look: look ?? (unmarked ? own : undefined) });
+      }
+      // The mark on its column must not reach it there either.
+      const spared =
+        unmarked &&
+        !written &&
+        !change.numberFormat &&
+        now &&
+        sameFormat(formatOf(now.look), general);
+      const all = spared ? { ...change, numberFormat: general } : change;
+      if (Object.keys(all).length > 0) looked.push({ at, change: all });
+    }
     for (const at of heads.titles(cells.map((cell) => cell.at)))
       titles.push(`${now.sheets[to]?.name ?? ""}!${cellName(at)}`);
     for (const col of columns)
@@ -165,8 +185,7 @@ export function carry(
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
     // Last, for a mark or a value can bring a number format of its own.
     const looks = new Map<string, { change: Change; cells: CellPoint[] }>();
-    for (const { at, change } of edits) {
-      if (!change) continue;
+    for (const { at, change } of looked) {
       const key = JSON.stringify(change);
       const known = looks.get(key);
       if (known) known.cells.push(at);
@@ -184,7 +203,7 @@ export function carry(
           })),
         },
       });
-    dressed.push({ from, to, edits: edits.filter(({ change }) => change !== undefined) });
+    dressed.push({ from, to, looked, cells });
   }
   if (lost.length > 0) {
     const cells = new Set(lost);
@@ -208,16 +227,24 @@ export function carry(
     if (result.box) ran.push({ ...command, outcome: books.now.outcome });
   }
   // It must have come out as it was here.
-  const other = dressed.flatMap(({ from, to, edits }) => {
+  const other = dressed.flatMap(({ from, to, looked, cells }) => {
     const states = now.states(
       to,
-      edits.map(({ at }) => at),
+      [...looked, ...cells].map(({ at }) => at),
     );
-    return edits.flatMap(({ at, is, change = {} }) => {
-      const has = states.get(cellName(at));
-      const same = has && traitsOf(change).every((trait) => sameTrait(has.look, is.look, trait));
-      return same ? [] : [`${before.sheets[from]?.name ?? ""}!${cellName(at)}`];
-    });
+    const has = (at: CellPoint) => states.get(cellName(at))?.look;
+    const wrong = [
+      ...looked.filter(({ at, change }) => {
+        const look = has(at);
+        return !look || !hasLook(look, change);
+      }),
+      ...cells.filter(({ at, look }) => {
+        const now = has(at);
+        const format = look && ("whole" in look ? formatOf(look.whole) : look.format);
+        return format && !(now && sameFormat(formatOf(now), format));
+      }),
+    ];
+    return wrong.map(({ at }) => `${before.sheets[from]?.name ?? ""}!${cellName(at)}`);
   });
   if (other.length > 0) {
     takeBack();
@@ -260,18 +287,19 @@ function editsOf(
     if (!was || !is) continue;
     const same = sameContent(was.value, is.value);
     const entry = after.entry(sheet, at);
-    // What was entered before the save is in the file, and may have been changed there since.
-    const entered = !same || (entry !== undefined && entry !== before.entry(sheet, at));
-    const own = { format: formatOf(is.look), quote: quoteOf(is.look) };
-    // The mark on its column would give it a format that it does not have here.
-    const unmarked = marked.has(at.col) && sameFormat(own.format, general);
-    const between = changeBetween(was.look, is.look);
-    const change = between && unmarked ? { ...between, numberFormat: general } : between;
+    // Only what someone entered is theirs to bring. A result that came out otherwise follows from the rest, and what
+    // was there before, entered again, changes nothing. What was entered before the save is in the file, and may have
+    // been changed there since.
+    const anew = entry !== before.entry(sheet, at);
+    const entered = anew && (!same || numberLook(was.look, is.look) !== undefined);
+    const change = changeBetween(was.look, is.look);
+    // The mark on its column did not reach it, or was taken from it again.
+    const unmarked = marked.has(at.col) && !sameFormat(formatOf(is.look), textFormat);
     if (!entered) {
-      if (change && Object.keys(change).length === 0) continue;
+      if (change && Object.keys(change).length === 0 && !unmarked) continue;
       // The mark on its column gives it this look.
       if (marked.has(at.col) && onlyMarked(was.look, is.look)) continue;
-      if (change) edits.push({ at, was, is, look: undefined, change, entered });
+      if (change) edits.push({ at, was, is, look: undefined, change, entered, unmarked });
       else stuck.push(at);
       continue;
     }
@@ -286,7 +314,8 @@ function editsOf(
       was,
       is,
       entered,
-      look: !change ? lookSince(was.look, is.look) : unmarked ? own : numberLook(was.look, is.look),
+      unmarked,
+      look: change ? numberLook(was.look, is.look) : lookSince(was.look, is.look),
       ...(Object.keys(rest).length > 0 ? { change: rest } : {}),
     });
   }

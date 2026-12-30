@@ -422,6 +422,58 @@ describe("the look of cells in a file that changed outside", () => {
     }
   });
 
+  it("brings no value that came to the same or was only worked out", () => {
+    const pasted: SheetCommand = { kind: "paste", sheet: 0, at: at("B2"), rows: [["31"], ["43"]] };
+    for (const edits of [[pasted], [enter("B2", "99"), enter("B2", "31"), enter("B3", "43")]]) {
+      const { result, now } = after(table(people), edits, [enter("B2", "=100+1")]);
+      expect(result.ok).toBe(true);
+      expect(sheetOf(now.saved())).toContain("<f>100+1</f>");
+      expect(now.shown("B3")).toBe("43");
+    }
+    const formulas = (b2: string, b3: string) =>
+      makeWorkbook({
+        S: `<sheetData><row r="1">${["A1", "B1", "C1"].map((cell) => textCell(cell, `Head ${cell}`)).join("")}</row><row r="2">${textCell("A2", "S01")}${b2}${numberCell("C2", 1)}</row><row r="3">${textCell("A3", "S02")}${b3}${numberCell("C3", 2)}</row></sheetData>`,
+      });
+    const old = formulas(
+      '<c r="B2"><f t="array" ref="B2:B3">C2:C3*2</f><v>2</v></c>',
+      '<c r="B3"><v>4</v></c>',
+    );
+    const mine = open(old);
+    mine.run(format("B3", { bold: true }));
+    mine.run(enter("C3", "5"));
+    const now = open(
+      formulas('<c r="B2"><f>C2*50</f><v>50</v></c>', '<c r="B3"><f>C3*50</f><v>100</v></c>'),
+    );
+    const fresh = () => new SheetBook(openWorkbook, old, setting);
+    carry(mine.commands, 0, { before: fresh(), after: fresh(), now: now.book });
+    expect(sheetOf(now.saved())).toContain("<f>C3*50</f>");
+  });
+
+  it("does not let the mark on a column reach cells it did not reach here", () => {
+    const mark: SheetCommand = { kind: "markText", sheet: 0, col: 1 };
+    const exempt = after(
+      table(people),
+      [
+        enter("B2", "99"),
+        enter("B2", "31"),
+        mark,
+        format("B2", { numberFormat: { kind: "builtin", id: 0 } }),
+      ],
+      [other],
+    );
+    expect(exempt.result.ok).toBe(true);
+    expect(["B2", "B3"].map((cell) => exempt.now.look(cell).number)).toEqual(["general", "text"]);
+    const start = open(table(people));
+    start.run(format("B2", { numberFormat: { kind: "builtin", id: 10 } }));
+    const reset = after(
+      start.saved(),
+      [mark, format("B2", { bold: true })],
+      [format("B2", { numberFormat: { kind: "builtin", id: 0 } })],
+    );
+    expect(reset.result.ok).toBe(true);
+    expect(reset.now.look("B2")).toMatchObject({ bold: true, number: "general" });
+  });
+
   it("takes a look back that the file already has", () => {
     const edits = [format("A1", { bold: true }), { kind: "undo" }] as const;
     const { result, now } = after(table(people), edits, [other], 1);
@@ -520,6 +572,78 @@ describe("the look of cells in a file that changed outside", () => {
   });
 });
 
+describe("a new look between other steps", () => {
+  const plain: LookChange[] = [
+    { bold: true },
+    { italic: true },
+    { fillColor: "#FFFF00" },
+    { align: "center" },
+  ];
+
+  it("does not change what typing over a number means", () => {
+    for (const change of plain) {
+      const { run, saved, look, shown } = open(table(people));
+      run(enter("B2", "12%"));
+      run(format("B2", change));
+      run(enter("B2", "5"));
+      expect(sheetOf(saved())).toMatch(/<c r="B2" s="\d+"><v>5<\/v><\/c>/);
+      expect([shown("B2"), look("B2").number]).toEqual(["5", "general"]);
+      expect(look("B2")).toMatchObject(change.fillColor ? { fillColor: "#ffff00" } : change);
+      run({ kind: "undo" });
+      run(enter("B2", "6%"));
+      run({ kind: "copy", from: { sheet: 0, box: box("B2") }, sheet: 0, to: box("B3") });
+      for (const cell of ["B2", "B3"]) {
+        run(enter(cell, "7"));
+        expect(shown(cell)).toBe("7");
+      }
+    }
+    const { run, shown } = open(table(people));
+    run(enter("B2", "12%"));
+    run(format("B2", { numberFormat: { kind: "builtin", id: 10 } }));
+    run(enter("B2", "5"));
+    expect(shown("B2")).toBe("5.00%");
+  });
+
+  it("does not end a column of text where an empty cell far below got a look", () => {
+    const { run, saved, book } = open(table(people));
+    run({ kind: "markText", sheet: 0, col: 1 });
+    run(format("D5000", { bold: true }));
+    expect(book.session.isMarked(0, 1)).toBe(true);
+    run(enter("B1500", "77"));
+    expect(sheetOf(saved())).toContain(">77</t>");
+    const again = open(saved());
+    again.run(enter("B1600", "0078"));
+    expect(sheetOf(again.saved())).toContain(">0078</t>");
+  });
+
+  it("goes by the cell as it is when its turn comes", () => {
+    const { run, look } = open(table(people));
+    const toggle = (cell: string, range: string): SheetCommand => ({
+      kind: "format",
+      sheet: 0,
+      box: box(range),
+      change: { toggle: "bold", as: at(cell) },
+    });
+    run(format("B3", { bold: true }));
+    run(toggle("B2", "B2:B3"));
+    expect([look("B2").bold, look("B3").bold]).toEqual([true, true]);
+    run(toggle("B2", "B2:B3"));
+    expect([look("B2").bold, look("B3").bold]).toEqual([false, false]);
+  });
+
+  it("leaves out only the rows its own filter hides", () => {
+    const made = table(
+      people,
+      '<autoFilter ref="A1:C2"><filterColumn colId="0"><filters><filter val="S01"/></filters></filterColumn></autoFilter>',
+    );
+    const name = "xl/worksheets/sheet1.xml";
+    const sheet = sheetOf(made).replace('<row r="4">', '<row r="4" hidden="1">');
+    const { run, look } = open(zipSync({ ...unzipSync(made), [name]: strToU8(sheet) }));
+    run(format("B2:B4", { bold: true }));
+    expect(["B2", "B3", "B4"].map((cell) => look(cell).bold)).toEqual([true, true, true]);
+  });
+});
+
 describe("formulas in cells with a new look", () => {
   it("can still be worked out and saved, for several cells or as one of a shared formula", () => {
     const rows = (first: string, second: string) =>
@@ -532,6 +656,12 @@ describe("formulas in cells with a new look", () => {
     array.run(format("B2", { bold: true }));
     array.run(enter("A2", "5"));
     expect(sheetOf(array.saved())).toMatch(/<c r="B2" s="\d+"><v>10<\/v><\/c>/);
+    // The file may have nothing for a cell that only shows a part of the result.
+    const absent = open(rows('<c r="B1"><f t="array" ref="B1:B2">A1:A2*2</f><v>2</v></c>', ""));
+    absent.run(format("B2", { bold: true }));
+    expect(sheetOf(absent.saved())).toMatch(/<c r="B2" s="\d+"\/>/);
+    absent.run(enter("A2", "5"));
+    expect(sheetOf(absent.saved())).toMatch(/<c r="B2" s="\d+"\/>/);
     const shared = open(
       rows(
         '<c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>2</v></c>',

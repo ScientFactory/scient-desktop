@@ -595,6 +595,15 @@ it("goes by the cell that was just selected, and says when it cannot format", as
   bold.click();
   await until(() => expect(sheet.snapshot().version).toBe(2));
   await until(() => expect(look()?.bold).toBe(true));
+  // Taken back before anything is known of the cell, it is that step and no other.
+  sheet.grid.select({ row: 5, col: 5 });
+  bold.click();
+  sheet.panel.querySelector<HTMLElement>('button[aria-label="Undo"]')!.click();
+  await until(() => expect(sheet.snapshot().version).toBe(4));
+  expect(sheet.snapshot().canRedo).toBe(true);
+  await until(() => expect(look()?.bold).toBe(false));
+  sheet.grid.select({ row: 3, col: 3 });
+  await until(() => expect(look()?.bold).toBe(true));
   sheet.grid.select({ anchor: { row: 0, col: 0 }, focus: { row: 20_000, col: 25 } });
   await until(() => expect(look()?.bold).toBe(false));
   bold.click();

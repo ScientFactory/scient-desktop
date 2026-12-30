@@ -16,6 +16,7 @@ import {
   type KeptCommand,
   type FileChange,
   type LookChange,
+  type LookToggle,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -1223,7 +1224,7 @@ export class SheetDocument {
   }
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
-  async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit" | "toggle") {
+  async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
     const { formats } = this;
     const isNow = () => {
       const { grid } = this.state;
@@ -1250,21 +1251,13 @@ export class SheetDocument {
   private looked: { readonly sheet: number; readonly at: CellPoint } | undefined;
   /** Counts the changes of looks asked for. What was seen before the last of them is out of date. */
   private formats = 0;
-  private toggling: Promise<void> = Promise.resolve();
 
-  /** Gives the selected cells what the first of them does not have, or takes it from all of them. */
+  /**
+   * Gives the selected cells what the first of them does not have, or takes it from all of them. The workbook decides
+   * which when it gets there: what comes before it can change that.
+   */
   toggle(one: "bold" | "italic" | "underline"): Promise<void> {
-    const selected = this.selected();
-    if (!selected) return Promise.resolve();
-    const { sheet, at, box } = selected;
-    const turn = async () => {
-      // Pressed right after another cell was selected, its look is not known yet.
-      const known = this.isLooked(sheet, at) ? this.state.look : undefined;
-      const look = known ?? (await this.inspect(sheet, at, "toggle"))?.look;
-      if (look) await this.format({ [one]: !look[one] }, { sheet, at, box });
-    };
-    if (this.isLooked(sheet, at)) return turn();
-    return (this.toggling = this.toggling.then(turn));
+    return this.format({ toggle: one });
   }
 
   private isLooked(sheet: number, at: CellPoint): boolean {
@@ -1272,20 +1265,23 @@ export class SheetDocument {
     return looked?.sheet === sheet && looked.at.row === at.row && looked.at.col === at.col;
   }
 
-  private selected() {
-    const { grid, editable, moving } = this.state;
-    if (!grid || !editable || moving) return undefined;
-    return { sheet: grid.sheet, at: grid.active(), box: grid.range() };
-  }
-
   /** Changes how the selected cells look. The buttons show it at once, so that pressing one again takes it back. */
-  async format(change: LookChange, selected = this.selected()): Promise<void> {
-    if (!selected) return;
-    const { sheet, at, box } = selected;
+  async format(change: LookChange | Pick<LookToggle, "toggle">): Promise<void> {
+    const { grid, editable, moving, look } = this.state;
+    if (!grid || !editable || moving) return;
+    const [{ sheet }, at] = [grid, grid.active()];
     this.formats++;
-    const { look } = this.state;
-    if (look && this.isLooked(sheet, at)) this.update({ look: changedLook(look, change) });
-    const result = await this.press({ kind: "format", sheet, box, change });
+    const toggled = "toggle" in change;
+    if (look && this.isLooked(sheet, at)) {
+      const next = toggled ? { [change.toggle]: !look[change.toggle] } : change;
+      this.update({ look: changedLook(look, next) });
+    }
+    const result = await this.press({
+      kind: "format",
+      sheet,
+      box: grid.range(),
+      change: toggled ? { toggle: change.toggle, as: at } : change,
+    });
     if (this.closed) return;
     // Without one, it was only meant if what was typed before was accepted.
     const refused = result && !result.ok ? result.refused[0] : undefined;
@@ -1293,8 +1289,8 @@ export class SheetDocument {
       this.update({
         message: { kind: "unformatted", cell: refused.cell, reason: refused.reason },
       });
-    const { grid } = this.state;
-    if (grid) await this.inspect(grid.sheet, grid.active(), "select");
+    const { grid: shown } = this.state;
+    if (shown) await this.inspect(shown.sheet, shown.active(), "select");
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. The worker has the cells. */
