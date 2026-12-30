@@ -467,6 +467,38 @@ it("opens Navigation without moving the page and indents headings from their rea
   await expect.element(toggle).toBeVisible();
 });
 
+it("steps Word matches from Find and Replace without moving focus or replacing text", async () => {
+  const { screen, words } = await opened({ turn: 1 }, [
+    ...BODY,
+    run("Target one"),
+    run("Target two"),
+    run("Target three"),
+  ]);
+  await using _ = screen;
+  await screen.getByRole("button", { name: "Open navigation" }).click();
+  await screen.getByRole("tab", { name: "Find" }).click();
+  const search = screen.getByRole("searchbox", { name: "Search document" });
+  const active = () => screen.container.querySelector(".docx-nav__result--active")?.textContent;
+  await search.fill("Target");
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.poll(active).toBe("Target one");
+  await expect.element(search).toHaveFocus();
+  expect(search.element().closest('[role="search"]')).not.toBeNull();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(active).toBe("Target two");
+  await screen.getByRole("button", { name: "Replace", exact: true }).click();
+  const replace = screen.getByPlaceholder("Replace with");
+  await replace.fill("Changed");
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}G{/Shift}{/ControlOrMeta}");
+  await expect.poll(active).toBe("Target one");
+  await expect.element(replace).toHaveFocus();
+  expect(words("Target one")).toBeDefined();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(words("Changed one")).toBeDefined());
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+});
+
 it("keeps the active row and its passage visible in a short Find pane and at normal height", async () => {
   await page.viewport(1240, 850);
   const { screen } = await opened({ turn: 1 }, [
