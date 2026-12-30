@@ -166,6 +166,7 @@ vi.mock("./useThreadActions", () => ({
     ),
 }));
 
+vi.mock("../scient/extensions/whatsAppTalkState", () => ({ readWhatsAppTalkStatus: () => null }));
 vi.mock("../scient/sections/useThreadSectionMenu", () => ({
   useThreadSectionMenu: () => ({ menuFor: () => [], handleMenuAction: async () => false }),
 }));

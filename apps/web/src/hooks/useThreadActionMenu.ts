@@ -73,10 +73,7 @@ import type { SectionCreateAnchor } from "../scient/sections/NewSectionPopover";
 import { useThreadSectionMenu } from "../scient/sections/useThreadSectionMenu";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
-import {
-  handleWhatsAppMenuAction,
-  whatsAppMenuItem,
-} from "../scient/extensions/WhatsAppConnections";
+import { handleWhatsAppMenuAction, whatsAppMenuItem } from "../scient/extensions/whatsAppMenu";
 import {
   handleOpenInNewWindowMenuAction,
   openInNewWindowMenuItem,

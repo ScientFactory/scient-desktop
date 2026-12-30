@@ -19,7 +19,7 @@ import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindo
 import type { BrowserProfileMenuId } from "../scient/accounts/threadProfileMenu";
 import { shareMenuItems, type ShareLinkMenuId } from "../scient/cloud/menu";
 import type { FavoriteMenuId } from "../scient/sidebar/favoriteMenu";
-import type { WhatsAppMenuId } from "../scient/extensions/WhatsAppConnections";
+import type { WhatsAppMenuId } from "../scient/extensions/whatsAppMenu";
 // SCIENT-FORK:END
 
 export type ThreadActionMenuId =

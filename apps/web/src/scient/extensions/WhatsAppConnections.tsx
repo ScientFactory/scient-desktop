@@ -1,17 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type {
   WhatsAppAnswers,
   WhatsAppAskers,
   WhatsAppTalkCommand,
   WhatsAppTalkStatus,
 } from "@t3tools/contracts/scient/whatsapp";
-import { T, Var, msg, useGT, useMessages } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, HouseIcon, MessageCircleIcon, UsersIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { create } from "zustand";
 
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
@@ -33,12 +31,12 @@ import {
 } from "../../components/ui/select";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
-import type { MessageResolver } from "../../i18n/messages";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ActionError } from "./ExtensionsFeedback";
 import { whatsAppFailureMessage } from "./whatsAppFailure";
-import { readWhatsAppTalkStatus, useWhatsAppTalkStatus, whatsAppTalk } from "./whatsAppTalkState";
+import { useWhatsAppConnectRequest } from "./whatsAppMenu";
+import { useWhatsAppTalkStatus, whatsAppTalk } from "./whatsAppTalkState";
 
 export type TalkThread = WhatsAppTalkStatus["threads"][number];
 export type Conversation = NonNullable<WhatsAppTalkStatus["conversations"]>[number];
@@ -680,37 +678,8 @@ export function ConnectDialog({
   );
 }
 
-const useRequest = create<{ readonly threadRef: ScopedThreadRef | null }>(() => ({
-  threadRef: null,
-}));
-
-export type WhatsAppMenuId = "whatsapp-connect";
-
-/** "Connect to WhatsApp…" for a thread, where Talk to Scient is on. */
-export function whatsAppMenuItem(
-  threadRef: ScopedThreadRef,
-  resolve: MessageResolver,
-): ContextMenuItem<WhatsAppMenuId> | null {
-  return readWhatsAppTalkStatus(threadRef.environmentId)?.enabled
-    ? {
-        id: "whatsapp-connect",
-        label: resolve(msg("Connect to WhatsApp…")),
-        icon: "message-square",
-      }
-    : null;
-}
-
-export function handleWhatsAppMenuAction(
-  action: string | null,
-  threadRef: ScopedThreadRef,
-): boolean {
-  if (action !== "whatsapp-connect") return false;
-  useRequest.setState({ threadRef });
-  return true;
-}
-
 export function WhatsAppConnectDialogHost() {
-  const { threadRef } = useRequest();
+  const { threadRef } = useWhatsAppConnectRequest();
   // Loaded once, so the thread menus know whether to offer it.
   useWhatsAppTalkStatus(usePrimaryEnvironmentId());
   return threadRef ? <HostedConnectDialog threadRef={threadRef} /> : null;
@@ -737,7 +706,7 @@ function HostedConnectDialog({ threadRef }: { readonly threadRef: ScopedThreadRe
         setError(whatsAppFailureMessage(result, messages));
         return null;
       }}
-      onClose={() => useRequest.setState({ threadRef: null })}
+      onClose={() => useWhatsAppConnectRequest.setState({ threadRef: null })}
     />
   );
 }

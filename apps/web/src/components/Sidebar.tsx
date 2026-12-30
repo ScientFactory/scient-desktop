@@ -347,10 +347,7 @@ import {
 } from "../scient/sidebar/SidebarNewThreadRow";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
-import {
-  handleWhatsAppMenuAction,
-  whatsAppMenuItem,
-} from "../scient/extensions/WhatsAppConnections";
+import { handleWhatsAppMenuAction, whatsAppMenuItem } from "../scient/extensions/whatsAppMenu";
 import { favoriteMenuItem, handleFavoriteMenuAction } from "../scient/sidebar/favoriteMenu";
 import {
   handleOpenInNewWindowMenuAction,
