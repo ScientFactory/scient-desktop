@@ -4,7 +4,7 @@ import { WordClient, type WordPanel } from "@scientfactory/scient-office/session
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ComposerCitation, isOfficeCitation } from "@t3tools/contracts/fileCitations";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
+import { cloneElement, type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -16,7 +16,8 @@ import { SideChatCitationContext } from "../chat/sideChatCitation";
 import { OfficeFileContext, openOfficeCitation } from "../office/officeQuote";
 import { fakeTimers, render } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
-import { Hands, useWordNavigation } from "./ScientWordSurface";
+import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import { Hands, useKeptWord, usePendingWord, useWordNavigation } from "./ScientWordSurface";
 import { WordMenus } from "./WordMenus";
 import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
@@ -103,7 +104,13 @@ function Reader() {
   }, [editor]);
   return <span hidden>{times}</span>;
 }
-function Editor({ word }: { readonly word: WordClient }) {
+function Editor({
+  word,
+  onUnsent = nothing,
+}: {
+  readonly word: WordClient;
+  readonly onUnsent?: (isUnsent: boolean) => void;
+}) {
   const navigation = useWordNavigation();
   const { opened, drafts } = useSyncExternalStore(word.subscribe, word.view);
   return opened === null ? null : (
@@ -123,7 +130,7 @@ function Editor({ word }: { readonly word: WordClient }) {
       )}
     >
       <Reader />
-      <WordReviewCards session={opened.session} drafts={drafts} />
+      <WordReviewCards session={opened.session} drafts={drafts} onUnsent={onUnsent} />
     </DocxEditor>
   );
 }
@@ -1906,4 +1913,88 @@ it("withdraws the document selection while the Word view is hidden", async () =>
   await vi.waitFor(() => expect(panels.at(-1)?.visible).toBe(true));
   await goTo("Plain line");
   await vi.waitFor(() => expect(panels.at(-1)?.selection).toBeUndefined());
+});
+
+const FILE_OF_ONE = new Uint8Array(1);
+/** A document of its size in the panel, kept as the Word editor keeps it. */
+function Kept({ id, children }: { readonly id: string; readonly children?: ReactElement }) {
+  const [file] = useState(() => new Uint8Array(8));
+  const onUnsent = useKeptWord(id, file);
+  return (
+    <div data-kept={id} style={{ display: "flex", height: 800 }}>
+      {children ? cloneElement(children, { onUnsent } as object) : null}
+    </div>
+  );
+}
+
+it.each(["comment", "reply"])(
+  "keeps an unsent %s however many documents are opened after it",
+  async (kind) => {
+    const go: { to: (id: string) => void } = { to: nothing };
+    function Panel({ editor }: { readonly editor: ReactElement }) {
+      const [id, setId] = useState("one");
+      useEffect(() => void Object.assign(go, { to: setId }), []);
+      return (
+        <ScientDocumentShelf className="flex-1">
+          <ShelfItem shelfKey={id}>
+            <Kept id={id}>{id === "one" ? editor : <span />}</Kept>
+          </ShelfItem>
+        </ScientDocumentShelf>
+      );
+    }
+    const { screen, placeCaret } = await opened({ turn: 1 }, BODY, false, (editor) => (
+      <Panel editor={editor} />
+    ));
+    await using _ = screen;
+    const first = document.querySelector('[data-kept="one"]');
+    placeCaret("Plain line");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    const field = screen.getByRole("textbox", { name: "Comment", exact: true });
+    await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+    if (kind === "reply") {
+      await field.fill("First");
+      await screen.getByRole("button", { name: "Comment", exact: true }).click();
+      await screen.getByRole("button", { name: "Reply", exact: true }).click();
+    }
+    await field.fill("Check the dose");
+    for (const id of ["two", "three", "four", "five"]) {
+      go.to(id);
+      await vi.waitFor(() => expect(document.querySelector(`[data-kept="${id}"]`)).not.toBeNull());
+    }
+    // The window keeps two others, as before.
+    await vi.waitFor(() => expect(document.querySelector('[data-kept="two"]')).toBeNull());
+    go.to("one");
+    await expect.element(field).toHaveValue("Check the dose");
+    expect(document.querySelector('[data-kept="one"]')).toBe(first);
+    // Given up, it goes like the others.
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+    for (const id of ["six", "seven", "eight", "nine"]) {
+      go.to(id);
+      await vi.waitFor(() => expect(document.querySelector(`[data-kept="${id}"]`)).not.toBeNull());
+    }
+    await vi.waitFor(() => expect(document.querySelector('[data-kept="one"]')).toBeNull());
+  },
+);
+
+it("says again that a document is not saved when its view hides or shows", async () => {
+  const said: boolean[] = [];
+  function Unsaved() {
+    usePendingWord(true, (pending) => void said.push(pending));
+    useKeptWord("unsaved", FILE_OF_ONE);
+    return <p>Unsaved</p>;
+  }
+  const view = (id: string) => (
+    <ScientDocumentShelf>
+      <ShelfItem shelfKey={id}>{id === "unsaved" ? <Unsaved /> : <p>Other</p>}</ShelfItem>
+    </ScientDocumentShelf>
+  );
+  await using screen = await render(view("unsaved"), { router: false });
+  await vi.waitFor(() => expect(said).toEqual([true]));
+  const shown = screen.getByText("Unsaved").element();
+  await screen.rerender(view("other"));
+  await vi.waitFor(() => expect(said).toEqual([true, false, true]));
+  await screen.rerender(view("unsaved"));
+  // The same view, not one that was opened anew.
+  expect(screen.getByText("Unsaved").element()).toBe(shown);
+  await vi.waitFor(() => expect(said).toEqual([true, false, true, false, true]));
 });

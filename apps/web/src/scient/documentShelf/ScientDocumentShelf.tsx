@@ -145,8 +145,13 @@ function ShelfViews({
   if (current) {
     const index = items.findIndex((item) => item.key === current.shelfKey);
     // A hidden view keeps the props it was last shown with.
+    // The place is made in the update: made here, the React Compiler would keep the first one and
+    // give it to every view, whose readers would then answer for each other.
     if (index === -1)
-      setItems([...items, { key: current.shelfKey, view: current.children, place: createPlace() }]);
+      setItems((all) => [
+        ...all,
+        { key: current.shelfKey, view: current.children, place: createPlace() },
+      ]);
     else if (items[index]!.view !== current.children)
       setItems(items.with(index, { ...items[index]!, view: current.children }));
   }

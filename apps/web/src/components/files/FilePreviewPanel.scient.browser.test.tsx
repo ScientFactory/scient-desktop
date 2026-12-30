@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { queueRender } from "@pierre/diffs";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { cloneElement, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -37,6 +37,9 @@ const state = vi.hoisted(() => ({
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
   wordEditing: null as boolean | null,
+  /** The editor stays open behind the reader, as the real one does. */
+  keepsWord: false,
+  wordStatus: (_isSaved: boolean) => {},
 }));
 
 vi.mock(import("~/state/entities"), async (original) => {
@@ -62,6 +65,11 @@ vi.mock(import("~/state/entities"), async (original) => {
 // The real editor needs a server document; the panel only decides whether it shows.
 vi.mock(import("~/scient/officeEditor/ScientWordSurface"), () => ({
   default: function WordStandIn({ relativePath, onPendingChange, onRead }) {
+    const place = useShelfPlace();
+    useEffect(() => {
+      state.wordStatus = (isSaved) => onPendingChange(relativePath, !isSaved);
+      return place?.keep({ hide: () => state.keepsWord, show: () => {} });
+    }, [place, onPendingChange, relativePath]);
     return (
       <div data-testid="word-editor">
         <OfficeModeButton to="read" onPress={onRead} />
@@ -297,6 +305,7 @@ function setup() {
   localStorage.setItem(keys[1]!, "true");
   localStorage.removeItem(keys[2]!);
   state.wordEditing = null;
+  state.keepsWord = false;
   state.file = null;
   state.reading = false;
   state.canRead = true;
@@ -1243,6 +1252,31 @@ describe("reading and editing a project Word file", () => {
     }
     // Forgets the choice this tab still holds.
     await screen.getByRole("button", { name: "Edit", exact: true }).click();
+  });
+
+  it("is not held by what another writer cannot save once the editor was left", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.keepsWord = true;
+    state.assetUrl = word;
+    const pending: boolean[] = [];
+    const view = () => {
+      const panel = filePreview("report.docx");
+      const onPendingChange = (_path: string, isPending: boolean) => pending.push(isPending);
+      return sized(cloneElement(panel, { onPendingChange }));
+    };
+    await using screen = await render(view());
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    await button("Read").click();
+    await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+    // The editor behind the reader hears that the shared document could not be saved.
+    state.wordStatus(false);
+    expect(pending).not.toContain(true);
+    // Back in the editor, which shows why, it counts again.
+    await button("Edit").click();
+    await expect.element(button("Read")).toBeVisible();
+    state.wordStatus(false);
+    expect(pending).toContain(true);
   });
 
   it.each([
