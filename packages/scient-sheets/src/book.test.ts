@@ -133,6 +133,31 @@ describe("adding and deleting rows and columns", () => {
     expect(sheet).not.toContain("<v>4</v>");
   });
 
+  it("shows the error of a formula on another sheet that lost its cells, not an empty cell", () => {
+    const lost = {
+      "Doses!B2+1": "#REF!",
+      "COUNTIF(Doses!B2:B5,1)": "#VALUE!",
+      "SUMIF(Doses!B2:B5,1,Doses!A2:A5)": "#REF!",
+      "ROWS(Doses!B2:B5)": "#REF!",
+      "VLOOKUP(1,Doses!B2:B5,1,FALSE)": "#REF!",
+      "IFERROR(SUM(Doses!B2:B5),7)": "7",
+    };
+    const row = (cells: string, index: number) => `<row r="${index + 1}">${cells}</row>`;
+    const cells = Object.keys(lost).map((one, index) => `<c r="A${index + 1}"><f>${one}</f></c>`);
+    const book = open(
+      makeWorkbook({
+        Doses: `<sheetData>${row(textCell("A1", "M1") + numberCell("B1", 20), 0)}</sheetData>`,
+        Summary: `<sheetData>${cells.map(row).join("")}</sheetData>`,
+      }),
+    );
+    expect(book.run(change("remove", "column", 1)).ok).toBe(true);
+    expect(text(book, "A2", 1)).toBe("=COUNTIF(Doses!#REF!,1)");
+    const sheet = saved(book)("xl/worksheets/sheet2.xml");
+    expect([...sheet.matchAll(/<v>([^<]*)<\/v>/g)].map(([, value]) => value)).toEqual(
+      Object.values(lost),
+    );
+  });
+
   it("is undone and done again among other edits, and undone to the last it leaves the file as it was", () => {
     const original = study();
     const book = open(original);

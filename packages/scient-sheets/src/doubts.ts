@@ -1,6 +1,7 @@
-import { isLine } from "./arrayMark.ts";
+import { isLine, takesCells } from "./arrayMark.ts";
 import { callsIn, type FormulaCall, type FormulaPart } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
+import { isLost } from "./formulas.ts";
 import type { CellPoint } from "./refs.ts";
 import { excelWouldConvert } from "./reading.ts";
 
@@ -86,6 +87,7 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
   if (unknown.has(name)) return true;
   const [first, second, third] = args;
   if (!first || !checked.has(name)) return false;
+  if (args.some((one, index) => isLost(one.text) && failsWithout(name, index + 1))) return false;
   const wild = () =>
     stringsIn(first.text).some((text) => /[*?~]/.test(text)) ||
     makesText.test(first.text) ||
@@ -201,6 +203,10 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       return third === undefined || cells.unsure(first) || criteriaDiffer(first, third, cells);
   }
 }
+
+/** Whether both give an error once the cells in this argument were deleted, whatever is in the others. */
+const failsWithout = (name: string, place: number): boolean =>
+  /IFS?$/.test(name) ? takesCells(name, place) : !/^(?:AGGREGATE|LET)$/.test(name) && place < 4;
 
 /** Whether it is worked out with each of its cells, so that it has a value for each. */
 function ofEach(arg: FormulaPart, cells: ArgumentCells): boolean {
