@@ -248,7 +248,7 @@ export function chatGptDictationRoutes(
 }
 
 /** Providers the unavailable message speaks for; undefined while one computer's are unknown. */
-export function eligibleDictationProviders(
+function eligibleDictationProviders(
   input: ChatGptDictationComputers,
 ): ReadonlyArray<ServerProvider> | undefined {
   const computers = eligibleComputers(input);
