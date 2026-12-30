@@ -162,6 +162,14 @@ export const makeTalkHome = Effect.gen(function* () {
     if (!current || current.projectId !== projectId) return yield* unavailable();
     return yield* save(account, { ...current, threadId });
   }, Effect.mapError(unavailable));
-  return { lookup, ensure, remember, upgrade };
+  // Whoever set Scient up on this number proved once that they read its private chat.
+  const marker = (account: string) => file(account).replace(/\.json$/u, ".verified");
+  const verified = (account: string) =>
+    fs.exists(marker(account)).pipe(Effect.orElseSucceed(() => false));
+  const markVerified = Effect.fn("WhatsApp.home.markVerified")(function* (account: string) {
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    yield* fs.writeFileString(marker(account), "", { mode: 0o600 });
+  }, Effect.mapError(unavailable));
+  return { lookup, ensure, remember, upgrade, verified, markVerified };
 });
 export type TalkHome = Effect.Success<typeof makeTalkHome>;

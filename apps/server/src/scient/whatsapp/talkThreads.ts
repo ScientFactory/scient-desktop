@@ -6,7 +6,14 @@ import {
   type WhatsAppToolError,
   type WhatsAppTalkCommand,
 } from "@t3tools/contracts/scient/whatsapp";
-import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  MessageId,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
@@ -26,6 +33,7 @@ import { ThreadManagementService } from "../../orchestration-v2/ThreadManagement
 import { providerRuntimeMode } from "../../orchestration-v2/RuntimePolicy.ts";
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { makeTalkAttachments, type TalkAttachments } from "./talkAttachments.ts";
+import type { TalkRequest, TalkRequestAnswer } from "./talkRequests.ts";
 
 export const Destination = Schema.Struct({
   threadId: ThreadId,
@@ -628,7 +636,38 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
       message: "Choose a finished assistant reply in this conversation.",
     });
   });
+  /** What a thread waits on, while it still does. */
+  const request = Effect.fn("WhatsApp.request")(function* (target: Destination, id: string) {
+    const requestId = RuntimeRequestId.make(id);
+    const { runtimeRequests, turnItems } = yield* threads.getProjectThreadRecords(
+      target,
+      ["runtimeRequests", "turnItems"],
+      { turnItemRequestIds: [requestId] },
+    );
+    const pending = runtimeRequests.some((r) => r.id === requestId && r.status === "pending");
+    return pending
+      ? turnItems.find(
+          (item): item is TalkRequest =>
+            (item.type === "approval_request" || item.type === "user_input_request") &&
+            item.requestId === requestId,
+        )
+      : undefined;
+  });
+  const respond = (target: Destination, key: string, id: string, answer: TalkRequestAnswer) =>
+    threads
+      .dispatch({
+        type: "runtime-request.respond",
+        threadId: target.threadId,
+        commandId: CommandId.make(key),
+        requestId: RuntimeRequestId.make(id),
+        ...answer,
+        createdBy: "user",
+        creationSource: "server",
+      })
+      .pipe(Effect.asVoid);
   return {
+    request,
+    respond,
     workspace,
     delegationStatus,
     memoryRequests,

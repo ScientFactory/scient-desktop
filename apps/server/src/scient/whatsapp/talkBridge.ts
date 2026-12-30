@@ -32,6 +32,7 @@ import {
   PendingReview,
   type TalkMemory,
 } from "./talkMemory.ts";
+import { describeRequest, looksLikeAnswer, readRequestAnswer } from "./talkRequests.ts";
 import { day, Maintenance, type TalkMaintenance } from "./talkMaintenance.ts";
 import type { TalkUpdates } from "./talkUpdates.ts";
 import type { TalkHome } from "./talkHome.ts";
@@ -97,6 +98,8 @@ const Receipt = Schema.Struct({
   origin: Schema.optional(Schema.String),
   originalId: Schema.optional(Schema.String),
   ack: Schema.optional(Schema.Boolean),
+  /** The question or approval this message put to the owner. */
+  request: Schema.optionalKey(Schema.String),
 });
 type Delivery = Omit<typeof Receipt.Type, "id" | "at" | "threadId">;
 // A message ID is the only acknowledgment. A crash on either side of the
@@ -420,6 +423,20 @@ function companionsOf(
   return { before: kept, after: after.slice(0, GATHER_MAX - kept.length) };
 }
 
+/** The question or approval a message in the private chat answers: the one it quotes, or the only open one. */
+function requestAnswered(state: TalkState, message: TalkMessage) {
+  if (message.media || message.forwarded) return;
+  const asked = state.sent.filter(
+    (row) =>
+      row.request && (row.chat ?? state.self) === message.chat && message.at >= (row.at ?? 0) - 999,
+  );
+  if (message.quotedId) return asked.find((row) => row.id === message.quotedId);
+  const open = asked.filter((row) =>
+    allRoutes(state).some((r) => r.threadId === row.threadId && r.request === row.request),
+  );
+  return open.length === 1 && looksLikeAnswer(message.text) ? open[0] : undefined;
+}
+
 function activate(state: TalkState, message: TalkMessage, now: number) {
   if (
     !accepts(state, message.chat) ||
@@ -433,6 +450,18 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
   )
     return;
   const external = message.chat !== state.self && message.chat !== state.chat;
+  const answers = requestAnswered(state, message);
+  if (answers)
+    return {
+      body: message.text.trim(),
+      external,
+      reply: answers,
+      followup: undefined,
+      stop: undefined,
+      answers,
+      threadId: answers.threadId,
+      late: message.at < now - day,
+    };
   // A forwarded message carries someone else's words: never a tag, reply, command or stop.
   // Only the Scient group takes one as a request, with its content as reference material.
   const reply = message.forwarded
@@ -510,8 +539,9 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     reply,
     followup,
     stop,
+    answers: undefined,
     threadId: stop?.threadId ?? reply?.threadId ?? state.active,
-    late: message.at < now - 86_400_000,
+    late: message.at < now - day,
   };
 }
 
@@ -619,10 +649,10 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         storeId: string;
         expires: number;
         attempts: number;
-        anywhere: boolean;
-        createdGroup?: TalkGroup;
       }
     | undefined;
+  // One setup until it succeeds, so trying again reuses the group and assistant it made.
+  let draft: { readonly id: string; group?: TalkGroup } | undefined;
   let lastTest = -Infinity;
   let warning: string | undefined;
   let lastActivity = 0;
@@ -731,6 +761,10 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     return yield* fail("Choose Message Yourself or a group with only you in it.");
   });
 
+  // Talk already on for this number means its owner entered the code before markers were kept.
+  const isVerified = (self: string) =>
+    state?.self === self ? Effect.succeed(true) : options.home.verified(self);
+
   const inspect = Effect.fn("WhatsApp.inspect")(function* (input: WhatsAppTalkCommand) {
     const config = state;
     const groups =
@@ -785,6 +819,14 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       anywhere: config?.anywhere ?? false,
       threads: available,
       ...choices,
+      ...(choices
+        ? {
+            verified: yield* transport.selfChat().pipe(
+              Effect.flatMap(isVerified),
+              Effect.orElseSucceed(() => false),
+            ),
+          }
+        : {}),
       ...(page ? { more: page.more } : {}),
       chats: [
         { id: "self", name: "Message Yourself" },
@@ -884,24 +926,30 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         chat,
         self,
         storeId,
-        anywhere: input.anywhere ?? false,
         expires: lastTest + maxAge,
         attempts: 0,
       };
       return;
     }
-    const pending = challenge;
-    if (
-      !pending ||
-      pending.chat !== chat ||
-      pending.anywhere !== (input.anywhere ?? false) ||
-      pending.self !== self ||
-      pending.expires <= now ||
-      ++pending.attempts > 5
-    )
-      return yield* fail("Send a new test message first.");
-    if (pending.code !== input.code.trim())
-      return yield* fail("Enter the code you received in WhatsApp.");
+    const start = yield* transport.checkpoint();
+    if (!(yield* isVerified(self))) {
+      const pending = challenge;
+      if (
+        !pending ||
+        pending.chat !== chat ||
+        pending.self !== self ||
+        pending.expires <= now ||
+        ++pending.attempts > 5
+      )
+        return yield* fail("Send a new test message first.");
+      if (pending.code !== input.code?.trim())
+        return yield* fail("Enter the code you received in WhatsApp.");
+      if (start.storeId !== pending.storeId)
+        return yield* fail("WhatsApp changed. Send a new test message.");
+      yield* options.home.markVerified(self);
+    }
+    const anywhere = input.anywhere ?? false;
+    const setup = (draft ??= { id: NodeCrypto.randomUUID() });
     const ids = Array.from(new Set(input.threadIds));
     const count = ids.length + (input.assistant ? 1 : 0);
     if (!count || count > MAX_THREADS) return yield* fail("Choose between 1 and 24 conversations.");
@@ -912,13 +960,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     )
       return yield* fail("A conversation changed. Reopen setup and review its permissions.");
     const routes = shells.map(routeFor);
-    const start = yield* transport.checkpoint();
-    if (start.storeId !== pending.storeId)
-      return yield* fail("WhatsApp changed. Send a new test message.");
     if (input.assistant) {
+      const { projectId, agentId, model, speed } = input.assistant;
       const created = yield* threads.assistant(
         input.assistant,
-        keyFor(pending.storeId, "assistant", pending.id),
+        keyFor(start.storeId, "assistant", setup.id, projectId ?? "", agentId, model, speed ?? ""),
         input.assistant.projectId === null ? options.home.ensure(self) : undefined,
       );
       if (input.assistant.projectId === null)
@@ -928,14 +974,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     const first = routes[0];
     if (!first) return yield* fail("Select a conversation.");
     if (chat === "new") {
-      // Only create after verification. A retry of this challenge reuses the result.
-      if (!pending.createdGroup) {
-        challenge = undefined;
-        cached = undefined;
-        pending.createdGroup = yield* options.createGroup;
-        challenge = pending;
-      }
-      resolved = { chat: pending.createdGroup.chat, self, groupName: pending.createdGroup.name };
+      cached = undefined;
+      setup.group ??= yield* options.createGroup;
+      resolved = { chat: setup.group.chat, self, groupName: setup.group.name };
     }
     const account =
       state?.storeId === start.storeId && state.self === resolved.self ? state : undefined;
@@ -960,7 +1001,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       account?.routes[0] && main && first.threadId === main.id && matches(account.routes[0], main)
         ? (account.peers ?? []).filter((p) => p.chat !== resolved.chat)
         : [];
-    if (pending.anywhere) for (const p of peers) kept.add(p.threadId);
+    if (anywhere) for (const p of peers) kept.add(p.threadId);
     const binding = input.memory ? yield* options.home.lookup(self) : undefined;
     const memory = !!binding && binding.projectId === first.projectId && !first.worktree;
     const jobs = (account?.jobs.filter((job) => kept.has(job.threadId)) ?? []).map((job) =>
@@ -990,8 +1031,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           ? (unchanged.updatesSince ?? unchanged.notifySince ?? verifiedAt)
           : verifiedAt,
       notify: input.notify,
-      anywhere: pending.anywhere,
-      ...(pending.anywhere
+      anywhere,
+      ...(anywhere
         ? {
             anywhereSince: previous?.anywhere
               ? (previous.anywhereSince ?? previous.since)
@@ -1012,7 +1053,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       seen: account?.seen ?? [],
       sent: [
         ...(account?.sent.filter((item) => kept.has(item.threadId)) ?? []),
-        { id: pending.id, threadId: first.threadId },
+        ...(challenge ? [{ id: challenge.id, threadId: first.threadId }] : []),
       ].slice(-256),
       jobs,
       answered: account?.answered ?? [],
@@ -1021,6 +1062,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       ...(state?.reads?.length ? { reads: state.reads } : {}),
     });
     challenge = undefined;
+    draft = undefined;
     warning = undefined;
     reviewWarning = undefined;
     retryReviewAfter = 0;
@@ -1394,6 +1436,55 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       );
   });
 
+  /** Where only the owner reads: the Scient group while they are alone in it, else Message Yourself. */
+  const privateChat = Effect.fn("WhatsApp.privateChat")(function* (config: TalkState) {
+    if (config.chat === config.self) return config.self;
+    const alone = yield* transport.privateGroups(config.chat).pipe(Effect.orElseSucceed(() => []));
+    return alone.some((row) => row.chat === config.chat) ? config.chat : config.self;
+  });
+
+  /** Puts a question or approval to the owner where only they read it. */
+  const askOwner = Effect.fn("WhatsApp.askOwner")(function* (
+    target: Route,
+    request: string,
+    title: string,
+  ) {
+    if (!state) return;
+    const asked = yield* threads
+      .request(target, request)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const text = asked && describeRequest(asked, shortTitle(title));
+    yield* post(target, text ?? `Open Scient to answer *${shortTitle(title)}*.`, undefined, {
+      chat: yield* privateChat(state),
+      ack: true,
+      ...(text ? { request } : {}),
+    });
+  });
+
+  /** Passes the owner's answer on, or says why it can't be. */
+  const answerRequest = Effect.fn("WhatsApp.answerRequest")(function* (
+    asked: typeof Receipt.Type,
+    message: TalkMessage,
+    key: string,
+  ) {
+    const config = state;
+    const target = config && allRoutes(config).find((r) => r.threadId === asked.threadId);
+    if (!config || !target || !asked.request) return;
+    const say = (text: string) => post(target, text, message.id, { chat: message.chat });
+    const request = yield* threads.request(target, asked.request);
+    if (!request) return yield* say("This was already answered.");
+    const answer = readRequestAnswer(request, message.text);
+    if (!answer)
+      return yield* say(
+        request.type === "approval_request"
+          ? "Reply *yes* to approve this once, or *no*."
+          : "I couldn’t match that to the question. Reply to it again with the number or your answer.",
+      );
+    if (paused) return;
+    const sent = yield* threads.respond(target, key, asked.request, answer).pipe(Effect.isSuccess);
+    if (!sent) yield* say("Couldn’t pass on your answer. Open Scient to answer there.");
+  });
+
   // Saved state never holds a read its settings rule out without marking it stopping.
   const wantedRead = (read: ChatRead, now: number) =>
     !read.stopping && !!state && !paused && (read.at === undefined || now - read.at < readLimit);
@@ -1587,6 +1678,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     };
     const { body } = input;
     lastActivity = observedAt;
+    if (input.answers && !input.late) {
+      // Consumed first: an answer read again after a restart must not decide twice.
+      yield* save(next);
+      return yield* answerRequest(input.answers, message, key);
+    }
     if (input.late) {
       yield* save(next);
       if (observedAt - lastLateNotice >= maxAge) {
@@ -1844,7 +1940,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         const incomplete =
           chat === config.self && recentFailure(config, observedAt, route.threadId);
         const status = shell.pendingRuntimeRequest
-          ? "Waiting for you in Scient."
+          ? "Waiting for your answer."
           : shell.activeRunId || next.jobs.some((j) => j.threadId === route.threadId && j.paper)
             ? "Working."
             : "No active task.";
@@ -2106,9 +2202,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         (j) => j.threadId === target.threadId && j.runId === shell.activeRunId,
       );
       if (request && request !== target.request && active)
-        yield* post(target, "Open Scient to answer a question or review an approval.", undefined, {
-          chat: active.chat === state.self ? state.self : state.chat,
-        });
+        yield* askOwner(target, request, shell.title);
     }
     for (const job of state.jobs.filter((j) => j.threadId === target.threadId)) {
       if (paused || !state || writeFailed) return;

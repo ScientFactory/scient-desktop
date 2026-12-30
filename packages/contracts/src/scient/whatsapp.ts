@@ -265,7 +265,8 @@ export const WhatsAppTalkCommand = Schema.Union([
     action: Schema.Literal("enable"),
     anywhere: Schema.optionalKey(Schema.Boolean),
     chat: NonEmptyText,
-    code: NonEmptyText.check(Schema.isMaxLength(6)),
+    /** Only for a number that hasn't been verified on this computer. */
+    code: Schema.optionalKey(NonEmptyText.check(Schema.isMaxLength(6))),
     memory: Schema.optionalKey(Schema.Boolean),
     maintenance: Schema.optionalKey(Schema.Boolean),
     assistant: Schema.optionalKey(
@@ -300,6 +301,8 @@ export const WhatsAppTalkStatus = Schema.Struct({
   ),
   memory: Schema.optionalKey(Schema.Boolean),
   maintenance: Schema.optionalKey(Schema.Boolean),
+  /** The linked number was verified before, so turning on or changing settings needs no code. */
+  verified: Schema.optionalKey(Schema.Boolean),
   suggestedThreadId: Schema.optionalKey(NonEmptyText),
   homeProjectId: Schema.optionalKey(NonEmptyText),
   anywhere: Schema.optionalKey(Schema.Boolean),

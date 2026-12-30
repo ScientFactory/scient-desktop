@@ -35,6 +35,12 @@ import {
   type SelfJob,
   type SignInInvitation,
 } from "./talkBridge.ts";
+import {
+  describeRequest,
+  readRequestAnswer,
+  type TalkRequest,
+  type TalkRequestAnswer,
+} from "./talkRequests.ts";
 import { answerFor, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
 import type { TalkMessage, TalkSendGuard, WhatsAppTalkTransport } from "./talkTransport.ts";
 import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
@@ -114,6 +120,8 @@ const fixture = Effect.gen(function* () {
     gone: false,
     result: "Task complete",
     updates: [] as import("./talkUpdates.ts").TalkUpdate[],
+    /** The number was verified on this computer before. */
+    verified: false,
     madeGroups: 0,
     madeProjects: 0,
     failedSuggestion: false,
@@ -137,6 +145,9 @@ const fixture = Effect.gen(function* () {
     created: 0,
     groups: 0,
     stops: 0,
+    /** What the thread waits on, and the answers passed to it. */
+    request: undefined as TalkRequest | undefined,
+    responses: [] as TalkRequestAnswer[],
     /** Whether a background run's stop is confirmed. */
     cancels: true,
     /** Runs while the answer of this run is read. */
@@ -159,6 +170,12 @@ const fixture = Effect.gen(function* () {
       ? Effect.fail(new WhatsAppError({ message: "Unavailable" }))
       : Effect.succeed(data.changedPeer?.id === id ? data.changedPeer : lookup(id));
   const threads: TalkThreads = {
+    request: () => Effect.sync(() => data.request),
+    respond: (_target, _key, _id, answer) =>
+      Effect.sync(() => {
+        data.responses.push(answer);
+        data.request = undefined;
+      }),
     workspace: () => Effect.succeed("/test"),
     shareText: () => Effect.succeed("Shared reply"),
     setup: Effect.succeed({ projects: [], agents: [] }),
@@ -470,6 +487,11 @@ const fixture = Effect.gen(function* () {
             : undefined,
         ),
       home: {
+        verified: () => Effect.sync(() => data.verified),
+        markVerified: () =>
+          Effect.sync(() => {
+            data.verified = true;
+          }),
         upgrade: () => Effect.void,
         lookup: () =>
           data.failedSuggestion
@@ -680,7 +702,7 @@ it.effect("sends the setup code privately and returns group answers and alerts t
     expect(f.sent.map((s) => s.chat)).toEqual([self, group, group, group]);
     expect(f.sent[1]?.reply).toBe("m1");
     expect(f.sent[1]?.text).toBe("✦ *Scient*\nTask complete");
-    expect(f.sent[2]?.text).toContain("approval");
+    expect(f.sent[2]?.text).toContain("Open Scient to answer");
     f.data.shell = shell("a", {
       latestRunId: RunId.make("old"),
       latestRunRequestedAt: DateTime.makeUnsafe(-5000),
@@ -689,6 +711,77 @@ it.effect("sends the setup code privately and returns group answers and alerts t
     expect(f.sent).toHaveLength(4);
   }),
 );
+
+const waiting = (fields: object) => ({ requestId: "ask", ...fields }) as TalkRequest;
+const approval = (fields: object = {}) =>
+  waiting({
+    type: "approval_request",
+    requestKind: "command",
+    prompt: "Run `npm test`?",
+    ...fields,
+  });
+
+it.effect("puts an approval to the owner and takes their yes or no, once", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup(group);
+    const ask = Effect.fn("ask")(function* (request: TalkRequest, id: string) {
+      f.add("do " + id, { chat: group });
+      yield* f.bridge.tick;
+      f.data.request = request;
+      f.data.shell = shell("a", {
+        latestRunId: RunId.make(id),
+        activeRunId: f.data.saved?.jobs.at(-1)?.runId ?? null,
+        pendingRuntimeRequest: { id } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+      });
+      yield* f.bridge.tick;
+      return "s" + f.sent.length;
+    });
+    const first = yield* ask(approval(), "ask-1");
+    expect(f.sent.at(-1)).toMatchObject({ chat: group, text: expect.stringContaining("npm test") });
+    f.add("why?", { chat: group, quotedId: first });
+    yield* f.bridge.tick;
+    expect(f.data.responses).toEqual([]);
+    expect(f.sent.at(-1)?.text).toContain("*yes*");
+    // The only open question takes a bare answer; other words stay a new request.
+    f.add("כן", { chat: group });
+    f.add("yes", { chat: group, quotedId: first });
+    yield* f.bridge.tick;
+    expect(f.data.responses).toEqual([{ decision: "accept" }]);
+    expect(f.sent.at(-1)?.text).toContain("already answered");
+    expect(f.calls).toHaveLength(1);
+
+    // A page to open can't be approved with a word.
+    yield* ask(approval({ url: "https://example.com" }), "ask-2");
+    expect(f.sent.at(-1)?.text).toContain("Open Scient to answer");
+  }),
+);
+
+it("reads numbers, several picks and free words as answers to a question", () => {
+  const question = (id: string, fields: object = {}) => ({
+    id,
+    header: id,
+    question: "Which " + id + "?",
+    options: [
+      { label: "Red", description: "warm", value: "r" },
+      { label: "Blue", description: "cool" },
+    ],
+    ...fields,
+  });
+  const asks = (...questions: object[]) => waiting({ type: "user_input_request", questions });
+  expect(describeRequest(asks(question("color")), "Lab")).toContain("2. Blue · cool");
+  for (const [request, text, answers] of [
+    [asks(question("a")), "1", { a: "r" }],
+    [asks(question("a")), "blue", { a: "Blue" }],
+    [asks(question("a")), "green, please", { a: "green, please" }],
+    [asks(question("a", { allowCustomAnswer: false })), "green", undefined],
+    [asks(question("a")), "1, 2", undefined],
+    [asks(question("a", { multiSelect: true })), "1, 2", { a: ["r", "Blue"] }],
+    [asks(question("a"), question("b")), "2\n1", { a: "Blue", b: "r" }],
+    [asks(question("a"), question("b")), "2", undefined],
+  ] as const)
+    expect(readRequestAnswer(request, text), text).toEqual(answers && { answers });
+});
 
 it.effect("retries definite offline failures but never duplicates an uncertain delivery", () =>
   Effect.gen(function* () {
@@ -998,8 +1091,6 @@ it.effect("only discovers groups on request and creates an assistant after proof
     const status = yield* enable(code);
     expect(status.threadIds).toHaveLength(1);
     expect(f.data.saved?.routes[0]?.permissions).toBe("full-access");
-    yield* Effect.flip(enable(code));
-    expect(f.data.created).toBe(1);
     yield* TestClock.adjust("2 seconds");
     f.add("@scient Continue my analysis");
     yield* f.bridge.tick;
@@ -1010,6 +1101,9 @@ it.effect("only discovers groups on request and creates an assistant after proof
     expect(again.suggestedThreadId).toBe(status.threadIds[0]);
     expect(again.threadIds).toEqual([]);
     expect(f.data.created).toBe(1);
+    // The number was verified once: turning it on again needs no code.
+    expect(again.verified).toBe(true);
+    expect((yield* f.enable("self", false, "000000")).enabled).toBe(true);
   }),
 );
 
@@ -1078,11 +1172,13 @@ it.effect("creates the group exactly once after confirmation and keeps other cha
     expect(f.data.madeGroups).toBe(0);
     expect(f.sent[0]?.chat).toBe(self);
     expect(f.data.saved).toBeUndefined();
+    // Trying again after a failure uses the group it already made.
+    f.data.failSaves = 1;
+    yield* Effect.flip(f.enable("new", false, undefined, true));
     const result = yield* f.enable("new", false, undefined, true);
     expect(result).toMatchObject({ chat: group, enabled: true });
     expect(result.chats).toContainEqual({ id: group, name: "Scient 3" });
     expect(f.data.saved?.groupName).toBe("Scient 3");
-    yield* Effect.flip(f.enable("new", false, undefined, true));
     expect(f.data.madeGroups).toBe(1);
     yield* TestClock.adjust("2 seconds");
     f.add("one", { chat: group });
@@ -1103,51 +1199,48 @@ it.effect("creates the group exactly once after confirmation and keeps other cha
   }),
 );
 
-it.effect(
-  "binds anywhere to verification, isolates quoted requests and ignores peer switch commands",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      yield* f.test("self", true);
-      yield* Effect.flip(f.enable());
-      yield* f.enable("self", false, undefined, true);
-      const restarted = yield* f.build();
-      expect((yield* restarted.command({ action: "inspect" })).anywhere).toBe(true);
-      yield* TestClock.adjust("2 seconds");
-      const dm = "456@s.whatsapp.net";
-      f.add("email hi@scient.org", { chat: group });
-      f.add("@scientist wrong", { chat: group });
-      f.add("plain reply", { chat: group, quotedId: "s1" });
-      f.add("@scient /use 2", { chat: group });
-      f.add("@scient summarize", { chat: group, quotedId: "s1", id: "shared" });
-      f.add("@SCIENT hi", { chat: dm, id: "shared" });
-      f.add("@scient do something", { chat: group, quotedId: "missing" });
-      f.add("@scient test", { chat: "status@broadcast" });
-      f.add("@scient ignored", { chat: "20@newsletter" });
-      f.data.ready = true;
-      yield* restarted.tick;
-      yield* restarted.tick;
-      expect(f.calls).toHaveLength(2);
-      expect(f.calls[0]).toMatchObject({
-        threadId: f.data.saved?.peers?.find((p) => p.chat === group)?.threadId,
-        media: "document",
-        text: expect.stringContaining("Quoted reference"),
-      });
-      expect(f.calls[1]).toMatchObject({
-        threadId: f.data.saved?.peers?.find((p) => p.chat === dm)?.threadId,
-        text: "hi",
-      });
-      expect(f.data.saved?.active).toBe("a");
-      expect(f.calls[0]?.key).not.toBe(f.calls[1]?.key);
-      expect(f.sent.filter((s) => s.text.includes("didn’t start this task"))).toHaveLength(1);
-      expect(f.sent.filter((s) => s.text.includes("Task complete"))).toHaveLength(2);
-      expect(
-        f.sent.filter((s) => s.text.includes("Task complete")).map((s) => [s.chat, s.reply]),
-      ).toEqual([
-        [group, "shared"],
-        [dm, "shared"],
-      ]);
-    }),
+it.effect("isolates quoted requests and ignores peer switch commands", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.test("self", true);
+    yield* f.enable("self", false, undefined, true);
+    const restarted = yield* f.build();
+    expect((yield* restarted.command({ action: "inspect" })).anywhere).toBe(true);
+    yield* TestClock.adjust("2 seconds");
+    const dm = "456@s.whatsapp.net";
+    f.add("email hi@scient.org", { chat: group });
+    f.add("@scientist wrong", { chat: group });
+    f.add("plain reply", { chat: group, quotedId: "s1" });
+    f.add("@scient /use 2", { chat: group });
+    f.add("@scient summarize", { chat: group, quotedId: "s1", id: "shared" });
+    f.add("@SCIENT hi", { chat: dm, id: "shared" });
+    f.add("@scient do something", { chat: group, quotedId: "missing" });
+    f.add("@scient test", { chat: "status@broadcast" });
+    f.add("@scient ignored", { chat: "20@newsletter" });
+    f.data.ready = true;
+    yield* restarted.tick;
+    yield* restarted.tick;
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[0]).toMatchObject({
+      threadId: f.data.saved?.peers?.find((p) => p.chat === group)?.threadId,
+      media: "document",
+      text: expect.stringContaining("Quoted reference"),
+    });
+    expect(f.calls[1]).toMatchObject({
+      threadId: f.data.saved?.peers?.find((p) => p.chat === dm)?.threadId,
+      text: "hi",
+    });
+    expect(f.data.saved?.active).toBe("a");
+    expect(f.calls[0]?.key).not.toBe(f.calls[1]?.key);
+    expect(f.sent.filter((s) => s.text.includes("didn’t start this task"))).toHaveLength(1);
+    expect(f.sent.filter((s) => s.text.includes("Task complete"))).toHaveLength(2);
+    expect(
+      f.sent.filter((s) => s.text.includes("Task complete")).map((s) => [s.chat, s.reply]),
+    ).toEqual([
+      [group, "shared"],
+      [dm, "shared"],
+    ]);
+  }),
 );
 it.effect("answers inline group and trailing direct mentions in their original chats", () =>
   Effect.gen(function* () {

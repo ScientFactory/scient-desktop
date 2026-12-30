@@ -262,6 +262,15 @@ describe("Talk to Scient", () => {
     expect(calls().at(-1)).toMatchObject({ action: "enable", code: "083215" });
   });
 
+  it("saves without a code once the number was verified", async () => {
+    await using _ = await setup({ ...on, verified: true });
+    await button("Change").click();
+    await button("Save changes").click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(calls().map((c) => c.action)).toEqual(["inspect", "setup", "enable"]);
+    expect(calls().at(-1)).not.toHaveProperty("code");
+  });
+
   it("defaults to a dedicated assistant and verifies before creating anything", async () => {
     await using _fixture = await setup(off);
     await expect.element(button("Set up")).toBeVisible();

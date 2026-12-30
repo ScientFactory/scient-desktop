@@ -346,13 +346,13 @@ function TalkSetup({
   };
   const submitting = useRef(false);
   const enable = async (digits = code) => {
-    if (locked || submitting.current || digits.length !== 6) return;
+    if (locked || submitting.current || (!talk.verified && digits.length !== 6)) return;
     submitting.current = true;
     if (
       await run({
         action: "enable",
         chat,
-        code: digits,
+        ...(talk.verified ? {} : { code: digits }),
         notify,
         ...(managed ? { memory, maintenance: memory && maintenance } : {}),
         ...(anywhere ? { anywhere: true } : {}),
@@ -546,8 +546,8 @@ function TalkSetup({
                     </T>
                   ) : newGroup ? (
                     <T>
-                      After verification, Scient creates a group with only you in it. Just send a
-                      message there to get a reply.
+                      Scient creates a group with only you in it. Just send a message there to get a
+                      reply.
                     </T>
                   ) : (
                     <T>Every new message you send in this group goes to Scient.</T>
@@ -886,9 +886,19 @@ function TalkSetup({
             )}
           </Button>
           {step === "setup" ? (
-            <Button size="sm" disabled={locked || !valid} onClick={() => void sendCode()}>
+            <Button
+              size="sm"
+              disabled={locked || !valid}
+              onClick={() => void (talk.verified ? enable() : sendCode())}
+            >
               {locked ? <Spinner size="sm" /> : null}
-              {customize ? gt`Send verification code` : gt`Continue`}
+              {!talk.verified
+                ? customize
+                  ? gt`Send verification code`
+                  : gt`Continue`
+                : talk.enabled
+                  ? gt`Save changes`
+                  : gt`Turn on`}
             </Button>
           ) : null}
           {step === "verify" ? (
