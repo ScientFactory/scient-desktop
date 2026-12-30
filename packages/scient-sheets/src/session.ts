@@ -284,20 +284,29 @@ interface FormulaPartAt {
   readonly text: string;
 }
 
-/** A part of a formula as it can be worked out in another cell, or nothing when its place matters. */
+/**
+ * A part of a formula as it can be worked out in another cell, or nothing when it could come to something else there:
+ * its place matters, it depends on chance, it has several values, or it uses a name only the whole formula knows.
+ */
 function standsAnywhere(
   part: string,
   { row, col }: CellPoint,
   bound: ReadonlySet<string>,
 ): string | undefined {
-  const text = part
-    .replace(/(?<![\p{L}\p{N}_.])ROW\s*\(\s*\)/giu, `${row + 1}`)
-    .replace(/(?<![\p{L}\p{N}_.])COLUMN\s*\(\s*\)/giu, `${col + 1}`);
-  // A sign for this row, a function that tells its own place, or a name only the whole formula knows.
-  if (/@|#This Row|\b(?:CELL|SHEET|SHEETS|FORMULATEXT)\s*\(/i.test(text)) return undefined;
-  const words =
-    bound.size > 0 ? (text.toLowerCase().match(/[\p{L}_\\][\p{L}\p{N}_.\\]*/gu) ?? []) : [];
-  return words.some((one) => bound.has(one.replace(/^_xlpm\./, ""))) ? undefined : text;
+  const quoted = /"(?:[^"]|"")*"|'(?:[^']|'')*'/g;
+  const text = part.replace(
+    /"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\p{L}\p{N}_.])(ROW|COLUMN)\s*\(\s*\)/giu,
+    (all, own?: string) => (own ? `${(/^r/i.test(own) ? row : col) + 1}` : all),
+  );
+  const plain = text.replace(quoted, "_");
+  if (/[@{]|#This Row|(?<![\p{L}\p{N}_.])(?:CELL|SHEETS?|FORMULATEXT)\s*\(/iu.test(plain))
+    return undefined;
+  // A random number in a plain calculation is as good as another, one that something is chosen by is not.
+  const rest = plain.replace(/(?<![\p{L}\p{N}_.])RAND\s*\(\s*\)/giu, "1");
+  if (/(?<![\p{L}\p{N}_.])RAND/iu.test(rest)) return undefined;
+  if (rest !== plain && /[\p{L}\p{N}_.]\s*\(|[<>=&]/u.test(rest)) return undefined;
+  const words = bound.size > 0 ? plain.toLowerCase().match(/[\p{L}_\\][\p{L}\p{N}_.\\]*/gu) : [];
+  return words?.some((one) => bound.has(one.replace(/^_xlpm\./, ""))) ? undefined : text;
 }
 
 /** A formula going from one cell to another. */
@@ -1088,6 +1097,7 @@ export class SheetSession {
         if (!at) continue;
         const sheet = Number(on);
         const bound = boundNames(formula);
+        const file = this.written.has(key) ? undefined : this.engine.formulas.get(key);
         const cells = facts.of(
           (text) => {
             const uses = this.usesOf(sheet, text, bound);
@@ -1099,7 +1109,10 @@ export class SheetSession {
           },
           (part) => {
             const text = standsAnywhere(part, at, bound);
-            if (text === undefined) return undefined;
+            if (text === undefined || file?.plain === false) return undefined;
+            const uses = this.usesOf(sheet, text);
+            if (uses.chance && uses.definitions.length > 0) return undefined;
+            if (needsArrayMark(text, this.names(sheet)) !== false) return undefined;
             const name = `${sheet}!${text}`;
             if (parts.has(name)) return parts.get(name);
             asked.set(name, { sheet, text });
@@ -1108,7 +1121,6 @@ export class SheetSession {
           },
         );
         const result = facts.value(sheet, at);
-        const file = this.written.has(key) ? undefined : this.engine.formulas.get(key);
         const holds = (text: string) => cells.values({ text, operator: false, calls: [] })[0];
         if (
           differsFromExcel(formula, result, cells) ||
@@ -1118,26 +1130,35 @@ export class SheetSession {
           found.add(key);
         if (again.has(key)) found.delete(key);
       }
-      this.workOutParts(asked, used, parts);
+      this.workOutParts(asked, parts);
       left = again;
     }
     return found;
   }
 
-  /** Has the engine work these out in cells nothing uses, and takes them back. */
+  /** Has the engine work these out in the last cells of the sheet, which hardly anything uses, and takes them back. */
   private workOutParts(
     asked: ReadonlyMap<string, FormulaPartAt>,
-    used: readonly (CellBox | undefined)[],
     parts: Map<string, CellValue | undefined>,
   ): void {
-    const places = [...asked].map(([name, { sheet, text }], index) => {
-      const { right = 0, bottom = 0 } = used[sheet] ?? {};
-      return { name, sheet, text, at: { row: bottom + 2 + index, col: right + 2 } };
+    const perColumn = 10_000;
+    const used = new Map<number, CellBox>();
+    const places = [...asked].flatMap(([name, { sheet, text }], index) => {
+      const at = {
+        row: lastRow - 1 - (index % perColumn),
+        col: lastCol - 1 - 2 * Math.floor(index / perColumn),
+      };
+      const usesItself = this.usesOf(sheet, text).cells.some(({ box }) => inBox(at, box));
+      const filled = used.get(sheet) ?? this.usedBox(sheet);
+      if (filled) used.set(sheet, filled);
+      if (!usesItself && !(filled && inBox(at, filled))) return [{ name, sheet, text, at }];
+      parts.set(name, undefined);
+      return [];
     });
     const work = (some: typeof places): void => {
-      let stepped = false;
+      const { undoDepth } = this.workbook.historyState();
       try {
-        stepped = this.apply(
+        this.apply(
           some.map(({ sheet, at, text }) => ({
             type: "setCell",
             sheet,
@@ -1155,14 +1176,16 @@ export class SheetSession {
           for (const { name, at } of here) parts.set(name, results.get(pointKey(at)));
         }
       } catch {
-        // One the engine cannot read, or a sheet that is full, stops them all.
-        if (some.length === 1) for (const { name } of some) parts.set(name, undefined);
-        else for (const one of some) work([one]);
+        // One the engine cannot read stops them all.
+        for (const { name } of some) parts.set(name, undefined);
+        if (some.length > 1) again = some;
       } finally {
-        if (stepped) this.workbook.undo();
+        if (this.workbook.historyState().undoDepth > undoDepth) this.workbook.undo();
       }
     };
+    let again: typeof places = [];
     if (places.length > 0) work(places);
+    for (const one of again) work([one]);
   }
 
   private expected(): Map<number, Map<string, Written>> {

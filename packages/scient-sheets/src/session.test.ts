@@ -832,6 +832,14 @@ describe("results left to Excel", () => {
     ["TRUE among numbers, written otherwise", "=COUNTIF(A1:A6,1E0)", 1],
     ['the text "TRUE", in brackets', "=COUNTIF(A1:A6,(TRUE))", 1],
     ["a text of no letters, put together", '=COUNTIF(D1:D3,""&"")', 2],
+    ["the root of a number below zero, otherwise written", "=IFERROR((-32)^2E-1,42)", -2],
+    ["the root of a number below zero, otherwise written", "=IFERROR(- 8^(1/3),42)", -2],
+    ["digits that are not whole", "=ROUNDDOWN(E1,AVERAGE(2,3))", 4.35],
+    ["a list, of which the second goes wrong", "=SUM(ROUNDDOWN({4.36;4.35},2))", 8.71],
+    // Worked out by itself, each of these could come to something else.
+    ["the end of the sheet", "=ROUNDDOWN(SUM(XFC:XFC,E1),2)", 4.35],
+    ["chance", "=ROUNDDOWN(IF(RAND()>0.5,4.35,4.35),2)", 4.35],
+    ["a text that looks like a function", '=ROUNDDOWN(IF("ROW()"="1",4.36,E1),2)', 4.35],
   ])("%s: %s", (_, formula, excel) => {
     const book = mixed();
     expect(noted(book.type("G1", formula)), `Excel gives ${excel}`).toEqual(["waiting"]);
@@ -849,6 +857,10 @@ describe("results left to Excel", () => {
     ["=ROUNDDOWN(4.36,1)", 4.3],
     ["=ROUNDDOWN(AVERAGE(B1:B6),1)", 3.5],
     ["=ROUNDDOWN(ROW()/3,1)", 0.3],
+    ["=ROUNDDOWN(SUM(H:H,1.26),1)", 1.2],
+    ["=INT(RAND()*0.9)", 0],
+    ['=INT(LEN("a@b.org")/2)', 3],
+    ["=LET(x,B3,POWER(x,2))", 9],
     ['=IFERROR(VLOOKUP("z",A1:B6,2,FALSE),"none")', "none"],
     ["=WORKDAY(DATE(2014,11,1),4)", 41949],
     ["=YEAR(WORKDAY(DATE(2014,11,3),5))", 2014],
@@ -922,12 +934,19 @@ describe("results left to Excel", () => {
     book.type("G1", "=INT(SUM(B1:B6)/4)");
     const used = () => book.workbook.selectionData(0, 0, 0, "usedRange").usedRange;
     expect(used()).toMatchObject({ bottom: 5, right: 6 });
+    // Also when the engine can read one and not another.
+    book.paste("H1", [["=INT(SUM(1,2))"], ["=TIME(1,NOSUCH(1),0)"]]);
+    expect(used()).toMatchObject({ bottom: 5, right: 7 });
+    book.session.run({ kind: "undo" });
+    expect(book.value("H1")).toBeNull();
     book.session.run({ kind: "undo" });
     expect(book.value("G1")).toBeNull();
     book.session.run({ kind: "redo" });
-    expect([book.value("G1"), book.session.canRedo]).toEqual([5, false]);
+    expect(book.value("G1")).toBe(5);
+    book.session.run({ kind: "redo" });
+    expect([book.value("H1"), book.session.canRedo]).toEqual([3, false]);
     expect(book.formula("G1")).toBe("INT(SUM(B1:B6)/4)");
-    expect(used()).toMatchObject({ bottom: 5, right: 6 });
+    expect(used()).toMatchObject({ bottom: 5, right: 7 });
   });
 
   it("leaves only the groups with an error among them to Excel", () => {

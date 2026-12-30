@@ -99,7 +99,7 @@ export const canDiffer = (formula: string): boolean =>
   root.test(formula);
 const omitted = /[(,]\s*,|,\s*\)/;
 /** A power that is not simply a whole number, as in A1^(1/3) or A1^0. */
-const root = /\^(?!\s*\+?[1-9]\d*(?![\d.%]))/;
+const root = /\^(?!\s*\+?[1-9]\d*(?![\d.%E]))/i;
 /** The engine takes nothing from the values of a table without totals here. */
 const valuesAndTotals = /\[#Data\]\s*,\s*\[#Totals\]/i;
 
@@ -285,7 +285,7 @@ function differs(
     case "TRUNC": {
       const [value, digits] = [numberIn(first), second ? numberIn(second) : 0];
       if (value === undefined || digits === undefined) return true;
-      return justBelow(Math.abs(value) * 10 ** digits);
+      return justBelow(Math.abs(value) * 10 ** Math.trunc(digits));
     }
     case "FLOOR": {
       const [value, step] = [numberIn(first), second && numberIn(second)];
@@ -302,6 +302,7 @@ function differs(
       // An empty cell counts for nothing in Excel, for zero in the engine.
       return args.some((one) => one.text === "" || empty(one)) || failed("#VALUE!");
     case "POWER": {
+      if (second && /^\+?[1-9]\d*$/.test(second.text)) return false;
       const [base, power] = [numberIn(first), second ? numberIn(second) : 0];
       if (base === undefined || power === undefined) return true;
       // Excel gives an error for 0^0, and takes the odd root of a number below zero.
@@ -488,7 +489,17 @@ function criterionDiffers(
   const literal = /^"(?:[^"]|"")*"$/.test(criterion.text)
     ? written.map((value): CellValue => ({ kind: "text", value }))
     : simple;
-  const values = literal.length > 0 ? literal : [cells.result(criterion.text)];
+  // A number, or a list of values in braces.
+  const listed = /^(?:\d+(?:\.\d+)?|\{[^{}]*\})$/.test(criterion.text)
+    ? (criterion.text.match(/"(?:[^"]|"")*"|[^{},;\s]+/g) ?? []).map((one): CellValue => {
+        if (one.startsWith('"'))
+          return { kind: "text", value: one.slice(1, -1).replaceAll('""', '"') };
+        if (/^(?:TRUE|FALSE)$/i.test(one)) return { kind: "bool", value: /^t/i.test(one) };
+        const value = Number(one);
+        return Number.isNaN(value) ? { kind: "error", value: one } : { kind: "number", value };
+      })
+    : literal;
+  const values = listed.length > 0 ? listed : [cells.result(criterion.text)];
   return values.some((value) => {
     if (value === undefined || value.kind === "error") return true;
     if (value.kind === "bool") return cells.has(range, "logical as text");
