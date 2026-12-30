@@ -1122,3 +1122,24 @@ it("keeps the selection toolbar at the selection while a thread pop-out scrolls"
   area.scrollTop = 10;
   await vi.waitFor(() => expect(topOf()).toBeCloseTo(top - 10, 0));
 });
+
+it("steps through Markdown matches with the find shortcuts and keeps Enter in the replacement field", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { controller, view } = await mountDocumentPane(
+    resources,
+    { width: 600, height: 400 },
+    "field notes and field work\n",
+  );
+  await act(() => controller.requestFind());
+  const bar = page.getByRole("search", { name: "Find and replace" });
+  await bar.getByRole("searchbox", { name: "Find text" }).fill("field");
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  expect(controller.getSnapshot().findActiveIndex).toBe(1);
+  await userEvent.keyboard(`{${mod}>}{Shift>}g{/Shift}{/${mod}}`);
+  expect(controller.getSnapshot().findActiveIndex).toBe(0);
+  await bar.getByRole("button", { name: "Show replace" }).click();
+  await bar.getByRole("textbox", { name: "Replacement text" }).fill("lab");
+  await userEvent.keyboard("{Enter}");
+  expect(view.state.doc.textContent).toBe("lab notes and field work");
+});

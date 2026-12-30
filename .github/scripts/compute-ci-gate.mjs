@@ -75,6 +75,7 @@ export function computeQualificationSuites(paths, context = null) {
     "pnpm-workspace.yaml",
     "apps/server/package.json",
     "vite.config.ts",
+    "vite.package.config.ts",
     "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",

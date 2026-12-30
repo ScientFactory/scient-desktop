@@ -665,5 +665,19 @@
     "rules": ["t3-connect"],
     "kind": "fixture",
     "reason": "Upstream authorization story title for the relay removal case."
+  },
+  {
+    "path": "apps/server/src/cloud/AccountSignIn.ts",
+    "line": "Effect.logWarning(\"Could not confirm a T3 account sign-in\", { cause }).pipe(",
+    "rules": ["bare-t3"],
+    "kind": "internal",
+    "reason": "Upstream diagnostic for the existing account service, never shown in the interface."
+  },
+  {
+    "path": "apps/server/src/provider/antigravityAuthSupport.ts",
+    "line": "if (/^T3(?:CODE)?_/.test(name) && value !== instanceEnvironment[name]) {",
+    "rules": ["bare-t3"],
+    "kind": "internal",
+    "reason": "Environment variable prefixes used by the upstream process protocol."
   }
 ]

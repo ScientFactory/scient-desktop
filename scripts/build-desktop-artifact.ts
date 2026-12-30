@@ -3604,8 +3604,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
+      // Without an asset catalog, macOS 26 and newer draw some sizes of our .icns on a grey tile.
+      extraResources: [
+        {
+          from: path.join(
+            repoRoot,
+            "assets",
+            updateChannel === "nightly" ? "nightly" : "prod",
+            "Assets.car",
+          ),
+          to: "Assets.car",
+        },
+      ],
       category: "public.app-category.developer-tools",
       extendInfo: {
+        CFBundleIconName: "app-icon",
         // SCIENT-FORK: Allow suggestions in browser fields even if macOS also offers them in chat.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: false,
         NSMicrophoneUsageDescription: `${SCIENT_DESKTOP_IDENTITY.baseName} uses the microphone when you dictate a message, transcribed on this device, and lets commands run by terminals and coding agents request microphone access.`,

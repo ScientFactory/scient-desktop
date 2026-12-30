@@ -200,6 +200,8 @@ describe("publication guards", () => {
     ],
     ["pi", "apps/server/src/provider/pi/PiRpcClient.ts", true],
     ["droid", "vite.config.ts", true],
+    ["droid", "vite.package.config.ts", true],
+    ["pi", "vite.package.config.ts", true],
     ["omp", "apps/server/src/provider/omp/OmpTarget.ts", true],
     ["omp", "apps/server/src/provider/pi/PiRpcClient.ts", false],
     ["muse", "packages/provider-muse/src/index.ts", true],

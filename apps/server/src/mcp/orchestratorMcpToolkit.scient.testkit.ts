@@ -1219,7 +1219,9 @@ const makeHandle = (
       );
     const taskStatus = (taskId: string, threadId: ThreadId = parentThreadId) =>
       callerScopeFor(threadId).pipe(
-        Effect.flatMap((scope) => invokeAs(scope, "task_status", { taskId })),
+        Effect.flatMap((scope) =>
+          invokeAs({ ...scope, afterResponseSent: (work) => work }, "task_status", { taskId }),
+        ),
       );
 
     const taskFromDispatch = (result: DispatchResult) => {

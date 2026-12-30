@@ -197,6 +197,7 @@ export function needsWindowsPackaging(paths, context = null) {
     "tsconfig.base.json",
     "pnpm-workspace.yaml",
     "vite.config.ts",
+    "vite.package.config.ts",
     // Packaging fails when a staged package has no notice.
     "third-party-licenses.config.json",
     "infra/task-cache/src/remoteCache.ts",
@@ -329,6 +330,7 @@ const REMOTE_SERVER_INPUTS = new Set([
   "tsconfig.base.json",
   "pnpm-workspace.yaml",
   "vite.config.ts",
+  "vite.package.config.ts",
   // vite.config.ts imports the lint allowlists.
   "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
   "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
@@ -428,6 +430,7 @@ export function needsLinuxPackaging(paths, context = null) {
     ".node-version",
     ".nvmrc",
     "vite.config.ts",
+    "vite.package.config.ts",
     "infra/task-cache/src/remoteCache.ts",
     "t3.json",
     "tsconfig.base.json",

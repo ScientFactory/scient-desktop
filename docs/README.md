@@ -137,6 +137,7 @@ Most code changes do not need an internal documentation update; follow the
 - [15 · Testing](./internals/15_testing.md)
 - [16 · Performance regression checks](./internals/16_performance-regressions.md)
 - [17 · Scripts](./internals/17_scripts.md)
+- [18 · Client parity](./internals/18_client-parity.md)
 - [Workspace layout](../AGENTS.md#where-code-lives)
 
 ### Scient internals

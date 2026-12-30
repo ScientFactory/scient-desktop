@@ -377,7 +377,26 @@ export default function FileBrowserPanel({
   // SCIENT-FORK:START — folders linked to Overleaf, read by the row marks
   const overleafFoldersRef = useRef<ReadonlySet<string>>(new Set());
   // SCIENT-FORK:END
-  const dragMention = createFileTreeDragMentionController({ mentionPath: panelPath });
+  const stablePanelPath = useStableCallback(panelPath);
+  const [dragMention] = useState(() =>
+    createFileTreeDragMentionController({ mentionPath: stablePanelPath }),
+  );
+  const handleSelectionChange = useStableCallback((selectedPaths: ReadonlyArray<string>) => {
+    // Update drag selection even for reveals so subsequent drags cannot use stale paths.
+    dragMention.handleSelectionChange(selectedPaths);
+    selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
+    onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
+    if (syncingSelectionRef.current) return;
+    if (dragMention.isDragInProgress()) return;
+    const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
+    // SCIENT-FORK:START
+    if (selectedPath) folderActions.rememberSelection(selectedPath);
+    // SCIENT-FORK:END
+    if (selectedPath && entryKindsRef.current.get(selectedPath) !== "directory") {
+      treeSelectionPathRef.current = selectedPath;
+      onOpenFile(panelPath(selectedPath), "preview");
+    }
+  });
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -397,24 +416,7 @@ export default function FileBrowserPanel({
     // SCIENT-FORK:START — the tree's icons include Overleaf's mark for linked folders
     icons: SCIENT_FILE_BROWSER_TREE_ICONS,
     // SCIENT-FORK:END
-    onSelectionChange: (selectedPaths) => {
-      // Update drag selection even for reveals so subsequent drags cannot use stale paths.
-      dragMention.handleSelectionChange(selectedPaths);
-      selectedFilesRef.current = selectedPaths.filter((path) => !path.endsWith("/"));
-      onSelectedFilesChange?.(selectedFilesRef.current.map(panelPath));
-      if (syncingSelectionRef.current) return;
-      if (dragMention.isDragInProgress()) {
-        return;
-      }
-      const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
-      // SCIENT-FORK:START
-      if (selectedPath) folderActions.rememberSelection(selectedPath);
-      // SCIENT-FORK:END
-      if (selectedPath && entryKindsRef.current.get(selectedPath) !== "directory") {
-        treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "preview");
-      }
-    },
+    onSelectionChange: handleSelectionChange,
     paths: [],
     // SCIENT-FORK:START — preserve upstream first-load feedback and read-only locks
     renderRowDecoration: (context) =>
@@ -560,6 +562,11 @@ export default function FileBrowserPanel({
     if (!answersPanelFind) return;
     return subscribePreviewAction(onPanelAction, view);
   }, [answersPanelFind, view]);
+  const endRowDrag = () =>
+    dragMention.handleDragEnd(
+      (path) => model.getItem(path)?.deselect(),
+      (path) => model.getItem(path)?.select(),
+    );
   const refreshEntries = () => {
     void treeControllerRef.current?.refresh();
     refreshProjectEntriesQuery(environmentId, cwd);
@@ -695,9 +702,17 @@ export default function FileBrowserPanel({
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      // The tree cancels row drags during a search, and a cancelled drag gets no dragend.
+      onDragStart={(event) => {
+        if (event.isDefaultPrevented()) endRowDrag();
+      }}
+      onDragEnd={endRowDrag}
       onWheel={stopFollowingReveal}
-      onPointerDown={stopFollowingReveal}
+      onPointerDown={() => {
+        stopFollowingReveal();
+        // A dragged row that left the DOM, such as by scrolling away, never gets its dragend.
+        endRowDrag();
+      }}
       onTouchStart={stopFollowingReveal}
       onKeyDown={(event) => {
         stopFollowingReveal();
