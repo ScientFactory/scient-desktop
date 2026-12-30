@@ -308,7 +308,7 @@ export class OrderedSession implements EditorCollaborationSession {
     for (const each of this.window.unread) this.unread.add(each);
     // From an earlier window, or from this one before the editor let go of it.
     if (this.turn.number !== null) this.window.resend();
-    else if (this.window.pending.length > 0) this.turn.do({ run: () => {} });
+    else if (this.window.pending.length > 0) this.turn.do({ run: () => {}, isRequest: true });
     this.#setStatus("ready");
     return () => {
       if (this.window === null) return;
@@ -641,7 +641,7 @@ export class OrderedSession implements EditorCollaborationSession {
     return {
       begin: () => {
         this.#dragUntil = Date.now() + 10_000;
-        this.turn.do({ run: () => {} });
+        this.turn.do({ run: () => {}, isRequest: true });
       },
       end: () => {
         // Count the release as activity too, so an immediate Undo stays with
@@ -800,6 +800,8 @@ export class OrderedSession implements EditorCollaborationSession {
     if (this.window?.drafts.some(({ over, waits }) => over || waits) !== true) return;
     this.turn.do({
       patient: true,
+      // The drafts say what is left.
+      isRequest: true,
       run: () => {
         const { window } = this;
         const done = window?.drafts.filter(({ edit, over }) => over && edit !== this.#pad?.edit);

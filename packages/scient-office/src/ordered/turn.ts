@@ -16,6 +16,8 @@ export interface Waiting {
   readonly run: (isLate: boolean) => void;
   /** It can wait for a pause. Without this it is what someone does right now. */
   readonly patient?: boolean;
+  /** It asks for the turn and does nothing of its own: nothing is left undone while it waits. */
+  readonly isRequest?: boolean;
   /** The turn does not come now. Without this it then waits for a pause. */
   readonly beside?: () => void;
   /** The editor closes before the turn comes. */
@@ -44,6 +46,8 @@ export class Turn {
   #wanted: { readonly patient: boolean; readonly since: number } | null = null;
   #last = -Infinity;
   #running = false;
+  /** What runs now is more than a request. */
+  #isDoing = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #holding: ReturnType<typeof setTimeout> | null = null;
 
@@ -79,7 +83,7 @@ export class Turn {
   }
   /** Whether anything they did is not done yet. */
   get isWaiting() {
-    return this.#running || this.#waiting.length > 0;
+    return this.#isDoing || this.#waiting.some(({ isRequest }) => !isRequest);
   }
   #tellWaiting() {
     if (this.isWaiting === this.#saidWaiting) return;
@@ -154,12 +158,14 @@ export class Turn {
   }
   #run() {
     const hasTyped = this.isHeld;
+    this.#isDoing = this.isWaiting;
     this.#running = true;
     try {
       // What one of them asks for goes behind the others.
       for (let next; (next = this.#waiting.shift()) !== undefined;) next.run(next.patient === true);
     } finally {
       this.#running = false;
+      this.#isDoing = false;
     }
     this.#tellWaiting();
     if (hasTyped) this.touch();
@@ -208,7 +214,7 @@ export class Turn {
     this.number = null;
     this.#asked = null;
     // That work waits like anything else, until it is in or a draft.
-    if (hasWork && this.#waiting.length === 0) this.do({ run: () => {} });
+    if (hasWork && this.#waiting.length === 0) this.do({ run: () => {}, isRequest: true });
     else if (this.#waiting.length > 0) this.#ask();
     else if (had) {
       this.#asked = "now";

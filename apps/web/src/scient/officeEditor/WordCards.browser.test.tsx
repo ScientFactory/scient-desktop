@@ -17,7 +17,13 @@ import { OfficeFileContext, openOfficeCitation } from "../office/officeQuote";
 import { fakeTimers, render } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
 import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
-import { Hands, useKeptWord, usePendingWord, useWordNavigation } from "./ScientWordSurface";
+import {
+  Hands,
+  pendingWord,
+  useKeptWord,
+  usePendingWord,
+  useWordNavigation,
+} from "./ScientWordSurface";
 import { WordMenus } from "./WordMenus";
 import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
@@ -2061,4 +2067,17 @@ it("counts nothing once a key that waited wrote nothing", async () => {
   await userEvent.keyboard("{ArrowLeft}");
   give();
   await vi.waitFor(() => expect(word.view().isWaiting).toBe(false));
+});
+
+it("lets go of an editor that was left with only a draft, which is in storage", async () => {
+  const { screen, word, placeCaret, shelf } = await opened({ busy: true });
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard("x");
+  await vi.waitFor(() => expect(word.view().drafts.length).toBeGreaterThan(0));
+  expect(shelf.kept?.left.drafts.length).toBeGreaterThan(0);
+  expect(pendingWord(word.view())).toEqual({ pending: true, isOurs: false });
+  // The only copy there is, or something on its way, holds it.
+  expect(pendingWord({ ...word.view(), isKept: false }).isOurs).toBe(true);
+  expect(pendingWord({ ...word.view(), isWaiting: true }).isOurs).toBe(true);
 });

@@ -219,3 +219,25 @@ it("tells when something waits, and once nothing does, however that ends", () =>
   expect(said).toEqual([true, false, true, false, true, false]);
   turn.destroy();
 });
+
+it("counts nothing as undone while only the turn is asked for", () => {
+  const said: boolean[] = [];
+  const turn: Turn = new Turn({
+    say: () => {},
+    flush: () => {},
+    onWaiting: () => void said.push(turn.isWaiting),
+  });
+  const request = { run: () => void expect(turn.isWaiting).toBe(false), isRequest: true };
+  turn.do(request);
+  // It does not come, and then the line breaks.
+  turn.hear({ busy: true });
+  turn.lost();
+  expect([turn.isWaiting, said]).toEqual([false, []]);
+  turn.do({ run: () => {} });
+  expect(turn.isWaiting).toBe(true);
+  turn.drop();
+  turn.do(request);
+  turn.hear({ turn: 1 });
+  expect([turn.isWaiting, said]).toEqual([false, [true, false]]);
+  turn.destroy();
+});
