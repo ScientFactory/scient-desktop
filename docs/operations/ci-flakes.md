@@ -99,12 +99,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 28, 2026
 
-- Build and Typecheck › Checkout. After fetch succeeded, `git checkout --progress --force -B`
-  stalled until the job was canceled after ten minutes with `The operation was canceled.`
-  [Queue attempt 1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593)
-  skipped typecheck and build. [Attempt 2](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161808318013)
-  passed checkout, typecheck and build on the same queue commit `9bc346db89` (one occurrence).
-  CI owns investigating the checkout stall. The cause is unknown.
 - Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
   Tests exceed 15 s. Seven PR runs since 2026-12-27, four of them on #1676. Three passed on the same commit:
   [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
@@ -161,34 +155,20 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   All 167 tests passed on the [same commit](https://github.com/ScientFactory/scient-desktop/actions/runs/49834135782/job/153557655966).
   Storage owns tracing which command held the nested checkout's index lock during inspection.
 
-### Web checkout
-
-On 2026-12-14, [Test Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446439)
-failed during checkout with `fatal: protocol error: bad pack header` followed by
-`could not fetch 5cd0f339022830f2ab26bf4d7d9d34ace2030bcc from promisor remote`.
-No tests ran on that shard. The other eleven web shards checked out the same queue
-commit (`def012626a9b`), including [Test Web 11](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446412).
-Web CI owns investigation of repeated Git fetch failures. Checkout failures block
-the queue and cannot be quarantined.
-
-The same Git pack and object errors occurred at checkout in [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/49298775669/job/151685424143)
-and [Document Lab on Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/49316884305/job/151749951979)
-on 2026-12-14. Earlier matches were [Web 9 on 12-12](https://github.com/ScientFactory/scient-desktop/actions/runs/49038203319/job/150838085361)
-and [Document Lab on 12-13](https://github.com/ScientFactory/scient-desktop/actions/runs/49173069896/job/151268248389).
-All four passed on the second attempt. Five jobs across five runs including Web 12.
-
-On 2026-12-18 the same bad pack header and object appeared on
-[Document Lab Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/50313450190/job/155197558111) (6, receive timeout)
-in a cancelled PR run, then in another PR’s second attempt on [Server 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420241720)
-and [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420240726) (7, both connections closed).
-That run's [first Server 12 checkout](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155412844369) and
-[Test 2 in another run](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155434326784) also named the object but failed
-to connect without a bad pack header. The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155443672287).
-On 2026-12-19 [queue Test 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50426212382/job/155590287848) also hit an SSL timeout fetching that object.
-Seven distinct runs with the pack error, nine with the object. The object is the first blob in
-the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
-
 ## Fixed
+
+### December 30, 2026
+
+- Any job › Checkout. GitHub's download of the file contents broke off or went silent. Broken ones failed with
+  `fatal: early EOF`, `bad pack header` or an SSL timeout, then `could not fetch 6350b9784d… from promisor remote`: ten or more
+  runs since 2026-12-12, last on [main](https://github.com/ScientFactory/scient-desktop/actions/runs/52648627287/job/162928287839)
+  on 12-30. Silent ones hung for up to 27 minutes: 20 or more runs since 12-25, some in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593),
+  [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52502090976/job/162426643105)).
+  A sparse checkout downloads contents during `git checkout`, which the action does not retry, and nothing limited
+  a silent connection. Each checkout in CI now ends a download after a minute of silence and names the
+  repository twice, so git asks again. A failure of both downloads still fails the job. The object named
+  is only the first in the tree.
 
 ### December 28, 2026
 
