@@ -1,11 +1,9 @@
 # Document Lab LibreOffice mirror
 
-Document Lab's setup and its qualification workflow use one pinned LibreOffice build. The
-official archive has returned HTTP 500 for hours, so Scient keeps byte-for-byte copies of the
-four installers in a GitHub release that is separate from product releases:
-
-- Repository: `ScientFactory/scient-toolchains`, public. Downloads are anonymous.
-- Release tag: `libreoffice-<version>`, with each installer under its original file name.
+Document Lab's setup and its qualification workflow use one pinned LibreOffice build. Scient's public
+[toolchain repository](https://github.com/ScientFactory/scient-toolchains) hosts mirrors
+separately from product releases. Each release uses the tag `libreoffice-<version>` and the
+original installer names. Downloads are anonymous.
 
 `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts` owns the version, file
 names, sizes and SHA-256 digests. The mirror is not trusted: every download must match them.
@@ -27,19 +25,13 @@ uploaded `office.json` says what supplied the archive.
 
 ## Seed the mirror
 
-This publishes files, so it needs the owner's approval. A person runs it; no workflow does.
-The repository must already exist, be public and have a first commit for the tag to point to.
-
-1. Put the four installers in one directory under their original names. Any origin will do,
-   because the next step accepts only the pinned bytes.
-2. Check them. This prints the upload commands only if all four match, and never uploads:
-
-   ```sh
-   node scripts/document-lab-office.mjs mirror-prepare --from <dir>
-   ```
-
-3. Run the printed commands in order. They upload to a draft, show the sizes and digests GitHub
-   recorded, publish, and then check the public files. Publish only if all four lines match.
+Compare the [mirror inventory](https://github.com/ScientFactory/scient-toolchains/blob/main/libreoffice-26.2.4.2.txt)
+with the desktop manifest before publishing. With approval to redistribute the files,
+run [Mirror LibreOffice](https://github.com/ScientFactory/scient-toolchains/actions/workflows/mirror.yml)
+on the toolchain repository's main branch. The workflow downloads the four originals,
+verifies them, uploads a draft and checks GitHub's digests and sizes before publishing that
+draft. If a release or draft already exists, inspect it before retrying. Desktop CI has
+read-only access and never publishes toolchains.
 
 `node scripts/document-lab-office.mjs mirror-check` downloads all four files (about 1.2 GB) from
 the mirror alone and fails if any is missing or different. Run it whenever the mirror is in doubt.

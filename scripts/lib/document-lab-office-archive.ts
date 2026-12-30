@@ -218,14 +218,14 @@ export async function obtainArchive(
   const file = NodePath.join(directory, asset.fileName);
   const cached = NodeFS.lstatSync(file, { throwIfNoEntry: false });
   if (cached !== undefined) {
+    if (!cached.isFile()) throw new Error("The archive cache path is not a regular file.");
     try {
-      if (!cached.isFile()) throw new ArchiveMismatchError("The archive is not a regular file.");
       await verifyArchive(file, asset);
       return { file, source: "cache" };
     } catch (error) {
       if (!(error instanceof ArchiveMismatchError)) throw error;
       options.warn?.(`Discarding the cached archive. ${error.message}`);
-      NodeFS.rmSync(file, { recursive: true, force: true });
+      NodeFS.rmSync(file, { force: true });
     }
   }
   const partial = `${file}.${NodeCrypto.randomUUID()}.partial`;
@@ -244,31 +244,4 @@ export async function obtainArchive(
     }
   }
   throw new Error(`No source supplied the pinned archive (${failures.join("; ")}).`);
-}
-
-export interface MirrorAssetCheck {
-  readonly asset: PinnedArchive;
-  readonly problem: string | undefined;
-}
-
-/** Checks that `directory` holds every pinned archive, as regular files with the pinned bytes. */
-export async function checkMirrorFiles(
-  directory: string,
-  assets: ReadonlyArray<PinnedArchive>,
-): Promise<ReadonlyArray<MirrorAssetCheck>> {
-  return Promise.all(
-    assets.map(async (asset) => {
-      const file = NodePath.join(directory, asset.fileName);
-      const found = NodeFS.lstatSync(file, { throwIfNoEntry: false });
-      if (found === undefined) return { asset, problem: "The file is missing." };
-      if (!found.isFile()) return { asset, problem: "It is not a regular file." };
-      try {
-        await verifyArchive(file, asset);
-        return { asset, problem: undefined };
-      } catch (error) {
-        if (!(error instanceof ArchiveMismatchError)) throw error;
-        return { asset, problem: error.message };
-      }
-    }),
-  );
 }

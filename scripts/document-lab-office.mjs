@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Provisions, sets up and qualifies the pinned LibreOffice for Document Lab jobs. Archives with
 // another size or digest are refused; `--use-installed <soffice>` records an install of the pinned
-// version whose bytes were not checked. The mirror commands never upload. Usage and sources:
+// version whose bytes were not checked. Usage and sources:
 // docs/operations/document-lab-office-mirror.md and docs/internals/scient-documents.md.
 
 import * as NodeChildProcess from "node:child_process";
@@ -17,7 +17,6 @@ import {
 } from "../apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts";
 import {
   archiveSources,
-  checkMirrorFiles,
   downloadFrom,
   obtainArchive,
   verifyArchive,
@@ -294,40 +293,6 @@ function qualify(args) {
 
 const mirroredAssets = Object.values(OFFICE_TOOLCHAIN.assets);
 
-/** Checks the four files and prints the commands that upload them. It uploads nothing itself. */
-async function mirrorPrepare(args) {
-  const from = option(args, "--from");
-  if (from === undefined) throw new Error("mirror-prepare needs --from <dir>.");
-  const checks = await checkMirrorFiles(from, mirroredAssets);
-  for (const { asset, problem } of checks)
-    console.error(
-      `${problem === undefined ? "ok    " : "FAILED"} ${asset.fileName} ${problem ?? ""}`,
-    );
-  if (checks.some(({ problem }) => problem !== undefined))
-    throw new Error("Not every file is the pinned archive. Upload none of them.");
-  const { version, license, sourceUrl, mirror } = OFFICE_TOOLCHAIN;
-  const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-  const release = `${mirror.releaseTag} --repo ${mirror.repository}`;
-  const notes = `Unmodified LibreOffice ${version} installers for Scient development and CI. License: ${license}. Source: ${sourceUrl}`;
-  console.log(
-    [
-      "# 1. Upload to a draft, which nobody else can download.",
-      `gh release create ${release} --draft --latest=false --title ${quote(`LibreOffice ${version}`)} --notes ${quote(notes)} \\`,
-      mirroredAssets
-        .map((asset) => `  ${quote(NodePath.join(from, asset.fileName))}`)
-        .join(" \\\n"),
-      "# 2. Compare GitHub's sizes and digests with these before publishing:",
-      ...mirroredAssets.map(
-        (asset) => `#    ${asset.fileName} ${asset.sizeBytes} sha256:${asset.sha256}`,
-      ),
-      `gh release view ${release} --json assets --jq '.assets[] | "\\(.name) \\(.size) \\(.digest)"'`,
-      "# 3. Publish, then check the public downloads.",
-      `gh release edit ${release} --draft=false --latest=false`,
-      "node scripts/document-lab-office.mjs mirror-check",
-    ].join("\n"),
-  );
-}
-
 /** Downloads every archive from the mirror alone, as an anonymous client. */
 async function mirrorCheck(args) {
   const options = downloadOptions(args);
@@ -363,10 +328,8 @@ if (command === "provision") {
   qualify(args);
 } else if (command === "archive-key") {
   console.log(`key=document-lab-office-${currentAsset().asset.sha256}`);
-} else if (command === "mirror-prepare") {
-  await mirrorPrepare(args);
 } else if (command === "mirror-check") {
   await mirrorCheck(args);
 } else {
-  throw new Error("Use provision, setup, qualify, archive-key, mirror-prepare or mirror-check.");
+  throw new Error("Use provision, setup, qualify, archive-key or mirror-check.");
 }

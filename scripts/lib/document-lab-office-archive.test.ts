@@ -13,7 +13,7 @@ import {
   OFFICE_TOOLCHAIN,
   officePlatformArch,
 } from "../../apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts";
-import { checkMirrorFiles, obtainArchive } from "./document-lab-office-archive.ts";
+import { obtainArchive } from "./document-lab-office-archive.ts";
 
 const BYTES = Buffer.from("the pinned archive's bytes");
 const asset = {
@@ -98,7 +98,6 @@ describe("obtaining the pinned LibreOffice archive", () => {
   it.each([
     ["truncated", (file: string) => NodeFS.writeFileSync(file, BYTES.subarray(1))],
     ["altered", (file: string) => NodeFS.writeFileSync(file, Buffer.alloc(BYTES.length))],
-    ["a directory", (file: string) => NodeFS.mkdirSync(file)],
   ])("replaces a cached archive that is %s", async (_name, corrupt) => {
     NodeFS.mkdirSync(cache);
     corrupt(NodePath.join(cache, asset.fileName));
@@ -228,20 +227,15 @@ describe("obtaining the pinned LibreOffice archive", () => {
   });
 });
 
-it("accepts files for the mirror only when each is the pinned archive", async () => {
-  const named = (fileName: string) => ({ ...asset, fileName });
-  const assets = ["good", "missing", "altered", "link"].map(named);
-  NodeFS.writeFileSync(NodePath.join(root, "good"), BYTES);
-  NodeFS.writeFileSync(NodePath.join(root, "altered"), Buffer.alloc(BYTES.length));
-  // Windows needs a privilege for file links; a directory link is refused for the same reason.
-  NodeFS.symlinkSync(root, NodePath.join(root, "link"), "junction");
-  const checks = await checkMirrorFiles(root, assets);
-  expect(checks.map(({ problem }) => problem)).toEqual([
-    undefined,
-    "The file is missing.",
-    "The archive digest is not the pinned digest.",
-    "It is not a regular file.",
-  ]);
+it("leaves a directory at the cache file path and its contents intact", async () => {
+  const directory = NodePath.join(cache, asset.fileName);
+  NodeFS.mkdirSync(directory, { recursive: true });
+  const keep = NodePath.join(directory, "keep");
+  NodeFS.writeFileSync(keep, BYTES);
+  const net = network({});
+  await expect(obtainArchive(asset, cache, net.options)).rejects.toThrow("not a regular file");
+  expect(NodeFS.readFileSync(keep)).toEqual(BYTES);
+  expect(net.requests).toEqual([]);
 });
 
 describe("document-lab-office.mjs", () => {
@@ -292,11 +286,15 @@ describe("document-lab-office.mjs", () => {
     expect(run("archive-key").stdout).toBe(`key=document-lab-office-${sha256}\n`);
   });
 
-  it("prints no upload command for files that are not the pinned archives", () => {
-    const result = run("mirror-prepare", "--from", root);
+  it("checks all four public downloads without falling back to upstream", () => {
+    const result = run("mirror-check");
     expect(result.status).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Upload none of them.");
+    expect(result.requests).toEqual(
+      Object.values(OFFICE_TOOLCHAIN.assets).map(
+        (entry) => `${OFFICE_TOOLCHAIN.mirror.baseUrl}/${entry.fileName}`,
+      ),
+    );
+    expect(result.stderr).toContain("The mirror does not serve every pinned archive.");
   });
 });
 
