@@ -231,8 +231,8 @@ export interface WhatsAppTalkTransport {
   ) => Effect.Effect<{ readonly name: string; readonly unavailable: boolean }, WhatsAppToolError>;
   /** Shows the chat that an answer is being written, for some seconds. */
   readonly typing?: (chat: string) => Effect.Effect<void, WhatsAppToolError>;
-  /** With a number of Scient's own (talkNumbers.ts): the owner's private chat is with it. */
-  readonly direct?: Effect.Effect<boolean>;
+  /** With a number of Scient's own (talkNumbers.ts): since when the owner's private chat is with it. */
+  readonly direct?: Effect.Effect<number | undefined>;
   readonly place?: (
     chat: string,
   ) => Effect.Effect<
@@ -592,7 +592,8 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
   /** The chat when talk may use it: the user's own chat or a group proven private now. */
   const talkChat = Effect.fn("WhatsAppTalk.chat")(function* (chat: string) {
     const own = yield* ownChat;
-    if (chat === own) return { own, self: true };
+    const also = numberOwner ? (yield* numberOwner).also : [];
+    if (chat === own || also.includes(chat)) return { own, self: true };
     if (!GROUP_JID.test(chat)) {
       return yield* invalid(
         "Scient talks only in your own chat or in a group where you are the only member.",
@@ -1039,6 +1040,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       yield* sending.withPermits(1)(Effect.void);
       if (yield* deps.sent.has(id)) return true;
       if (text.trim() !== "" && (yield* deps.sent.unconfirmed(text))) return true;
+      if (!(yield* deps.account.pipe(Effect.isSuccess))) return false;
       const row = yield* readRow(chat, id);
       // wacli stores what this device sent without a sender.
       return row?.fromMe === true && row.senderJid === "";

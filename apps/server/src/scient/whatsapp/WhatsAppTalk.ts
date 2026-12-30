@@ -149,11 +149,7 @@ const make = Effect.gen(function* () {
   const threads = yield* makeTalkThreads;
   const home = yield* makeTalkHome;
   const scient = wa.scient;
-  const { transport, number, confirm, setOn } = yield* makeTalkNumbers(
-    wa,
-    own,
-    initial?.checkpoint,
-  );
+  const { transport, number, confirm, setOn } = yield* makeTalkNumbers(wa, own, initial);
   const chatsOf = (account: Pick<typeof wa, "listChats">, query: string) =>
     account.listChats({ ...(query.trim() ? { query: query.trim() } : {}), limit: 30 });
   const isLinked = Effect.map(wa.status, ({ state }) => state._tag === "Linked");
@@ -163,27 +159,31 @@ const make = Effect.gen(function* () {
     )),
     transport,
     findChats: Effect.fn("WhatsAppTalk.findChats")(function* (query) {
-      const direct = yield* transport.direct;
+      const direct = (yield* transport.direct) !== undefined;
+      const self = yield* transport.selfChat();
       const mine = (yield* isLinked) || !direct ? yield* chatsOf(wa, query) : [];
-      const self = direct ? yield* transport.selfChat() : undefined;
       const others = direct && scient ? yield* chatsOf(scient, query) : [];
-      const number = (yield* scient?.status ?? Effect.undefined)?.state;
-      const scientsJid =
-        direct && number?._tag === "Linked" ? number.account.slice(1) + "@s.whatsapp.net" : "";
+      const link = (yield* scient?.status ?? Effect.undefined)?.state;
+      const scients =
+        direct && link?._tag === "Linked" ? link.account.slice(1) + "@s.whatsapp.net" : undefined;
       const found = [
-        ...mine
-          // The owner's chat with Scient's number is their Scient chat, not one to connect.
-          .filter((chat) => chat.jid !== scientsJid)
-          .map((chat) => ({ ...chat, id: chat.jid === self ? "own:" + chat.jid : chat.jid })),
+        ...mine.map((chat) =>
+          chat.jid === self
+            ? { ...chat, id: direct ? "own:" + self : "self", name: "Message Yourself" }
+            : { ...chat, id: chat.jid },
+        ),
         ...others
           .filter(
             (chat) => chat.jid !== self && !mine.some((m) => m.jid === chat.jid && isGroup(m.jid)),
           )
           .map((chat) => ({ ...chat, id: isGroup(chat.jid) ? chat.jid : "scient:" + chat.jid })),
       ];
-      return found
-        .filter((chat) => canMentionIn(chat.jid))
-        .map((chat) => ({ id: chat.id, name: chat.name || chat.jid.split("@")[0]! }));
+      return (
+        found
+          // The owner's chat with Scient's number is their Scient chat, not one to connect.
+          .filter((chat) => canMentionIn(chat.jid) && chat.jid !== scients)
+          .map((chat) => ({ id: chat.id, name: chat.name || chat.jid.split("@")[0]! }))
+      );
     }),
     people: (chat) =>
       chat.endsWith("@g.us")
@@ -258,7 +258,9 @@ const make = Effect.gen(function* () {
     canRestart: bridge.canRestart,
     disable,
     release: Effect.fn("WhatsAppTalk.release")(function* (account) {
-      if (!(yield* account ? isLinked : transport.direct)) yield* disable;
+      // Talk waits for a number of Scient's own, even while the owner has it switched off.
+      const other = account ? isLinked : Effect.map(number, (found) => !!found?.owner);
+      if (!(yield* other)) yield* disable;
     }),
   });
 });

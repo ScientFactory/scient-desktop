@@ -5,7 +5,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- an unguessable code that proves who owns the number.
 import * as NodeCrypto from "node:crypto";
 import {
-  type WhatsAppError,
   type WhatsAppMessage,
   type WhatsAppNumber,
   type WhatsAppStatus,
@@ -46,8 +45,8 @@ const encodeCheckpoint = Schema.encodeSync(Checkpoint);
 
 export interface TalkNumbers extends WhatsAppTalkTransport {
   readonly status: Effect.Effect<WhatsAppStatus>;
-  /** Whether the owner's private chat is their chat with Scient's own number. */
-  readonly direct: Effect.Effect<boolean>;
+  /** Since when the owner's private chat is their chat with Scient's own number. */
+  readonly direct: Effect.Effect<number | undefined>;
   /** A chat as WhatsApp and the WhatsApp tools know it, on the account that reads it. */
   readonly place: (
     chat: string,
@@ -57,6 +56,7 @@ export interface TalkNumbers extends WhatsAppTalkTransport {
 const jidOf = (account: string | undefined) =>
   account && /^\+\d+$/u.test(account) ? `${account.slice(1)}@s.whatsapp.net` : undefined;
 const accountOf = (jid: string) => `+${jid.split("@")[0]}`;
+const isToolError = Schema.is(WhatsAppToolError);
 const isGroup = (chat: string) => chat.endsWith("@g.us");
 const notConnected = new WhatsAppToolError({
   code: "not-connected",
@@ -68,28 +68,39 @@ const PLACE_MS = 60_000;
 export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
   wa: Service,
   own: Own,
-  /** The checkpoint saved before a restart. */
-  saved: string | undefined,
+  /** What Talk saved before a restart. */
+  saved: { readonly storeId: string; readonly checkpoint: string } | undefined,
 ) {
   const scope = yield* Scope.Scope;
   const second = wa.scient;
   const scient = second?.talk;
-  let links = Option.getOrUndefined(decodeCheckpoint(saved));
+  let links = Option.getOrUndefined(decodeCheckpoint(saved?.checkpoint));
+  /** The owner's store while it was the only one, when checkpoints don't name it. */
+  let ownStore = links ? undefined : saved?.storeId;
 
-  /** Which accounts can be used now, and whose private chat is `self`. */
+  /** The accounts as they are now: which can be used, and whose private chat is `self`. */
   const accounts = Effect.gen(function* () {
     const { state } = yield* wa.status;
     const mine = state._tag === "Linked";
-    const other = second ? (yield* second.status).state : undefined;
-    if (!second || !scient || other?._tag !== "Linked") return { own: mine, scient: undefined };
-    const owner = yield* second.owner;
     const account =
       state._tag === "Linked" || state._tag === "Restricted" ? jidOf(state.account) : undefined;
-    const jid = jidOf(other.account);
+    const other = second ? (yield* second.status).state : undefined;
+    const linked = other?._tag === "Linked" || other?._tag === "Restricted";
+    const jid = linked ? jidOf(other.account) : undefined;
+    const saved = linked && second ? yield* second.owner : undefined;
     // A number confirmed by another account isn't this owner's.
-    return owner && !owner.off && jid && (!account || account === owner.jid)
-      ? { own: mine, scient: { talk: scient, jid, owner } }
-      : { own: mine, scient: undefined };
+    const owner = saved && (!account || account === saved.jid) ? saved : undefined;
+    return {
+      own: mine,
+      account,
+      /** Scient's number, whether or not it answers. */
+      jid,
+      owner,
+      scient:
+        scient && owner && !owner.off && jid && other?._tag === "Linked"
+          ? { talk: scient, jid, owner }
+          : undefined,
+    };
   });
   type Accounts = Effect.Success<typeof accounts>;
 
@@ -98,8 +109,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     | { readonly jid: string; readonly at: number; readonly all: ReadonlyArray<string> }
     | undefined;
   const namesOf = Effect.fn("WhatsApp.scientNames")(function* (use: Accounts) {
-    if (!use.scient) return [];
-    const { jid, talk } = use.scient;
+    const { jid } = use;
+    if (!jid || !scient) return [];
     const now = yield* Clock.currentTimeMillis;
     if (names?.jid === jid && (names.all.length > 1 || now - names.at < PLACE_MS)) return names.all;
     const person = (from: WhatsAppTalkTransport) =>
@@ -107,7 +118,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
         Effect.map(({ also }) => also),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       ) ?? Effect.succeed([]);
-    const also = [...(use.own ? yield* person(own) : []), ...(yield* person(talk))];
+    const also = [...(use.own ? yield* person(own) : []), ...(yield* person(scient))];
     names = { jid, at: now, all: [...new Set([jid, ...also])] };
     return names.all;
   });
@@ -118,9 +129,9 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
   const read = new Map<string, { readonly at: number; readonly own: boolean }>();
   /** Whether the owner's account reads a group. It has the history, so it does when it can. */
   const ownReads = Effect.fn("WhatsApp.ownReads")(function* (use: Accounts, chat: string) {
-    if (!use.scient) return true;
+    // The owner's chat with someone is never Scient's chat with them.
+    if (!use.scient || !isGroup(chat)) return true;
     if (!use.own) return false;
-    if (!isGroup(chat)) return true;
     const now = yield* Clock.currentTimeMillis;
     const known = read.get(chat);
     if (known && now - known.at < PLACE_MS) return known.own;
@@ -129,6 +140,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     return result;
   });
 
+  // The store may know the owner by another JID than their phone's, and change its mind.
+  let privateChat: string | undefined;
   /** The account to read a chat with, or to answer in it with, and the chat's JID there. */
   const locate = Effect.fn("WhatsApp.locate")(function* (chat: string, answer: boolean) {
     const use = yield* accounts;
@@ -140,7 +153,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       return at(side);
     }
     if (!use.scient) return at("own");
-    if (chat === use.scient.owner.jid) return at("scient");
+    if (chat === use.scient.owner.jid)
+      return { ...at("scient"), chat: privateChat ?? use.scient.owner.chat };
     if (answer && isGroup(chat))
       return at(
         (yield* inGroup(use.scient.talk, chat).pipe(Effect.orElseSucceed(() => !use.own)))
@@ -160,7 +174,10 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     if (!use.scient) return chat;
     const { owner } = use.scient;
     if (side === "scient") {
-      if (chat === owner.jid || owner.also.includes(chat)) return owner.jid;
+      if (chat === owner.jid || owner.also.includes(chat)) {
+        privateChat = chat;
+        return owner.jid;
+      }
       if (!isGroup(chat)) return "scient:" + chat;
       return (yield* ownReads(use, chat)) ? undefined : chat;
     }
@@ -176,15 +193,16 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
   ) {
     if (!message) return undefined;
     const { use } = at;
-    if (!use.scient) return message;
+    if (!use.jid) return message;
     const scients = yield* namesOf(use);
     if (message.from && scients.includes(message.from)) return undefined;
-    // What an agent sent from the owner's number is not the owner speaking.
+    // Neither the message that proved the number nor what an agent sent from the owner's number is
+    // the owner asking.
     if (
       at.side === "scient" &&
-      use.own &&
       !message.from &&
-      (yield* own.sentHere(isGroup(at.chat) ? at.chat : use.scient.jid, message.id, message.text))
+      (message.id === use.owner?.proof ||
+        (yield* own.sentHere(isGroup(at.chat) ? at.chat : use.jid, message.id, message.text)))
     )
       return undefined;
     const tagged = message.mentions?.find((jid) => scients.includes(jid));
@@ -218,85 +236,106 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
 
   const checkpoint = Effect.fn("WhatsApp.numbersCheckpoint")(function* () {
     const use = yield* accounts;
-    if (!use.scient && !links) return yield* own.checkpoint();
+    if (!use.scient && !links) {
+      const now = yield* own.checkpoint();
+      ownStore = now.storeId;
+      return now;
+    }
     const mine = use.own ? yield* own.checkpoint() : undefined;
     const others = use.scient ? yield* use.scient.talk.checkpoint() : undefined;
     const first = mine ?? others;
     if (!first) return yield* own.checkpoint();
     const same =
-      links &&
-      ((mine && links.own?.[0] === mine.storeId) ||
-        (others && links.scient?.[0] === others.storeId));
+      (mine && (links?.own?.[0] ?? ownStore) === mine.storeId) ||
+      (others && links?.scient?.[0] === others.storeId);
     links = {
-      id: same ? links!.id : first.storeId,
+      id: (same && (links?.id ?? ownStore)) || first.storeId,
       ...(mine ? { own: [mine.storeId, mine.checkpoint] as const } : {}),
       ...(others ? { scient: [others.storeId, others.checkpoint] as const } : {}),
     };
     return { storeId: links.id, checkpoint: encodeCheckpoint(links) };
   });
 
+  type Link = readonly [storeId: string, checkpoint: string];
   const changes: WhatsAppTalkTransport["changes"] = Effect.fn("WhatsApp.numbersChanges")(
     function* (since, mentions) {
       const use = yield* accounts;
-      const before = Option.getOrUndefined(decodeCheckpoint(since));
+      const parsed = Option.getOrUndefined(decodeCheckpoint(since));
       // One account, as always: nothing to merge.
-      if (!use.scient && !before) return yield* own.changes(since, mentions);
+      if (!parsed && !use.scient) {
+        const page = yield* own.changes(since, mentions);
+        ownStore = page.storeId;
+        return page;
+      }
+      const before: Checkpoint = parsed ?? { id: ownStore ?? "", own: [ownStore ?? "", since] };
+      /** Reads one account on from the first place it still knows, else from now. */
       const feed = Effect.fn("WhatsApp.numberFeed")(function* (
         side: Side,
         talk: WhatsAppTalkTransport,
-        from: string | undefined,
+        places: ReadonlyArray<Link | undefined>,
       ) {
-        const everyone = [...(mentions?.everyone ?? [])];
-        const page: TalkChanges | undefined = from
-          ? yield* talk
-              .changes(
-                from,
-                mentions && {
-                  since: mentions.since,
-                  // The owner's private chat is on Scient's account, where every message counts.
-                  chat: use.scient && mentions.chat === mentions.self ? "" : mentions.chat,
-                  self: use.scient ? "" : mentions.self,
-                  everyone: new Set(everyone.map(bareChat)),
-                },
-              )
-              .pipe(
-                // Another link, or away too long: go on from now, as the other account still knows.
-                Effect.catchIf(
-                  (error) => error.code === "invalid-input",
-                  () => Effect.undefined,
-                ),
-              )
-          : undefined;
-        if (!page) {
-          const now = yield* talk.checkpoint();
-          return { ...now, changes: [], hasMore: false, continued: false };
+        for (const place of places) {
+          if (!place) continue;
+          const page = yield* talk
+            .changes(
+              place[1],
+              mentions && {
+                since: mentions.since,
+                // The owner's private chat is on Scient's account, where every message counts.
+                chat: use.scient && mentions.chat === mentions.self ? "" : mentions.chat,
+                self: use.scient ? "" : mentions.self,
+                everyone: new Set([...(mentions.everyone ?? [])].map(bareChat)),
+              },
+            )
+            .pipe(
+              Effect.catch((error) =>
+                Effect.succeed(error.code === "invalid-input" ? undefined : error),
+              ),
+            );
+          if (!page) continue;
+          // One account's trouble doesn't hold the other back. It is read from here next time.
+          if (isToolError(page)) return { link: place, changes: [], known: true, error: page };
+          const found: Array<TalkChanges["changes"][number]> = [];
+          for (const change of page.changes) {
+            const chat = yield* named(use, side, change.chat);
+            if (chat !== undefined) found.push({ ...change, chat });
+          }
+          const link: Link = [page.storeId, page.checkpoint];
+          return { ...page, link, changes: found, known: true };
         }
-        const found: Array<TalkChanges["changes"][number]> = [];
-        for (const change of page.changes) {
-          const chat = yield* named(use, side, change.chat);
-          if (chat !== undefined) found.push({ ...change, chat });
-        }
-        return { ...page, changes: found, continued: true };
+        const now = yield* talk.checkpoint();
+        const link: Link = [now.storeId, now.checkpoint];
+        return { link, changes: [], known: false };
       });
-      const mine = use.own ? yield* feed("own", own, before ? before.own?.[1] : since) : undefined;
+      const mine = use.own ? yield* feed("own", own, [before.own]) : undefined;
       const others = use.scient
-        ? yield* feed("scient", use.scient.talk, before?.scient?.[1])
+        ? yield* feed("scient", use.scient.talk, [before.scient, use.scient.owner.from])
         : undefined;
+      // An account that is away keeps its place, so nothing is missed when it is back.
+      const away = {
+        own: mine ? undefined : before.own,
+        scient: others ? undefined : before.scient,
+      };
+      if (use.owner?.off) away.scient = undefined;
       const pages = [mine, others].filter((page) => page !== undefined);
-      if (!pages.some((page) => page.continued))
+      const failed = pages.map((page) => ("error" in page ? page.error : undefined));
+      if (failed.length && failed.every((error) => error !== undefined)) return yield* failed[0]!;
+      if (!pages.some((page) => page.known) && !away.own && !away.scient)
         return yield* new WhatsAppToolError({
           code: "invalid-input",
           message: "The checkpoint belongs to an earlier WhatsApp link. Take a new checkpoint.",
         });
+      const ownLink = mine?.link ?? away.own;
+      const scientLink = others?.link ?? away.scient;
       links = {
-        id: before?.id ?? mine!.storeId,
-        ...(mine ? { own: [mine.storeId, mine.checkpoint] as const } : {}),
-        ...(others ? { scient: [others.storeId, others.checkpoint] as const } : {}),
-      } satisfies Checkpoint;
+        id: before.id || (ownLink ?? scientLink)![0],
+        ...(ownLink ? { own: ownLink } : {}),
+        ...(scientLink ? { scient: scientLink } : {}),
+      };
       return {
         storeId: links.id,
         checkpoint: encodeCheckpoint(links),
-        hasMore: pages.some((page) => page.hasMore),
+        hasMore: pages.some((page) => "hasMore" in page && page.hasMore),
         changes: pages.flatMap((page) => page.changes),
         ...(pages.some((page) => "skippedRows" in page && page.skippedRows)
           ? { skippedRows: true }
@@ -312,14 +351,16 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       : guard.storeId === links.id && links[at.side]
         ? Effect.succeed({ ...guard, storeId: links[at.side]![0] })
         : Effect.fail(notConnected);
-  /** A quote needs the message on the account that answers: it may have joined after it. */
+  /** A quote needs the message in that chat on the account that answers, which can have changed. */
   const quotable = (at: Located, replyTo: string | undefined) =>
-    !replyTo || at.side === "own" || !second
+    !replyTo || !links || !second
       ? Effect.succeed(replyTo)
-      : second.listMessages({ chat: at.chat, id: replyTo, limit: 1 }).pipe(
-          Effect.map((found) => (found.length ? replyTo : undefined)),
-          Effect.orElseSucceed(() => undefined),
-        );
+      : (at.side === "own" ? wa : second)
+          .listMessages({ chat: at.chat, id: replyTo, limit: 1 })
+          .pipe(
+            Effect.map((found) => (found.length ? replyTo : undefined)),
+            Effect.orElseSucceed(() => undefined),
+          );
   /** Scient needs no signature under its own name. */
   const unsigned = (at: Located, text: string) =>
     at.side === "scient" && text.startsWith(signature.trimEnd())
@@ -330,11 +371,19 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     status: Effect.gen(function* () {
       const mine = yield* wa.status;
       const use = yield* accounts;
-      if (!second || !use.scient) return mine;
+      if (!second || !use.owner) return mine;
       const others = yield* second.status;
-      return mine.state._tag === "Linked" && mine.state.connection === "connected" ? mine : others;
+      if (use.scient)
+        return use.own && mine.state._tag === "Linked" && mine.state.connection === "connected"
+          ? mine
+          : others;
+      if (use.own) return mine;
+      // Only Scient's number is linked, and it is switched off or restricted: Talk waits for it.
+      return others.state._tag === "Linked"
+        ? { ...others, state: { ...others.state, connection: "offline" as const } }
+        : others;
     }),
-    direct: Effect.map(accounts, (use) => use.scient !== undefined),
+    direct: Effect.map(accounts, (use) => use.scient?.owner.since),
     place: (chat) =>
       reading(chat, (at) =>
         Effect.succeed({
@@ -436,67 +485,98 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
 
   // ── Whose number it is ──────────────────────────────────────────────────
 
-  // The owner proves the number is theirs by writing this to it from their own account.
+  // The owner proves the number is theirs by writing this to it from their own account. A code is
+  // good for one answer, on the link and for the owner it was made for.
   let proof:
-    | { readonly account: string; readonly code: string; problem?: WhatsAppNumber["problem"] }
+    | {
+        readonly account: string;
+        readonly from: Link;
+        readonly expected: string | undefined;
+        readonly code: string;
+        readonly problem?: NonNullable<WhatsAppNumber["problem"]>;
+      }
     | undefined;
-  const linked = Effect.gen(function* () {
-    const state = second && (yield* second.status).state;
-    if (!second || state?._tag !== "Linked") return undefined;
-    return { account: state.account, owner: yield* second.owner };
+  const challenge = Effect.fn("WhatsApp.numberChallenge")(function* (
+    use: Accounts,
+    problem?: WhatsAppNumber["problem"],
+  ) {
+    if (!scient || !use.jid) return;
+    const { storeId, checkpoint: place } = yield* scient.checkpoint();
+    proof = {
+      account: use.jid,
+      // Read from here once it is confirmed, so nothing written right after the proof is missed.
+      from: [storeId, place],
+      expected: use.account,
+      code: NodeCrypto.randomBytes(8).toString("hex"),
+      ...(problem ? { problem } : {}),
+    };
   });
   /** Scient's number for the settings page, with the link to confirm it while that is open. */
-  const number = Effect.gen(function* (): Effect.fn.Return<WhatsAppNumber | undefined> {
-    const link = yield* linked;
-    if (!link) return undefined;
-    const { account, owner } = link;
-    if (owner) return { account, on: !owner.off, owner: accountOf(owner.jid) };
-    if (proof?.account !== account)
-      proof = { account, code: NodeCrypto.randomBytes(8).toString("hex") };
+  const number = Effect.gen(function* (): Effect.fn.Return<
+    WhatsAppNumber | undefined,
+    WhatsAppToolError
+  > {
+    const use = yield* accounts;
+    if (!use.jid) return undefined;
+    const account = accountOf(use.jid);
+    if (use.owner) return { account, on: !use.owner.off, owner: accountOf(use.owner.jid) };
+    if (proof?.account !== use.jid || proof.expected !== use.account) yield* challenge(use);
+    if (!proof) return undefined;
+    const text = encodeURIComponent(`Connect me to Scient ${proof.code}`);
     return {
       account,
       on: false,
-      confirm: `https://wa.me/${account.slice(1)}?text=${encodeURIComponent(`Connect me to Scient ${proof.code}`)}`,
+      confirm: `https://wa.me/${account.slice(1)}?text=${text}`,
       ...(proof.problem ? { problem: proof.problem } : {}),
     };
-  });
+  }).pipe(Effect.orElseSucceed(() => undefined));
   /** Looks for the owner's message while a confirmation is open; the owner once it arrived. */
   const confirm = Effect.gen(function* () {
     if (!proof || !second || !scient) return undefined;
-    const link = yield* linked;
-    if (!link || link.owner || link.account !== proof.account) return undefined;
-    const { code } = proof;
+    const use = yield* accounts;
+    if (use.owner || use.jid !== proof.account || use.account !== proof.expected) return undefined;
+    const { code, expected, from } = proof;
+    if ((yield* scient.checkpoint()).storeId !== from[0]) {
+      yield* challenge(use);
+      return undefined;
+    }
     const found = (yield* second.searchMessages({ query: code, limit: 5 })).filter(
       (row) => row.text.includes(code) && !isGroup(row.chatJid),
     );
     const message = found.find((row) => !row.fromMe);
     if (!message) {
       // Written while the phone still showed Scient's account: it wrote to itself.
-      if (found.length) proof.problem = "same-number";
+      if (found.length) yield* challenge(use, "same-number");
       return undefined;
     }
     const sender = message.senderJid ?? message.chatJid;
     const known = yield* scient.person?.(sender) ?? Effect.succeed({ also: [] });
     const ids = [...new Set([sender, message.chatJid, ...known.also])];
     const jid = ids.find((id) => id.endsWith("@s.whatsapp.net"));
-    if (!jid) return undefined;
-    const { state } = yield* wa.status;
-    const account =
-      state._tag === "Linked" || state._tag === "Restricted" ? jidOf(state.account) : undefined;
-    if (account && account !== jid) {
-      proof.problem = "other-number";
+    if (!jid || (expected && expected !== jid)) {
+      yield* challenge(use, "other-number");
       return undefined;
     }
-    const owner: NumberOwner = { jid, also: ids.filter((id) => id !== jid) };
+    const owner: NumberOwner = {
+      jid,
+      also: ids.filter((id) => id !== jid),
+      chat: message.chatJid,
+      proof: message.id,
+      since: Date.parse(message.timestamp) - 1,
+      from,
+    };
     yield* second.setOwner(owner);
     proof = undefined;
     return owner;
   });
-  const setOn = Effect.fn("WhatsApp.setNumberOn")(function* (
-    on: boolean,
-  ): Effect.fn.Return<void, WhatsAppError> {
-    const owner = second && (yield* second.owner);
-    if (owner) yield* second.setOwner({ ...owner, off: !on });
+  const setOn = Effect.fn("WhatsApp.setNumberOn")(function* (on: boolean) {
+    const { owner } = yield* accounts;
+    if (!owner || !second || !scient || on === !owner.off) return;
+    if (!on) return yield* second.setOwner({ ...owner, off: true });
+    const { off: _off, ...rest } = owner;
+    const { storeId, checkpoint: place } = yield* scient.checkpoint();
+    const since = Math.floor((yield* Clock.currentTimeMillis) / 1000) * 1000 - 1;
+    yield* second.setOwner({ ...rest, since, from: [storeId, place] });
   });
   return { transport, number, confirm, setOn };
 });

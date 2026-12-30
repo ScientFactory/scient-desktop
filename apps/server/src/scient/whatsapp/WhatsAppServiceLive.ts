@@ -182,7 +182,11 @@ const SavedOwner = Schema.fromJsonString(
   Schema.Struct({
     jid: Schema.String,
     also: Schema.Array(Schema.String),
-    off: Schema.optionalKey(Schema.Boolean),
+    chat: Schema.String,
+    proof: Schema.String,
+    since: Schema.Finite,
+    from: Schema.Tuple([Schema.String, Schema.String]),
+    off: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeOwner = Schema.decodeUnknownEffect(SavedOwner);
@@ -224,7 +228,10 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   const restrictionPath = path.join(whatsappDir, "restriction.json");
   /** Present while an unlink could not delete the store: the link must not come back from it. */
   const unlinkPendingPath = path.join(whatsappDir, "unlink-pending");
-  /** Ids of messages talk sent: never mistaken for the user's own after a restart. */
+  /**
+   * Ids of messages Scient sent: never mistaken for the user's own after a restart, or by Scient's
+   * own number once this account is unlinked. They say nothing about the chats, so they stay.
+   */
   const talkSentPath = path.join(whatsappDir, "talk-sent.json");
   /** One private folder per talk download, removed when it is read. */
   const talkMediaDir = path.join(whatsappDir, "talk-media");
@@ -239,15 +246,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   const setOwner = Effect.fn("WhatsApp.setOwner")(
     function* (value: NumberOwner) {
       const temporary = `${ownerPath}.tmp`;
-      yield* fileSystem.writeFileString(
-        temporary,
-        yield* encodeOwner({
-          jid: value.jid,
-          also: value.also,
-          ...(value.off ? { off: true } : {}),
-        }),
-        { mode: 0o600 },
-      );
+      yield* fileSystem.writeFileString(temporary, yield* encodeOwner(value), { mode: 0o600 });
       yield* fileSystem.rename(temporary, ownerPath);
     },
     Effect.mapError(() => new WhatsAppError({ message: "Couldn’t save this WhatsApp setting." })),
@@ -372,10 +371,6 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
         Effect.catch(() => Effect.logWarning("whatsapp: could not remove temporary attachments")),
       ),
   );
-  const forgetTalkSent = Effect.andThen(
-    Ref.set(talkSent, undefined),
-    fileSystem.remove(talkSentPath, { force: true }).pipe(Effect.ignore),
-  );
 
   /** A pending unlink holds only while its store is still there. */
   const unlinkPending = Effect.gen(function* () {
@@ -409,7 +404,6 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
     );
     if (deleted) {
       yield* clearUnlinkPending;
-      yield* forgetTalkSent;
       // An unlinked connection's outage ends unreported; a later link starts afresh.
       yield* Ref.set(outageSince, undefined);
       return true;
@@ -2159,7 +2153,9 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
       download: (chat, id, mention, allowUnprefixed, others) =>
         talkCall(talkTransport.download(chat, id, mention, allowUnprefixed, others)),
       typing: (chat) => talkCall(talkTransport.typing(chat)),
-      sentHere: (chat, id, text) => ownerRead(true, talkTransport.sentHere(chat, id, text)),
+      // Also answers without a link: Scient's own number may still get what was sent before.
+      sentHere: (chat, id, text) =>
+        asAgentCall(agentSending.withPermits(AGENT_CALLS)(talkTransport.sentHere(chat, id, text))),
     },
   };
 

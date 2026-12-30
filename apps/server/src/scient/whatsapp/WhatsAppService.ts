@@ -20,6 +20,13 @@ export interface NumberOwner {
   /** Their phone JID, and the other JIDs WhatsApp may name them by. */
   readonly jid: string;
   readonly also: ReadonlyArray<string>;
+  /** Their chat with the number, as its store names it. */
+  readonly chat: string;
+  /** The message that proved it, which is no request. */
+  readonly proof: string;
+  /** When Scient last began to answer there, in epoch ms, and where its change feed was then. */
+  readonly since: number;
+  readonly from: readonly [storeId: string, checkpoint: string];
   /** They switched back to answers from their own number. */
   readonly off?: boolean | undefined;
 }

@@ -642,16 +642,15 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
         runId = shell?.activeRunId ?? shell?.latestRunId ?? null;
       }
       if (runId) {
-        const [asked] = yield* sql<{ message: string | null; origin: string | null }>`
-          SELECT json_extract(run.payload_json, '$.userMessageId') AS message,
-            task.origin_message_id AS origin
-          FROM orchestration_v2_projection_runs AS run
-          LEFT JOIN orchestration_v2_projection_messages AS message
-            ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+        // A schedule can also join a turn that someone else opened.
+        const asked = yield* sql<{ message: string; origin: string | null }>`
+          SELECT message.message_id AS message, task.origin_message_id AS origin
+          FROM orchestration_v2_projection_messages AS message
           LEFT JOIN scheduled_tasks AS task
             ON task.task_id = json_extract(message.payload_json, '$.scheduledTaskId')
-          WHERE run.run_id = ${runId}`;
-        if (isGuestKey(asked?.message ?? "") || isGuestKey(asked?.origin ?? "")) return true;
+          WHERE message.run_id = ${runId} AND message.role = 'user'`;
+        if (asked.some((row) => isGuestKey(row.message) || isGuestKey(row.origin ?? "")))
+          return true;
       }
       const parents: ReadonlyArray<{ thread_id: ThreadId; run_id: RunId | null }> = yield* sql<{
         thread_id: ThreadId;

@@ -351,7 +351,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           );
           expect((yield* service.status).state._tag).toBe("Unlinked");
           expect(NodeFS.existsSync(storeDir)).toBe(false);
-          const owner = { jid: "111@s.whatsapp.net", also: ["9@lid"] };
+          const owner = {
+            jid: "111@s.whatsapp.net",
+            also: ["9@lid"],
+            chat: "9@lid",
+            proof: "P",
+            since: 1,
+            from: ["store", "place"] as const,
+          };
           yield* scient.setOwner(owner);
           expect(yield* scient.owner).toEqual(owner);
           yield* scient.unlink;
@@ -1817,7 +1824,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect(commands.some((command) => command.includes("Scient ·"))).toBe(false);
 
           yield* service.unlink;
-          expect(NodeFS.existsSync(sentFile)).toBe(false);
+          // Ids alone: a number of Scient's own may still get what was sent before.
+          expect(NodeFS.existsSync(sentFile)).toBe(true);
           expect(NodeFS.existsSync(mediaDir)).toBe(false);
         }),
     ),

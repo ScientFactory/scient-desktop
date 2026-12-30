@@ -70,6 +70,7 @@ function AnswersWhereYouAsk() {
 
 function TalkSetup({
   environmentId,
+  ownLinked,
   talk,
   busy,
   error,
@@ -77,6 +78,7 @@ function TalkSetup({
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly ownLinked: boolean;
   readonly talk: WhatsAppTalkStatus;
   readonly busy: TalkAction | null;
   readonly error: string | null;
@@ -325,36 +327,40 @@ function TalkSetup({
                   <T>Where to talk</T>
                 </p>
                 <div className="grid min-w-0 gap-1 rounded-xl border p-1">
-                  <Button
-                    variant={newGroup ? "selected" : "ghost"}
-                    size="row"
-                    disabled={locked}
-                    aria-pressed={newGroup}
-                    onClick={() => setChat("new")}
-                  >
-                    <UsersIcon />
-                    <T>New Scient group</T>
-                    {newGroup ? <CheckIcon className="ms-auto!" /> : null}
-                  </Button>
-                  <Button
-                    variant={!newGroup && !self ? "selected" : "ghost"}
-                    size="row"
-                    disabled={locked}
-                    aria-pressed={!newGroup && !self}
-                    onClick={() => void groupPicker()}
-                    className="min-w-0"
-                  >
-                    <UsersIcon />
-                    {newGroup || self ? (
-                      <T>Use an existing solo group</T>
-                    ) : (
-                      <bdi className="truncate">
-                        {[...groups, ...talk.chats].find((g) => g.id === chat)?.name ??
-                          gt`Solo group`}
-                      </bdi>
-                    )}
-                    <ChevronRightIcon className="ms-auto!" />
-                  </Button>
+                  {ownLinked ? (
+                    <>
+                      <Button
+                        variant={newGroup ? "selected" : "ghost"}
+                        size="row"
+                        disabled={locked}
+                        aria-pressed={newGroup}
+                        onClick={() => setChat("new")}
+                      >
+                        <UsersIcon />
+                        <T>New Scient group</T>
+                        {newGroup ? <CheckIcon className="ms-auto!" /> : null}
+                      </Button>
+                      <Button
+                        variant={!newGroup && !self ? "selected" : "ghost"}
+                        size="row"
+                        disabled={locked}
+                        aria-pressed={!newGroup && !self}
+                        onClick={() => void groupPicker()}
+                        className="min-w-0"
+                      >
+                        <UsersIcon />
+                        {newGroup || self ? (
+                          <T>Use an existing solo group</T>
+                        ) : (
+                          <bdi className="truncate">
+                            {[...groups, ...talk.chats].find((g) => g.id === chat)?.name ??
+                              gt`Solo group`}
+                          </bdi>
+                        )}
+                        <ChevronRightIcon className="ms-auto!" />
+                      </Button>
+                    </>
+                  ) : null}
                   <Button
                     variant={self ? "selected" : "ghost"}
                     size="row"
@@ -716,7 +722,14 @@ function TalkSetup({
   );
 }
 
-export function WhatsAppTalkSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function WhatsAppTalkSection({
+  environmentId,
+  ownLinked = true,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** False when only Scient's own number is linked: there are no groups to talk in then. */
+  readonly ownLinked?: boolean;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const { canWrite } = useExtensionsEnvironment();
@@ -1125,6 +1138,7 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
           {editing && talk ? (
             <TalkSetup
               environmentId={environmentId}
+              ownLinked={ownLinked}
               talk={talk}
               busy={busy}
               error={error}

@@ -321,7 +321,7 @@ const fixture = Effect.gen(function* () {
           .filter((m) => m.chatJid === chat && Date.parse(m.timestamp) >= after)
           .slice(0, limit),
       ),
-    direct: Effect.sync(() => data.direct),
+    direct: Effect.sync(() => (data.direct ? 0 : undefined)),
     onlyOwner: () => Effect.succeed(!data.notAlone),
     groupsOf: () => Effect.succeed([{ jid: "1-2@g.us", name: "Lab" }]),
     privateGroups: () =>
@@ -1089,22 +1089,22 @@ it.effect("hands over a long backlog in parts, and loses nothing", () =>
     const f = yield* fixture;
     yield* f.setupGroup;
     yield* f.bridge.command({ action: "chat", chat: family, watch: ThreadId.make("b") });
-    for (let i = 0; i < 60; i++)
+    for (let i = 0; i < 260; i++)
       f.data.conversation.push({
         id: "m" + i,
         chatJid: family,
         fromMe: false,
         senderName: "Dana",
         // Several in one second: WhatsApp's times have no fractions.
-        timestamp: DateTime.formatIso(DateTime.makeUnsafe((10 + Math.floor(i / 7)) * 1000)),
-        text: `[${i}] ` + "x".repeat(400),
+        timestamp: DateTime.formatIso(DateTime.makeUnsafe((10 + Math.floor(i / 250)) * 1000)),
+        text: `[${i}] ` + "x".repeat(120),
       });
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 9; i++) {
       yield* TestClock.adjust("5 minutes");
       yield* f.bridge.tick;
     }
     const found = f.calls.flatMap((c) => [...c.text.matchAll(/\[(\d+)\] /gu)].map((m) => +m[1]!));
-    expect(found).toEqual(Array.from({ length: 60 }, (_, i) => i));
+    expect(found).toEqual(Array.from({ length: 260 }, (_, i) => i));
   }),
 );
 
@@ -1132,6 +1132,39 @@ it.effect("keeps requests, scheduled results and one self thread when chats move
   }),
 );
 
+it.effect("keeps what the owner set for Message Yourself and for Scient's chat apart", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    const watch = (id: string) =>
+      ({ action: "chat", chat: self, watch: ThreadId.make(id) }) as const;
+    yield* f.bridge.command({ action: "connect", chat: self, threadId: ThreadId.make("b") });
+    yield* f.bridge.command(watch("notes"));
+    yield* f.bridge.command({ action: "chat", chat: group, answers: "helpful" });
+    const before = f.data.saved!;
+    f.data.direct = true;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toMatchObject({
+      chat: self,
+      threadId: "a",
+      peers: [{ chat: "own:" + self, threadId: "b" }],
+    });
+    yield* f.bridge.command(watch("direct"));
+    f.data.direct = false;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toMatchObject({ chat: group, threadId: "a", peers: before.peers! });
+    const rules = (chat: string) => f.data.saved?.rules?.find((r) => r.chat === chat);
+    expect(rules(self)?.watch).toBe("notes");
+    expect(rules(group)?.answers).toBe("helpful");
+    const { conversations } = yield* f.bridge.command({ action: "inspect" });
+    expect(conversations?.map((c) => c.chat)).toEqual([group, "self"]);
+    f.data.direct = true;
+    yield* f.bridge.tick;
+    expect(rules(self)?.watch).toBe("direct");
+    expect(rules("own:" + self)?.watch).toBe("notes");
+  }),
+);
+
 it.effect("moves home to Scient's own number and back, answering without tags in both", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -1141,12 +1174,19 @@ it.effect("moves home to Scient's own number and back, answering without tags in
     yield* f.bridge.tick;
     f.data.direct = true;
     yield* f.bridge.tick;
-    expect(f.data.saved).toMatchObject({ chat: self, threadId: "a" });
+    // The private chat takes home's thread. The group, where others may read, opens its own.
+    expect(f.data.saved).toMatchObject({ chat: self, threadId: "a", peers: [] });
     f.add("hello", { chat: self, at: 5000 });
     f.add("still here", { chat: group, at: 5000 });
     f.add("me too", { chat: "scient:" + dana, from: dana, at: 5000 });
     yield* f.bridge.tick;
-    expect(f.calls.map((c) => c.text)).toEqual(["done already", "hello", "still here"]);
+    expect(f.calls.map((c) => c.text)).toEqual([
+      "done already",
+      "hello",
+      expect.stringMatching(/^still here/u),
+    ]);
+    expect(f.calls[1]!.threadId).toBe("a");
+    expect(f.calls[2]!.threadId).not.toBe("a");
     // Someone writing to Scient's number is heard once the owner lets them, without a tag.
     yield* f.bridge.command({ action: "chat", chat: "scient:" + dana, people: "everyone" });
     yield* TestClock.adjust("10 seconds");

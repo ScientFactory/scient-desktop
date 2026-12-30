@@ -110,7 +110,8 @@ numbers usually don't work. One phone can hold both accounts.
 
 Your chat with Scient's number is now your private chat with it. No tag needed.
 Approvals and alerts arrive there. An earlier Scient group keeps working without
-tags, from your own number until you add Scient's to it. Message Yourself is
+tags, now in a thread of its own, and from your number until you add Scient's to
+it. Message Yourself is
 then a chat like any other: tag `@scient` there, with **@scient anywhere** on.
 
 - Add Scient's number to a group and it answers there as itself, also when you

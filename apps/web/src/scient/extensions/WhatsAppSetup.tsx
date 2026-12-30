@@ -474,9 +474,12 @@ function useDeviceLink(
 /** Scient's own number: link it, confirm whose it is, and choose whether Scient answers from it. */
 function ScientNumberSection({
   environmentId,
+  own,
   onChanged,
 }: {
   readonly environmentId: EnvironmentId;
+  /** The user's linked number. */
+  readonly own: string | undefined;
   /** Which chat is the owner's private one may have changed. */
   readonly onChanged: (number: WhatsAppNumber | null) => void;
 }) {
@@ -549,7 +552,10 @@ function ScientNumberSection({
                     That came from Scient's own account. Switch to yours and scan the code again.
                   </T>
                 ) : (
-                  <T>That came from another number. Send it from the WhatsApp linked above.</T>
+                  <T>
+                    That came from another number. Scan the code again and send it from the WhatsApp
+                    linked above.
+                  </T>
                 )}
               </AlertDescription>
             </Alert>
@@ -569,8 +575,10 @@ function ScientNumberSection({
                     Write to Scient here, no tag needed. It answers from this number in every chat
                     it's in, and from yours elsewhere.
                   </T>
-                ) : (
+                ) : own ? (
                   <T>Scient answers from your number.</T>
+                ) : (
+                  <T>Paused. Turn on to let Scient answer from this number.</T>
                 )}
               </p>
             </div>
@@ -607,6 +615,10 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   const elsewhere = useElsewhereLabel(environmentId);
   const link = useDeviceLink(environmentId, status, elsewhere);
   const linked = status?.state._tag === "Linked" || status?.state._tag === "Restricted";
+  const own =
+    status?.state._tag === "Linked" || status?.state._tag === "Restricted"
+      ? status.state.account
+      : undefined;
   const scient = useWhatsAppStatus(canWrite ? environmentId : null, "scient").status?.state;
   const [number, setNumber] = useState<WhatsAppNumber | null>(null);
   const numberOn = scient?._tag === "Linked" && number?.on === true;
@@ -640,15 +652,17 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
           {link.body}
         </DetailSection>
       ) : null}
-      {canWrite && status ? (
-        <ScientNumberSection
-          key={environmentId}
-          environmentId={environmentId}
-          onChanged={setNumber}
-        />
-      ) : null}
       {status?.state._tag === "Linked" || numberOn ? (
         <WhatsAppTalkSection key={`${environmentId}:${numberOn}`} environmentId={environmentId} />
+      ) : null}
+      {canWrite && status ? (
+        <ScientNumberSection
+          // Another account has to confirm the number again.
+          key={`${environmentId}:${own}`}
+          environmentId={environmentId}
+          own={own}
+          onChanged={setNumber}
+        />
       ) : null}
       {link.dialogs}
       <Link

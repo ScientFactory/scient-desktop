@@ -285,16 +285,21 @@ the link does. With the owner's account linked too, the code must come from it.
   wherever it is a member, the owner's everywhere else, with the signature.
 - `own:<JID>` is Message Yourself and `scient:<JID>` someone else's chat with
   Scient's number. Other chats keep their JID.
-- One checkpoint holds both feeds. Either account can go away and the other goes
-  on; Talk ends only when neither is the one it knew.
+- One checkpoint holds both feeds, and either account can go away while the other
+  goes on. Scient's feed starts where the proof was asked for, so a message sent
+  right after it isn't missed. A code is good for one answer.
 - Messages from Scient's number are never requests. Neither is what an agent sent
   from the owner's number to Scient's (`sentHere`), or an agent could approve its
-  own request.
+  own request. The ids of sent messages therefore outlive an unlink.
 - A tag of Scient's contact reads as `@scient`.
 
-`withNumber` makes the private chat home and leaves an earlier home group
-connected to the same thread, answering every message; `withoutNumber` puts it
-back. The switch keeps the link and only stops its use. Typing is shown from
+`withNumber` makes the private chat home, with home's thread. An earlier home
+group keeps answering every message, in a thread of its own, since others may be
+added to it; `withoutNumber` puts it back. Settings of Message Yourself and of
+the private chat swap names with the number, so neither ever applies to the other.
+The switch keeps the link and only stops its use. An account that is away keeps
+its place in the checkpoint; the owner's direct chats never move to Scient's
+account. Typing is shown from
 Scient's number alone.
 
 `talk.json` stores routing, chat names, checkpoints, run IDs and delivery

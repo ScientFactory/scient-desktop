@@ -88,21 +88,20 @@ const withCode = (error: WhatsAppToolError) =>
   new WhatsAppToolError({ code: error.code, message: `${error.code}: ${error.message}` });
 
 type Account = "own" | "scient" | undefined;
-/** The account a call names, else the user's own; Scient's number when only that one is linked. */
+/** The user's own account unless the call names Scient's: never one in the other's place. */
 const requireWhatsApp = Effect.fn("WhatsAppTools.account")(function* (account: Account) {
   yield* McpInvocationContext.requireMcpCapability("whatsapp");
   const whatsapp = yield* WhatsAppService;
-  const { scient } = whatsapp;
-  if (account === "own" || !scient) {
-    if (account !== "scient") return whatsapp;
-    return yield* new WhatsAppToolError({
-      code: "not-linked",
-      message: "Scient has no number of its own here.",
-    });
-  }
-  if (account === "scient") return scient;
-  const linked = (status: WhatsAppStatus) => status.state._tag === "Linked";
-  return linked(yield* whatsapp.status) || !linked(yield* scient.status) ? whatsapp : scient;
+  if (account !== "scient") return whatsapp;
+  return yield* Effect.fromNullishOr(whatsapp.scient).pipe(
+    Effect.mapError(
+      () =>
+        new WhatsAppToolError({
+          code: "not-linked",
+          message: "Scient has no number of its own here.",
+        }),
+    ),
+  );
 });
 
 // A call for a linked machine's WhatsApp needs the grant here too; the link's own grant is checked there.
@@ -192,7 +191,7 @@ const connections = (status: WhatsAppTalkStatus) => ({
       ...(row.threadId ? { threadId: row.threadId } : {}),
       ...(thread ? { thread: `${thread.title} (${thread.project})` } : {}),
       connected: row.linked === true,
-      answers: row.answers ?? "mention",
+      answers: row.chat.startsWith("scient:") ? "always" : (row.answers ?? "mention"),
       people: row.people === "everyone" ? row.people : (row.people ?? []).map(({ jid }) => jid),
       ...(row.watch ? { followedBy: row.watch } : {}),
     };
@@ -387,7 +386,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
           const files = filesOf(input.file);
           return {
             key: "whatsapp-file",
-            state: JSON.stringify([input.to, files, input.text ?? ""]),
+            state: JSON.stringify([input.account ?? "own", input.to, files, input.text ?? ""]),
             message: `Send ${files.length === 1 ? "this file" : `these ${files.length} files`} to ${input.to} on WhatsApp${input.account === "scient" ? ", from Scient's own number" : ""}?\n${files.join("\n")}`,
             unavailable:
               "This conversation can't send a file from this computer, and its agent can't ask the user here. Ask the user to send it, or to raise this conversation's access.",

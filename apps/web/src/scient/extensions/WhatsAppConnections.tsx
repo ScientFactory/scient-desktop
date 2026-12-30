@@ -283,7 +283,9 @@ export function useChatSummary() {
           ? gt`Answers when it can help`
           : null,
       chat.people === "everyone"
-        ? gt`Everyone can ask`
+        ? chat.kind === "direct"
+          ? gt`${{ name: chat.name }} can ask`
+          : gt`Everyone can ask`
         : chat.people?.length
           ? gt`${{ count: chat.people.length + 1 }} people can ask`
           : null,
@@ -458,9 +460,16 @@ export function ChatDialog({
                     hideLabel
                     label={gt`Who can ask`}
                     items={[
-                      { id: "me", name: isScientsChat(chat.chat) ? gt`No one` : gt`Only you` },
-                      { id: "some", name: gt`People you choose` },
-                      { id: "everyone", name: gt`Everyone in this chat` },
+                      {
+                        id: "me",
+                        name: isScientsChat(chat.chat) ? gt`No one` : gt`Only you`,
+                      },
+                      ...(chat.kind === "direct" && !some.length
+                        ? [{ id: "everyone", name: chat.name }]
+                        : [
+                            { id: "some", name: gt`People you choose` },
+                            { id: "everyone", name: gt`Everyone in this chat` },
+                          ]),
                     ]}
                     value={choosing ? "some" : chat.people === "everyone" ? "everyone" : "me"}
                     disabled={busy}
