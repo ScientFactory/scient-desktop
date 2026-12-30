@@ -53,29 +53,25 @@ const Limit = (fallback: number, maximum: number) =>
 const Chat = Text.annotate({ description: "Chat JID, phone number or exact chat name." });
 const Time = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}/));
 
-const Account = Schema.optional(
-  Schema.Literals(["own", "scient"]).annotate({
-    description: "The user's own WhatsApp, unless scient: Scient's own number.",
-  }),
-);
+/** Explained once, in whatsapp_status: every tool here takes it, and agents read them all. */
+const Account = Schema.optional(Schema.Literals(["own", "scient"]));
 
 const ConnectionTool = Tool.make("whatsapp_connection", {
   description:
-    "Which Scient thread answers in each WhatsApp chat. list: every connection and its settings. connect: from now on, requests in `chat` go to `threadId`, this thread when omitted, in any project; answers return to the chat. disconnect: back to the chat's earlier thread. update: change when Scient answers there, who may ask, or whether a thread follows the chat. Change only what the user asked for.",
+    "Which Scient thread answers in each WhatsApp chat. connect: requests in `chat` go to `threadId` (default: this thread) from now on. disconnect: back to the chat's earlier thread. update: change its settings below. Change only what the user asked for.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     action: Schema.Literals(["list", "connect", "disconnect", "update"]),
     chat: Schema.optional(
       Text.annotate({
         description:
-          "Chat JID from whatsapp_chats, \"self\" for the user's private chat with Scient, or scient:<JID> for someone's chat with Scient's own number.",
+          "Chat JID, \"self\" for the user's private chat with Scient, or scient:<JID> for someone's chat with Scient's own number.",
       }),
     ),
     threadId: Schema.optional(ThreadId),
     answers: Schema.optional(
       WhatsAppAnswers.annotate({
-        description:
-          "On a tag or reply only (default), when a quick check says Scient can help, or always.",
+        description: "On a tag or reply only (default), when Scient can help, or always.",
       }),
     ),
     people: Schema.optional(
@@ -152,7 +148,7 @@ export type WhatsAppToolStatus = typeof WhatsAppToolStatus.Type;
 
 const StatusTool = Tool.make("whatsapp_status", {
   description:
-    "Whether the user's WhatsApp, and Scient's own number if it has one, is linked and connected. When it is not linked, ask the user to link it in Settings → Extensions → WhatsApp; never try to link it yourself.",
+    "Whether the user's WhatsApp, and Scient's own number if it has one, is linked and connected. `account` in these tools: own (default) is the user's number, scient is Scient's. When it is not linked, ask the user to link it in Settings → Extensions → WhatsApp; never try to link it yourself.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget, account: Account }),
   success: WhatsAppToolStatus,
   failure: WhatsAppToolFailure,
@@ -490,8 +486,7 @@ const SendTool = Tool.make("whatsapp_send", {
         FilePath,
         Schema.Array(FilePath).check(Schema.isMinLength(1), Schema.isMaxLength(30)),
       ]).annotate({
-        description:
-          "Absolute path of a file to send, or a list of up to 30. Any type, up to 2 GB; over 100 MB goes as a document.",
+        description: "Absolute path of a file to send, or a list of up to 30. Up to 2 GB each.",
       }),
     ),
     voiceNote: Schema.optional(
@@ -510,7 +505,7 @@ const SendTool = Tool.make("whatsapp_send", {
     mentions: Schema.optional(
       Schema.Array(Text).check(Schema.isMaxLength(100)).annotate({
         description:
-          "Phone numbers or JIDs of people to tag in a group text. Write @<number> in the text for each, using the digits of that JID.",
+          "Phone numbers or JIDs to tag in a group text. Write @<its digits> in the text for each.",
       }),
     ),
     location: Schema.optional(
