@@ -22,6 +22,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
+import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -56,7 +57,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -68,6 +71,7 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 // SCIENT-FORK:START — portable history and the frozen conversation-fork start.
+import type { FrozenForkDecisionSource } from "./scient-fork/ConversationForkNativeSource.ts";
 import {
   makeTurnStartHistory,
   startFrozenConversationFork,
@@ -137,6 +141,7 @@ import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.t
 import {
   handoffBudget,
   handoffWindow,
+  compactionSinceUsage,
   contextUsageForHandoff,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -274,6 +279,63 @@ const RETRY_ADMISSION = "retry-admission" as const;
 // SCIENT-FORK:START — a failed portable-history read already settled the start.
 const PORTABLE_HISTORY_SETTLED = "portable-history-settled";
 // SCIENT-FORK:END
+const NATIVE_FORK_PENDING = "native-fork-pending" as const;
+
+/**
+ * Runs a start's native fork in the caller's scope. Copying a long conversation takes minutes and
+ * does not touch the checkout, so a slow one outlives the start, which gives up its checkout lease
+ * and picks the same copy up when it starts again.
+ */
+const makeNativeFork = Effect.fnUntraced(function* (
+  holdForTurnStart: ProviderSessionManager.ProviderSessionManagerV2Shape["holdForTurnStart"],
+) {
+  type Session = ProviderAdapter.ProviderAdapterSessionRuntime;
+  type Fork = ReturnType<Session["forkThread"]>;
+  const scope = yield* Effect.scope;
+  let current:
+    | {
+        readonly session: Session;
+        readonly result: Deferred.Deferred<Effect.Success<Fork>, Effect.Error<Fork>>;
+        readonly fiber: Fiber.Fiber<unknown, unknown>;
+      }
+    | undefined;
+  return {
+    // SCIENT-FORK:START — compare a resumed clone with the source seen before copying.
+    frozenSource: Option.none<FrozenForkDecisionSource>(),
+    // SCIENT-FORK:END
+    isFor: (session: Session) => current?.session === session,
+    /** None while the copy is still being made. */
+    run: Effect.fnUntraced(function* (
+      session: Session,
+      hold: Parameters<typeof holdForTurnStart>[0],
+      fork: Fork,
+    ) {
+      if (current?.session !== session) {
+        if (current !== undefined) yield* Fiber.interrupt(current.fiber);
+        const result = yield* Deferred.make<Effect.Success<Fork>, Effect.Error<Fork>>();
+        // The session must not be released as idle before the start picks the copy up.
+        const fiber = yield* holdForTurnStart(
+          hold,
+          fork.pipe(
+            Effect.onExit((exit) => Deferred.done(result, exit)),
+            Effect.andThen(Effect.never),
+          ),
+        ).pipe(Effect.forkIn(scope));
+        current = { session, result, fiber };
+      }
+      const { result, fiber } = current;
+      const settled = yield* Deferred.await(result).pipe(
+        Effect.result,
+        Effect.timeoutOption("5 seconds"),
+      );
+      if (Option.isSome(settled)) yield* Fiber.interrupt(fiber);
+      return settled;
+    }),
+    settled: Effect.suspend(() =>
+      current === undefined ? Effect.void : Deferred.await(current.result).pipe(Effect.exit),
+    ),
+  };
+});
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -711,6 +773,53 @@ export const layer: Layer.Layer<
                   Effect.succeed({ subagents: [], nodes: [], turnItems: [] }),
               }),
             ),
+        loadOpenStreamedSteps: Effect.fn("ProviderTurnStartService.loadOpenStreamedSteps")(
+          function* (providerTurnId: ProviderTurnId) {
+            const stored = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["messages", "nodes", "turnItems"],
+              {
+                messageRunIds: [input.runId],
+                messageRoles: ["assistant"],
+                nodeRunId: input.runId,
+                turnItemRunIds: [input.runId],
+                turnItemTypes: ["assistant_message", "reasoning", "compaction"],
+                turnItemStatuses: ["pending", "running", "waiting"],
+              },
+            );
+            const turnItems = stored.turnItems.filter(
+              (item) => item.providerTurnId === providerTurnId,
+            );
+            const messageIds = new Set(
+              turnItems.flatMap((item) =>
+                item.type === "assistant_message" ? [item.messageId] : [],
+              ),
+            );
+            // Compactions have no node kind of their own: some share the root node, others get a
+            // tool or system node with the same native item.
+            const compactions = new Map(
+              turnItems.flatMap((item) =>
+                item.type === "compaction" && item.nodeId !== null && item.nativeItemRef !== null
+                  ? [[item.nodeId, item.nativeItemRef.nativeId] as const]
+                  : [],
+              ),
+            );
+            return {
+              turnItems,
+              messages: stored.messages.filter(
+                (message) => message.streaming && messageIds.has(message.id),
+              ),
+              nodes: stored.nodes.filter(
+                (node) =>
+                  node.providerTurnId === providerTurnId &&
+                  (node.kind === "assistant_message" ||
+                    node.kind === "reasoning" ||
+                    (node.nativeItemRef !== null &&
+                      compactions.get(node.id) === node.nativeItemRef.nativeId)),
+              ),
+            };
+          },
+        ),
         loadRunInterruptReason: () =>
           projectionStore
             .getThreadRecords(input.threadId, ["turnItems"], {
@@ -1178,6 +1287,7 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
       sharedPaths: ReadonlySet<string> | undefined,
+      nativeFork: Effect.Success<ReturnType<typeof makeNativeFork>>,
     ) {
       const { runId, threadId } = input;
       let projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -2572,85 +2682,120 @@ export const layer: Layer.Layer<
           (source) =>
             source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
         );
-        // Without telemetry a handoff's budget includes every accepted native input.
-        // SCIENT-FORK:START — bounded measurement in the policy's token units, including a
-        // fork's inherited rows; completed runs the turn-start context omits come from full records.
-        const nativeContextEstimate = Effect.fn("ProviderTurnStartService.nativeContextEstimate")(
-          function* (bytesPerToken: number) {
-            if (!sameNativeThread) return 0;
-            const records = yield* fullTurnRecords;
-            const delivered = new Set(
-              records.providerTurns.filter(isAcceptedDelivery).map((turn) => turn.runAttemptId),
+        // Without telemetry a handoff's budget includes every native input accepted since /compact.
+        const nativeContextEstimate = Effect.fnUntraced(function* (
+          budgetProviderThread: OrchestrationV2ProviderThread,
+          compactedBy: OrchestrationV2Run | undefined,
+          bytesPerToken: number, // SCIENT-FORK: measure in the selected policy’s units.
+        ) {
+          if (!sameNativeThread) return 0;
+          if (compactedBy !== undefined) {
+            // The projection always holds the last completed run, so it shows whether any ran since.
+            const ranSince = new Set(
+              projection.runs
+                .filter((source) => runRanAfter(source, compactedBy))
+                .map((source) => source.id),
             );
-            const accepted = records.attempts.filter(
-              (source) => source.providerThreadId === providerThread.id && delivered.has(source.id),
-            );
-            const nativeInputRunIds = new Set(
-              accepted
-                .filter(
-                  (source) =>
-                    source.nativeThreadId !== undefined &&
-                    source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
-                )
-                .map((source) => source.runId),
-            );
-            const legacyInputRunIds = new Set(
-              accepted
-                .filter((source) => source.nativeThreadId === undefined)
-                .map((source) => source.runId),
-            );
-            const legacyRecoveredRunIds = new Set(
-              records.runs
-                .filter(
-                  (source) =>
-                    source.providerThreadId === providerThread.id &&
-                    settledHandoffs.some(
+            if (
+              !acceptedAttempts.some(
+                (source) => source.runId !== run.id && ranSince.has(source.runId),
+              ) &&
+              !settledHandoffs.some((handoff) =>
+                ranSince.has(handoff.delivery?.runId ?? handoff.targetRunId),
+              )
+            )
+              return 0;
+          }
+          const records = yield* fullTurnRecords;
+          const delivered = new Set(
+            records.providerTurns.filter(isAcceptedDelivery).map((turn) => turn.runAttemptId),
+          );
+          const compactedRunIds = new Set(
+            compactedBy === undefined
+              ? []
+              : records.runs
+                  .filter((source) => !runRanAfter(source, compactedBy))
+                  .map((source) => source.id),
+          );
+          const accepted = records.attempts.filter(
+            (source) =>
+              source.providerThreadId === providerThread.id &&
+              delivered.has(source.id) &&
+              !compactedRunIds.has(source.runId),
+          );
+          const nativeHandoffItemIds =
+            compactedBy === undefined
+              ? deliveredItemIds
+              : new Set(
+                  settledHandoffs
+                    .filter(
                       (handoff) =>
-                        handoff.strategy === "full_thread_summary" &&
-                        handoff.fromProviderThreadIds.includes(providerThread.id) &&
-                        source.ordinal >= handoff.coveredRunOrdinals.from &&
-                        source.ordinal <= handoff.coveredRunOrdinals.to,
-                    ),
-                )
-                .map((source) => source.id),
-            );
-            const rolledBackRunIds = new Set(
-              records.runs
-                .filter((source) => source.status === "rolled_back")
-                .map((source) => source.id),
-            );
-            return yield* projectionStore.sumNativeHistoryEstimates(
-              input.threadId,
-              (item) => {
-                const acceptedNatively =
-                  item.providerThreadId === providerThread.id &&
-                  item.runId !== null &&
-                  (nativeInputRunIds.has(item.runId) ||
-                    (legacyInputRunIds.has(item.runId) &&
-                      !isCovered(item) &&
-                      !legacyRecoveredRunIds.has(item.runId)));
-                if (
-                  item.runId === run.id ||
-                  (item.runId !== null && rolledBackRunIds.has(item.runId)) ||
-                  (!acceptedNatively && !deliveredItemIds.has(item.id))
-                )
-                  return 0;
-                const nativeAttachments =
-                  item.type === "user_message" && acceptedNatively ? item.attachmentTokens : 0;
-                return Math.ceil(item.textBytes / bytesPerToken) + nativeAttachments;
-              },
-              handoffWindow({ providerThread: budgetProviderThread, modelContextWindow }),
-            );
-          },
-        );
-        // SCIENT-FORK:END
+                        !compactedRunIds.has(handoff.delivery?.runId ?? handoff.targetRunId),
+                    )
+                    .flatMap((handoff) => handoff.delivery?.itemIds ?? []),
+                );
+          const nativeInputRunIds = new Set(
+            accepted
+              .filter(
+                (source) =>
+                  source.nativeThreadId !== undefined &&
+                  source.nativeThreadId === loadedProviderThread.nativeThreadRef?.nativeId,
+              )
+              .map((source) => source.runId),
+          );
+          const legacyInputRunIds = new Set(
+            accepted
+              .filter((source) => source.nativeThreadId === undefined)
+              .map((source) => source.runId),
+          );
+          const legacyRecoveredRunIds = new Set(
+            records.runs
+              .filter(
+                (source) =>
+                  source.providerThreadId === providerThread.id &&
+                  settledHandoffs.some(
+                    (handoff) =>
+                      handoff.strategy === "full_thread_summary" &&
+                      handoff.fromProviderThreadIds.includes(providerThread.id) &&
+                      source.ordinal >= handoff.coveredRunOrdinals.from &&
+                      source.ordinal <= handoff.coveredRunOrdinals.to,
+                  ),
+              )
+              .map((source) => source.id),
+          );
+          const rolledBackRunIds = new Set(
+            records.runs
+              .filter((source) => source.status === "rolled_back")
+              .map((source) => source.id),
+          );
+          // SCIENT-FORK:START — include inherited fork rows and exclude rolled-back inputs.
+          return yield* projectionStore.sumNativeHistoryEstimates(
+            input.threadId,
+            (item) => {
+              const acceptedNatively =
+                item.providerThreadId === providerThread.id &&
+                item.runId !== null &&
+                (nativeInputRunIds.has(item.runId) ||
+                  (legacyInputRunIds.has(item.runId) &&
+                    !isCovered(item) &&
+                    !legacyRecoveredRunIds.has(item.runId)));
+              if (
+                item.runId === run.id ||
+                (item.runId !== null && rolledBackRunIds.has(item.runId)) ||
+                (!acceptedNatively && !nativeHandoffItemIds.has(item.id))
+              )
+                return 0;
+              const nativeAttachments =
+                item.type === "user_message" && acceptedNatively ? item.attachmentTokens : 0;
+              return Math.ceil(item.textBytes / bytesPerToken) + nativeAttachments;
+            },
+            handoffWindow({ providerThread: budgetProviderThread, modelContextWindow }),
+          );
+          // SCIENT-FORK:END
+        });
         const modelContextWindow =
           knownModelWindow ??
           (handoffUsage !== null || reuseTelemetry ? previousUsage?.maxTokens : undefined);
-        const budgetProviderThread = {
-          ...loadedProviderThread,
-          contextUsage: handoffUsage,
-        };
         const missedRuns = projection.runs.filter(
           (source) =>
             source.ordinal < run.ordinal &&
@@ -2683,6 +2828,15 @@ export const layer: Layer.Layer<
               providerInstanceId: run.providerInstanceId,
             });
             const policy = yield* scientBudget ? handoffPolicy : genericContextHandoffPolicy;
+            // Adapters that report usage on the provider thread reset it there when they compact.
+            const compactedBy =
+              handoffUsage === null || measuredContext === undefined
+                ? undefined
+                : compactionSinceUsage(projection, providerThread.id, measuredContext.reportedAt);
+            const budgetProviderThread = {
+              ...loadedProviderThread,
+              contextUsage: compactedBy === undefined ? handoffUsage : null,
+            };
             return handoffBudget({
               ...policy,
               modelContextWindow,
@@ -2694,6 +2848,8 @@ export const layer: Layer.Layer<
                   ? // Stored history runs about four bytes per token; the
                     // Scient policy measures in its own token unit.
                     yield* nativeContextEstimate(
+                      budgetProviderThread,
+                      compactedBy,
                       "bytesPerToken" in policy ? policy.bytesPerToken : 4,
                     )
                   : 0,
@@ -2989,6 +3145,21 @@ export const layer: Layer.Layer<
             const frozenStart = yield* startFrozenConversationFork({
               nativeForkTransfer,
               session,
+              originalSource: nativeFork.isFor(session)
+                ? Option.getOrUndefined(nativeFork.frozenSource)
+                : undefined,
+              runNativeFork: (fork, source) => {
+                nativeFork.frozenSource = Option.some(source);
+                return nativeFork.run(
+                  session,
+                  {
+                    providerSessionId,
+                    providerThreadId: providerThread.id,
+                    runOrdinal: run.ordinal,
+                  },
+                  fork,
+                );
+              },
               threadId: projection.thread.id,
               runs: projection.runs,
               run,
@@ -3019,6 +3190,7 @@ export const layer: Layer.Layer<
               eventSink,
               idAllocator,
             });
+            if (frozenStart === undefined) return NATIVE_FORK_PENDING;
             if (frozenStart.portableHandoff !== undefined) {
               effectiveHandoffs = [frozenStart.portableHandoff, ...effectiveHandoffs];
               completedNativeFork = undefined;
@@ -3058,19 +3230,26 @@ export const layer: Layer.Layer<
           );
           let nativeForkFailure: string | undefined;
           if (
-            (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
-            (!sourceBusy ||
-              canForkBusySourceNatively(
-                session.providerSession.capabilities,
-                sourceProviderTurn?.nativeTurnRef != null,
-              ))
+            nativeFork.isFor(session) ||
+            ((sourceRun.status === "completed" || sourceRun.status === "waiting") &&
+              (!sourceBusy ||
+                canForkBusySourceNatively(
+                  session.providerSession.capabilities,
+                  sourceProviderTurn?.nativeTurnRef != null,
+                )))
           ) {
             const sourceMessage = (yield* projectionStore.getThreadRecords(
               nativeForkTransfer.sourceThreadId,
               ["messages"],
               { messageIds: [sourceRun.userMessageId] },
             )).messages.find((message) => message.id === sourceRun.userMessageId);
-            const forked = yield* Effect.result(
+            const settledFork = yield* nativeFork.run(
+              session,
+              {
+                providerSessionId,
+                providerThreadId: providerThread.id,
+                runOrdinal: run.ordinal,
+              },
               session.forkThread({
                 sourceProviderThread,
                 sourceRunHasAssistantMessage: projectionStore
@@ -3096,6 +3275,8 @@ export const layer: Layer.Layer<
                 ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
               }),
             );
+            if (Option.isNone(settledFork)) return NATIVE_FORK_PENDING;
+            const forked = settledFork.value;
             if (forked._tag === "Success") return forked.success;
             if (input.willRetry === true) return yield* forked.failure;
             if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
@@ -3598,6 +3779,11 @@ export const layer: Layer.Layer<
       });
       const loadedProviderThread = yield* loadProviderThread;
       if (loadedProviderThread === undefined) return;
+      if (loadedProviderThread === NATIVE_FORK_PENDING) {
+        // The repeated start captures the same baseline; never let the two write at once.
+        yield* baseline;
+        return NATIVE_FORK_PENDING;
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) {
         return;
       }
@@ -4591,6 +4777,7 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
+        loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
         ...(prompt.steers.length === 0
           ? {}
           : { onPromptAccepted: settleJoinedSteers(run, prompt.steers) }),
@@ -4692,6 +4879,7 @@ export const layer: Layer.Layer<
           }
           const admissionValid = admission?.valid;
           let policyPaths: ReadonlyArray<string> = [];
+          const nativeFork = yield* makeNativeFork(providerSessions.holdForTurnStart);
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -4701,7 +4889,13 @@ export const layer: Layer.Layer<
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
-            const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
+            const startAttempt = start(
+              input,
+              captureStartingRun,
+              admissionValid,
+              shared?.paths,
+              nativeFork,
+            );
             // These outcomes change what a start reads, so it starts again. Each repeat settles a
             // stopped turn, follows an earlier turn's reported end or uses up a prepared
             // compaction, so the thread's turns bound it.
@@ -4725,11 +4919,19 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
+            providerTurn === NATIVE_FORK_PENDING ||
             (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
+            } else if (providerTurn === NATIVE_FORK_PENDING) {
+              yield* nativeFork.settled;
+              // SCIENT-FORK:START — a replacement attempt must never adopt an earlier copy.
+              if (startingRun?.activeAttemptId != null)
+                input = { ...input, expectedAttemptId: startingRun.activeAttemptId };
+              // SCIENT-FORK:END
+              thread = (yield* projectionStore.getThreadRecords(input.threadId, [])).thread;
             } else if (providerTurn.retryCheckout !== undefined) {
               thread = providerTurn.retryCheckout.thread;
               // A policy override can name a cwd outside the project. Lease it on retry, but

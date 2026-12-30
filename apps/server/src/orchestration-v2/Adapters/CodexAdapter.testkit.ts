@@ -282,6 +282,7 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
 };
 
 export interface IssuedCodexReplayScope {
+  readonly listenerOwner: string;
   readonly threadId: ThreadId;
   readonly instanceId: ProviderInstanceId;
   readonly modelSelection: ModelSelection;
@@ -373,6 +374,7 @@ export function withIssuedCodexMcpReplayExpectations(
                       config: {
                         ...(Predicate.isObject(params.config) ? params.config : {}),
                         ...native.config,
+                        "shell_environment_policy.set.T3CODE_LISTENER_OWNER": scope.listenerOwner,
                       },
                     },
                   };

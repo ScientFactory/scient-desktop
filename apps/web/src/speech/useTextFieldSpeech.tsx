@@ -69,7 +69,6 @@ export function useTextFieldSpeech(input: {
     speech,
     disabled: input.disabled || isElectron,
     terminalOpen: false,
-    modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
   return { ...speech, available: !isElectron && speech.available, shortcutLabel };

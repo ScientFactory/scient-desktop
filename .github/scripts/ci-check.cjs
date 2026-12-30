@@ -1,6 +1,7 @@
 // SCIENT-FORK:START — one required gate covers upstream lanes and Scient qualification.
 const GATED = {
   rust: ["rust"],
+  ghostty: ["ghostty"],
   release_smoke: ["release_smoke"],
   mobile_native_static_analysis: ["mobile_native"],
   overleaf_windows: ["windows_overleaf"],
@@ -20,6 +21,7 @@ const REPLACED_BY_NOTES = [
 ];
 const JOBS = [
   "queue_ci",
+  "fork_archives",
   "release_notes",
   "test_growth",
   ...STANDARD,
@@ -58,6 +60,8 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     const qualify = eventName === "merge_group" || (eventName === "pull_request" && qualifyingPr);
     let skip = false;
     if (job === "queue_ci") skip = !probes;
+    // Archive provenance runs on every checkout, including exact queue reuse.
+    else if (job === "fork_archives") skip = false;
     else if (job === "qualification") skip = !qualify;
     else if (job === "release_notes") skip = !notesOnly;
     // Labels and descriptions belong to pull requests; the queue merges what one accepted.

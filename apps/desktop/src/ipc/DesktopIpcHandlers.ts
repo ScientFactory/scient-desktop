@@ -68,6 +68,8 @@ import { localDriveFolder } from "../scient/localDrive.ts";
 import { LOCAL_DRIVE_FOLDER } from "./channels.ts";
 import * as DriveSchema from "effect/Schema";
 // SCIENT-FORK:END
+import * as ThreadNotificationsIpc from "./methods/threadNotifications.ts";
+import * as DesktopThreadNotifications from "../app/DesktopThreadNotifications.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
 import {
@@ -191,6 +193,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* installAutomaticUpdates;
   yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
+  yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).register;
+  yield* ipc.handle(ThreadNotificationsIpc.show);
+  yield* ipc.handle(ThreadNotificationsIpc.close);
+  yield* ipc.handle(ThreadNotificationsIpc.setReady);
   yield* PreviewIpc.installPreviewEventForwarding();
 
   // SCIENT-FORK:START — spelling dictionaries follow the language being written.

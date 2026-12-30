@@ -1,3 +1,4 @@
+import { ActivationWindow } from "../../scient/multiWindow/appWindows.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeEvents from "node:events";
@@ -61,24 +62,31 @@ describe("reloadMainWindow", () => {
 
 // regression: bb86c24139 fix(desktop): raise the window when a thread notification is clicked (#12567)
 describe("revealWindow", () => {
-  it.effect("reveals the main window only when it asks", () => {
+  it.effect("activates only the app window that asked, even after focus moves", () => {
     const window = {
       webContents: { id: 42, isDestroyed: () => false },
     } as unknown as Electron.BrowserWindow;
-    const reveal = vi.fn(() => Effect.void);
+    const other = {
+      webContents: { id: 43, isDestroyed: () => false },
+    } as unknown as Electron.BrowserWindow;
+    const reveal = vi.fn();
     return Effect.gen(function* () {
       yield* revealWindow.handler(undefined, { sender: { id: 99 } });
       assert.equal(reveal.mock.calls.length, 0);
       yield* revealWindow.handler(undefined, { sender: { id: 42 } });
       assert.deepEqual(reveal.mock.calls, [[window]]);
     }).pipe(
-      Effect.provide(
+      Effect.provide([
         Layer.mock(ElectronWindow.ElectronWindow)({
-          main: Effect.succeedSome(window),
-          appWindows: Effect.succeed([window]),
-          reveal,
+          main: Effect.succeedSome(other),
+          appWindows: Effect.succeed([other, window]),
         }),
-      ),
+        Layer.mock(DesktopWindow.DesktopWindow)({
+          activate: Effect.gen(function* () {
+            reveal(yield* ActivationWindow);
+          }),
+        }),
+      ]),
     );
   });
 });

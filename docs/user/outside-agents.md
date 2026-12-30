@@ -76,7 +76,9 @@ Scient.
 
 - To hand off work, start a thread with `scient_thread_launch`, then follow it with
   `scient_thread_wait` or `scient_thread_inspect`, instead of `create_threads` or
-  `delegate_task`.
+  `delegate_task`. Scient cannot wake an outside agent when a run ends. The launch
+  reply explains how to wait for the run and any work it delegated. You can ask
+  the agent to start the thread without waiting or give it a time limit.
 - If the reply to a launch never arrives, call `scient_thread_list` from the same
   session with the launch's `clientRequestId`, project and environment (use
   `allProjects: true` for a thread without a project). An empty list can mean the

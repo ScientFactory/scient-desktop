@@ -1,9 +1,15 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import lectureVideoUrl from "../../../test/fixtures/recording-lecture.mp4?url";
 import "../../index.css";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import { scientRecordingSurface } from "../rightPanel/surfaces";
+import { ImportTranscriptDialog } from "./ImportTranscriptDialog";
+import RecordingPanel from "./RecordingPanel";
 import { TranscribeDialog } from "./TranscribeDialog";
+import type { Project } from "./recordingTypes";
 
 const fixtures = vi.hoisted(() => {
   const job = {
@@ -16,9 +22,7 @@ const fixtures = vi.hoisted(() => {
     prepared: null as object | null,
     recordingDefaults: (): ServerSettings["recordingDefaults"] => undefined,
     job,
-    projects: [
-      { id: "class", environmentId: "test", workspaceRoot: "/class", title: "Quantum course" },
-    ],
+    projects: (): readonly Project[] => [project],
     command: vi.fn(),
     consent: vi.fn(),
     makeNotes: vi.fn(),
@@ -33,6 +37,19 @@ const fixtures = vi.hoisted(() => {
     importFile: vi.fn(),
   };
 });
+
+const project: Project = {
+  id: ProjectId.make("class"),
+  environmentId: EnvironmentId.make("test"),
+  title: "Quantum course",
+  workspaceRoot: "/class",
+  repositoryIdentity: null,
+  defaultModelSelection: null,
+  createdAt: "2026-03-01T00:00:00.000Z",
+  updatedAt: "2026-03-01T00:00:00.000Z",
+  scripts: [],
+};
+const { source } = fixtures.job;
 
 vi.mock("../../rpc/transcription", () => ({
   transcriptionCommand: fixtures.command,
@@ -110,7 +127,7 @@ vi.mock("../transcription/WordsPanel", () => ({
 }));
 vi.mock("../../state/entities", () => ({
   readThreadShell: fixtures.readThread,
-  useProjects: () => fixtures.projects,
+  useProjects: () => fixtures.projects(),
 }));
 vi.mock("../../state/environments", () => ({
   useEnvironmentProviders: () => new Map(),
@@ -177,4 +194,70 @@ it("starts a recording with the saved language-specific engine selected in Setti
       cloudEngineId: "saved-cloud",
     }),
   );
+});
+
+it("waits for a project when importing a transcript from All projects", async () => {
+  const file = new File(["1\n00:00:00,000 --> 00:00:01,000\nHello"], "Lecture.srt");
+  const path = "/class/Lecture.srt";
+  const copy = vi.fn(async () => path);
+  const imported = vi.fn();
+  fixtures.command
+    .mockReset()
+    .mockResolvedValueOnce({ local: [{ id: "local", installed: true }] })
+    .mockResolvedValueOnce({ assessment: { quality: null } });
+  await using _screen = await render(
+    <ImportTranscriptDialog
+      file={file}
+      projects={[project]}
+      media={[{ project, source }]}
+      copy={copy}
+      onClose={vi.fn()}
+      onImported={imported}
+    />,
+  );
+  const submit = page.getByRole("button", { name: "Import transcript" });
+  await expect.element(submit).toBeDisabled();
+  expect(copy).not.toHaveBeenCalled();
+  expect(fixtures.command).not.toHaveBeenCalled();
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "Quantum course" }).click();
+  await expect.element(submit).toBeEnabled();
+  await page.getByRole("combobox", { name: "Matching recording" }).click();
+  await page.getByRole("option", { name: "Lecture 4.mp4" }).click();
+  await page.getByRole("button", { name: "Check quality" }).click();
+  await expect.element(submit).toBeEnabled();
+  await submit.click();
+  await vi.waitFor(() => expect(imported).toHaveBeenCalledOnce());
+  expect(copy).toHaveBeenCalledWith(file, project);
+  expect(fixtures.command.mock.calls.map(([action, root]) => [action, root])).toEqual([
+    ["inventory", "/class"],
+    ["assess-subtitles", "/class"],
+    ["import-transcript", "/class"],
+  ]);
+});
+
+it("keeps the recording panel loading until its project is available", async () => {
+  fixtures.command
+    .mockReset()
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce({ media: [{ source }] });
+  using projects = vi.spyOn(fixtures, "projects").mockReturnValue([]);
+  const panel = () => (
+    <RecordingPanel
+      surface={scientRecordingSurface(project.id, source)}
+      threadRef={{ environmentId: project.environmentId, threadId: ThreadId.make("thread") }}
+      onRevealComposer={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+  await using screen = await render(panel());
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Loading recording…");
+  expect(fixtures.command).not.toHaveBeenCalled();
+  projects.mockReturnValue([project]);
+  await screen.rerender(panel());
+  await expect.element(screen.getByRole("button", { name: "Transcribe…" })).toBeVisible();
+  expect(fixtures.command.mock.calls.map(([action, root]) => [action, root])).toEqual([
+    ["list", "/class"],
+    ["media-list", "/class"],
+  ]);
 });

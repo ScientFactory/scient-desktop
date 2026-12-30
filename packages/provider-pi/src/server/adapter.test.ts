@@ -775,7 +775,7 @@ describe("PiAdapter", () => {
         connectors: [],
         // SCIENT-FORK:END
       });
-      const { fake } = yield* openPiSession();
+      const { fake, harness } = yield* openPiSession();
       const { args, env } = fake.lastSpawn();
       const extensions = args.flatMap((arg, i) => (arg === "--extension" ? [args[i + 1]] : []));
       assert.isTrue(extensions.some((file) => file?.endsWith("pi-t3-mcp-extension.ts")));
@@ -788,6 +788,7 @@ describe("PiAdapter", () => {
         T3_MCP_BEARER_TOKEN: "secret-pi-token",
         T3_PI_RUNTIME_MODE: "full-access",
         T3CODE_THREAD_ID: THREAD_ID,
+        T3CODE_LISTENER_OWNER: encodeURIComponent(harness.session.providerSessionId),
       });
       // SCIENT-FORK: Scient Extensions connectors stay unset without delivered connectors.
       assert.isUndefined(env.T3_MCP_CONNECTORS);

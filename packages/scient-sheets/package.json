@@ -18,7 +18,7 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@betteroffice/xlsx": "0.7.1",
+    "@betteroffice/xlsx": "0.8.0",
     "fflate": "0.8.3"
   },
   "devDependencies": {
