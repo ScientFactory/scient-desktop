@@ -148,20 +148,20 @@ function CopyRow({
   const gt = useGT();
   const { copyToClipboard, isCopied } = useCopyToClipboard({ timeout: 1500 });
   return (
-    <div className="flex items-center gap-2 py-2 ps-3 pe-3">
-      <div className="grid min-w-0 flex-1 justify-items-start gap-1">
-        <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="grid content-center gap-1 px-3 py-2">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="flex items-center justify-between gap-2">
         {children}
+        <Button
+          size="compact"
+          variant="soft"
+          aria-label={isCopied ? gt`Copied` : copyLabel}
+          onClick={() => copyToClipboard(value, undefined)}
+        >
+          {isCopied ? <CheckIcon /> : <CopyIcon />}
+          {isCopied ? <T>Copied</T> : <T>Copy</T>}
+        </Button>
       </div>
-      <Button
-        size="compact"
-        variant="soft"
-        aria-label={isCopied ? gt`Copied` : copyLabel}
-        onClick={() => copyToClipboard(value, undefined)}
-      >
-        {isCopied ? <CheckIcon /> : <CopyIcon />}
-        {isCopied ? <T>Copied</T> : <T>Copy</T>}
-      </Button>
     </div>
   );
 }
@@ -204,7 +204,7 @@ function HelloCard({ account, link }: { readonly account: string; readonly link:
         </div>
         <div className="grid w-72 content-start gap-3">
           <p className="text-center text-sm font-medium">
-            <T>Write it yourself</T>
+            <T>Send it from your WhatsApp</T>
           </p>
           <div className="grid min-h-36 auto-rows-fr divide-y divide-border rounded-lg border">
             <CopyRow
@@ -228,7 +228,7 @@ function HelloCard({ account, link }: { readonly account: string; readonly link:
               </p>
             </CopyRow>
             <CopyRow
-              label={<T context="label above the phone number a message goes to">Send to</T>}
+              label={<T>Send to Scient's number</T>}
               value={account}
               copyLabel={gt`Copy number`}
             >

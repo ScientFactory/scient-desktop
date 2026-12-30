@@ -127,7 +127,7 @@ If your own WhatsApp is linked too, Scient confirms that the number is yours by
 sending it a short message from your account. If WhatsApp doesn't allow that, or
 yours isn't linked, **Say hello to Scient** appears. Scan its code with your phone's
 camera, not from **Linked devices**, and send the code it prepares. You can also
-copy the code and the number and write it yourself: only the code, from your own
+copy the code and the number and send it by hand: only the code, from your own
 number. This doesn't link that account.
 
 Talk to Scient then turns on by itself with the default settings, **Full access**
