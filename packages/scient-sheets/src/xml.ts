@@ -58,7 +58,11 @@ class FoundElement implements XmlElement {
     while (true) {
       const next = elementFrom(this.source, at, this.source.length);
       if (typeof next === "number") {
-        if (this.source.startsWith(this.raw, next + 2)) this.closes ??= next;
+        const after = next + 2 + this.raw.length;
+        if (this.source.startsWith(this.raw, next + 2) && endsName(this.source, after))
+          this.closes ??= next;
+        // Of another name, it closes nothing here: looking for the right one tells whether there is any.
+        else this.closes ??= closing(this.source, this.contentStart, this.raw);
         return found;
       }
       found.push(next);
@@ -66,6 +70,16 @@ class FoundElement implements XmlElement {
     }
   }
 }
+
+/** The element without its source, which would stay in memory for as long as the element does. */
+export const detached = (element: XmlElement): XmlElement => ({
+  name: element.name,
+  attributes: element.attributes,
+  start: element.start,
+  end: element.end,
+  contentStart: element.contentStart,
+  contentEnd: element.contentEnd,
+});
 
 /** The next element from here on, or the place where there are no more. */
 function elementFrom(source: string, from: number, to: number): FoundElement | number {

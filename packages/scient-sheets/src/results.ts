@@ -3,7 +3,7 @@ import { dateSerial } from "./dates.ts";
 import type { WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, parseBox } from "./refs.ts";
 import { type PlacedCell, placedRows } from "./sheetCells.ts";
-import { children, rootElement, textOf, type XmlElement } from "./xml.ts";
+import { children, detached, rootElement, textOf, type XmlElement } from "./xml.ts";
 
 /** A formula as the file holds it. */
 export interface FileFormula {
@@ -72,9 +72,9 @@ export function fileSheet(
       const fills = type === "array" || type === "dataTable" ? type : "cell";
       const formula: FileFormula = {
         at: cell.at,
-        cell,
-        element,
-        text: textOf(source, element).replace(/^=/, ""),
+        cell: { at: cell.at, element: detached(cell.element) },
+        element: detached(element),
+        text: copied(textOf(source, element).replace(/^=/, "")),
         shared: type === "shared" ? element.attributes.get("si") : undefined,
         box: (fills === "cell" ? undefined : parseBox(element.attributes.get("ref") ?? "")) ?? own,
         fills,
@@ -98,6 +98,10 @@ export function fileSheet(
   }
   return { source, formulas, firsts, results };
 }
+
+const [encoder, decoder] = [new TextEncoder(), new TextDecoder("utf-8", { ignoreBOM: true })];
+/** The same text on its own. A piece of a longer one keeps all of that in memory. */
+const copied = (text: string) => decoder.decode(encoder.encode(text));
 
 export function holdsFormulas(sheet: string): boolean {
   return /<(?:\w+:)?f[\s/>]/.test(sheet);
