@@ -2677,7 +2677,12 @@ describe("keeping edits when the file changed", () => {
 
   it.each([
     ["an undo of an overwrite", ["60", "40"], [undo], "40"],
-    ["what was there before", ["60"], [enter("C2", "10")], "60"],
+    [
+      "a paste of what was there before",
+      ["60"],
+      [{ kind: "paste" as const, sheet: 0, at: at("C2"), rows: [["10"]] }],
+      "60",
+    ],
   ])(
     "brings nothing after a saved edit that comes to something else: %s",
     async (_, first, then, now) => {

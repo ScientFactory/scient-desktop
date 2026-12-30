@@ -78,13 +78,11 @@ export function placeOf(command: SheetCommand): string {
     }
     case "copy": {
       const { to, from } = command;
-      const { top, left, bottom, right } = from.box;
-      const block = blockAt(to.top, to.left, bottom - top + 1, right - left + 1);
-      const most = {
-        bottom: Math.max(to.bottom, block.bottom),
-        right: Math.max(to.right, block.right),
-      };
-      return boxName({ ...to, ...most });
+      const [rows, columns] = sizeOf(from.box);
+      const [height, width] = sizeOf(to);
+      // Repeated only as often as it fits whole.
+      const fits = height % rows === 0 && width % columns === 0;
+      return boxName(fits ? to : blockAt(to.top, to.left, rows, columns));
     }
     case "fill":
       return boxName(command.to);
@@ -103,6 +101,8 @@ export function placeOf(command: SheetCommand): string {
   }
 }
 
+const sizeOf = ({ top, left, bottom, right }: CellBox) =>
+  [bottom - top + 1, right - left + 1] as const;
 const blockAt = (top: number, left: number, rows: number, columns: number): CellBox => ({
   top,
   left,

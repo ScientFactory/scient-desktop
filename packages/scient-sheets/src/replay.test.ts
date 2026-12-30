@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { type KeptCommand, replay } from "./replay.ts";
+import { type KeptCommand, placeOf, replay } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -99,6 +99,12 @@ describe("edits kept from an earlier window", () => {
     expect(texts(session, "A5", "B4", "C3", "C4", "C5")).toEqual(["kept", "9", "", "", "9"]);
     // Kept as they are now, they are all carried out.
     expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
+  });
+
+  it("are named by the cells that a copy goes to", () => {
+    const from = { sheet: 0, box: parseBox("A2:B3")! };
+    const place = (to: string) => placeOf({ kind: "copy", from, sheet: 0, to: parseBox(to)! });
+    expect(["D2:D2", "D2:F4", "D2:E5"].map(place)).toEqual(["D2:E3", "D2:E3", "D2:E5"]);
   });
 
   it("have to be known to be the same when the file has them", () => {

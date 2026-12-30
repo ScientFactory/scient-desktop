@@ -6,6 +6,7 @@ import {
   type SaveOutcome,
   SheetSession,
 } from "@scientfactory/scient-sheets";
+import { attempt } from "~/components/files/office/sheet-cells";
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
 import { Transfer } from "~/components/files/office/worker-rpc";
 
@@ -44,7 +45,9 @@ export function sheetEditing(
     },
     repeats: async ({ from, commands, saved }) => {
       await initWasm();
-      const session = openForEditing(from);
+      const session = attempt(() => openForEditing(from));
+      // Then it opens only to be read, and its edits stay where they are.
+      if (!session) return true;
       try {
         return replay(session, commands.slice(0, saved), saved).left.length === 0;
       } finally {
