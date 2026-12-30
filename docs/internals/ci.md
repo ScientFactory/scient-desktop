@@ -160,7 +160,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
   from a cache keyed on its SHA-256, then [Scient's mirror](../operations/document-lab-office-mirror.md),
-  then the official archive, and only main saves that cache. The gate skips PR runs when `pnpm-lock.yaml`
+  then The Document Foundation's servers, and only main saves that cache. The gate skips PR runs when `pnpm-lock.yaml`
   changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
   `workflow_dispatch` runs always execute every platform.
 

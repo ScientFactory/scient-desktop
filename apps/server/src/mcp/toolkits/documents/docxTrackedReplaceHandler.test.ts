@@ -96,8 +96,8 @@ const pdfSource = {
 const ready = {
   status: "ready",
   engine: "LibreOffice",
-  version: "26.2.4.2",
-  buildId: "0229ac93fcf0d7cbc6376066c6f35021cef002dc",
+  version: "26.8.4.1",
+  buildId: "45ac747bff3b97c2a418fdd292fa62e321db726b",
   platformArch: "darwin-arm64",
   provisioning: "pinned-archive",
   sofficePath: "/office/soffice",
@@ -278,7 +278,7 @@ describe("Word tracked replacement tool", () => {
         revision: { deletionId: "1", insertionId: "2", ...REVIEW },
         pageCount: 1,
         editPage: 1,
-        engine: { name: "LibreOffice", version: "26.2.4.2", provisioning: "pinned-archive" },
+        engine: { name: "LibreOffice", version: "26.8.4.1", provisioning: "pinned-archive" },
         support: {
           inputPolicy: "trusted-fixtures",
           isolation: "process-boundary",

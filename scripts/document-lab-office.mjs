@@ -188,7 +188,8 @@ async function provision(dest, args) {
     const soffice = unpack(asset, archive, dest);
     if (soffice === undefined) throw new Error("The unpacked archive has no soffice.");
     const printed = probe(soffice);
-    if (!isPinnedOfficeVersion(printed)) throw new Error(`Unexpected engine: ${printed}`);
+    if (!isPinnedOfficeVersion(printed, platformArch))
+      throw new Error(`Unexpected engine: ${printed}`);
     return {
       platformArch,
       sofficePath: soffice,
@@ -210,7 +211,8 @@ async function setup(args) {
   if (installed !== undefined) {
     const { platformArch } = currentAsset();
     const printed = probe(installed);
-    if (!isPinnedOfficeVersion(printed)) throw new Error(`Not the pinned engine: ${printed}`);
+    if (!isPinnedOfficeVersion(printed, platformArch))
+      throw new Error(`Not the pinned engine: ${printed}`);
     receipt = {
       platformArch,
       sofficePath: installed,
@@ -234,7 +236,7 @@ async function setup(args) {
       version: 1,
       engine: OFFICE_TOOLCHAIN.engine,
       engineVersion: OFFICE_TOOLCHAIN.version,
-      buildId: OFFICE_TOOLCHAIN.buildId,
+      buildId: OFFICE_TOOLCHAIN.assets[receipt.platformArch].buildId,
       platformArch: receipt.platformArch,
       provisioning: receipt.provisioning,
       archiveSha256: receipt.archiveSha256,

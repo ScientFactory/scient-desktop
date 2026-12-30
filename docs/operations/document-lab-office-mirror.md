@@ -2,11 +2,16 @@
 
 Document Lab's setup and its qualification workflow use one pinned LibreOffice build. Scient's public
 [toolchain repository](https://github.com/ScientFactory/scient-toolchains) hosts mirrors
-separately from product releases. Each release uses the tag `libreoffice-<version>` and the
+separately from product releases. Each release uses the tag `libreoffice-<release>` and the
 original installer names. Downloads are anonymous.
 
 `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts` owns the version, file
-names, sizes and SHA-256 digests. The mirror is not trusted: every download must match them.
+names, sizes, SHA-256 digests and build IDs. No server is trusted: every download must match them.
+
+Release 26.8.4 is version 26.8.4.1. The installers, the mirror tag and the stable folder use the
+short number; `soffice --version` and the archive use the full one. The two macOS installers were
+rebuilt from the source tag `libreoffice-26.8.4.1-macfix1`, so they print another build ID than
+Windows and Linux. Each platform accepts only its own.
 
 ## Where the archive comes from
 
@@ -14,7 +19,11 @@ names, sizes and SHA-256 digests. The mirror is not trusted: every download must
 
 1. The directory given as `--archive-cache`, if any. A file with other bytes is deleted.
 2. The mirror. One redirect to GitHub's asset hosts is followed.
-3. The official archive. No redirect is followed.
+3. The stable release on one fixed mirror from The Document Foundation's list,
+   `ftp.halifax.rwth-aachen.de`. No redirect is followed. The foundation's own download address
+   sends each client to a mirror of its choice, so its redirects cannot be held to a fixed list.
+   The release leaves this folder some time after a newer one replaces it.
+4. The official archive, which keeps every version. No redirect is followed.
 
 Dropped connections, stalls, HTTP 408, 429 and 5xx get up to three attempts per source, within a
 time limit (`--source-minutes`, 30 by default). A missing or wrong file moves on at once.
@@ -25,7 +34,7 @@ uploaded `office.json` says what supplied the archive.
 
 ## Seed the mirror
 
-Compare the [mirror inventory](https://github.com/ScientFactory/scient-toolchains/blob/main/libreoffice-26.2.4.2.txt)
+Compare the [mirror inventory](https://github.com/ScientFactory/scient-toolchains/blob/main/libreoffice-26.8.4.txt)
 with the desktop manifest before publishing. With approval to redistribute the files,
 run [Mirror LibreOffice](https://github.com/ScientFactory/scient-toolchains/actions/workflows/mirror.yml)
 on the toolchain repository's main branch. The workflow downloads the four originals,
@@ -35,6 +44,9 @@ read-only access and never publishes toolchains.
 
 `node scripts/document-lab-office.mjs mirror-check` downloads all four files (about 1.2 GB) from
 the mirror alone and fails if any is missing or different. Run it whenever the mirror is in doubt.
+
+To repin, take sizes and digests from the `.meta4` file beside each installer on
+`download.documentfoundation.org`, and read each platform's build ID from its own installer.
 
 Never replace a published file. A new LibreOffice version gets a new tag, seeded before the pull
 request that changes the pins merges. Keep old tags while a supported checkout pins them.

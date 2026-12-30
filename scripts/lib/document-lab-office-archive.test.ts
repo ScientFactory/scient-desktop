@@ -18,7 +18,8 @@ import { obtainArchive } from "./document-lab-office-archive.ts";
 const BYTES = Buffer.from("the pinned archive's bytes");
 const asset = {
   fileName: "Office.dmg",
-  url: `https://${OFFICE_TOOLCHAIN.allowedHosts[0]}/libreoffice/Office.dmg`,
+  stableUrl: `https://${OFFICE_TOOLCHAIN.stable.allowedHosts[0]}/stable/Office.dmg`,
+  archiveUrl: `https://${OFFICE_TOOLCHAIN.archive.allowedHosts[0]}/old/Office.dmg`,
   sha256: NodeCrypto.createHash("sha256").update(BYTES).digest("hex"),
   sizeBytes: BYTES.length,
 };
@@ -117,9 +118,9 @@ describe("obtaining the pinned LibreOffice archive", () => {
     ["redirects to another port", redirect(SIGNED.replace(".com/", ".com:8443/"))],
     ["redirects back to github.com", redirect(MIRROR)],
   ])("falls back at once when the mirror %s", async (_name, reply) => {
-    const net = network({ [MIRROR]: [reply], [asset.url]: [ok()] });
-    expect((await obtainArchive(asset, cache, net.options)).source).toBe("official");
-    expect(net.requests).toEqual([MIRROR, asset.url]);
+    const net = network({ [MIRROR]: [reply], [asset.stableUrl]: [ok()] });
+    expect((await obtainArchive(asset, cache, net.options)).source).toBe("stable");
+    expect(net.requests).toEqual([MIRROR, asset.stableUrl]);
     expect(net.waits).toEqual([]);
     expect(cachedFiles()).toEqual([asset.fileName]);
     expect(cachedBytes()).toEqual(BYTES);
@@ -129,10 +130,10 @@ describe("obtaining the pinned LibreOffice archive", () => {
     const net = network({
       [MIRROR]: [redirect(SIGNED)],
       [SIGNED]: [redirect(SIGNED)],
-      [asset.url]: [ok()],
+      [asset.stableUrl]: [ok()],
     });
-    expect((await obtainArchive(asset, cache, net.options)).source).toBe("official");
-    expect(net.requests).toEqual([MIRROR, SIGNED, asset.url]);
+    expect((await obtainArchive(asset, cache, net.options)).source).toBe("stable");
+    expect(net.requests).toEqual([MIRROR, SIGNED, asset.stableUrl]);
   });
 
   it.each([
@@ -153,20 +154,41 @@ describe("obtaining the pinned LibreOffice archive", () => {
   });
 
   it("stops after three attempts per source and leaves nothing in the cache", async () => {
-    const net = network({ [MIRROR]: [status(500)], [asset.url]: [status(500)] });
+    const net = network({
+      [MIRROR]: [status(500)],
+      [asset.stableUrl]: [status(500)],
+      [asset.archiveUrl]: [status(500)],
+    });
     await expect(obtainArchive(asset, cache, net.options)).rejects.toThrow(
-      "No source supplied the pinned archive (mirror: HTTP 500; official: HTTP 500).",
+      "No source supplied the pinned archive (mirror: HTTP 500; stable: HTTP 500; archive: HTTP 500).",
     );
-    expect(net.requests).toEqual([MIRROR, MIRROR, MIRROR, asset.url, asset.url, asset.url]);
-    expect(net.waits).toEqual([2_000, 8_000, 2_000, 8_000]);
+    expect(net.requests).toEqual(
+      [MIRROR, asset.stableUrl, asset.archiveUrl].flatMap((url) => [url, url, url]),
+    );
+    expect(net.waits).toEqual([2_000, 8_000, 2_000, 8_000, 2_000, 8_000]);
     expect(cachedFiles()).toEqual([]);
   });
 
-  it("refuses redirects and other bytes from the official archive", async () => {
+  it("uses the archive once the release has left the stable mirror", async () => {
+    const net = network({
+      [MIRROR]: [status(404)],
+      [asset.stableUrl]: [status(404)],
+      [asset.archiveUrl]: [ok()],
+    });
+    expect((await obtainArchive(asset, cache, net.options)).source).toBe("archive");
+    expect(net.requests).toEqual([MIRROR, asset.stableUrl, asset.archiveUrl]);
+    expect(cachedBytes()).toEqual(BYTES);
+  });
+
+  it("refuses redirects and other bytes from the official servers", async () => {
     for (const reply of [redirect(SIGNED), ok(Buffer.alloc(BYTES.length))]) {
-      const net = network({ [MIRROR]: [status(404)], [asset.url]: [reply] });
+      const net = network({
+        [MIRROR]: [status(404)],
+        [asset.stableUrl]: [reply],
+        [asset.archiveUrl]: [reply],
+      });
       await expect(obtainArchive(asset, cache, net.options)).rejects.toThrow("No source supplied");
-      expect(net.requests).toEqual([MIRROR, asset.url]);
+      expect(net.requests).toEqual([MIRROR, asset.stableUrl, asset.archiveUrl]);
       expect(cachedFiles()).toEqual([]);
     }
   });
@@ -182,19 +204,23 @@ describe("obtaining the pinned LibreOffice archive", () => {
           },
         }),
       );
-    const stalls = network({ [MIRROR]: [silent], [asset.url]: [ok()] });
+    const stalls = network({ [MIRROR]: [silent], [asset.stableUrl]: [ok()] });
     const found = await obtainArchive(asset, cache, { ...stalls.options, stallTimeoutMs: 20 });
-    expect(found.source).toBe("official");
-    expect(stalls.requests).toEqual([MIRROR, MIRROR, MIRROR, asset.url]);
+    expect(found.source).toBe("stable");
+    expect(stalls.requests).toEqual([MIRROR, MIRROR, MIRROR, asset.stableUrl]);
     expect(stalls.warnings[0]).toContain("the download stalled");
 
     // The source's own limit is not retried.
     NodeFS.rmSync(cache, { recursive: true });
-    const slow = network({ [MIRROR]: [silent], [asset.url]: [silent] });
+    const slow = network({
+      [MIRROR]: [silent],
+      [asset.stableUrl]: [silent],
+      [asset.archiveUrl]: [silent],
+    });
     await expect(
       obtainArchive(asset, cache, { ...slow.options, sourceTimeoutMs: 20 }),
     ).rejects.toThrow("time limit");
-    expect(slow.requests).toEqual([MIRROR, asset.url]);
+    expect(slow.requests).toEqual([MIRROR, asset.stableUrl, asset.archiveUrl]);
   });
 
   it("never prints a signed redirect target", async () => {
@@ -205,7 +231,7 @@ describe("obtaining the pinned LibreOffice archive", () => {
           throw new TypeError(`failed ${SIGNED}`, { cause: { code: "ETIMEDOUT" } });
         },
       ],
-      [asset.url]: [status(500)],
+      [asset.stableUrl]: [status(500)],
     });
     const error = await obtainArchive(asset, cache, net.options).catch((cause: Error) => cause);
     const printed = [...net.warnings, String(error)].join("\n");
@@ -236,6 +262,27 @@ it("leaves a directory at the cache file path and its contents intact", async ()
   await expect(obtainArchive(asset, cache, net.options)).rejects.toThrow("not a regular file");
   expect(NodeFS.readFileSync(keep)).toEqual(BYTES);
   expect(net.requests).toEqual([]);
+});
+
+it("pins the names each server publishes the same installer under", () => {
+  expect(
+    Object.values(OFFICE_TOOLCHAIN.assets).map(({ fileName, stableUrl, archiveUrl }) => [
+      fileName,
+      stableUrl,
+      archiveUrl,
+    ]),
+  ).toEqual(
+    [
+      ["mac/aarch64", "MacOS_aarch64.dmg"],
+      ["mac/x86_64", "MacOS_x86-64.dmg"],
+      ["win/x86_64", "Win_x86-64.msi"],
+      ["deb/x86_64", "Linux_x86-64_deb.tar.gz"],
+    ].map(([directory, target]) => [
+      `LibreOffice_26.8.4_${target}`,
+      `https://ftp.halifax.rwth-aachen.de/tdf/libreoffice/stable/26.8.4/${directory}/LibreOffice_26.8.4_${target}`,
+      `https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.4.1/${directory}/LibreOffice_26.8.4.1_${target}`,
+    ]),
+  );
 });
 
 describe("document-lab-office.mjs", () => {
@@ -270,14 +317,15 @@ describe("document-lab-office.mjs", () => {
     expect(NodeFS.readFileSync(archive)).toEqual(BYTES);
   });
 
-  it.skipIf(platformArch === undefined)("tries the mirror, then the official archive", () => {
+  it.skipIf(platformArch === undefined)("tries the mirror, then both official servers", () => {
     const result = run("provision", "--dest", NodePath.join(root, "out"));
     const pinned = OFFICE_TOOLCHAIN.assets[platformArch!];
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.requests).toEqual([
-      `https://github.com/ScientFactory/scient-toolchains/releases/download/libreoffice-26.2.4.2/${pinned.fileName}`,
-      pinned.url,
+      `https://github.com/ScientFactory/scient-toolchains/releases/download/libreoffice-26.8.4/${pinned.fileName}`,
+      pinned.stableUrl,
+      pinned.archiveUrl,
     ]);
   });
 

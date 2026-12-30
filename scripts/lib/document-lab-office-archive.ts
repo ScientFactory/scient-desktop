@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/extends-native-error -- Part of a standalone Node script that has no Effect runtime.
 // Finds the pinned LibreOffice archive for scripts/document-lab-office.mjs: a cached copy, then
-// Scient's mirror, then the official archive. Whatever the source, only a file with the pinned
-// size and SHA-256 is returned, and only such a file is left in the cache directory.
+// Scient's mirror, then the official stable release, then the official archive. Whatever the
+// source, only a file with the pinned size and SHA-256 is returned, and only such a file is left in
+// the cache directory.
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -12,10 +13,13 @@ import {
   type OfficeAsset,
 } from "../../apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts";
 
-export type PinnedArchive = Pick<OfficeAsset, "fileName" | "url" | "sha256" | "sizeBytes">;
+export type PinnedArchive = Pick<
+  OfficeAsset,
+  "fileName" | "stableUrl" | "archiveUrl" | "sha256" | "sizeBytes"
+>;
 
 export interface ArchiveSource {
-  readonly name: "mirror" | "official";
+  readonly name: "mirror" | "stable" | "archive";
   readonly url: string;
   readonly hosts: ReadonlyArray<string>;
   /** Hosts the source may redirect to, once. Empty refuses every redirect. */
@@ -59,7 +63,7 @@ class DownloadError extends Error {
 }
 
 export function archiveSources(asset: PinnedArchive): ReadonlyArray<ArchiveSource> {
-  const { mirror, allowedHosts } = OFFICE_TOOLCHAIN;
+  const { mirror, stable, archive } = OFFICE_TOOLCHAIN;
   return [
     {
       name: "mirror",
@@ -67,7 +71,8 @@ export function archiveSources(asset: PinnedArchive): ReadonlyArray<ArchiveSourc
       hosts: mirror.allowedHosts,
       redirectHosts: mirror.redirectHosts,
     },
-    { name: "official", url: asset.url, hosts: allowedHosts, redirectHosts: [] },
+    { name: "stable", url: asset.stableUrl, hosts: stable.allowedHosts, redirectHosts: [] },
+    { name: "archive", url: asset.archiveUrl, hosts: archive.allowedHosts, redirectHosts: [] },
   ];
 }
 

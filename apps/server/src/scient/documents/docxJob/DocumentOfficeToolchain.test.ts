@@ -8,12 +8,13 @@ import * as Path from "effect/Path";
 
 import * as ServerConfig from "../../../config.ts";
 import * as DocumentOfficeToolchain from "./DocumentOfficeToolchain.ts";
-import { OFFICE_TOOLCHAIN } from "./officeToolchainManifest.ts";
+import { OFFICE_TOOLCHAIN, pinnedOfficeVersion } from "./officeToolchainManifest.ts";
 
 const testConfig = ServerConfig.ServerConfig.layerTest(".", {
   prefix: "document-office-toolchain-",
 });
-const pinned = `${OFFICE_TOOLCHAIN.engine} ${OFFICE_TOOLCHAIN.version} ${OFFICE_TOOLCHAIN.buildId}`;
+const linux = OFFICE_TOOLCHAIN.assets["linux-x64"];
+const mac = OFFICE_TOOLCHAIN.assets["darwin-arm64"];
 
 describe("Document Lab office toolchain", () => {
   // The fake engine is a POSIX shell script; Windows runs the real engine in qualification.
@@ -42,7 +43,7 @@ describe("Document Lab office toolchain", () => {
           fs
             .writeFileString(soffice, `#!/bin/sh\necho "${printed}"\n`)
             .pipe(Effect.andThen(fs.chmod(soffice, 0o755)));
-        yield* engine(pinned);
+        yield* engine(pinnedOfficeVersion("linux-x64"));
         const receipt = (overrides: Record<string, unknown> = {}) =>
           fs.writeFileString(
             path.join(officeRoot, "active.json"),
@@ -50,10 +51,10 @@ describe("Document Lab office toolchain", () => {
               version: 1,
               engine: "LibreOffice",
               engineVersion: OFFICE_TOOLCHAIN.version,
-              buildId: OFFICE_TOOLCHAIN.buildId,
+              buildId: linux.buildId,
               platformArch: "linux-x64",
               provisioning: "pinned-archive",
-              archiveSha256: OFFICE_TOOLCHAIN.assets["linux-x64"].sha256,
+              archiveSha256: linux.sha256,
               sofficePath: soffice,
               ...overrides,
             }),
@@ -72,7 +73,7 @@ describe("Document Lab office toolchain", () => {
         expect(yield* status("linux", "x64")).toMatchObject({ reason: "setup-incomplete" });
         yield* receipt({ archiveSha256: "0".repeat(64) });
         expect(yield* status("linux", "x64")).toMatchObject({ reason: "setup-incomplete" });
-        yield* receipt({ engineVersion: "26.8.3.2" });
+        yield* receipt({ engineVersion: "26.2.4.2" });
         expect(yield* status("linux", "x64")).toMatchObject({ reason: "unpinned-engine" });
 
         yield* receipt();
@@ -80,7 +81,7 @@ describe("Document Lab office toolchain", () => {
           status: "ready",
           engine: "LibreOffice",
           version: OFFICE_TOOLCHAIN.version,
-          buildId: OFFICE_TOOLCHAIN.buildId,
+          buildId: linux.buildId,
           platformArch: "linux-x64",
           provisioning: "pinned-archive",
           sofficePath: soffice,
@@ -89,8 +90,20 @@ describe("Document Lab office toolchain", () => {
         });
 
         // The receipt alone is not trusted: the engine must print the pinned build.
-        yield* engine("LibreOffice 26.2.4.2 another-build");
+        yield* engine(`LibreOffice ${OFFICE_TOOLCHAIN.version} another-build`);
         expect(yield* status("linux", "x64")).toMatchObject({ reason: "unpinned-engine" });
+
+        // macOS has a build of its own; neither platform accepts the other's.
+        yield* engine(pinnedOfficeVersion("darwin-arm64"));
+        expect(yield* status("linux", "x64")).toMatchObject({ reason: "unpinned-engine" });
+        const onMac = { platformArch: "darwin-arm64", archiveSha256: mac.sha256 };
+        yield* receipt(onMac);
+        expect(yield* status("darwin", "arm64")).toMatchObject({ reason: "unpinned-engine" });
+        yield* receipt({ ...onMac, buildId: mac.buildId });
+        expect(yield* status("darwin", "arm64")).toMatchObject({
+          status: "ready",
+          buildId: mac.buildId,
+        });
       }).pipe(Effect.provide(testConfig.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 });
