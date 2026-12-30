@@ -171,6 +171,8 @@ const withService = <A, E>(
   files: Record<string, string>,
   options: {
     readonly linkedStore?: boolean;
+    /** Scient closed while it showed a code nobody had scanned. */
+    readonly unscanned?: boolean;
     /** The wacli release that last wrote the linked store, which then holds chats. */
     readonly storeVersion?: string;
     readonly longPath?: boolean;
@@ -232,6 +234,10 @@ const withService = <A, E>(
         NodePath.join(stateDir, "whatsapp", "store-version"),
         options.storeVersion,
       );
+    }
+    if (options.unscanned === true) {
+      NodeFS.mkdirSync(storeDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(storeDir, "scient-linking"), "");
     }
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
@@ -782,6 +788,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         Effect.gen(function* () {
           yield* statusWhere((state) => state._tag === "Failed");
           expect(NodeFS.existsSync(storeDir)).toBe(true);
+        }),
+    ),
+  );
+
+  it.effect("starts clean when it closed on a code nobody had scanned", () =>
+    withService(
+      {
+        "doctor.stdout": JSON.stringify({
+          success: true,
+          data: { authenticated: false },
+          error: null,
+        }),
+        "auth.stderr": event("qr_code", { code: "2@code" }),
+        "auth.hold": "",
+      },
+      { unscanned: true },
+      ({ storeDir }) =>
+        Effect.gen(function* () {
+          const service = yield* WhatsAppService;
+          expect((yield* service.status).state._tag).toBe("Unlinked");
+          expect(NodeFS.existsSync(storeDir)).toBe(false);
+          yield* service.startLink;
+          yield* statusWhere((state) => state._tag === "AwaitingScan");
+          expect(NodeFS.readdirSync(storeDir)).toContain("scient-linking");
+          yield* service.cancelLink;
+          expect(NodeFS.existsSync(storeDir)).toBe(false);
         }),
     ),
   );

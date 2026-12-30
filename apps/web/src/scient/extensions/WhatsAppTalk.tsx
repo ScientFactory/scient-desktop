@@ -59,8 +59,16 @@ import { whatsAppTalk } from "./whatsAppTalkState";
 const partialAnswers: ReadonlySet<TalkAction> = new Set(["groups", "test", "people"]);
 
 /** What the owner needs to know before @scient answers in chats shared with others. */
-function AnswersWhereYouAsk({ direct }: { readonly direct: boolean }) {
-  return direct ? (
+function AnswersWhereYouAsk({
+  direct,
+  ownLinked,
+}: {
+  readonly direct: boolean;
+  readonly ownLinked: boolean;
+}) {
+  return !ownLinked ? (
+    <T>Tag Scient in any group it's in. Reply or follow up within 3 minutes to continue.</T>
+  ) : direct ? (
     <T>
       Scient answers from its own number where it's a member, and from yours elsewhere. Reply or
       follow up within 3 minutes to continue.
@@ -302,7 +310,7 @@ function TalkSetup({
                       <T>@scient anywhere</T>
                     </p>
                     <p className={hint}>
-                      <AnswersWhereYouAsk direct={direct} />
+                      <AnswersWhereYouAsk direct={direct} ownLinked={ownLinked} />
                     </p>
                   </div>
                   <Switch
@@ -537,7 +545,7 @@ function TalkSetup({
                         <T>@scient anywhere</T>
                       </p>
                       <p className={hint}>
-                        <AnswersWhereYouAsk direct={direct} />
+                        <AnswersWhereYouAsk direct={direct} ownLinked={ownLinked} />
                       </p>
                     </div>
                     <Switch
@@ -901,7 +909,12 @@ export function WhatsAppTalkSection({
                         <T>@scient anywhere</T>
                       </p>
                       <p className={hint}>
-                        {direct ? (
+                        {!ownLinked ? (
+                          <T>
+                            Tag Scient in any group it's in. Reply or follow up within 3 minutes to
+                            continue.
+                          </T>
+                        ) : direct ? (
                           <T>
                             Scient answers from its own number where it's a member, and from yours
                             elsewhere. Reply or follow up within 3 minutes to continue.
@@ -1095,7 +1108,7 @@ export function WhatsAppTalkSection({
                           <T>Other chats</T>
                         </h3>
                         <p>
-                          <AnswersWhereYouAsk direct={direct} />
+                          <AnswersWhereYouAsk direct={direct} ownLinked={ownLinked} />
                         </p>
                         <h3 className="mt-2 font-medium text-foreground">
                           <T>Conversations and updates</T>

@@ -56,6 +56,15 @@ export function useWhatsAppStatus(
   return { status: view.data, error: view.error };
 }
 
+/** The user's number or Scient's own, whichever is linked: either makes WhatsApp usable. */
+export function useWhatsAppLink(
+  environmentId: EnvironmentId | null,
+): WhatsAppLinkState | undefined {
+  const mine = useWhatsAppStatus(environmentId).status?.state;
+  const scients = useWhatsAppStatus(environmentId, "scient").status?.state;
+  return isWhatsAppInstalled(mine) || !isWhatsAppInstalled(scients) ? mine : scients;
+}
+
 export function isWhatsAppInstalled(state: WhatsAppLinkState | undefined): boolean {
   return (
     state?._tag === "Linked" ||

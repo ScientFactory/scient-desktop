@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts/scient/whatsapp";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -38,7 +38,6 @@ import {
   DetailHeader,
   DetailLayout,
   DetailSection,
-  PrimaryAction,
   RELATED_EXTENSION_LINK_CLASS,
   RelatedExtension,
 } from "./ExtensionDetailPages";
@@ -53,6 +52,7 @@ import {
   isWhatsAppInstalled,
   startWhatsAppLink,
   unlinkWhatsApp,
+  useWhatsAppLink,
   useWhatsAppStatus,
 } from "./whatsAppState";
 import { WhatsAppTalkSection } from "./WhatsAppTalk";
@@ -90,24 +90,22 @@ function ElsewhereWarning({ label }: { readonly label: string }) {
 
 /** One step of linking. The code, or what stands in for it, keeps its place beside the text. */
 function StepCard({
-  step,
   title,
   text,
   code,
   codeTitle = "",
   children,
 }: {
-  readonly step?: ReactNode;
   readonly title: ReactNode;
   readonly text?: ReactNode;
-  /** The code to scan; null while it is on its way. A step without a code leaves it out. */
-  readonly code?: string | null;
+  /** The code to scan; null while it is on its way. */
+  readonly code: string | null;
   readonly codeTitle?: string;
   readonly children?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border bg-card p-5">
-      {code === undefined ? null : code === null ? (
+      {code === null ? (
         <div className="grid size-40 shrink-0 place-items-center rounded-lg bg-muted">
           <Spinner size="md" tone="muted" />
         </div>
@@ -118,9 +116,10 @@ function StepCard({
       )}
       <div className="grid min-w-56 flex-1 gap-4">
         <div className="grid gap-1">
-          {step === undefined ? null : <p className="text-xs text-muted-foreground">{step}</p>}
           <p className="text-base font-medium">{title}</p>
-          {text ? <p className="max-w-prose text-sm text-muted-foreground">{text}</p> : null}
+          {text ? (
+            <div className="grid max-w-prose gap-1 text-sm text-muted-foreground">{text}</div>
+          ) : null}
         </div>
         {children ? <div className="flex flex-wrap gap-2">{children}</div> : null}
       </div>
@@ -130,11 +129,14 @@ function StepCard({
 
 function UnlinkDialog({
   scients,
+  ownLinked,
   disabled,
   onUnlink,
   onClose,
 }: {
   readonly scients: boolean;
+  /** The user's number is linked and can answer instead. */
+  readonly ownLinked: boolean;
   readonly disabled: boolean;
   readonly onUnlink: () => void;
   readonly onClose: () => void;
@@ -147,7 +149,9 @@ function UnlinkDialog({
             {scients ? <T>Unlink Scient's number?</T> : <T>Unlink WhatsApp?</T>}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {scients ? (
+            {scients && !ownLinked ? (
+              <T>Scient stops answering on WhatsApp. Its copy of that account is deleted.</T>
+            ) : scients ? (
               <T>Scient answers from your number again. Its copy of that account is deleted.</T>
             ) : (
               <T>This also deletes Scient's copy of your chats.</T>
@@ -176,16 +180,16 @@ const FAILURE_TEXT: Readonly<Record<Exclude<WhatsAppFailureReason, "failed">, st
   "unlink-incomplete": msg("Scient couldn't delete its copy of your chats. Unlink again."),
 };
 
-/**
- * The link's controls and what it shows. The header carries Link or Unlink, as Add and Remove
- * on other pages; the section appears only while there is something to show.
- */
+/** How often an open card replaces a code nobody scanned: about half an hour's worth. */
+const MAX_RENEWALS = 10;
+
+/** One account's link: its card while linking, what to say about it, and its controls. */
 function useDeviceLink(
   environmentId: EnvironmentId,
   status: WhatsAppStatus | null,
   account?: "scient",
-  /** Without the user's own link, they confirm the number themselves in one more step. */
-  steps: 2 | 3 = 2,
+  /** For Scient's number: the user's is linked too. */
+  ownLinked = false,
 ) {
   const gt = useGT();
   const locale = useLocale();
@@ -198,171 +202,124 @@ function useDeviceLink(
   const cancel = useAtomCommand(cancelWhatsAppLink, { reportFailure: false });
   const unlink = useAtomCommand(unlinkWhatsApp, { reportFailure: false });
   const [unlinking, setUnlinking] = useState(false);
-  // Scient's number first has to exist on the phone.
-  const [preparing, setPreparing] = useState(false);
+  // Picked on this page: its card stays open, with a working code, until Back, a scan or a failure.
+  const [open, setOpen] = useState<{
+    /** What the link said when this code was asked for; the same again is not an answer yet. */
+    readonly before: WhatsAppStatus["state"] | undefined;
+    readonly renewals: number;
+    /** Asking again after a hiccup, until a code shows. */
+    readonly retried: boolean;
+  } | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const run = async (command: typeof start | typeof cancel | typeof unlink) => {
     setUnlinking(false);
-    setPreparing(false);
     setError(null);
     setPending(true);
     const result = await command({ environmentId, input: account ? { account } : {} });
     setPending(false);
-    setError(whatsAppFailureMessage(result, messages));
+    const failure = whatsAppFailureMessage(result, messages);
+    setError(failure);
+    if (failure) setOpen(null);
   };
 
   const state = status?.state;
-  const canLinkFromState =
-    status?.platformSupported === true &&
-    (state?._tag === "Unlinked" ||
-      state?._tag === "RemovedByPhone" ||
-      (state?._tag === "Failed" &&
-        state.reason !== "unsupported-platform" &&
-        state.reason !== "unlink-incomplete"));
-  const canUnlinkFromState =
+  const kept =
     state?._tag === "Linked" ||
     state?._tag === "Restricted" ||
     (state?._tag === "Failed" && state.reason === "unlink-incomplete");
-  const linkDisabled = !canWrite || !canStart || pending;
-  const unlinkDisabled = !canWrite || !canUnlink || pending;
+  const canLink =
+    status?.platformSupported === true &&
+    (state?._tag === "Unlinked" ||
+      state?._tag === "RemovedByPhone" ||
+      (state?._tag === "Failed" && state.reason !== "unsupported-platform" && !kept));
+  const linking = isLinking(state);
+  // Kept or scanned: from here on, what WhatsApp says stands.
+  if (open && (kept || state?._tag === "Syncing")) setOpen(null);
+  if (open?.retried && state?._tag === "AwaitingScan") setOpen({ ...open, retried: false });
+  const waiting = open !== null && canLink && (pending || state === open.before);
+  const renewing =
+    open !== null &&
+    !waiting &&
+    open.renewals < MAX_RENEWALS &&
+    state?._tag === "Failed" &&
+    (state.reason === "scan-timed-out" || (state.reason === "failed" && !open.retried));
 
-  const showsPreparing = preparing && canLinkFromState;
-  const actions = showsPreparing ? null : canLinkFromState ? (
-    account ? (
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={linkDisabled}
-        onClick={() => (state?._tag === "Unlinked" ? setPreparing(true) : void run(start))}
-      >
-        {state?._tag === "Unlinked" ? <T>Set up</T> : <T>Link again</T>}
+  const ask = (renewals: number, retried: boolean) => {
+    setOpen({ before: state, renewals, retried });
+    void run(start);
+  };
+  const renew = useEffectEvent(() => {
+    if (open) ask(open.renewals + 1, state?._tag === "Failed" && state.reason !== "scan-timed-out");
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- WhatsApp's codes expire; replace one while its card is open
+  useEffect(() => {
+    if (!renewing) return;
+    const timer = window.setTimeout(renew, 500);
+    return () => window.clearTimeout(timer);
+  }, [renewing]);
+
+  const back = () => {
+    setOpen(null);
+    if (linking || pending) void run(cancel);
+  };
+
+  const stepCard = (code: string | null, title: ReactNode, text?: ReactNode) => (
+    <StepCard title={title} text={text} code={code} codeTitle={gt`WhatsApp code`}>
+      <Button size="sm" variant="outline" disabled={!canWrite || !canCancel} onClick={back}>
+        <T>Back</T>
       </Button>
-    ) : (
-      <PrimaryAction icon={PlusIcon} disabled={linkDisabled} onClick={() => void run(start)}>
-        {gt({ context: "verb, links WhatsApp to Scient" })`Link`}
-      </PrimaryAction>
-    )
-  ) : canUnlinkFromState ? (
-    <Button
-      size="sm"
-      variant="destructive-outline"
-      disabled={unlinkDisabled}
-      onClick={() => setUnlinking(true)}
-    >
-      <T>Unlink</T>
-    </Button>
-  ) : null;
-
-  const cancelButton = (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={!canWrite || !canCancel || pending}
-      onClick={() => void run(cancel)}
-    >
-      <T>Cancel</T>
-    </Button>
-  );
-  /** The same card from the first click until the chats are in. */
-  const linkCard = (code: string | null, title: ReactNode, text?: ReactNode) => (
-    <StepCard
-      {...(account ? { step: gt`Step ${{ step: 2 }} of ${{ steps }}` } : {})}
-      title={title}
-      text={text}
-      code={code}
-      codeTitle={gt`WhatsApp code`}
-    >
-      {cancelButton}
     </StepCard>
   );
+  const card =
+    state?._tag === "AwaitingScan"
+      ? account
+        ? stepCard(
+            state.qr,
+            <T>Scan from Scient's account</T>,
+            <>
+              <p>
+                <T>
+                  No account yet? In WhatsApp → Settings, tap Add account, register the number and
+                  name it Scient.
+                </T>
+              </p>
+              <p>
+                <T>Then, in that account: Settings → Linked devices → Link a device</T>
+              </p>
+            </>,
+          )
+        : stepCard(
+            state.qr,
+            <T>Scan with your phone</T>,
+            <p>
+              <T>WhatsApp → Settings → Linked devices → Link a device</T>
+            </p>,
+          )
+      : state?._tag === "Syncing"
+        ? stepCard(null, <T>Bringing in your chats…</T>)
+        : linking || waiting || renewing
+          ? stepCard(null, <T>Getting WhatsApp ready…</T>)
+          : null;
 
-  const body = ((): ReactNode => {
-    if (status === null) return null;
-    if (!status.platformSupported && !canUnlinkFromState)
-      return (
-        <MutedLine>
-          <T>WhatsApp isn't available on this computer yet.</T>
-        </MutedLine>
-      );
-    if (showsPreparing)
-      return (
-        <StepCard
-          step={gt`Step ${{ step: 1 }} of ${{ steps }}`}
-          title={<T>Add Scient's number to your phone</T>}
-          text={
-            <T>
-              Use a SIM or eSIM that can receive a code. In WhatsApp → Settings, tap Add account
-              next to your name, register the number and name it Scient.
-            </T>
-          }
-        >
-          <Button size="sm" disabled={linkDisabled} onClick={() => void run(start)}>
-            <T>Continue</T>
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setPreparing(false)}>
-            <T>Cancel</T>
-          </Button>
-        </StepCard>
-      );
+  const message = ((): string | null => {
     switch (state?._tag) {
-      case "Installing":
-        return linkCard(null, <T>Getting WhatsApp ready…</T>);
-      case "AwaitingScan":
-        return account
-          ? linkCard(
-              state.qr,
-              <T>Scan from Scient's account</T>,
-              <T>Stay in that account: WhatsApp → Settings → Linked devices → Link a device</T>,
-            )
-          : linkCard(
-              state.qr,
-              <T>Scan with your phone</T>,
-              <T>WhatsApp → Settings → Linked devices → Link a device</T>,
-            );
-      case "Syncing":
-        return linkCard(null, <T>Bringing in your chats…</T>);
-      case "Linked":
-        return account ? null : (
-          <p className="text-sm">
-            <T>
-              Linked to <Var>{state.account}</Var>
-            </T>
-          </p>
-        );
       case "Restricted":
-        return (
-          <p className="text-sm">
-            {state.until === undefined
-              ? gt`WhatsApp has restricted this account for now.`
-              : gt`WhatsApp has restricted this account until ${{
-                  date: new Date(state.until).toLocaleString(locale, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }),
-                }}.`}
-          </p>
-        );
+        return state.until === undefined
+          ? gt`WhatsApp has restricted this account for now.`
+          : gt`WhatsApp has restricted this account until ${{
+              date: new Date(state.until).toLocaleString(locale, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }),
+            }}.`;
       case "RemovedByPhone":
-        return (
-          <MutedLine>
-            {account ? (
-              <T>
-                WhatsApp removed this link. Open Scient's account on your phone at least every two
-                weeks.
-              </T>
-            ) : (
-              <T>Your phone removed this link.</T>
-            )}
-          </MutedLine>
-        );
+        return account
+          ? gt`WhatsApp removed this link. Open Scient's account on your phone at least every two weeks.`
+          : gt`Your phone removed this link.`;
       case "Failed":
-        return (
-          <MutedLine>
-            {state.reason === "failed" ? state.message : messages(FAILURE_TEXT[state.reason])}
-          </MutedLine>
-        );
+        return state.reason === "failed" ? state.message : messages(FAILURE_TEXT[state.reason]);
       default:
         return null;
     }
@@ -379,41 +336,133 @@ function useDeviceLink(
             ? gt`Reconnecting…`
             : gt`Offline`;
 
-  const dialogs =
-    unlinking && canUnlinkFromState ? (
+  const action = card ? null : kept ? (
+    <Button
+      size="sm"
+      variant="destructive-outline"
+      disabled={!canWrite || !canUnlink || pending}
+      onClick={() => setUnlinking(true)}
+    >
+      <T>Unlink</T>
+    </Button>
+  ) : canLink ? (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={!canWrite || !canStart || pending}
+      onClick={() => ask(0, false)}
+      aria-label={account ? gt`Add Scient's own number` : gt`Add your number`}
+    >
+      {state?._tag === "RemovedByPhone" ? <T>Link again</T> : <T>Add</T>}
+    </Button>
+  ) : null;
+
+  const dialog =
+    unlinking && kept ? (
       <UnlinkDialog
         scients={account !== undefined}
-        disabled={unlinkDisabled}
+        ownLinked={ownLinked}
+        disabled={!canWrite || !canUnlink || pending}
         onUnlink={() => void run(unlink)}
         onClose={() => setUnlinking(false)}
       />
     ) : null;
 
-  return { actions, body, connection, dialogs, error };
+  return {
+    kept,
+    card,
+    message,
+    connection,
+    action,
+    dialog,
+    error,
+    pick: () => ask(0, false),
+    canPick: canWrite && canStart && canLink && !pending,
+  };
 }
 
-/** Scient's own number: link it, confirm whose it is, and choose whether Scient answers from it. */
-function ScientNumberSection({
+const isLinking = (state: WhatsAppStatus["state"] | undefined) =>
+  state?._tag === "Installing" || state?._tag === "AwaitingScan" || state?._tag === "Syncing";
+
+/** One way to talk to Scient. Choosing it goes straight to its code. */
+function Choice({
+  title,
+  text,
+  needs,
+  disabled,
+  onPick,
+}: {
+  readonly title: ReactNode;
+  readonly text: ReactNode;
+  readonly needs: ReactNode;
+  readonly disabled: boolean;
+  readonly onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPick}
+      className="flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-xl border bg-card p-5 text-start shadow-xs transition-colors outline-none hover:border-primary/60 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60"
+    >
+      <span className="text-base font-medium">{title}</span>
+      <span className="text-sm text-muted-foreground">{text}</span>
+      <span className="mt-auto pt-2 text-xs text-muted-foreground">{needs}</span>
+    </button>
+  );
+}
+
+function NumberRow({
+  title,
+  status,
+  text,
+  children,
+}: {
+  readonly title: ReactNode;
+  readonly status: string | undefined;
+  readonly text: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <CardRow>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm">
+          <span className="font-medium">{title}</span>
+          {status ? <span className="ms-2 text-muted-foreground">{status}</span> : null}
+        </p>
+        <p className="text-xs leading-5 text-muted-foreground">{text}</p>
+      </div>
+      {children}
+    </CardRow>
+  );
+}
+
+/**
+ * The numbers Scient works with: the user's, one of its own, or both. Until one is linked, the
+ * user chooses between them as equals.
+ */
+function NumbersSection({
   environmentId,
-  own,
+  status,
+  scientStatus,
   onChanged,
 }: {
   readonly environmentId: EnvironmentId;
-  /** The user's linked number. */
-  readonly own: string | undefined;
+  readonly status: WhatsAppStatus;
+  readonly scientStatus: WhatsAppStatus | null;
   /** Which chat is the owner's private one may have changed. */
   readonly onChanged: (number: WhatsAppNumber | null) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { status } = useWhatsAppStatus(environmentId, "scient");
-  const link = useDeviceLink(environmentId, status, "scient", own ? 2 : 3);
+  const mine = useDeviceLink(environmentId, status);
+  const scients = useDeviceLink(environmentId, scientStatus, "scient", mine.kept);
   const allowed = useAtomValue(whatsAppTalk.permissionAtom(environmentId));
   const send = useAtomCommand(whatsAppTalk, { reportFailure: false });
   const [loaded, setNumber] = useState<WhatsAppNumber | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const linked = status?.state._tag === "Linked";
+  const linked = scientStatus?.state._tag === "Linked";
   const number = linked ? loaded : null;
   type Answer = Awaited<ReturnType<typeof send>>;
   const receive = (result: Answer) => {
@@ -439,25 +488,138 @@ function ScientNumberSection({
     receive(await send({ environmentId, input: { action: "number", on } }));
     setBusy(false);
   };
-  if (!status?.platformSupported) return null;
+
+  if (!status.platformSupported && !mine.kept && !scients.kept)
+    return (
+      <MutedLine>
+        <T>WhatsApp isn't available on this computer yet.</T>
+      </MutedLine>
+    );
+  const feedback = (
+    <>
+      <ActionError message={mine.error ?? scients.error ?? error} />
+      {mine.dialog}
+      {scients.dialog}
+    </>
+  );
+  if (!mine.kept && !scients.kept) {
+    if (mine.card || scients.card)
+      return (
+        <DetailSection title={mine.card ? gt`From your number` : gt`From its own number`}>
+          {mine.card ?? scients.card}
+          {feedback}
+        </DetailSection>
+      );
+    const problem = mine.message ?? scients.message;
+    return (
+      <DetailSection title={gt`How do you want to talk to Scient?`}>
+        {problem ? <MutedLine>{problem}</MutedLine> : null}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Choice
+            title={<T>From your number</T>}
+            text={
+              <T>
+                Tag @scient in any chat. It answers there from your number, and can find and read
+                your messages.
+              </T>
+            }
+            needs={<T>Needs only your phone</T>}
+            disabled={!mine.canPick}
+            onPick={mine.pick}
+          />
+          <Choice
+            title={<T>From its own number</T>}
+            text={
+              <T>
+                Scient is a contact you write to or add to groups. It sees only the chats it's in.
+              </T>
+            }
+            needs={<T>Needs a second number, SIM or eSIM</T>}
+            disabled={!scients.canPick}
+            onPick={scients.pick}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          <T>You can add the other one later.</T>
+        </p>
+        {feedback}
+      </DetailSection>
+    );
+  }
   return (
-    <DetailSection title={gt`Scient's own number`} status={link.connection} action={link.actions}>
-      {link.body}
-      {status.state._tag === "Unlinked" && !link.body ? (
-        <MutedLine>
-          <T>Optional. Scient answers as itself, and its messages notify you like anyone else's.</T>
-        </MutedLine>
-      ) : null}
+    <DetailSection title={gt`Numbers`}>
+      <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
+        <NumberRow
+          title={<T>Your number</T>}
+          status={mine.connection}
+          text={
+            mine.message ??
+            (status.state._tag === "Linked" ? (
+              <bdi>{status.state.account}</bdi>
+            ) : (
+              <T>Let Scient find messages and answer in all your chats</T>
+            ))
+          }
+        >
+          {mine.action}
+        </NumberRow>
+        {scientStatus?.platformSupported ? (
+          <NumberRow
+            title={<T>Scient's own number</T>}
+            status={scients.connection}
+            text={
+              scients.message ??
+              (!number?.owner ? (
+                scientStatus.state._tag === "Linked" ? (
+                  <bdi>{scientStatus.state.account}</bdi>
+                ) : (
+                  <T>Let Scient answer as itself</T>
+                )
+              ) : (
+                <>
+                  <bdi>{number.account}</bdi>
+                  {" · "}
+                  {number.on && !mine.kept ? (
+                    <T>Write to Scient here, no tag needed. It answers in every chat it's in.</T>
+                  ) : number.on ? (
+                    <T>
+                      Write to Scient here, no tag needed. It answers from this number in every chat
+                      it's in, and from yours elsewhere.
+                    </T>
+                  ) : mine.kept ? (
+                    <T>Scient answers from your number.</T>
+                  ) : (
+                    <T>Paused. Turn on to let Scient answer from this number.</T>
+                  )}
+                </>
+              ))
+            }
+          >
+            {number?.owner ? (
+              <Switch
+                aria-label={gt`Answer from this number`}
+                checked={number.on}
+                disabled={busy || !allowed}
+                onCheckedChange={(on) => void setOn(on)}
+              />
+            ) : null}
+            {scients.action}
+          </NumberRow>
+        ) : null}
+      </div>
+      {mine.card}
+      {scients.card}
       {linked && number?.confirm ? (
         <>
           <StepCard
-            {...(own ? {} : { step: gt`Step ${{ step: 3 }} of ${{ steps: 3 }}` })}
             title={<T>Confirm it's yours</T>}
             text={
-              <T>
-                Switch back to your own account in WhatsApp, scan this with your phone's camera and
-                send the message.
-              </T>
+              <p>
+                <T>
+                  Last step. Switch back to your own account in WhatsApp, scan this with your
+                  phone's camera and send the message.
+                </T>
+              </p>
             }
             code={number.confirm}
             codeTitle={gt`Confirm the number`}
@@ -484,44 +646,14 @@ function ScientNumberSection({
       {linked && number && !number.owner && !number.confirm ? (
         <StepCard code={null} title={<T>Connecting it to you…</T>} />
       ) : null}
-      {linked && number?.owner ? (
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <CardRow>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">
-                <bdi>{number.account}</bdi>
-              </p>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {number.on ? (
-                  <T>
-                    Write to Scient here, no tag needed. It answers from this number in every chat
-                    it's in, and from yours elsewhere.
-                  </T>
-                ) : own ? (
-                  <T>Scient answers from your number.</T>
-                ) : (
-                  <T>Paused. Turn on to let Scient answer from this number.</T>
-                )}
-              </p>
-            </div>
-            <Switch
-              aria-label={gt`Answer from this number`}
-              checked={number.on}
-              disabled={busy || !allowed}
-              onCheckedChange={(on) => void setOn(on)}
-            />
-          </CardRow>
-        </div>
-      ) : null}
-      <ActionError message={link.error ?? error} />
-      {link.dialogs}
+      {feedback}
     </DetailSection>
   );
 }
 
 /**
- * WhatsApp's page: Scient's own link as a device, driven by the server's live status, and Meta's
- * WhatsApp Business tools as the second, labelled way.
+ * WhatsApp's page: the numbers Scient is linked to as a device, driven by the server's live
+ * status, and Meta's WhatsApp Business tools as the second, labelled way.
  */
 export function WhatsAppDetail({ service }: { readonly service: AccountService }) {
   const gt = useGT();
@@ -534,23 +666,17 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
     true,
   );
   const { status, error: statusError } = useWhatsAppStatus(canWrite ? environmentId : null);
+  const { status: scientStatus } = useWhatsAppStatus(canWrite ? environmentId : null, "scient");
   const elsewhere = useElsewhereLabel(environmentId);
-  const link = useDeviceLink(environmentId, status);
-  const linked = status?.state._tag === "Linked" || status?.state._tag === "Restricted";
-  // Just linked or confirmed on this page: go on to the setup, which is usually what it was for.
-  const [fresh, setFresh] = useState(false);
-  const linking =
-    status?.state._tag === "Installing" ||
-    status?.state._tag === "AwaitingScan" ||
-    status?.state._tag === "Syncing";
   const own =
     status?.state._tag === "Linked" || status?.state._tag === "Restricted"
       ? status.state.account
       : undefined;
-  if (linking && !fresh) setFresh(true);
-  const scient = useWhatsAppStatus(canWrite ? environmentId : null, "scient").status?.state;
+  // Just linked or confirmed on this page: go on to the setup, which is usually what it was for.
+  const [fresh, setFresh] = useState(false);
+  if (isLinking(status?.state) && !fresh) setFresh(true);
   const [number, setNumber] = useState<WhatsAppNumber | null>(null);
-  const numberOn = scient?._tag === "Linked" && number?.on === true;
+  const numberOn = scientStatus?.state._tag === "Linked" && number?.on === true;
   const unavailable =
     status === null
       ? canWrite
@@ -564,39 +690,24 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
         <DetailHeader
           name={service.name}
           tagline={accountServiceTagline(service, messages) || undefined}
-          actions={link.actions}
+          actions={null}
         />
       }
       description={messages(service.description)}
       feedback={
         <>
-          {elsewhere && !linked ? <ElsewhereWarning label={elsewhere} /> : null}
+          {elsewhere && !own ? <ElsewhereWarning label={elsewhere} /> : null}
           {unavailable ? <MutedLine>{unavailable}</MutedLine> : null}
-          <ActionError message={link.error} />
         </>
       }
     >
-      {link.body ? (
-        <DetailSection title={gt`Your WhatsApp`} status={link.connection}>
-          {link.body}
-        </DetailSection>
-      ) : null}
-      {status?.state._tag === "Linked" || numberOn ? (
-        <WhatsAppTalkSection
-          key={`${environmentId}:${numberOn}`}
-          environmentId={environmentId}
-          ownLinked={status?.state._tag === "Linked"}
-          setUp={fresh}
-          onSetUp={() => setFresh(false)}
-        />
-      ) : null}
-      {/* One thing at a time: the optional second number waits while the first is being linked. */}
-      {canWrite && status && !(linking && scient?._tag === "Unlinked") ? (
-        <ScientNumberSection
-          // Another account has to confirm the number again.
+      {canWrite && status ? (
+        <NumbersSection
+          // Another account has to confirm Scient's number again.
           key={`${environmentId}:${own}`}
           environmentId={environmentId}
-          own={own}
+          status={status}
+          scientStatus={scientStatus}
           onChanged={(next) => {
             // Confirmed just now, rather than already so when the page opened.
             if (number && !number.owner && next?.owner) setFresh(true);
@@ -604,7 +715,16 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
           }}
         />
       ) : null}
-      {link.dialogs}
+      {status?.state._tag === "Linked" || numberOn ? (
+        <WhatsAppTalkSection
+          // Which chats and numbers it offers depends on what is linked.
+          key={`${environmentId}:${own}:${numberOn}`}
+          environmentId={environmentId}
+          ownLinked={status?.state._tag === "Linked"}
+          setUp={fresh}
+          onSetUp={() => setFresh(false)}
+        />
+      ) : null}
       <Link
         to="/settings/extensions/item/server/$"
         params={{ _splat: WHATSAPP_BUSINESS_SERVER }}
@@ -624,7 +744,7 @@ export function WhatsAppServiceItem({ service }: { readonly service: AccountServ
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, canWrite } = useExtensionsEnvironment();
-  const state = useWhatsAppStatus(canWrite ? environmentId : null).status?.state;
+  const state = useWhatsAppLink(canWrite ? environmentId : null);
   const status =
     state?._tag === "Linked"
       ? gt`Linked`

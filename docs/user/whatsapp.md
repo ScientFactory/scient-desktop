@@ -8,10 +8,15 @@ out, and forwarded messages are marked as forwarded.
 ## Link WhatsApp
 
 1. Open **Settings → Extensions → Discover** and choose **WhatsApp**.
-2. Choose **Link** to see the code.
+2. Choose how you want to talk to Scient. You can add the other one later.
+   - **From your number** needs only your phone. Tag `@scient` in any chat and it
+     answers there from your number. Agents can find and read your messages.
+   - **From its own number** makes Scient a contact you write to or add to groups.
+     It sees only the chats it's in and needs
+     [a second number](#give-scient-its-own-number).
 3. On your phone, open **WhatsApp → Settings → Linked devices → Link a device**.
-   Scan the code on your screen. The computer appears under its own name in
-   **Linked devices**.
+   Scan the code on your screen. It renews itself for about half an hour while the
+   page is open. The computer appears under its own name in **Linked devices**.
 4. Once your chats are in, the setup for **Talk to Scient** opens. Close it if you
    only want agents to use your messages.
 
@@ -104,9 +109,9 @@ numbers usually don't work. One phone can hold both accounts.
 
 1. On your phone, open **WhatsApp → Settings**, tap **Add account** next to your
    name, register the number and name it Scient.
-2. On the WhatsApp page, under **Scient's own number**, choose **Set up**, then
-   **Continue**. With Scient's account open on your phone, scan the code from
-   **Linked devices**.
+2. On the WhatsApp page, choose **From its own number**. If your number is already
+   linked, choose **Add** next to **Scient's own number** instead.
+3. With Scient's account open on your phone, scan the code from **Linked devices**.
 
 If your own WhatsApp is linked too, Scient confirms that the number is yours by
 sending it a short message from your account. If WhatsApp doesn't allow that, or

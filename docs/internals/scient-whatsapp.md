@@ -110,13 +110,17 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   store is unpaired, delete, and report what didn't finish. A Cancel pressed while a scanned link
   is finishing under the control lock is honoured: the link is logged out instead of kept.
 
+The setup page replaces an expired code while its card is open, and asks once more after a failure
+before a scan. After a scan, a failure stands.
+
 The link stays until the phone removes the device, the phone is offline for about 14 days, the
 account is banned or moved to a new phone, or the user unlinks. Restarting Scient reconnects
 from the store without scanning again.
 
 Linked state is derived from the store at startup (`wacli --read-only --json doctor`:
 `authenticated` and not `session_revoked`). A check that can't tell keeps the store and shows
-`Failed`; it never deletes chats. A pending restriction and the pending-unlink marker live beside the store.
+`Failed`; it never deletes chats. A store that still holds `scient-linking` had no phone linked to it
+yet, so it is deleted and the page starts clean. A pending restriction and the pending-unlink marker live beside the store.
 
 ## Surfaces
 

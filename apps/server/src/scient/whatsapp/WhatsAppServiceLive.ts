@@ -243,6 +243,8 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   const talkMediaDir = path.join(whatsappDir, "talk-media");
   /** One private folder per sent file, holding Scient's copy until the send ends. */
   const talkOutboxDir = path.join(whatsappDir, "talk-outbox");
+  /** In a store no phone was linked to yet, so holding no chats: the app may close meanwhile. */
+  const linkingPath = path.join(storeDir, "scient-linking");
   /** Inside the store, so the proof goes when the link does. */
   const ownerPath = path.join(storeDir, "scient-owner.json");
   const owner = fileSystem.readFileString(ownerPath).pipe(
@@ -342,6 +344,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
     );
   const setLinked = (account: string) =>
     Ref.set(linkedAccount, account).pipe(
+      Effect.andThen(fileSystem.remove(linkingPath, { force: true }).pipe(Effect.ignore)),
       Effect.andThen(setState({ _tag: "Linked", account, connection: "connecting" })),
     );
 
@@ -711,6 +714,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
     if (exe === undefined) return yield* usage("link_failed");
     yield* ensureStoreDir;
     yield* ensureStoreLink;
+    yield* fileSystem.writeFileString(linkingPath, "").pipe(Effect.ignore);
     let paired = false;
     let failure: string | undefined;
     const exitCode = yield* runWacliWithEvents({
@@ -839,7 +843,9 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
           message: `Scient couldn't log the old link out. ${stillOnPhone} Then link again.`,
         });
       }
-      yield* usage("link_started");
+      // An open page replaces a code nobody scanned: that is still the same start.
+      if (current._tag !== "Failed" || current.reason !== "scan-timed-out")
+        yield* usage("link_started");
       yield* setState({ _tag: "Installing" });
       yield* Ref.set(linkFiber, yield* fork(linkOnce));
       return yield* currentStatus;
@@ -2235,6 +2241,9 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
       } else if (linked?.authenticated && account !== undefined) {
         yield* setLinked(account);
         yield* startConnection;
+      } else if (linked?.authenticated === false && (yield* fileSystem.exists(linkingPath))) {
+        // Scient closed while it showed a code nobody had scanned.
+        yield* deleteStore;
       } else {
         yield* setState({
           _tag: "Failed",
