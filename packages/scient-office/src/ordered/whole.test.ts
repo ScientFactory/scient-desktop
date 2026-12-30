@@ -381,7 +381,7 @@ it("ties each UTC timestamp to its comment and removes it only with that comment
   expect(elements(tree.pkg, "commentExtensible")).toEqual(dates.filter((each) => each !== date));
 });
 
-it("adds a reply two minutes after a Word comment whose ordinary date is two hours ahead", () => {
+it.each(["with", "without"])("dates a new reply to a Word comment %s a UTC record", (mode) => {
   const { server, a, go } = pair();
   a.comment(0, "first");
   go();
@@ -389,11 +389,17 @@ it("adds a reply two minutes after a Word comment whose ordinary date is two hou
   const files = unzipSync(writeOoxmlPackage(server.pkg));
   const local = "2026-12-24T13:58:00Z";
   const utc = "2026-12-24T11:58:00Z";
-  const setDate = (path: string, date: string) => {
-    files[path] = strToU8(strFromU8(files[path]!).replace(REVISION.date, date));
-  };
-  setDate("word/comments.xml", local);
-  setDate("word/commentsExtensible.xml", utc);
+  const comments = "word/comments.xml";
+  const ids = "word/commentsIds.xml";
+  const dates = "word/commentsExtensible.xml";
+  files[comments] = strToU8(strFromU8(files[comments]!).replace(REVISION.date, local));
+  let xml = strFromU8(files[dates]!).replace(REVISION.date, utc);
+  if (mode === "without") {
+    // With no matching row the original wall time is ambiguous. Don't guess the offset.
+    files[ids] = strToU8(strFromU8(files[ids]!).replace(/<w16cid:commentId [^>]*\/>/u, ""));
+    xml = xml.replace(/<w16cex:commentExtensible [^>]*\/>/u, "");
+  }
+  files[dates] = strToU8(xml.replace("</w16cex:commentsExtensible>", "<w16cex:extLst/>$&"));
   const returned = new TestServer(zipSync(files));
   const b = new TestWindow(returned, "ben");
   const parent = attributeOf(elements(returned.pkg, "comment")[0]!, "id")!;
@@ -403,10 +409,17 @@ it("adds a reply two minutes after a Word comment whose ordinary date is two hou
   const [first, reply] = elements(saved, "comment");
   expect(attributeOf(first!, "date")).toBe(local);
   const times = elements(saved, "commentExtensible");
-  expect(times.map((row) => attributeOf(row, "dateUtc"))).toEqual([utc, REVISION.date]);
+  expect(times.map((row) => attributeOf(row, "dateUtc"))).toEqual(
+    mode === "with" ? [utc, REVISION.date] : [REVISION.date],
+  );
+  expect(elements(saved, "commentsExtensible")[0]!.children.at(-1)).toMatchObject({
+    localName: "extLst",
+  });
   const paragraph = attributeOf(elements(reply!, "p").at(-1)!, "paraId");
-  const row = elements(saved, "commentId").find((e) => attributeOf(e, "paraId") === paragraph);
-  expect(attributeOf(row!, "durableId")).toBe(attributeOf(times[1]!, "durableId"));
+  const rows = elements(saved, "commentId");
+  expect(rows).toHaveLength(times.length);
+  const row = rows.find((e) => attributeOf(e, "paraId") === paragraph);
+  expect(attributeOf(row!, "durableId")).toBe(attributeOf(times.at(-1)!, "durableId"));
 });
 
 it("brings a header back whole", () => {
