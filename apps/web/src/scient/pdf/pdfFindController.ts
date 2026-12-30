@@ -36,6 +36,8 @@ export class ScientPdfFindController extends PDFFindController {
       typeof query === "string"
         ? normalizeFindTerm(query)
         : query.map(normalizeFindTerm).filter(Boolean);
+    // On accented pages PDF.js appends a lookahead even to an empty pattern.
+    if (!normalizedQuery.length) return [];
     if (!pageContent.includes("\u0307"))
       return super.match(normalizedQuery, pageContent, pageIndex);
     // Where each dropped dot was, in the text searched without them.

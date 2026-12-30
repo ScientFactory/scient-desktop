@@ -44,7 +44,7 @@ describe("PDF search across lines", () => {
   });
 
   it.each([
-    ["cooperate", "\u00ad", []],
+    ["café cooperate", "\u00ad", []],
     ["co\u00adoperate", "cooperate", ["co\u00adoperate"]],
     ["cooperate", "co\u00adoperate", ["cooperate"]],
     ["cafe\u0301-\nteria", "caféteria", ["cafe\u0301-teria"]],

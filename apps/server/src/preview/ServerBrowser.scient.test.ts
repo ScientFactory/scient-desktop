@@ -326,6 +326,8 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     emitAsync: (name: string, ...args: unknown[]) =>
       Promise.all(events.listeners(name).map((listener) => listener(...args))),
     setDefaultTimeout: vi.fn(),
+    consoleMessages: vi.fn(async () => []),
+    pageErrors: vi.fn(async () => []),
     setDefaultNavigationTimeout: vi.fn(),
     context: () => context,
     mainFrame: () => page,
@@ -354,12 +356,11 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     waitForURL: vi.fn(async () => {}),
     waitForFunction: vi.fn(async () => {}),
     pdf: vi.fn(async () => Buffer.from(minimalPdf("live-server-page"))),
-    evaluate: vi.fn(async (_expression?: unknown): Promise<unknown> => ({
-      url,
-      title: "test page",
-      loading: false,
-      visibleText: "delete",
-    })),
+    evaluate: vi.fn(async (script?: unknown): Promise<unknown> =>
+      String(script).includes("getEntriesByType")
+        ? []
+        : { url, title: "test page", loading: false, visibleText: "delete" },
+    ),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
@@ -1130,11 +1131,11 @@ it.effect("a page a person used privately, or a task's own tab, ends with the se
         const browser = yield* ServerBrowser.ServerBrowser;
         const ordinary = yield* openPersonTab("https://course.example/");
         // Someone signs in on each from another device, through a link that has since ended. Then
-        // one page stays, one goes with its window, and one crashes.
+        // the page stays, loses its window, reattaches to the desktop, or crashes.
         const shared = [];
-        for (const end of ["stays", "window", "crash"] as const) {
+        for (const end of ["stays", "reattach", "window", "crash"] as const) {
           const address = `https://signin.example/${end}?state=private`;
-          if (end === "window") {
+          if (end === "window" || end === "reattach") {
             desktopRendersNext = true;
             desktopPageUrl = address;
           }
@@ -1155,7 +1156,14 @@ it.effect("a page a person used privately, or a task's own tab, ends with the se
           });
           yield* viewer.input({ type: "text", text: "synthetic-human-input" });
           invited = false;
-          if (end === "window") yield* windowCloses(tabId);
+          if (end === "window" || end === "reattach") yield* windowCloses(tabId);
+          if (end === "reattach") {
+            // Reconnecting to the same desktop document must not make its contents public.
+            desktopTabs.add(tabId);
+            expect(yield* refusalOf(askBrowser("snapshot", tabId))).toMatch(/from another device/);
+            expect(desktopConnections).toHaveLength(2);
+            desktopReleased = Promise.withResolvers<void>();
+          }
           if (end === "crash")
             yield* Effect.promise(() => contexts.at(-1)!.page.emitAsync("crash"));
         }
@@ -2275,7 +2283,12 @@ it.live.each(["box", "prompt"])(
             finished: async () => null,
           });
         const log = (text: string) =>
-          page.emit("console", { type: () => "log", text: () => text, args: () => [] });
+          page.emit("console", {
+            type: () => "log",
+            text: () => text,
+            timestamp: () => 1_800_000_000_000,
+            args: () => [],
+          });
         const snapshot = broker.invoke<PreviewAutomationSnapshot>({
           scope,
           tabId,
@@ -2351,6 +2364,7 @@ it.live.each(["box", "prompt"])(
         page.emit("request", sentLater);
         respond(sentLater);
         log("code 777888");
+        page.emit("pageerror", new Error("private input"));
         const navigated = (frame: object) =>
           context.sessions[0]!.emit("Page.frameNavigated", { frame });
         navigated({ id: "ad", parentId: "main" });
