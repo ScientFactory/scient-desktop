@@ -255,7 +255,9 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
       if (ranged && hasPointComment(p, a, b, ranged)) return comment;
       if (hasTrackedMove(p))
         return "This paragraph contains a tracked move. Accept or reject the move first.";
-      if (!copy && touchesRevision(part, p, a, b, carries)) return revision;
+      // A normal copy leaves the source intact. A suggested copy must also
+      // wrap the fragment in a fresh insertion, which can't nest a deletion.
+      if ((!copy || suggest) && touchesRevision(part, p, a, b, carries)) return revision;
       if (
         !keepsFields &&
         index.segments.some(

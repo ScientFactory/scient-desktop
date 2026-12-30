@@ -140,19 +140,30 @@ it("keeps a pending word separate at both ends of a cut, including a paragraph j
     "One. Dose was 50 mg. Three.",
     "<w:p>" + runXml("Intro. ") + pending("Ada added this.", 2) + "</w:p>",
     "<w:p>" + runXml("Table ") + citationXml("2") + pending("a", 3) + runXml(" shows") + "</w:p>",
+    '<w:p><w:del w:id="4" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>',
   ]);
   take();
   const at = (i: number, offset: number) => ({ paragraphId: b.place(i), offset });
-  const check = (start: ReturnType<typeof at>, end: typeof start, drop: typeof start) => {
+  const check = (
+    start: ReturnType<typeof at>,
+    end: typeof start,
+    drop: typeof start,
+    { copy = false, suggest = false } = {},
+  ) => {
     const selection = { anchor: start, head: end };
     const drag = session.scientTextDrag(b.pkg, selection);
-    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, copy, suggest);
   };
   expect(check(at(0, 2), at(0, 6), at(1, 0))).toContain("pending change");
   expect(check(at(1, 5), at(1, 21), at(2, 22))).toContain("pending change");
   expect(check(at(1, 3), at(2, 7), at(0, 0))).toContain("pending change");
   // The visible field result and the suffix are a single word.
   expect(check(at(1, 5), at(1, 9), at(3, 6))).toContain("pending change");
+  // An ordinary copy can carry a deletion. A new suggestion cannot nest it.
+  expect(check(at(4, 0), at(4, 3), at(1, 0), { copy: true })).toBeNull();
+  expect(check(at(4, 0), at(4, 3), at(1, 0), { copy: true, suggest: true })).toContain(
+    "pending change",
+  );
   // A blank left in the file still separates the cut from Ada's insertion.
   expect(check(at(0, 2), at(0, 5), at(1, 0))).toBeNull();
 });
