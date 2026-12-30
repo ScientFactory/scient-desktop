@@ -584,7 +584,7 @@ function NumbersSection({
     return (
       <DetailSection title={gt`How do you want to talk to Scient?`}>
         {problem ? <MutedLine>{problem}</MutedLine> : null}
-        <div className="grid max-w-3xl gap-2.5 sm:grid-cols-2">
+        <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
           <Choice
             title={<T>From your number</T>}
             text={
