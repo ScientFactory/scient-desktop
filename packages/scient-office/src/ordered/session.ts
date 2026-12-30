@@ -41,6 +41,7 @@ import { type Group, type HandledEditor, Hands } from "./hands.ts";
 import { rememberInputRuns, withInputRuns } from "./inputRuns.ts";
 import { ParagraphDirection } from "./paragraphDirection.ts";
 import { type Mode, saysOf } from "./suggestions.ts";
+import { type DragSelection, textDrag } from "./textDrag.ts";
 import { PAUSE_MS, Turn } from "./turn.ts";
 import type { TurnAnswer, TurnWord } from "./turns.ts";
 import {
@@ -619,6 +620,11 @@ export class OrderedSession implements EditorCollaborationSession {
   // ── what is typed beside the paragraph ──────────────────────────────────────────────────
 
   readonly #direction = new ParagraphDirection();
+
+  /** The patched editor asks once on press, then at drag start and before dropping. */
+  scientTextDrag(pkg: WordPackage, selection: DragSelection) {
+    return textDrag(this.turn, pkg, selection, this.flushPendingJournals);
+  }
 
   // The engine calls these after the turn check and after a successful commit respectively.
   // Replayed keys and committed composition follow the same path as immediate typing.

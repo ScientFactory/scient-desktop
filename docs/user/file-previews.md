@@ -272,6 +272,12 @@ Beside the filename, choose **Editing**, **Suggesting** or **Viewing**. The spee
 shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scroll to zoom.
 Click the zoom percentage and choose **Automatic** to follow panel size again.
 
+To move text, select it and drag from inside the selection. To copy it, hold
+**Option** on macOS or **Ctrl** on Windows and Linux while dragging. If the
+move would remove a comment or break a bookmark, Scient explains why it
+stopped and leaves the text in place. In **Editing** mode you can move a
+whole bookmark with its text.
+
 On the formatting bar, **Insert** adds tables, images, footnotes, page breaks and other items.
 For a table, choose **Insert → Table**. Move toward the edge of the grid to expand it
 from 8 × 8 to 15 × 15. The number of columns comes first. Click a square to insert the table.

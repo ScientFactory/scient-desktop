@@ -857,6 +857,74 @@ function middleOf(line: Element, letters: string) {
   ];
   return { x: left + width / 2 - all.left, y: top + height / 2 - all.top };
 }
+
+const bookmark = (text: string) =>
+  '<w:bookmarkStart w:id="1" w:name="Study"/>' +
+  (text ? run(text) : "") +
+  '<w:bookmarkEnd w:id="1"/>';
+
+it.each([
+  ["first move", run("number "), ""],
+  ["late turn", run("number "), "turn"],
+  ["comment", run("number "), "comment"],
+  ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
+  ["adjacent space", run("number") + bookmark(" "), "bookmark"],
+  ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
+  ["suggested move", bookmark("number") + run(" "), "bookmark"],
+] as const)(
+  "drags selected text without losing its anchor (%s)",
+  async (kind, content, refusal) => {
+    const { screen, words, placeCaret, give } = await opened(
+      kind === "late turn" ? { later: true } : { turn: 1 },
+      [run("A ") + content + run("to review"), run("Dose 50"), run("Move here Z")],
+    );
+    await using _ = screen;
+    const editor = reader.editor!;
+    if (kind === "suggested move") editor.setEditingMode("suggesting");
+    placeCaret("A number");
+    const { paragraphId } = editor.surface!.state().selection.anchor;
+    const select = () =>
+      editor.surface!.setSelection({
+        anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
+        head: { paragraphId, offset: 8 },
+      });
+    if (kind !== "first move" && kind !== "late turn") give();
+    if (kind === "comment") {
+      select();
+      editor.exec({ type: "addComment", text: "Please check the number." });
+    }
+    select();
+    const source = words("A number")!.querySelector(".docx-line")!;
+    const target = words("Move here")!.querySelector(".docx-line")!;
+    const saved = () => unzipSync(editor.surface!.session.save());
+    const before = saved();
+    if (kind === "comment")
+      expect(strFromU8(before["word/comments.xml"]!)).toContain("Please check");
+    const drop = middleOf(target, "Z");
+    if (kind === "copy point") await userEvent.keyboard("{Alt>}");
+    try {
+      await userEvent.dragAndDrop(source, target, {
+        sourcePosition: middleOf(source, "umb"),
+        targetPosition: { ...drop, x: drop.x - 2 },
+        force: true,
+      });
+    } finally {
+      if (kind === "copy point") await userEvent.keyboard("{/Alt}");
+    }
+    if (refusal) {
+      if (kind === "late turn") give();
+      await vi.waitFor(() => expect(notices()[0]?.textContent).toContain(refusal));
+      expect(saved()).toEqual(before);
+      return;
+    }
+    await vi.waitFor(() => expect(words("Move here number Z")).toBeDefined());
+    expect(words("A to review")).toBeDefined();
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await vi.waitFor(() => expect(words("A number to review")).toBeDefined());
+    expect(words("Move here Z")).toBeDefined();
+  },
+);
+
 it.each([
   ["before the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
