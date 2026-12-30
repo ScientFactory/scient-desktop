@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts/scient/whatsapp";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
-import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -466,14 +466,23 @@ function Choice({
       type="button"
       disabled={disabled}
       onClick={onPick}
-      className="flex min-w-0 cursor-pointer flex-col items-start gap-1.5 rounded-xl border bg-card p-5 text-start shadow-xs transition-colors outline-none hover:border-primary/60 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60"
+      className="group/choice flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-xl border bg-card p-4 text-start transition-colors outline-none hover:border-foreground/20 focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60"
     >
-      <span className="text-base font-medium">{title}</span>
+      <span className="text-sm font-medium">{title}</span>
       <span className="text-sm text-muted-foreground">{text}</span>
       <span className="mt-auto flex w-full items-center justify-between gap-3 pt-2">
         <span className="min-w-0 text-xs text-muted-foreground">{needs}</span>
-        <Button size="sm" variant="outline" render={<span />}>
+        <Button
+          size="compact"
+          variant="ghost"
+          className="pointer-events-none bg-foreground/5 group-hover/choice:bg-foreground/10"
+          render={<span />}
+        >
           <T context="verb, button that links a WhatsApp number to Scient">Link</T>
+          <ArrowRightIcon
+            aria-hidden
+            className="transition-transform group-hover/choice:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/choice:-translate-x-0.5"
+          />
         </Button>
       </span>
     </button>
@@ -575,7 +584,7 @@ function NumbersSection({
     return (
       <DetailSection title={gt`How do you want to talk to Scient?`}>
         {problem ? <MutedLine>{problem}</MutedLine> : null}
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid max-w-3xl gap-2.5 sm:grid-cols-2">
           <Choice
             title={<T>From your number</T>}
             text={
