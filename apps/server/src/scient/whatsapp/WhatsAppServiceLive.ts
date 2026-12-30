@@ -180,6 +180,11 @@ const make = Effect.gen(function* () {
 
   const whatsappDir = path.join(config.stateDir, "whatsapp");
   const storeDir = path.join(whatsappDir, "store");
+  /** The wacli release that last opened the store for writing. */
+  const storeVersionPath = path.join(whatsappDir, "store-version");
+  /** The chats as they were before a newer release converted them; one copy, replaced each time. */
+  const storeBackupDir = path.join(whatsappDir, "store-backup");
+  const storeBackupStaging = path.join(whatsappDir, "store-backup.next");
   const restrictionPath = path.join(whatsappDir, "restriction.json");
   /** Present while an unlink could not delete the store: the link must not come back from it. */
   const unlinkPendingPath = path.join(whatsappDir, "unlink-pending");
@@ -332,7 +337,11 @@ const make = Effect.gen(function* () {
     openedFiles.length = 0;
     historyUntil.clear();
     resumeUntil = 0;
-    const deleted = yield* fileSystem.remove(storeDir, { recursive: true, force: true }).pipe(
+    // The copies hold the same chats, so they go with the store.
+    const deleted = yield* Effect.forEach(
+      [storeBackupStaging, storeBackupDir, storeVersionPath, storeDir],
+      (target) => fileSystem.remove(target, { recursive: true, force: true }),
+    ).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
         Effect.logWarning("whatsapp: could not delete the local store", { cause }).pipe(
@@ -434,6 +443,28 @@ const make = Effect.gen(function* () {
   // ── Connection ────────────────────────────────────────────────────────────
 
   /**
+   * A newer wacli converts the store the first time it opens it for writing. Copy the chats
+   * first, while nothing has the store open. The copy leaves out the session's keys: they move on
+   * with every message, so an old copy could never be used to connect again.
+   */
+  const backUpStore = Effect.gen(function* () {
+    const last = yield* fileSystem
+      .readFileString(storeVersionPath)
+      .pipe(Effect.orElseSucceed(() => ""));
+    if (last.trim() === install.version) return;
+    yield* fileSystem.remove(storeBackupStaging, { recursive: true, force: true });
+    yield* fileSystem.makeDirectory(storeBackupStaging, { recursive: true, mode: 0o700 });
+    for (const name of ["wacli.db", "wacli.db-wal"]) {
+      const source = path.join(storeDir, name);
+      if (yield* fileSystem.exists(source))
+        yield* fileSystem.copyFile(source, path.join(storeBackupStaging, name));
+    }
+    yield* fileSystem.remove(storeBackupDir, { recursive: true, force: true });
+    yield* fileSystem.rename(storeBackupStaging, storeBackupDir);
+    yield* fileSystem.writeFileString(storeVersionPath, install.version);
+  });
+
+  /**
    * One `sync --follow` run, until it exits or stays disconnected too long: what ended it.
    * `link.disconnectedSince` (since when the run has had no connection; a ban can leave it
    * waiting, never exiting) outlives a run that fails, so its outage is still timed from it.
@@ -521,6 +552,19 @@ const make = Effect.gen(function* () {
   });
 
   const connectionLoop = Effect.gen(function* () {
+    // Without a copy nothing converts the chats: a full disk, say, waits here until there's room.
+    while (true) {
+      const copied = yield* backUpStore.pipe(
+        Effect.as(true),
+        Effect.catch((cause) =>
+          Effect.logWarning("whatsapp: could not back up the chats before an update", {
+            cause,
+          }).pipe(Effect.as(false)),
+        ),
+      );
+      if (copied) break;
+      yield* Effect.sleep(Duration.minutes(1));
+    }
     const saved = yield* savedRestriction;
     if (saved !== undefined && saved.until > (yield* Clock.currentTimeMillis)) {
       yield* waitOutRestriction(saved.until, saved.stated);
@@ -658,6 +702,8 @@ const make = Effect.gen(function* () {
           linked.session_revoked !== true &&
           account !== undefined
         ) {
+          // This release wrote the whole store: there is nothing older to keep a copy of.
+          yield* fileSystem.writeFileString(storeVersionPath, install.version).pipe(Effect.ignore);
           yield* setLinked(account);
           yield* startConnection;
           yield* usage("linked");
@@ -1010,14 +1056,13 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * One text through the running sync's delegate. `allowSelf` lets wacli send to the linked
-   * account itself, which it refuses otherwise; only talk's own chat asks for it.
+   * One text through the running sync's delegate. Message Yourself is a chat like any other:
+   * wacli refuses the linked account itself unless `allow_self` is set.
    */
   const delegateText = Effect.fn("WhatsApp.delegateText")(function* (request: {
     readonly to: string;
     readonly text: string;
     readonly replyTo?: string | undefined;
-    readonly allowSelf?: boolean | undefined;
     readonly start?: TalkSendGuard["start"];
   }) {
     return yield* delegateSend({
@@ -1031,7 +1076,7 @@ const make = Effect.gen(function* () {
         to: request.to,
         message: request.text,
         ...(request.replyTo === undefined ? {} : { reply_to: request.replyTo }),
-        ...(request.allowSelf === true ? { allow_self: true } : {}),
+        allow_self: true,
         no_preview: true,
         timeout_ms: budget,
         deadline_unix_ms: deadline,
@@ -1579,31 +1624,6 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  // The session can map a privacy ID to the owner's phone without a network call.
-  const resolvedContact = Schema.decodeUnknownOption(
-    Schema.Array(
-      Schema.Struct({
-        input: Schema.String,
-        jid: Schema.optional(Schema.String),
-        resolved: Schema.Boolean,
-      }),
-    ),
-  );
-  const checkDestination = Effect.fn("WhatsApp.checkDestination")(function* (
-    to: string,
-    account: string,
-  ) {
-    let address = to.replace(/:\d+@/u, "@");
-    if (address.endsWith("@lid")) {
-      const reply = yield* readReply(["contacts", "resolve", address], "contacts resolve");
-      const row = reply.ok ? Option.getOrUndefined(resolvedContact(reply.data))?.[0] : undefined;
-      if (!row || row.input !== address) return yield* failedRead;
-      if (row.resolved && row.jid) address = row.jid;
-    }
-    if (address === recipientFor(account))
-      return yield* invalidAction("Choose a chat other than your own number.");
-  });
-
   const mutationReply = Schema.decodeUnknownOption(
     Schema.Struct({
       id: Schema.String,
@@ -1621,10 +1641,9 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const { chat, id, kind } = input;
         const to = kind === "delete" ? chat : recipientFor(input.to);
-        const link = yield* requireLink;
+        yield* requireLink;
         if (!to || (kind === "forward" && to === chat))
-          return yield* invalidAction("Choose one other person or group as the destination.");
-        if (kind === "forward") yield* checkDestination(to, link.account);
+          return yield* invalidAction("Choose one other chat as the destination.");
         const verify = Effect.gen(function* () {
           const msg = yield* exactMessage(chat, id);
           if (msg.deleted || msg.reaction || (kind === "delete" && !msg.fromMe))
@@ -1728,7 +1747,6 @@ const make = Effect.gen(function* () {
     function* (input: MessageAction) {
       const link = yield* requireLink;
       const action = yield* prepareMessage(input, link.account, exactMessage, pollFor);
-      if (action.kind === "poll") yield* checkDestination(action.to, link.account);
       return yield* Effect.uninterruptible(
         delegateSend({
           to: action.to,
@@ -1880,7 +1898,6 @@ const make = Effect.gen(function* () {
               "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
           });
         }
-        // Never `allowSelf`: the agent tools don't send to the user's own number.
         return yield* Effect.uninterruptible(
           delegateText({ to: recipient, text, replyTo }).pipe(
             Effect.tap((result) => rememberTalkSent(result.messageId)),
@@ -1908,15 +1925,6 @@ const make = Effect.gen(function* () {
             code: "invalid-input",
             message:
               "Send to one person or group: a phone number, or a JID ending in @s.whatsapp.net, @lid or @g.us. Status updates, broadcast lists and channels aren't supported.",
-          });
-        }
-        // As for texts, never the user's own number: wacli checks that for texts only. A LID
-        // form of the user's own chat can't be recognized from the link alone.
-        const own = (yield* requireLink).account.replace(/\D/gu, "");
-        if (/^(\d+)(?::\d+)?@s\.whatsapp\.net$/u.exec(recipient)?.[1] === own) {
-          return yield* new WhatsAppToolError({
-            code: "invalid-input",
-            message: "Agents send files to other people, not to the user's own number.",
           });
         }
         // The file is copied privately for the send; the send and its record finish together.

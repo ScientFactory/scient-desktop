@@ -584,12 +584,6 @@ export function sendFailure(error: string, to: string, retryUnsent = false): Wha
       message: `WhatsApp only lets this account message ${to} after you send them a first message from your phone.`,
     });
   }
-  if (/linked account itself/iu.test(error)) {
-    return new WhatsAppToolError({
-      code: "invalid-input",
-      message: "Scient can't send WhatsApp messages to your own number.",
-    });
-  }
   // wacli refuses a request it never dispatched in so many words.
   if (/was not sent/iu.test(error)) {
     return new WhatsAppToolError({

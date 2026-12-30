@@ -80,7 +80,6 @@ D='${dir}'
 echo "$WACLI_DEVICE_LABEL|$*|$WACLI_STORE_DIR" >> "$D/calls.log"
 case "$*" in
   *"messages forward"*|*"messages delete"*) K=mutation;;
-  *"contacts resolve"*) K=resolve;;
   *"poll show"*) K=poll;;
   *"history backfill"*) K=history;;
   *"groups refresh"*) K=probe;;
@@ -171,6 +170,8 @@ const withService = <A, E>(
   files: Record<string, string>,
   options: {
     readonly linkedStore?: boolean;
+    /** The wacli release that last wrote the linked store, which then holds chats. */
+    readonly storeVersion?: string;
     readonly longPath?: boolean;
     /** A previous unlink could not delete the store. */
     readonly unlinkPending?: boolean;
@@ -223,6 +224,14 @@ const withService = <A, E>(
     );
     const storeDir = NodePath.join(stateDir, "whatsapp", "store");
     if (options.linkedStore === true) NodeFS.mkdirSync(storeDir, { recursive: true });
+    if (options.storeVersion !== undefined) {
+      NodeFS.writeFileSync(NodePath.join(storeDir, "wacli.db"), "chats");
+      NodeFS.writeFileSync(NodePath.join(storeDir, "session.db"), "keys");
+      NodeFS.writeFileSync(
+        NodePath.join(stateDir, "whatsapp", "store-version"),
+        options.storeVersion,
+      );
+    }
     if (options.unlinkPending === true) {
       NodeFS.writeFileSync(NodePath.join(stateDir, "whatsapp", "unlink-pending"), "");
     }
@@ -254,7 +263,11 @@ const withService = <A, E>(
       ),
       Layer.provide(Layer.mock(MediaTools)({ installable: false })),
       Layer.provide(
-        Layer.succeed(WacliInstall, { supported: true, executable: Effect.succeed(fake.script) }),
+        Layer.succeed(WacliInstall, {
+          supported: true,
+          version: "2.0.0",
+          executable: Effect.succeed(fake.script),
+        }),
       ),
       Layer.provide(
         Layer.mock(ServerEnvironment.ServerEnvironment)({
@@ -313,6 +326,35 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect((NodeFS.statSync(storeDir).mode & 0o777).toString(8)).toBe("700");
           // A second press while linked changes nothing.
           expect((yield* service.startLink).state._tag).toBe("Linked");
+        }),
+    ),
+  );
+
+  it.effect.each([
+    { storeVersion: "1.0.0", kept: ["wacli.db"] },
+    { storeVersion: "2.0.0", kept: undefined },
+  ])("copies the chats once before a newer wacli opens them ($storeVersion)", (row) =>
+    withService(
+      {
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+      },
+      { linkedStore: true, storeVersion: row.storeVersion },
+      ({ storeDir }) =>
+        Effect.gen(function* () {
+          const service = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          const backup = NodePath.join(NodePath.dirname(storeDir), "store-backup");
+          // The session's keys are never copied.
+          expect(NodeFS.existsSync(backup) ? NodeFS.readdirSync(backup) : undefined).toEqual(
+            row.kept,
+          );
+          expect(
+            NodeFS.readFileSync(NodePath.join(NodePath.dirname(storeDir), "store-version"), "utf8"),
+          ).toBe("2.0.0");
+          yield* service.unlink;
+          expect(NodeFS.existsSync(backup)).toBe(false);
         }),
     ),
   );
@@ -1175,10 +1217,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           success: true,
           data: { ChatJID: PRIVATE_GROUP, MsgID: "A", Text: "forward me", FromMe: true },
         }),
-        "resolve.stdout": JSON.stringify({
-          success: true,
-          data: [{ input: "42@lid", jid: OWN_CHAT, resolved: true }],
-        }),
         "changes.stdout": JSON.stringify({
           success: true,
           data: { store_id: "s1", changes: [], has_more: false, next_checkpoint: "CP7" },
@@ -1196,9 +1234,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
           yield* ready();
           const target = { chat: PRIVATE_GROUP, id: "A" };
-          for (const to of [OWN_CHAT, "42:2@lid"]) {
-            expect(yield* toolError(wa.forward({ ...target, to }))).toBe("invalid-input");
-          }
           expect(yield* wa.forward({ ...target, to: "+5511912345678" })).toEqual({
             messageId: "F",
             to: "551112345678@s.whatsapp.net",
@@ -1592,17 +1627,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             message: "  @Scient do work",
           });
           expect(delegate.requests[2]).toMatchObject({ to: PRIVATE_GROUP, message: "do work" });
-          // The agent tools' send to the same number never asks wacli to send to the account itself.
+          // Message Yourself is a chat like any other, and what went there is never read back
+          // as the owner's own request.
           yield* service.sendText({ to: "+972500000001", text: "hi" });
+          expect(delegate.requests[3]).toMatchObject({ to: OWN_CHAT, message: "hi" });
           expect(delegate.requests[0]).toMatchObject({
             kind: "text",
             to: OWN_CHAT,
             reply_to: "VOICE1",
-            allow_self: true,
           });
           expect(delegate.requests).toHaveLength(4);
-          for (const request of delegate.requests.slice(1))
-            expect(request).not.toHaveProperty("allow_self");
+          // wacli refuses the linked account itself without this.
+          for (const request of delegate.requests)
+            expect(request).toMatchObject({ allow_self: true });
           // What talk sent stays known across a restart, and goes with the link.
           const sentFile = NodePath.join(NodePath.dirname(storeDir), "talk-sent.json");
           expect(JSON.parse(NodeFS.readFileSync(sentFile, "utf8"))).toEqual([
@@ -1716,7 +1753,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           );
           expect(starts).toBe(2);
           expect(delegate.requests[0]).toMatchObject({ kind: "text", to: DM, reply_to: "OWN0" });
-          expect(delegate.requests[0]).not.toHaveProperty("allow_self");
           expect(delegate.requests[1]).toMatchObject({
             kind: "file",
             to: DM,
@@ -1756,11 +1792,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
             undefined,
             "document",
           ]);
-          // Agents send files to others, never to the user's own number.
-          expect(yield* toolError(service.sendFile({ to: "+972 50-000-0001", path: photo }))).toBe(
-            "invalid-input",
-          );
-          expect(delegate.requests).toHaveLength(7);
+          // An agent's file reaches the user's own number too.
+          expect(yield* service.sendFile({ to: "+972 50-000-0001", path: photo })).toEqual({
+            messageId: "F1",
+            to: OWN_CHAT,
+          });
+          expect(delegate.requests[7]).toMatchObject({ kind: "file", to: OWN_CHAT });
           delegate.requests.splice(2);
 
           expect(yield* toolError(talk.sendChat(DM, "empty id", "OWN0", guard))).toBe(

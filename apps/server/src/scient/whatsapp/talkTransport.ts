@@ -223,8 +223,6 @@ export interface TalkTransportDeps {
     readonly to: string;
     readonly text: string;
     readonly replyTo?: string | undefined;
-    /** Only for the user's own chat: wacli refuses a send to the linked account without it. */
-    readonly allowSelf: boolean;
     readonly start?: TalkSendGuard["start"];
   }) => Effect.Effect<string, WhatsAppToolError>;
   /**
@@ -783,9 +781,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           const { self } = yield* talkChat(chat);
           if (!self) return yield* invalid("Replies go to Message Yourself.");
           return yield* Effect.uninterruptible(
-            deps
-              .sendText({ to: chat, text, replyTo, allowSelf: true })
-              .pipe(Effect.tap(deps.sent.add)),
+            deps.sendText({ to: chat, text, replyTo }).pipe(Effect.tap(deps.sent.add)),
           );
         }),
       );
@@ -835,15 +831,14 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       if (replyTo !== undefined) yield* checkId(replyTo, "message");
       return yield* sending.withPermits(1)(
         Effect.gen(function* () {
-          // wacli refuses the linked account itself unless asked; only the own chat asks.
-          const allowSelf = chat === (yield* verifyLink(guard));
+          // Fails on a changed link before anything is sent.
+          yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
             deps
               .sendText({
                 to: chat,
                 text,
                 replyTo,
-                allowSelf,
                 ...(guard ? { start: guard.start } : {}),
               })
               .pipe(Effect.tap(deps.sent.add)),

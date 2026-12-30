@@ -283,7 +283,7 @@ describe("talkTransport", () => {
         yield* Deferred.succeed(release, undefined);
         expect(yield* Fiber.join(send)).toBe("SENT1");
         expect(yield* Fiber.join(read)).toBeUndefined();
-        expect(sends).toEqual([{ to: OWN, text: "Scient · done", replyTo: "M1", allowSelf: true }]);
+        expect(sends).toEqual([{ to: OWN, text: "Scient · done", replyTo: "M1" }]);
         expect(sent).toEqual(["SENT1"]);
         // Only one person or group: never another chat, and never empty text.
         for (const chat of ["972500000002@s.whatsapp.net", "status@broadcast", "123@newsletter"]) {
@@ -775,9 +775,9 @@ describe("authorized chats", () => {
       expect(yield* talk.sendChat(DM, "Scient · the answer", "M2")).toBe("SENT2");
       expect(yield* talk.sendChat(OWN, "Scient · the answer")).toBe("SENT3");
       expect(sends).toEqual([
-        { to: GROUP, text: "Scient · the answer", replyTo: "M1", allowSelf: false },
-        { to: DM, text: "Scient · the answer", replyTo: "M2", allowSelf: false },
-        { to: OWN, text: "Scient · the answer", replyTo: undefined, allowSelf: true },
+        { to: GROUP, text: "Scient · the answer", replyTo: "M1" },
+        { to: DM, text: "Scient · the answer", replyTo: "M2" },
+        { to: OWN, text: "Scient · the answer", replyTo: undefined },
       ]);
       expect(sent).toEqual(["SENT1", "SENT2", "SENT3"]);
       expect(calls.some((call) => call.startsWith("groups"))).toBe(false);
