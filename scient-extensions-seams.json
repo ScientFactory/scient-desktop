@@ -233,8 +233,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "/settings/extensions",
-      "purpose": "Link Settings → Extensions from the maintained Settings shell."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Extensions among them, into the maintained Settings navigation."
     },
     {
       "path": "apps/server/src/mcp/toolkits/environment/tools.ts",
@@ -458,6 +458,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/extensions",
+      "purpose": "Give the Extensions page its Settings navigation icon."
+    },
     {
       "path": "evals/mcp-tool-use/cases/accounts.ndjson",
       "anchor": "account-explicit-signin",

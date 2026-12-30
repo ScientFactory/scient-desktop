@@ -27,6 +27,18 @@ export const ScientDataFileTable = lazy(() =>
   })),
 );
 
+export const ScientSheetSurface = lazy(() =>
+  import("~/scient/sheets/ScientSheetSurface").then((module) => ({
+    default: module.ScientSheetSurface,
+  })),
+);
+
+export const EditSheetButton = lazy(() =>
+  import("~/scient/sheets/EditSheetButton").then((module) => ({
+    default: module.EditSheetButton,
+  })),
+);
+
 export const ScientNotebookSurface = lazy(() => import("~/scient/notebook/ScientNotebookSurface"));
 
 export const ScientWordSurface = lazy(() => import("~/scient/officeEditor/ScientWordSurface"));

@@ -164,6 +164,12 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
   `workflow_dispatch` runs always execute every platform.
 
+Inputs that several of these gates share, such as `vite.config.ts` and `vite.package.config.ts`, are
+listed once in `.github/scripts/ci-gate-inputs.mjs`. Add a path there when it can change what every
+gate using that list runs, and otherwise in the gate concerned. GitHub reads the Document Lab
+workflow's `paths` before any script runs, so that list repeats its gate's inputs;
+`scripts/ci-gate-soundness.test.ts` fails when the two differ.
+
 Every change gate diffs the tested commit against one comparison base
 (`.github/scripts/ci-comparison-base.cjs`): the group's base for a queue run, `main` before the
 push for a push, and for a PR run the `main` its tested merge was made on, the merge's first

@@ -9,18 +9,19 @@ import {
   useFonts,
 } from "@docx-editor.dev/react";
 import { useAtomMount } from "@effect/atom-react";
-import { WordClient } from "@scientfactory/scient-office/session";
+import { WordClient, type WordView } from "@scientfactory/scient-office/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { Ruler } from "lucide-react";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { observeResize } from "~/lib/observeResize";
@@ -28,8 +29,9 @@ import { randomUUID } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { documentCache } from "../documentCache/documentCache";
-import { useShelfPlace } from "../documentShelf/ScientDocumentShelf";
+import { useShelfHidden, useShelfPlace } from "../documentShelf/ScientDocumentShelf";
 import { FileNotice } from "../fileSurfaces/FileNotice";
+import { OfficeModeButton } from "../office/OfficeModeButton";
 import { joinOffice, officeAgain, officeLine, officeSend } from "./officeAtoms";
 import "./ownCopies";
 import "./wordToolbar.css";
@@ -179,7 +181,10 @@ interface Address {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
-  readonly onPendingChange: (path: string, pending: boolean) => void;
+  /** `isOurs`: this window has something that would be lost without it. */
+  readonly onPendingChange: (path: string, pending: boolean, isOurs: boolean) => void;
+  /** Goes to the reader, once what is pending is in the file. */
+  readonly onRead: () => void;
 }
 
 /** A project's Word file, edited in place. The server holds the document and saves it. */
@@ -188,6 +193,7 @@ export default function ScientWordSurface({
   cwd,
   relativePath: path,
   onPendingChange,
+  onRead,
 }: Address) {
   const send = useAtomCommand(officeSend, { reportFailure: false });
   const [line, setLine] = useState<{ clientId: string; word: WordClient } | null>(null);
@@ -225,7 +231,7 @@ export default function ScientWordSurface({
   ) : (
     <WordEditor
       key={line.clientId}
-      address={{ environmentId, cwd, relativePath: path, onPendingChange }}
+      address={{ environmentId, cwd, relativePath: path, onPendingChange, onRead }}
       clientId={line.clientId}
       word={line.word}
     />
@@ -261,6 +267,78 @@ export function useWordNavigation() {
   };
 }
 
+/**
+ * What holds the file, and whether that is this window's own. A draft waits for this person to
+ * decide, which an editor left for the reader cannot offer, so once it is in storage it holds only
+ * the open editor. It is there again when the editor is.
+ */
+export function pendingWord({
+  opened,
+  isWaiting,
+  drafts,
+  isKept,
+  status,
+}: Pick<WordView, "opened" | "isWaiting" | "drafts" | "isKept" | "status">) {
+  // A document that never opened here holds nothing of this window.
+  if (opened === null) return { pending: false, isOurs: false };
+  const hasDrafts = drafts.length > 0;
+  return {
+    pending: isWaiting || hasDrafts || status?.saved === false,
+    isOurs: isWaiting || (hasDrafts && !isKept),
+  };
+}
+
+/**
+ * Registers pending Word edits with the panel's rename and departure guards until saved or
+ * unmounted. It does so anew when the view hides or shows, or what is pending becomes this window's
+ * own: the panel ignores what only others have pending in an editor that was left.
+ */
+export function usePendingWord(
+  pending: boolean,
+  isOurs: boolean,
+  onChange: (pending: boolean) => void,
+) {
+  const hidden = useShelfHidden();
+  const where = pending ? `${hidden ? "hidden" : "shown"} ${isOurs ? "ours" : "theirs"}` : null;
+  const announce = useEffectEvent(onChange);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel's guards are told by the view that holds the edits.
+  useEffect(() => {
+    if (where === null) return;
+    announce(true);
+    return () => announce(false);
+  }, [where]);
+}
+
+/**
+ * The live connection belongs to this view alone. Keeps it under the reader cache's eviction
+ * limits while hidden, and never reuses it for another view or thread. The returned function says
+ * whether a comment is being written: it is only in this view, which then stays however many
+ * documents are opened after it.
+ */
+export function useKeptWord(clientId: string, file: Uint8Array | undefined) {
+  const place = useShelfPlace();
+  const hasUnsentComment = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shelf owns a cache lease for the lifetime of this opened document.
+  useEffect(() => {
+    if (!place || !file) return;
+    const lease = documentCache.acquire(`word-editor:${clientId}`, async () => file.byteLength, {
+      size: (bytes) => bytes * 2 + 1024 * 1024,
+      dispose: () => {},
+    });
+    const leave = place.keep({
+      hide: (evict, viewBytes) => hasUnsentComment.current || lease.park(evict, viewBytes),
+      show: lease.unpark,
+    });
+    return () => {
+      leave();
+      lease.release({ discard: true });
+    };
+  }, [clientId, file, place]);
+  return useStableCallback((isUnsent: boolean) => {
+    hasUnsentComment.current = isUnsent;
+  });
+}
+
 function WordEditor(props: {
   readonly address: Address;
   readonly clientId: string;
@@ -279,41 +357,31 @@ function WordEditor(props: {
   const { opened, status, drafts, isWaiting, isKept, refused, hasUnread, problem } =
     useSyncExternalStore(word.subscribe, word.view);
   useAtomMount(officeLine({ environmentId, input: { cwd, path, clientId } }));
-  const pending = isWaiting || drafts.length > 0 || status?.saved === false;
-  const announce = useEffectEvent((value: boolean) => address.onPendingChange(path, value));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register pending Word edits with the panel's rename and departure guards until saved or unmounted.
-  useEffect(() => {
-    if (!pending) return;
-    announce(true);
-    return () => announce(false);
-  }, [pending]);
-
-  // The live connection belongs to this view alone. Keep it under the reader cache's
-  // eviction limits while hidden, and never reuse it for another view or thread.
-  const place = useShelfPlace();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shelf owns a cache lease for the lifetime of this opened document.
-  useEffect(() => {
-    if (!place || !opened) return;
-    const lease = documentCache.acquire(
-      `word-editor:${clientId}`,
-      async () => opened.file.byteLength,
-      {
-        size: (bytes) => bytes * 2 + 1024 * 1024,
-        dispose: () => {},
-      },
-    );
-    const leave = place.keep({ hide: lease.park, show: lease.unpark });
-    return () => {
-      leave();
-      lease.release({ discard: true });
-    };
-  }, [clientId, opened, place]);
+  const { pending, isOurs } = pendingWord({ opened, isWaiting, drafts, isKept, status });
+  usePendingWord(pending, isOurs, (value) => address.onPendingChange(path, value, isOurs));
+  const noteUnsentComment = useKeptWord(clientId, opened?.file);
   const [dismissedRecovery, setDismissedRecovery] = useState<string | null>(null);
   const recovery = status?.recoveryWarning && !problem;
   const notice =
     problem ??
     (recovery && dismissedRecovery === opened?.documentId ? undefined : status?.saveProblem);
-  if (opened === null) return notice === undefined ? <Opening /> : <FileNotice label={notice} />;
+  const read = (
+    <OfficeModeButton
+      to="read"
+      onPress={() => {
+        word.save();
+        address.onRead();
+      }}
+    />
+  );
+  // A document that does not open here can still be read.
+  if (opened === null)
+    return (
+      <>
+        {read}
+        {notice === undefined ? <Opening /> : <FileNotice label={notice} />}
+      </>
+    );
   const notAdded = status?.notAdded ?? 0;
   return (
     <div
@@ -321,6 +389,7 @@ function WordEditor(props: {
       data-scient-word-editor=""
       data-office-editor=""
     >
+      {read}
       {notice === undefined ? null : (
         <FileNotice label={notice}>
           {recovery ? (
@@ -408,7 +477,11 @@ function WordEditor(props: {
               </>
             )}
           >
-            <WordReviewCards session={opened.session} drafts={drafts} />
+            <WordReviewCards
+              session={opened.session}
+              drafts={drafts}
+              onUnsent={noteUnsentComment}
+            />
           </DocxEditor>
         </div>
       </div>

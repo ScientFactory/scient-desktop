@@ -7,6 +7,7 @@ import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
 import { use, lazy, Suspense } from "react";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import type { TextLayout } from "~/scient/office/powerpoint/textLayout";
 import { EditPresentationButton } from "~/scient/office/powerpoint/EditPresentationButton";
@@ -155,6 +156,10 @@ export default function Presentation(props: {
     file && "path" in file && /\.pptx$/i.test(file.path) && !/^([a-z]:|[\\/])/i.test(file.path)
       ? file
       : null;
+  const configs = useServerConfigs();
+  const editable =
+    file !== null &&
+    configs.get(file.citeThread.environmentId)?.settings.powerPointEditingEnabled !== false;
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<ArrayBuffer>();
   const [state, setState] = useState<SlideState>({ failed: {} });
@@ -192,6 +197,7 @@ export default function Presentation(props: {
           file={project}
           source={original}
           writable={writable}
+          retire={!editable}
           onClose={(bytes) => {
             if (bytes) setSaved(bytes);
             setEditing(false);
@@ -204,15 +210,13 @@ export default function Presentation(props: {
   return (
     // SCIENT-FORK:START — Scient's reader draws the slides with its controls, sidebar and find.
     <div className="flex min-h-0 flex-1 flex-col">
+      {project && editable && writable && original ? (
+        <EditPresentationButton
+          fileKey={officeReaderPlaceKey(project)}
+          onEdit={() => setEditing(true)}
+        />
+      ) : null}
       <ScientOfficeReader
-        actions={
-          project && writable && original ? (
-            <EditPresentationButton
-              fileKey={officeReaderPlaceKey(project)}
-              onEdit={() => setEditing(true)}
-            />
-          ) : undefined
-        }
         document={{
           kind: "presentation",
           pages: opened.slides,

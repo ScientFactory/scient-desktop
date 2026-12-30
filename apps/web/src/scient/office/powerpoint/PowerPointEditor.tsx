@@ -38,10 +38,12 @@ import {
 import { Button } from "~/components/ui/button";
 import { OFFICE_PREVIEW_MAX_BYTES } from "~/components/files/officePreviewProtocol";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import { OfficeModeButton } from "../OfficeModeButton";
 import { OfficeThumbnails } from "../OfficeThumbnails";
 import type { OfficeFile } from "../officeQuote";
 import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
-import { saveOfficeFile, officeRevision } from "../saveOfficeFile";
+import { officeRevision } from "../officeRevision";
+import { saveOfficeFile } from "../saveOfficeFile";
 import { openParts, read, shape, shapeText, editText, A, child, type Parts } from "./package";
 import * as Schema from "effect/Schema";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
@@ -138,6 +140,8 @@ type Props = {
   renderDeck?: typeof preview;
   saveProject?: typeof saveOfficeFile;
   onClose: (bytes?: ArrayBuffer) => void;
+  /** Editing was turned off: go to the reader, and leave what is not saved as a draft. */
+  retire?: boolean;
 };
 type View = Awaited<ReturnType<typeof preview>>;
 type Point = { parts: Parts; index: number };
@@ -181,6 +185,13 @@ export default function PowerPointEditor(props: Props) {
       live = false;
     };
   }, [source, key]);
+  // Nothing was typed yet before a draft is open; the stored ones stay.
+  const isEditing = !failed && !!start && (start.recovery.length < 2 || !!chosen);
+  const leave = useEffectEvent(() => props.onClose());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings can turn editing off before the editor is open.
+  useEffect(() => {
+    if (props.retire && !isEditing) leave();
+  }, [props.retire, isEditing]);
   if (failed)
     return (
       <div role="alert" className="m-auto max-w-sm space-y-3 p-5 text-sm">
@@ -234,6 +245,7 @@ function Editor({
   recovered,
   writable,
   onClose,
+  retire = false,
   renderDeck = preview,
   saveProject = saveOfficeFile,
 }: Props & { start: Start; recovered: Draft | undefined }) {
@@ -702,6 +714,28 @@ function Editor({
     if (owner.current !== closing) return;
     onClose(latest === source ? undefined : latest);
   }
+  const retired = useEffectEvent(() => onClose(latest === source ? undefined : latest));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings can turn editing off behind an open editor, which leaves only once IndexedDB has its draft.
+  useEffect(() => {
+    if (!retire || saving || loadingPicture) return;
+    let live = true;
+    const store = async () => {
+      let stored: Draft | undefined;
+      // Typing goes on meanwhile: only the draft as it is now may be left behind.
+      do {
+        stored = owner.current;
+        await writeDraft(stored);
+      } while (live && owner.current !== stored);
+      if (live) retired();
+    };
+    // The notice asks to save or download. Read then leaves as usual.
+    void store().catch(() => {
+      if (live) setStorageFailed(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [retire, saving, loadingPicture, writeDraft]);
   const [row, setRow] = useState<HTMLDivElement | null>(null);
   const actions = [
     {
@@ -839,14 +873,11 @@ function Editor({
               />
             ) : null}
           </ReaderButton>
-          <button
-            type="button"
-            className="rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+          <OfficeModeButton
+            to="read"
             disabled={saving || loadingPicture}
-            onClick={() => void close()}
-          >
-            <T>Done</T>
-          </button>
+            onPress={() => void close()}
+          />
           <DropdownMenu>
             <DropdownMenuTrigger render={<ReaderButton label={gt`More editing actions`} />}>
               <Ellipsis />
@@ -993,8 +1024,8 @@ function Editor({
                 ? gt`Cannot draw this version. Undo the last change.`
                 : conflict
                   ? dirty
-                    ? gt`The project file changed. Saving is blocked. Choose Done to discard your edits.`
-                    : gt`The project file changed. Choose Done to see the new version.`
+                    ? gt`The project file changed. Saving is blocked. Choose Read to discard your edits.`
+                    : gt`The project file changed. Choose Read to see the new version.`
                   : recovered && dirty
                     ? gt`Recovered unsaved edits.`
                     : null)}

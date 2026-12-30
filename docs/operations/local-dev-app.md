@@ -125,7 +125,8 @@ Both roles stay separate from the current Scient app and from future release
 identity:
 
 - stable launcher display name: `Scient (Dev) Stable`;
-- candidate worktree display name: `Scient (Dev) · <worktree label>`;
+- candidate worktree display name: `Scient (Dev) · <worktree label>`, with the label also in the
+  sidebar in the place of "Scient";
 - development protocol: `scient-next-dev://`;
 - worktree-specific macOS bundle identifier;
 - worktree-specific ports;

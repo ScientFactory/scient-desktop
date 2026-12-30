@@ -13,7 +13,7 @@ import {
   type Parts,
 } from "./package";
 import { addObject, moveObject, editSlides, slideOrder } from "./slides";
-import { officeRevision } from "../saveOfficeFile";
+import { officeRevision } from "../officeRevision";
 import { drafts, reconcileDrafts } from "./recovery";
 
 const first = "ppt/slides/slide1.xml",

@@ -29,7 +29,12 @@ export type WorkbookView = {
 
 export type OfficeWorkerRequest =
   | PreviewUnlock
-  | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
+  | {
+      readonly type: "open";
+      readonly kind: OfficePreviewKind;
+      readonly bytes: ArrayBuffer;
+      readonly editable?: boolean; // SCIENT-FORK: a workbook to edit needs the file as it is.
+    }
   | { readonly type: "epub-page"; readonly index: number }
   | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
   | { readonly type: "sheet-copy"; readonly sheet: number };
