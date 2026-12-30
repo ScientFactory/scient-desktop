@@ -8,17 +8,17 @@ interface Subscription {
 }
 
 interface Target {
+  readonly observer: ResizeObserver;
   readonly subscriptions: Set<Subscription>;
   waiting: Set<Subscription> | null;
   last: ResizeObserverEntry | null;
 }
 
-interface ObservationGroup {
-  readonly observer: ResizeObserver;
-  readonly targets: Map<Element, Target>;
-}
-
-const groups = new Map<ResizeObserverBoxOptions, ObservationGroup>();
+// An observer reports when the window that made it draws. A pop-out resizes while the main window
+// is idle, so each window gets its own.
+// SCIENT-FORK: each box needs independent observers and target lifetimes.
+const observers = new WeakMap<Window, Map<ResizeObserverBoxOptions, ResizeObserver>>();
+const targetsByBox = new Map<ResizeObserverBoxOptions, WeakMap<Element, Target>>();
 
 function sameObservedSize(
   previous: ResizeObserverEntry,
@@ -46,7 +46,7 @@ function sameObservedSize(
 
 function deliver(
   entries: readonly ResizeObserverEntry[],
-  targets: Map<Element, Target>,
+  targets: WeakMap<Element, Target>,
   box: ResizeObserverBoxOptions,
 ) {
   const batches = new Map<Subscription, ResizeObserverEntry[]>();
@@ -83,10 +83,26 @@ function deliver(
   });
 }
 
-/**
- * Flushes callbacks together before paint; ordinary React updates would leave a stale frame.
- * Different boxes have independent target lifetimes, so disposal cannot cancel another box.
- */
+function observerFor(
+  element: Element,
+  box: ResizeObserverBoxOptions,
+  targets: WeakMap<Element, Target>,
+): ResizeObserver {
+  const view = element.ownerDocument.defaultView ?? window;
+  let byBox = observers.get(view);
+  if (!byBox) {
+    byBox = new Map();
+    observers.set(view, byBox);
+  }
+  let observer = byBox.get(box);
+  if (!observer) {
+    observer = new view.ResizeObserver((entries) => deliver(entries, targets, box));
+    byBox.set(box, observer);
+  }
+  return observer;
+}
+
+/** Flushes callbacks together before paint; ordinary React updates would leave a stale frame. */
 export function observeResize(
   elements: Element | readonly Element[],
   callback: ResizeCallback,
@@ -94,42 +110,42 @@ export function observeResize(
 ): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
   const box = options?.box ?? "content-box";
-  let group = groups.get(box);
-  if (!group) {
-    const targets = new Map<Element, Target>();
-    group = { observer: new ResizeObserver((entries) => deliver(entries, targets, box)), targets };
-    groups.set(box, group);
+  let targets = targetsByBox.get(box);
+  if (!targets) {
+    targets = new WeakMap();
+    targetsByBox.set(box, targets);
   }
-  const { observer: shared, targets } = group;
   const subscription: Subscription = { callback, active: true };
   const observed: readonly Element[] = Array.isArray(elements) ? elements : [elements as Element];
   for (const element of observed) {
     const target = targets.get(element);
     if (!target) {
-      targets.set(element, { subscriptions: new Set([subscription]), waiting: null, last: null });
-      shared.observe(element, { box });
+      const observer = observerFor(element, box, targets);
+      targets.set(element, {
+        observer,
+        subscriptions: new Set([subscription]),
+        waiting: null,
+        last: null,
+      });
+      observer.observe(element, { box });
       continue;
     }
     target.subscriptions.add(subscription);
     if (!target.last) continue;
     (target.waiting ??= new Set()).add(subscription);
-    shared.unobserve(element);
-    shared.observe(element, { box });
+    target.observer.unobserve(element);
+    target.observer.observe(element, { box });
   }
   return () => {
     if (!subscription.active) return;
     subscription.active = false;
-    const unobserved = observed.filter((element) => {
+    for (const element of observed) {
       const target = targets.get(element);
-      if (!target?.subscriptions.delete(subscription)) return false;
+      if (!target?.subscriptions.delete(subscription)) continue;
       target.waiting?.delete(subscription);
-      return target.subscriptions.size === 0 && targets.delete(element);
-    });
-    if (targets.size > 0) {
-      for (const element of unobserved) shared.unobserve(element);
-    } else {
-      shared.disconnect();
-      groups.delete(box);
+      if (target.subscriptions.size > 0) continue;
+      targets.delete(element);
+      target.observer.unobserve(element);
     }
   };
 }

@@ -690,8 +690,12 @@ describe("readAntigravityProfileMcpNames", () => {
           },
           mcpServers: [t3, echoes, other],
           profileMcpNames: ["echoes"],
+          // SCIENT-FORK:START — thread environment injection preserves connector identity.
+          threadId: "thread-a",
+          connectorMcpServers: [other],
         });
-        yield* runtime.start();
+        expect((yield* runtime.start()).connectorServerNames).toEqual(new Set(["other"]));
+        // SCIENT-FORK:END
         yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
         const sessionNews = (yield* fs.readFileString(requestLog))
           .trim()

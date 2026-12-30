@@ -438,21 +438,25 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Use web or desktop to drag threads or add several selected threads at once. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Group threads by project (beta)
+### Group threads by project
 
-Turn on **Settings → Labs → Boring sidebar (group by project)** on web and desktop to put active
+Turn on **Settings → General → Boring sidebar (group by project)** on web, desktop or mobile to put active
 threads in a folder for each project. Pinned projects come first. A project with no active
 threads has no folder unless it is pinned or you pick it in the project filter. An archived
 project's folder comes last and shows only while it has active threads. Click a folder to open or
 close it. A closed folder shows how many threads it holds, and a dot when one of them
 needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
-Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
+You can reorder pinned threads above the folders. Snoozed and Settled stay below them. On web and desktop you
 can drag a thread onto the composer to mention it or onto a project folder to move it.
-Manual thread ordering and the Working section are off. Each device keeps its own choice.
+Manual ordering of active threads and the Working section are off. Each device keeps its own choice.
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
 
 ## Settle finished work
+
+You can ask an agent to merge a pull request and keep the thread open. When the agent uses
+Scient’s merge tool, the pull request stays linked and its merge won't settle the thread.
+The inactivity rule still applies.
 
 Choose **Settle thread** from its menu to move finished work out of the active list
 without deleting the conversation. **Un-settle thread** restores it to active work

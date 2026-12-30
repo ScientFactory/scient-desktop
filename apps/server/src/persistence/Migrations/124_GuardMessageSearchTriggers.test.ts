@@ -118,6 +118,7 @@ it.effect("refreshes installed search triggers on a profile already at migration
       [199, "ActiveRoomIndex"],
       [200, "SharedSessionSubagentIndexes"],
       [201, "LaunchNotices"],
+      [202, "SubagentThreadIndex"],
     ]);
     yield* insertMessage("new", "unreadable");
     assert.deepEqual(

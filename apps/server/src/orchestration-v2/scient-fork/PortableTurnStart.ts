@@ -8,6 +8,8 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import type * as Result from "effect/Result";
 
 import type { ContextHandoffServiceV2Shape } from "../ContextHandoffService.ts";
 import type { EventSinkV2Shape } from "../EventSink.ts";
@@ -25,6 +27,7 @@ import type {
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
 import { isContextHistoryItem, type ContextHandoffItem } from "./ContextHistoryCandidates.ts";
 import {
+  type FrozenForkDecisionSource,
   frozenForkCutsExactly,
   frozenForkDecisionSource,
   frozenForkPortableReason,
@@ -87,12 +90,20 @@ export const makeTurnStartHistory =
 
 /** Start a frozen conversation fork: natively when its frozen source still allows it,
  * otherwise on a fresh native thread that receives the consumed portable prefix handoff.
+ * An undefined result releases the checkout while the native copy finishes.
  * `providerThread` is undefined when the last start attempt already failed the run. */
 export const startFrozenConversationFork = Effect.fn(
   "PortableTurnStart.startFrozenConversationFork",
 )(function* <ELoad, RLoad, EHistory, RHistory, EStarting, RStarting>(input: {
   readonly nativeForkTransfer: OrchestrationV2ContextTransfer;
   readonly session: ProviderAdapterSessionRuntime;
+  readonly originalSource: FrozenForkDecisionSource | undefined;
+  readonly runNativeFork: (
+    fork: ReturnType<ProviderAdapterSessionRuntime["forkThread"]>,
+    source: FrozenForkDecisionSource,
+  ) => Effect.Effect<
+    Option.Option<Result.Result<OrchestrationV2ProviderThread, ProviderAdapterError>>
+  >;
   readonly threadId: ThreadId;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly run: OrchestrationV2Run;
@@ -155,7 +166,7 @@ export const startFrozenConversationFork = Effect.fn(
           Effect.map((live) => frozenForkDecisionSource(frozen, live)),
           Effect.orElseSucceed(() => undefined),
         );
-  const decisionSource = yield* readDecisionSource;
+  const decisionSource = input.originalSource ?? (yield* readDecisionSource);
   let portableReason = frozenForkPortableReason({
     frozenSource: frozen,
     sourceRunId: nativeForkTransfer.sourcePoint.runId,
@@ -167,7 +178,7 @@ export const startFrozenConversationFork = Effect.fn(
   });
   if (portableReason === undefined && frozen !== undefined && decisionSource !== undefined) {
     cloneAttempted = true;
-    const forked = yield* Effect.result(
+    const settledFork = yield* input.runNativeFork(
       session.forkThread({
         sourceProviderThread: frozen.sourceProviderThread,
         sourceProviderTurns: decisionSource.providerTurns,
@@ -177,7 +188,10 @@ export const startFrozenConversationFork = Effect.fn(
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       }),
+      decisionSource,
     );
+    if (Option.isNone(settledFork)) return undefined;
+    const forked = settledFork.value;
     // Other agents may copy all the session holds when they clone (Pi, Kiro), so their clone is
     // kept only when no source run started while it ran.
     const settled =

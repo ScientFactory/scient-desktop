@@ -210,6 +210,10 @@ preview uses its own browser session.
 
 ## Default reasoning effort
 
+When a delegated task uses a different model from its parent, `service_tier` in `config.toml`
+doesn't enable Fast or Ultrafast. Ask the agent to select the speed or save it with your
+default or fallback model.
+
 For new threads and delegated tasks, Codex uses the reasoning level you choose or
 save in Scient. Otherwise it uses `model_reasoning_effort` from the selected
 instance’s `config.toml` if the model supports it, or the model’s own default.

@@ -458,7 +458,7 @@ describe("provider sign-in page opening", () => {
     const id = await startWithLostReply();
     const copied = storage.clone();
     vi.resetModules();
-    vi.stubGlobal("window", { sessionStorage: copied });
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { sessionStorage: copied }));
     const second = await import("./providerSignInFlow");
     expect(second.observeProviderSignInSnapshots).not.toBe(observeProviderSignInSnapshots);
     second.resetProviderSignInForTests({

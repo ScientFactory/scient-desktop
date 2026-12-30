@@ -217,17 +217,23 @@ it("pages the focused PDF with Space and Shift+Space instead of typing into the 
   expect(typedToComposer).toEqual([false, false, false, false]);
 });
 
-it("goes to the previous match with Shift+Enter and the next with Enter", async () => {
+it("steps matches from the PDF search landmark with Enter or the find shortcuts", async () => {
   using resources = new DisposableStack();
   await using screen = await mountReader(resources);
 
-  const search = screen.getByRole("textbox", { name: /^Search / });
+  // Chat yields its branch shortcut to a focused search landmark.
+  const search = screen.getByRole("search", { name: "Search PDF" }).getByRole("textbox");
   await search.fill("budget");
   await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(true);
   await userEvent.keyboard("{Enter}");
   expect(reader.findAgain).toHaveBeenLastCalledWith(false);
-  expect(reader.findAgain).toHaveBeenCalledTimes(2);
+  const mod = /Mac/.test(navigator.platform) ? "Meta" : "Control";
+  await userEvent.keyboard(`{${mod}>}{Shift>}g{/Shift}{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(true);
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  expect(reader.findAgain).toHaveBeenLastCalledWith(false);
+  expect(reader.findAgain).toHaveBeenCalledTimes(4);
 });
 
 it("finds from the chat PDF header and hides stale matches while the next query loads", async () => {

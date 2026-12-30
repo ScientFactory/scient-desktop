@@ -139,6 +139,11 @@ APK from [Scient for mobile](https://scientfactory.com/mobile/).
 
 ## Update other machines and providers
 
+On mobile, use **Update all** in **Settings → Environments** or open one machine to update it.
+In **Settings → Providers**, you can install a recommended version or copy its update command.
+With no project selected, **Update all** updates eligible providers on your selected machines.
+It skips machines you can only view and installations Scient can't update.
+
 Updates for connected machines and providers have their own control: a small
 light-blue circle with an up arrow, beside the update control. With the icon
 rail, the circle sits in the rail above **Settings** instead, as a dashed ring

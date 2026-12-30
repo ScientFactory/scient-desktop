@@ -2,7 +2,7 @@
 import type { Receipt } from "../../scient/voice/dictationMeasure";
 import { sent } from "../../scient/analytics/responsiveness";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import { skillReloadRefresh } from "@t3tools/client-runtime/providerSkills";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -2257,16 +2257,13 @@ export function useComposerSend(input: ComposerSendInput) {
               // SCIENT-FORK:END
             } else {
               turnStartSucceeded = true;
-              if (isSkillReloadCommand(trimmed)) {
-                void refreshProviders({
-                  environmentId,
-                  input: {
-                    instanceId: ctxSelectedModelSelection.instanceId,
-                    cwd: activeThread.worktreePath ?? activeProject?.workspaceRoot,
-                    fresh: true,
-                  },
-                });
-              }
+              const skillRefresh = skillReloadRefresh({
+                prompt: trimmed,
+                environmentId,
+                instanceId: ctxSelectedModelSelection.instanceId,
+                cwd: activeThread.worktreePath ?? activeProject?.workspaceRoot,
+              });
+              if (skillRefresh) void refreshProviders(skillRefresh);
               if (checkoutPullRequestUrl) {
                 linkCheckoutPullRequest(
                   scopeThreadRef(activeThread.environmentId, threadIdForSend),

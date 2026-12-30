@@ -948,7 +948,7 @@ export class BootServiceNodeUnavailableError extends Schema.TaggedError<BootServ
   { tooOld: Schema.optional(Schema.String) },
 ) {
   override get message(): string {
-    return `The background service needs Node.js 22.16+, 23.11+ or 24.10+ on PATH${this.tooOld === undefined ? "" : `, and ${this.tooOld}`}. Install Node.js, then run \`scient service install\` again.`;
+    return `The background service needs Node.js 24.24.x or later in the 24 series, or 26.15+ on PATH${this.tooOld === undefined ? "" : `, and ${this.tooOld}`}. Install Node.js, then run \`scient service install\` again.`;
   }
 
   override get [CliError.userMessage]() {

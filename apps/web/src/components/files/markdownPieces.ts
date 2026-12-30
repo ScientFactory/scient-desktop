@@ -123,7 +123,14 @@ function toContent(tree: Root, file: string): Content {
   let last = 0;
   let hasMath = false;
   const visit = (node: Nodes) => {
-    if (node.type === "element" && node.properties.dataThreadFindMath !== undefined) hasMath = true;
+    // SCIENT-FORK:START — KaTeX nodes carry their source before Find builds the search tree.
+    if (
+      node.type === "element" &&
+      (node.properties.dataThreadFindMath !== undefined ||
+        node.properties.dataScientMathSource !== undefined)
+    )
+      hasMath = true;
+    // SCIENT-FORK:END
     if (node.position) {
       positioned.push(node);
       first = Math.min(first, node.position.start.offset!);

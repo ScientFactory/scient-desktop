@@ -187,7 +187,6 @@ export function WordQuoteActions({
       capture={capture}
       subscribeSelection={subscribe}
       preserveSelection
-      keepSelectionVisible
       allowPreventedSelectionStart={startsOnPage}
       editorHandlesTab={(target) => startsOnPage(target) && editor.snapshot().editable}
       onCite={(citation, anchor, destination) => {

@@ -387,6 +387,11 @@
       "purpose": "Register the manual refresh script for the claude.ai connectors Scient links to."
     },
     {
+      "path": "apps/server/src/provider/acp/AntigravityAcpSupport.ts",
+      "anchor": "connectorMcpServers: [...connectors.values()]",
+      "purpose": "Keep connector identity on the same thread-scoped server objects Antigravity receives, including when several threads share a process."
+    },
+    {
       "path": "apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts",
       "anchor": "watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, delivery)",
       "purpose": "Hand the session's delivered connector names to the Antigravity outcome watcher, so a tool server that stopped a turn is attributed to Scient, a connector or the user."

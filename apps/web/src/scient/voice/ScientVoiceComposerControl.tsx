@@ -69,7 +69,7 @@ export interface ScientVoiceComposerControlProps {
   readonly shortcut?: {
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly terminalOpen: boolean;
-    readonly modelPickerOpen: boolean;
+    readonly isModelPickerOpen: () => boolean;
     readonly menuOpen?: boolean;
     readonly targetRef?: React.RefObject<HTMLElement | null>;
   };
@@ -380,7 +380,7 @@ export function ScientVoiceComposerControl({
     enabled: shortcut !== undefined,
     keybindings: shortcut?.keybindings ?? [],
     terminalOpen: shortcut?.terminalOpen ?? false,
-    modelPickerOpen: shortcut?.modelPickerOpen ?? false,
+    ...(shortcut ? { isModelPickerOpen: shortcut.isModelPickerOpen } : {}),
     menuOpen: shortcut?.menuOpen ?? false,
     ...(shortcut?.targetRef ? { targetRef: shortcut.targetRef } : {}),
     disabled: disabled || !shortcut || readyModelBecameUnavailable,

@@ -44,7 +44,6 @@ import {
   SERVICE_UNIT_ENV,
   systemdUnitDirectoryOf,
 } from "./cloud/serviceProtocol.ts";
-import { isEntrypoint } from "./entrypoint.ts";
 import {
   legacyOwnerStartedBeforeRecord,
   legacyOwnerStartTimeCommand,
@@ -2410,13 +2409,7 @@ export async function main(options: LauncherOptions = {}): Promise<void> {
   }
 }
 
-if (
-  isEntrypoint({
-    moduleUrl: import.meta.url,
-    entryPath: process.argv[1],
-    runtimeMain: import.meta.main,
-  })
-) {
+if (import.meta.main) {
   // SCIENT-FORK:START — the copied launcher reads a Windows task's flags itself.
   const flag = (name: string) => {
     const index = process.argv.indexOf(name, 2);
