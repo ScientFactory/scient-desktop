@@ -154,6 +154,30 @@ it("keeps a pending word separate at both ends of a cut, including a paragraph j
   expect(check(at(0, 2), at(0, 5), at(1, 0))).toBeNull();
 });
 
+it("protects the middle of a bibliography and keeps nearby text draggable", () => {
+  const field = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  const { session, b, take } = attached([
+    "Intro",
+    `<w:p>${field("begin")}<w:r><w:instrText> ADDIN ZOTERO_BIBL {} </w:instrText></w:r>${field("separate")}${runXml("First")}</w:p>`,
+    "Middle",
+    `<w:p>${runXml("Last")}${field("end")}</w:p>`,
+    "Outro",
+  ]);
+  take();
+  const check = (from: number, to: number, target: number) => {
+    const start = { paragraphId: b.place(from), offset: 0 };
+    const end = { paragraphId: b.place(to), offset: 4 };
+    const drop = { paragraphId: b.place(target), offset: 1 };
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false, true);
+  };
+  expect(check(1, 3, 4)).toContain("field");
+  expect(check(2, 2, 0)).toContain("field");
+  expect(check(0, 0, 2)).toContain("field");
+  expect(check(0, 0, 4)).toBeNull();
+});
+
 it("checks every duplicate bookmark but leaves unrelated text draggable", () => {
   const { session, b, take } = attached(
     [1, 2].map((id) => "<w:p>" + marker(id) + line + stop(id) + "</w:p>").concat("Other text"),

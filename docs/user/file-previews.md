@@ -279,11 +279,12 @@ the whole phrase in **Editing** mode. Drop whole paragraphs at the start of
 another paragraph to keep their formatting.
 
 Drop beside a link or form field. Dropping inside one could strip formatting,
-citations or footnotes, so Scient leaves the text in place. It also stops moves
-that would lose a discussion, break a bookmark or section, or accept a pending
-suggestion. A hidden bookmark may mark the target of a cross-reference. If
-another writer changes the document during a drag, check the selection and
-try again.
+citations or footnotes, so Scient leaves the text in place. Keep both ends
+of the drag outside multi-paragraph fields such as a generated bibliography.
+Scient also stops moves that would lose a discussion, break a bookmark or
+section, or accept a pending suggestion. A hidden bookmark may mark the target
+of a cross-reference. If another writer changes the document during a drag,
+check the selection and try again.
 
 On the formatting bar, **Insert** adds tables, images, footnotes, page breaks and other items.
 For a table, choose **Insert → Table**. Move toward the edge of the grid to expand it

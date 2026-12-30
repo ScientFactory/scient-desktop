@@ -121,6 +121,42 @@ function insideContainer(p: OoxmlParagraphNode, offset: number) {
   });
 }
 
+// A field that crosses a paragraph break has no atomic span in either
+// paragraph. Moving its result can leave an empty bibliography, or put
+// new text where the next refresh will overwrite it. Pair only complete
+// fields so an unmatched marker won't block the rest of the document.
+type ParagraphRange = readonly [start: number, end: number];
+const knownFields = new WeakMap<OoxmlPart, readonly ParagraphRange[]>();
+function longFieldsOf(part: OoxmlPart): readonly ParagraphRange[] {
+  const known = knownFields.get(part);
+  if (known) return known;
+  const fields: ParagraphRange[] = [];
+  const starts: number[] = [];
+  const order = paragraphOrderOfPart(part);
+  for (const [id, rank] of order) {
+    const p = paragraphIn(part, id);
+    if (!p) continue;
+    walkParagraphInline(
+      p.children,
+      0,
+      (node) => {
+        if (node.kind !== "run") return;
+        for (const child of node.children) {
+          if (child.kind !== "fldChar") continue;
+          const edge = attributeOf(child, "fldCharType");
+          if (edge === "begin") starts.push(rank);
+          if (edge !== "end") continue;
+          const start = starts.pop();
+          if (start !== undefined && start !== rank) fields.push([start, rank]);
+        }
+      },
+      { descendRevisions: true },
+    );
+  }
+  knownFields.set(part, fields);
+  return fields;
+}
+
 /** Check both the transferred selection and the editor's actual deletion,
  * which can also take an adjacent space or paragraph break. */
 export function textDrag(turn: Turn, before: WordPackage, selection: DragSelection) {
@@ -202,6 +238,11 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
         : (mark: Span) => contains({ start, end }, mark);
     const first = order.get(span.start.paragraphId)!;
     const last = order.get(span.end.paragraphId)!;
+    const target = order.get(span.drop.paragraphId)!;
+    if (
+      longFieldsOf(part).some(([a, b]) => (a <= last && first <= b) || (a <= target && target <= b))
+    )
+      return "Drag outside the Word field that spans these paragraphs.";
     for (const [id, rank] of order) {
       if (rank < first || rank > last) continue;
       const p = paragraphIn(part, id);
