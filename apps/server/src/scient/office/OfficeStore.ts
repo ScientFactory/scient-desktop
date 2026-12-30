@@ -247,6 +247,8 @@ export const makeOfficeStore = Effect.gen(function* () {
   /** Tells what happened, once the journal has it. An editor never knows more than the disk. */
   const publish = (open: OpenDocument) => {
     const isWritten = write(open);
+    // First, so that no editor hears its edit was taken while it still believes the file is saved.
+    tellStatus(open);
     while (open.news[0] !== undefined && (isWritten || open.news[0].kind === "word")) {
       const news = open.news.shift()!;
       if (news.kind === "answers") {
@@ -257,7 +259,6 @@ export const makeOfficeStore = Effect.gen(function* () {
         if (window === news.window && joining === null)
           Queue.offerUnsafe(queue, { _tag: "turn", word: JSON.stringify(news.word) });
     }
-    tellStatus(open);
     for (const client of open.clients) {
       if (client.joining === null) continue;
       if (isWritten) welcome(open, client);

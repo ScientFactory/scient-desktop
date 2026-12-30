@@ -2738,19 +2738,28 @@ function FilePreviewPanelContent({
   const sourcePending = relativePath !== null && pendingPaths.has(relativePath);
   const effectiveSourcePending = sourcePending || selectedFilePending;
   // SCIENT-FORK:START — a project Word file opens in its editor, unless this window chose to read or
-  // Settings → Labs turned Word editing off.
+  // Settings → Labs turned Word editing off. An open editor stays until its text is in the file.
   const wordHost = useServerConfigs().get(environmentId);
-  const canEditWord =
-    canWriteFiles &&
-    wordHost?.environment.capabilities.wordEditor === true &&
-    wordHost.settings.wordEditingEnabled;
-  const offersWordEditor = canEditWord && !isHostFile && isScientWordFile(relativePath);
+  const hostsWord = canWriteFiles && wordHost?.environment.capabilities.wordEditor === true;
+  const wordKey =
+    hostsWord && !isHostFile && isScientWordFile(relativePath)
+      ? JSON.stringify([environmentId, threadRef.threadId, cwd, relativePath])
+      : null;
+  const offersWordEditor = wordKey !== null && wordHost?.settings.wordEditingEnabled !== false;
   const [readsWord, setReadsWord] = useWindowPreference(
     "scient.readWordFiles",
     false,
     Schema.Boolean,
   );
-  const isProjectWord = offersWordEditor && !readsWord;
+  const wantsWordEditor = offersWordEditor && !readsWord;
+  /** Word files whose editor was opened here, and how often each was left for the reader. */
+  const [wordVisits, setWordVisits] = useState<
+    ReadonlyMap<string, { readonly open: boolean; readonly left: number }>
+  >(() => new Map());
+  const wordVisit = wordKey === null ? undefined : wordVisits.get(wordKey);
+  if (wantsWordEditor && !wordVisit?.open)
+    setWordVisits(new Map(wordVisits).set(wordKey!, { open: true, left: wordVisit?.left ?? 0 }));
+  const isProjectWord = wantsWordEditor || wordVisit?.open === true;
   const [officeModeSlot, setOfficeModeSlot] = useState<HTMLElement | null>(null);
   // SCIENT-FORK:END
   const runAfterPendingSave = usePendingSurfaceDeparture(
@@ -2760,6 +2769,25 @@ function FilePreviewPanelContent({
       ? { ...departureOptions, quietSurfaceIds: new Set([...quietMarkdownPaths, relativePath!]) }
       : departureOptions,
   );
+  // SCIENT-FORK:START
+  const leftWordEditor = useStableCallback((key: string, isChosen: boolean) => {
+    if (isChosen) setReadsWord(true);
+    // Editing was allowed again while the save was awaited.
+    else if (key === wordKey && wantsWordEditor) return;
+    setWordVisits((visits) =>
+      new Map(visits).set(key, { open: false, left: (visits.get(key)?.left ?? 0) + 1 }),
+    );
+  });
+  const leaveWordEditor = useStableCallback((key: string, isChosen: boolean) =>
+    runAfterPendingSave([relativePath!], () => leftWordEditor(key, isChosen)),
+  );
+  /** The Word file whose editor is open though this window should only read it by now. */
+  const retiringWord = isProjectWord && !wantsWordEditor ? wordKey : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings or another tab can end Word editing behind an open editor, which goes through the save barrier like Read.
+  useEffect(() => {
+    if (retiringWord !== null) leaveWordEditor(retiringWord, false);
+  }, [retiringWord, leaveWordEditor]);
+  // SCIENT-FORK:END
   const isMarkdownPreview = relativePath ? isMarkdownPreviewFile(relativePath) : false;
   const isRichMarkdown = relativePath ? isScientMarkdownDocumentPath(relativePath) : false;
   const isMarkdownDocument = isMarkdownPreview || isRichMarkdown;
@@ -4108,7 +4136,7 @@ function FilePreviewPanelContent({
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
           header={officeModeSlot} // SCIENT-FORK: the file that shows puts its Edit or Read button there.
-          scope={JSON.stringify([threadRef.threadId, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
+          scope={JSON.stringify([threadRef.threadId, hostsWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4253,7 +4281,7 @@ function FilePreviewPanelContent({
                     cwd={cwd}
                     relativePath={relativePath!}
                     onPendingChange={handlePendingChange}
-                    onRead={() => runAfterPendingSave([relativePath!], () => setReadsWord(true))}
+                    onRead={() => leaveWordEditor(wordKey!, true)}
                   />
                 </OfficeFileContext>
               </ScientSurfaceSuspense>
@@ -4306,10 +4334,11 @@ function FilePreviewPanelContent({
                 {/* SCIENT-FORK: a possible change remounts the preview only when the file changed;
                   a reload the reader asks for always does, so a failed preview can retry. */}
                 <ScientFileRevisionBoundary
-                  key={`${documentShelfKey}:${documentReloads}`}
+                  // SCIENT-FORK: a reader come back to from the Word editor starts from the file as it is now.
+                  key={`${documentShelfKey}:${documentReloads}:${wordVisit?.left ?? 0}`}
                   environmentId={environmentId}
                   resource={documentAsset.resource}
-                  refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
+                  refreshToken={`${workspaceMutationId}:${viewerRefreshKey}:${wordVisit?.left ?? 0}`}
                 >
                   <AttachmentFilePreview
                     name={relativePath.split(/[\\/]/).at(-1) || relativePath}

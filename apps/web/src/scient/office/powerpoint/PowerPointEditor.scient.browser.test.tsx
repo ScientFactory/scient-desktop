@@ -808,3 +808,80 @@ it("keeps an open editor when editing is turned off but its draft cannot be stor
     transaction.mockRestore();
   }
 });
+
+it("leaves only with what was typed while its draft was being stored", async () => {
+  const doc = { ...file, path: "Late.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  const title = page.getByRole("textbox", { name: "Title" });
+  await button("Edit Title").click();
+  await title.fill("first");
+  await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toHaveLength(1));
+  // The store of the draft waits, and everything after it fails.
+  const real = IDBDatabase.prototype.transaction;
+  const waiting = Promise.withResolvers<void>();
+  let stores = 0;
+  const transaction = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args: Parameters<typeof real>
+  ) {
+    if (args[1] !== "readwrite") return real.apply(this, args);
+    if (++stores > 1) throw new DOMException("Full", "QuotaExceededError");
+    const tx = real.apply(this, args);
+    let done: ((event: Event) => unknown) | null = null;
+    Object.defineProperty(tx, "oncomplete", {
+      set(next: typeof done) {
+        done = next;
+      },
+    });
+    tx.addEventListener("complete", (event) => void waiting.promise.then(() => done?.(event)));
+    return tx;
+  });
+  try {
+    await screen.rerender(view(true));
+    await vi.waitFor(() => expect(stores).toBe(1));
+    await title.fill("second");
+    waiting.resolve();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(
+        "Local recovery unavailable. Save to the project or download a copy before closing.",
+      );
+    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(title).toHaveValue("second");
+  } finally {
+    waiting.resolve();
+    transaction.mockRestore();
+  }
+});
+
+it("closes the choice of drafts when editing is turned off, and keeps them", async () => {
+  const doc = { ...file, path: "Choice.pptx" };
+  const key = officeReaderPlaceKey(doc);
+  const source = await example("before");
+  const revision = await officeRevision(new Uint8Array(source));
+  const parts = await openParts(source);
+  for (const id of ["one", "two"]) await drafts(key, { next: { id, revision, parts, index: 0 } });
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <PowerPointEditor file={doc} source={source} writable retire={retire} onClose={onClose} />
+  );
+  await using screen = await render(view(false), { router: false });
+  await expect.element(button("Back to slides")).toBeVisible();
+  await screen.rerender(view(true));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledExactlyOnceWith());
+  expect(await drafts(key)).toHaveLength(2);
+});

@@ -250,6 +250,9 @@ export class WordClient {
   }
   #opened(event: Extract<WordEvent, { readonly _tag: "opened" }>) {
     this.lost();
+    // What was on its way may be in the document now and not in the file. The next status tells.
+    const { isWaiting, status } = this.#view;
+    if (isWaiting && status !== null) this.#show({ status: { ...status, saved: false } });
     const { documentId, window, author } = event;
     if (event.file !== undefined) {
       this.#panel = undefined;

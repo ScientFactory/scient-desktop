@@ -216,6 +216,7 @@ const windowOn = Effect.fn("windowOn")(function* (
   const authors: string[] = [];
   /** What the server says does not arrive. */
   const hears = { nothing: false };
+  const events: OfficeEvent[] = [];
   let line: Fiber.Fiber<void, unknown> | null = null;
   const work = yield* Queue.unbounded<Effect.Effect<void>>();
   const connect: Effect.Effect<void> = Stream.suspend(() =>
@@ -223,6 +224,7 @@ const windowOn = Effect.fn("windowOn")(function* (
   ).pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => {
+        events.push(event);
         if (event._tag === "opened") authors.push(event.author);
         // Nobody hears an answer that the disk does not have.
         if ("seq" in event)
@@ -266,7 +268,7 @@ const windowOn = Effect.fn("windowOn")(function* (
     ),
   );
   yield* whenVisible(editor, () => editor.client.view().version !== null);
-  return { editor, authors, shelf, connect, cut, hears };
+  return { editor, authors, shelf, connect, cut, hears, events };
 });
 // The browser's turn uses Date for typing activity. Simulate a pause after
 // acknowledgement without replacing the server's timers or its filesystem.
@@ -1822,6 +1824,30 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
     );
 });
 
+describe("Word save status", () => {
+  it.live("says the file is behind before it answers the edit", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      NodeFS.writeFileSync(on.file, smallFile(["Dose"]));
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const { editor, events } = yield* windowOn(on, store, "ada");
+          yield* until(() => editor.client.view().status?.saved === true);
+          events.length = 0;
+          editor.type(0, "X");
+          yield* until(() => events.some(({ _tag }) => _tag === "answers"));
+          yield* until(() => textIn(on.file).includes("X"));
+          const isBehind = (event: OfficeEvent) => event._tag === "status" && !event.status.saved;
+          const holdsEdit = (event: OfficeEvent) =>
+            event._tag === "answers" && event.entries.some((entry) => entry.includes("effects"));
+          expect(events.findIndex(isBehind)).toBeGreaterThanOrEqual(0);
+          expect(events.findIndex(isBehind)).toBeLessThan(events.findIndex(holdsEdit));
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
+});
+
 describe("Word editing turned off", () => {
   it.live("refuses an agent's edit and undo, still reads, and changes nothing in the file", () =>
     Effect.gen(function* () {
@@ -1851,7 +1877,7 @@ describe("Word editing turned off", () => {
             off("scient_word_undo", { path, edit }),
           ])
             expect(yield* Effect.flip(Effect.asVoid(request))).toMatchObject({
-              message: expect.stringContaining("Settings → Labs → Word editing"),
+              message: expect.stringMatching(/This request changed nothing.*earlier request may/u),
             });
           expect(NodeFS.readFileSync(on.file)).toEqual(before);
         }).pipe(Effect.scoped),

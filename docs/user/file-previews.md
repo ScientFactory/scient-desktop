@@ -270,8 +270,8 @@ not yet relocate an already open file automatically.
 Open a project Word file (`.docx`) to edit it in the side panel. Changes save automatically.
 To only read it, choose **Read** in the file header. Word files then open in the reader until you
 choose **Edit**. To turn editing off, use **Settings → Labs → Word editing** or **PowerPoint
-editing**. Files still open in the reader. Agents can read Word files but cannot change them with
-Scient's Word editor.
+editing**. Files still open in the reader. A document that is open for editing closes once its
+changes are safe. Agents can read Word files but cannot change them with Scient's Word editor.
 
 Beside the filename, choose **Editing**, **Suggesting** or **Viewing**. The speech bubble
 shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scroll to zoom.

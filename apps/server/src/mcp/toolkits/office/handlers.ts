@@ -74,7 +74,7 @@ const editingAllowed = Effect.gen(function* () {
   if (!wordEditingEnabled)
     return yield* new ScientOfficeToolError({
       message:
-        "Nothing was changed. Word editing is turned off on this machine in Settings → Labs → Word editing. Tell the user, who can turn it on.",
+        "This request changed nothing. Word editing is turned off on this machine in Settings → Labs → Word editing. Tell the user, who can turn it on. If you sent it before and got no answer, read the document: the earlier request may have been done.",
     });
 });
 

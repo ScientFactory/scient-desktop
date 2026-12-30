@@ -283,7 +283,8 @@ function WordEditor(props: {
   const { opened, status, drafts, isWaiting, isKept, refused, hasUnread, problem } =
     useSyncExternalStore(word.subscribe, word.view);
   useAtomMount(officeLine({ environmentId, input: { cwd, path, clientId } }));
-  const pending = isWaiting || drafts.length > 0 || status?.saved === false;
+  // A document that never opened here holds nothing of this window.
+  const pending = opened !== null && (isWaiting || drafts.length > 0 || status?.saved === false);
   const announce = useEffectEvent((value: boolean) => address.onPendingChange(path, value));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register pending Word edits with the panel's rename and departure guards until saved or unmounted.
   useEffect(() => {

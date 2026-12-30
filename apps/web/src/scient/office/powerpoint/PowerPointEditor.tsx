@@ -184,6 +184,13 @@ export default function PowerPointEditor(props: Props) {
       live = false;
     };
   }, [source, key]);
+  // Nothing was typed yet before a draft is open; the stored ones stay.
+  const isEditing = !failed && !!start && (start.recovery.length < 2 || !!chosen);
+  const leave = useEffectEvent(() => props.onClose());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Settings can turn editing off before the editor is open.
+  useEffect(() => {
+    if (props.retire && !isEditing) leave();
+  }, [props.retire, isEditing]);
   if (failed)
     return (
       <div role="alert" className="m-auto max-w-sm space-y-3 p-5 text-sm">
@@ -711,15 +718,19 @@ function Editor({
   useEffect(() => {
     if (!retire || saving || loadingPicture) return;
     let live = true;
-    void writeDraft(owner.current).then(
-      () => {
-        if (live) retired();
-      },
-      // The notice asks to save or download. Read then leaves as usual.
-      () => {
-        if (live) setStorageFailed(true);
-      },
-    );
+    const store = async () => {
+      let stored: Draft | undefined;
+      // Typing goes on meanwhile: only the draft as it is now may be left behind.
+      do {
+        stored = owner.current;
+        await writeDraft(stored);
+      } while (live && owner.current !== stored);
+      if (live) retired();
+    };
+    // The notice asks to save or download. Read then leaves as usual.
+    void store().catch(() => {
+      if (live) setStorageFailed(true);
+    });
     return () => {
       live = false;
     };

@@ -2,7 +2,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { queueRender } from "@pierre/diffs";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -199,8 +199,13 @@ vi.mock(import("~/browser/openFileInPreview"), async (original) => {
   };
 });
 // The Word engine compiles a large WebAssembly bundle; these tests only need the URL it loads.
+// Like the real reader, it stays open behind another view of the panel.
 vi.mock(import("./OfficeFilePreview"), () => ({
-  OfficeFilePreview: ({ src }: { src: string }) => <div data-testid="office-preview">{src}</div>,
+  OfficeFilePreview: function ReaderStandIn({ src }: { src: string }) {
+    const place = useShelfPlace();
+    useEffect(() => place?.keep({ hide: () => true, show: () => {} }), [place]);
+    return <div data-testid="office-preview">{src}</div>;
+  },
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
@@ -263,6 +268,7 @@ vi.mock(import("~/scient/fileSurfaces/latexSurfaceImports"), async (original) =>
 }));
 
 import FilePreviewPanel from "./FilePreviewPanel";
+import { useShelfPlace } from "~/scient/documentShelf/ScientDocumentShelf";
 import { OfficeModeButton } from "~/scient/office/OfficeModeButton";
 import { PanelFilesLayout } from "~/scient/rightPanel/PanelFilesColumn";
 import { ScientRightPanelContent } from "~/scient/rightPanel/ScientRightPanelContent";
@@ -1135,7 +1141,7 @@ describe("reading and editing a project Word file", () => {
     using _settings = setup();
     state.wordEditing = true;
     state.assetUrl = word;
-    const screen = await render(sized(filePreview("report.docx")));
+    await using screen = await render(sized(filePreview("report.docx")));
     const editor = screen.getByTestId("word-editor");
     const reader = screen.getByTestId("office-preview");
     const button = (name: string) => screen.getByRole("button", { name, exact: true });
@@ -1150,10 +1156,93 @@ describe("reading and editing a project Word file", () => {
     expect(button("Read").query()).toBeNull();
 
     await screen.rerender(sized(filePreview("other.docx")));
-    await expect.element(reader).toBeVisible();
+    // The first file's reader stays behind it, hidden.
+    await expect.element(reader.last()).toBeVisible();
     await button("Edit").click();
     await expect.element(editor).toBeVisible();
-    await screen.unmount();
+  });
+
+  it.each(["Labs", "another tab"])(
+    "keeps an open editor until its text is saved when %s ends Word editing",
+    async (from) => {
+      using _settings = setup();
+      state.wordEditing = true;
+      state.assetUrl = word;
+      await using screen = await render(sized(filePreview("report.docx")));
+      const editor = screen.getByTestId("word-editor");
+      const button = (name: string) => screen.getByRole("button", { name, exact: true });
+      await button("Type").click();
+      const typedIn = editor.element();
+      if (from === "Labs") state.wordEditing = false;
+      else {
+        localStorage.setItem("scient.readWordFiles", "true");
+        window.dispatchEvent(new StorageEvent("storage", { key: "scient.readWordFiles" }));
+      }
+      await screen.rerender(sized(filePreview("report.docx")));
+      // The same editor, not a new one that lost what was typed.
+      expect(editor.element()).toBe(typedIn);
+      expect(screen.getByTestId("office-preview").query()).toBeNull();
+      await button("Saved").click();
+      await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+      expect(button("Edit").query() !== null).toBe(from === "another tab");
+    },
+  );
+
+  it("leaves the view of another file alone when Word editing is turned off", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.assetUrl = word;
+    await using screen = await render(sized(filePreview("deck.pptx")));
+    const deck = screen.getByTestId("office-preview");
+    await expect.element(deck).toBeVisible();
+    const shown = deck.element();
+    state.wordEditing = false;
+    await screen.rerender(sized(filePreview("deck.pptx")));
+    expect(deck.element()).toBe(shown);
+  });
+
+  it("reads the file anew after editing, without waiting for a file notification", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    localStorage.setItem("scient.readWordFiles", "true");
+    const revisions = new Map<string | null | undefined, string>();
+    let onDisk = "v1";
+    state.assetUrlForRevision = (token) => {
+      // As the real cache: one answer for each token.
+      const fileRevision = revisions.get(token) ?? onDisk;
+      revisions.set(token, fileRevision);
+      return { _tag: "Success", url: `/assets/${fileRevision}`, expiresAt: 1e15, fileRevision };
+    };
+    await using screen = await render(sized(filePreview("report.docx")));
+    const reader = screen.getByTestId("office-preview");
+    const button = (name: string) => screen.getByRole("button", { name, exact: true });
+    // Each opened reader fetches its file by a link of its own.
+    await expect.element(reader).toHaveTextContent("/assets/report.docx?mint=1");
+    await button("Edit").click();
+    await expect.element(screen.getByTestId("word-editor")).toBeVisible();
+    onDisk = "v2";
+    await button("Read").click();
+    await expect.element(reader).toHaveTextContent("/assets/report.docx?mint=2");
+  });
+
+  it("goes to the reader when the browser has no room for the choice", async () => {
+    using _settings = setup();
+    state.wordEditing = true;
+    state.assetUrl = word;
+    await using screen = await render(sized(filePreview("report.docx")));
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await screen.getByRole("button", { name: "Read", exact: true }).click();
+      await expect.element(screen.getByTestId("office-preview")).toBeVisible();
+    } finally {
+      full.mockRestore();
+      report.mockRestore();
+    }
+    // Forgets the choice this tab still holds.
+    await screen.getByRole("button", { name: "Edit", exact: true }).click();
   });
 
   it.each([
