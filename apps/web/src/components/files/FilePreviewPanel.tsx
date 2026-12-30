@@ -160,7 +160,7 @@ import {
 } from "~/scient/media/mediaUnavailableReason"; // SCIENT-FORK
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
-import { useClientSettings } from "~/hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 // SCIENT-FORK:START — the file list's state moved to usePanelFilesOpen
 import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
@@ -2748,6 +2748,8 @@ function FilePreviewPanelContent({
     useServerConfigs().get(environmentId)?.environment.capabilities.wordEditor === true;
   const canEditWord = canWriteFiles && supportsWord;
   const isProjectWord = canEditWord && !isHostFile && isScientWordFile(relativePath);
+  const excelEditing = useEnvironmentSettings(environmentId, (one) => one.excelEditingEnabled);
+  const canEditSheets = canWriteFiles && excelEditing;
   // SCIENT-FORK:END
   const {
     automaticRefreshUnavailable,
@@ -4086,7 +4088,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
-          scope={JSON.stringify([threadRef.threadId, canWriteFiles, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
+          scope={JSON.stringify([threadRef.threadId, canEditSheets, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4201,9 +4203,8 @@ function FilePreviewPanelContent({
                 loadingMayOpenEditor,
               )
             )
-          ) : // SCIENT-FORK:START — a project workbook opens to be edited; only in development for now
-          import.meta.env.DEV &&
-            canWriteFiles &&
+          ) : // SCIENT-FORK:START — a project workbook opens to be edited where Labs → Excel editing is on
+          canEditSheets &&
             !isHostFile &&
             relativePath &&
             absolutePath &&

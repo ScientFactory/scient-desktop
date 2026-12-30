@@ -154,7 +154,8 @@ serveWorker<SheetMethods>({
 
     if (!context) return undefined;
 
-    paintFrame(context, drawn, { ratio: input.ratio, origin: input.offset });
+    const editing = opened.session !== undefined; // SCIENT-FORK
+    paintFrame(context, drawn, { ratio: input.ratio, origin: input.offset, editing });
 
     const bitmap = surface.transferToImageBitmap();
     const grid = drawn.list.grid;

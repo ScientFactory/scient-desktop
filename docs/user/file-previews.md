@@ -28,9 +28,6 @@ a column header to sort. In a CSV, TSV, Parquet file or SQL data view, use
 open a table-like variable from
 **Variables** to inspect it in the same grid.
 
-In a workbook, drag the edge of a column heading to see more of the column. The file
-keeps its own widths.
-
 When a table has a preview limit, the banner says which rows or columns are
 available. Hover over a type name in the grid or profile to see the source's
 type label.
@@ -53,6 +50,21 @@ shown in its summary. Use **Cancel** to stop a profile in progress.
 - **At least** means the profile reached its limit for tracking distinct
   values or shortened long values. Common values can be limited to the
   tracked values.
+
+## Edit an Excel workbook
+
+Excel editing is experimental and off by default. Work on a copy of any workbook you can't
+replace. Turn on **Settings → Labs → Excel editing**, then open a project `.xlsx` file and
+choose **Edit** above it. **Read** brings back the table. Scient remembers your choice for Excel files.
+
+Type, paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
+Unsaved edits stay on this computer when you choose **Read**, close the file or turn the
+setting off. They are there again the next time you choose **Edit**. If the file changed in the
+meantime, Scient asks whether to keep or discard them.
+
+Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
+out the next time you open the workbook there. New column widths aren't saved. Formulas that fill
+several cells at once can't be entered yet.
 
 ## Save and reuse a data view
 

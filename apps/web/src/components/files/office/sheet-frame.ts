@@ -150,7 +150,11 @@ export function chartFonts(
 export function paintFrame(
   context: OffscreenCanvasRenderingContext2D,
   frame: Frame,
-  input: { readonly ratio: number; readonly origin: { readonly x: number; readonly y: number } },
+  input: {
+    readonly ratio: number;
+    readonly origin: { readonly x: number; readonly y: number };
+    readonly editing?: boolean; // SCIENT-FORK
+  },
 ) {
   const ratio = input.ratio;
   const origin = input.origin;
@@ -160,8 +164,8 @@ export function paintFrame(
   const tiled = frame.tiles.length > 1;
   const text = tiled ? new OffscreenCanvas(context.canvas.width, context.canvas.height) : undefined;
   const textContext = text?.getContext("2d");
-  // SCIENT-FORK: Hebrew and Arabic cells read from the right.
-  for (const one of [context, textContext]) if (one) drawInReadingOrder(one);
+  // SCIENT-FORK: in the editor, Hebrew and Arabic cells read from the right.
+  if (input.editing) for (const one of [context, textContext]) if (one) drawInReadingOrder(one);
   const columns = bands(frame.panes.width, frame.behind.x);
   const rows = bands(frame.panes.height, frame.behind.y);
   const parts = frame.tiles.flatMap((tile) =>
