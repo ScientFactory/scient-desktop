@@ -12,10 +12,13 @@ import {
 } from "./lines.ts";
 import {
   checkEnd,
+  lineMoves,
   type MovedCell,
   movedColumns,
   movedFormulas,
+  movedPoint,
   movedRows,
+  stays,
   withFormulas,
 } from "./moveCells.ts";
 import {
@@ -39,7 +42,17 @@ import {
 import { lostColumns, movedTable, type NewCell, usesLost } from "./moveTables.ts";
 import { definitionsIn, workbookNames } from "./names.ts";
 import type { WorkbookPackage } from "./package.ts";
-import { boxOf, type CellBox, inBox, lastCol, lastRow, parseBox } from "./refs.ts";
+import {
+  boxOf,
+  type CellBox,
+  cellName,
+  type CellPoint,
+  inBox,
+  lastCol,
+  lastRow,
+  parseBox,
+  parseCell,
+} from "./refs.ts";
 import { fileSheet, type FileSheet, holdsFormulas, pointKey } from "./results.ts";
 import { remade, rewritten, type Visit } from "./rewrite.ts";
 import { placedRows, splice } from "./sheetCells.ts";
@@ -111,15 +124,17 @@ export function moveLines(
     return movedFormula(text, change, place);
   };
   const move = (text: string, place: FormulaPlace) => moveText(text, place).text;
-  const changed: { sheet: number; cell: MovedCell }[] = [];
+  const changed: ChangedCell[] = [];
 
   for (const [index, { part }] of source.sheets.entries()) {
     const own = index === change.sheet;
     const place = { sheet: target.name, own };
     const text = source.text(part);
     const file: FileSheet = fileSheet(source, part, []);
-    const { texts, cells } = movedFormulas(file, change, place, moveText);
-    for (const cell of cells) changed.push({ sheet: index, cell });
+    const { texts, cells } = movedFormulas(file, own ? lineMoves(change) : stays, (formula) =>
+      moveText(formula, place),
+    );
+    for (const cell of cells) changed.push({ sheet: index, to: index, cell });
     const added: (readonly NewCell[])[] = [];
     for (const table of source.linked(part, "/table"))
       if (own) {
@@ -147,6 +162,7 @@ export function moveLines(
         const before = { at, text: "", box: boxOf(at) };
         changed.push({
           sheet: index,
+          to: index,
           cell: { ...formula, text: content.text, before, at, other: true },
         });
       }
@@ -157,9 +173,14 @@ export function moveLines(
     const next = ordered(rewrittenPart(base, visit));
     if (next !== text) parts.set(part, next);
   }
-  moveObjects(source, target.part, change, parts, (text) =>
-    move(text, { sheet: target.name, own: false }),
+  moveDrawings(
+    source,
+    parts,
+    (text) => move(text, { sheet: target.name, own: false }),
+    new Set(source.linked(target.part, "/drawing")),
+    (text, anchor) => movedAnchor(text, anchor, change),
   );
+  moveNotes(source, target.part, parts, (cell) => movedPoint(change, cell));
   parts.set(
     source.workbookPart,
     recalculated(
@@ -167,10 +188,38 @@ export function moveLines(
     ),
   );
 
+  return written(source, parts, changed, excels, (first, last, box) => {
+    if (change.sheet < first || change.sheet > last) return { sheet: first, box };
+    const moved = first === last && staysWhole(change, box) ? movedBox(change, box) : undefined;
+    return moved && { sheet: first, box: moved };
+  });
+}
+
+/** Where a formula was and is, and what is known about its result. */
+export interface ChangedCell {
+  readonly sheet: number;
+  readonly to: number;
+  readonly cell: MovedCell;
+}
+/** Where the same cells of these sheets are now, or nothing when some are others. */
+type Follow = (
+  first: number,
+  last: number,
+  box: CellBox,
+) => { readonly sheet: number; readonly box: CellBox } | undefined;
+
+/** The file with these parts, without the results that may be others now. */
+export function written(
+  source: WorkbookPackage,
+  parts: Map<string, string>,
+  changed: readonly ChangedCell[],
+  excels: ReadonlySet<string>,
+  follow: Follow,
+): MovedLines {
   const [rest, all] = withoutChain(source, parts);
   const files = new Map([...all].filter(([part, text]) => text !== textIn(source, part)));
   const next: WorkbookPackage = { ...rest, text: (part) => files.get(part) ?? rest.text(part) };
-  const stale = withoutResults(source, next, change, changed, excels, files);
+  const stale = withoutResults(source, next, follow, changed, excels, files);
   return { bytes: rebuild(rest, files), stale };
 }
 
@@ -180,7 +229,7 @@ const textIn = (source: WorkbookPackage, part: string) =>
   source.parts.has(part) ? source.text(part) : undefined;
 
 /** Refuses what cannot be moved along yet, before anything is. */
-function checkMovable(source: WorkbookPackage, part: string, name: string): void {
+export function checkMovable(source: WorkbookPackage, part: string, name: string): void {
   const text = source.text(part);
   const root = rootElement(text);
   if (root.name !== "worksheet") throw new CannotMove("unknown", root.name);
@@ -310,22 +359,25 @@ function sheetVisit(
   return visit;
 }
 
-/** Charts, pictures and notes. */
-function moveObjects(
+/** What charts and shapes take from cells. `anchored` is for those that lie on the changed sheet. */
+export function moveDrawings(
   source: WorkbookPackage,
-  sheet: string,
-  change: LineChange,
   parts: Map<string, string>,
   move: (text: string) => string,
+  here: ReadonlySet<string> = new Set(),
+  anchored?: (text: string, anchor: XmlElement) => string,
 ): void {
-  const here = new Set(source.linked(sheet, "/drawing"));
   for (const part of source.parts.keys()) {
     if (!/\.xml$/i.test(part) || source.sheets.some((one) => one.part === part)) continue;
     if (!/\/(?:drawings|charts|chartsheets)\//i.test(`/${part}`) && !here.has(part)) continue;
     const text = source.text(part);
     const next = rewrittenPart(text, (one) => {
-      if (here.has(part) && (one.name === "twoCellAnchor" || one.name === "oneCellAnchor")) {
-        const anchor = movedAnchor(text, one, change);
+      if (
+        anchored &&
+        here.has(part) &&
+        (one.name === "twoCellAnchor" || one.name === "oneCellAnchor")
+      ) {
+        const anchor = anchored(text, one);
         return rewrittenPart(anchor, linkedText(anchor, move));
       }
       if (one.name === "f" || one.name === "sqref")
@@ -334,6 +386,15 @@ function moveObjects(
     });
     if (next !== text) parts.set(part, next);
   }
+}
+
+/** The notes of a sheet, which go with their cells. */
+export function moveNotes(
+  source: WorkbookPackage,
+  sheet: string,
+  parts: Map<string, string>,
+  to: (cell: CellPoint) => CellPoint | undefined,
+): void {
   for (const [type, name] of [
     ["/comments", "comment"],
     ["/threadedComment", "threadedComment"],
@@ -342,15 +403,19 @@ function moveObjects(
       const text = source.text(part);
       parts.set(
         part,
-        rewrittenPart(text, (one) =>
-          one.name === name ? movedPlace(text, one, change) : undefined,
-        ),
+        rewrittenPart(text, (one) => {
+          if (one.name !== name) return undefined;
+          const cell = parseCell(one.attributes.get("ref") ?? "");
+          if (!cell) throw new CannotMove("unknown", name);
+          const next = to(cell);
+          return next ? remade(text, one, { ref: cellName(next) }) : "";
+        }),
       );
     }
   for (const part of source.linked(sheet, "/vmlDrawing")) {
     let text: string;
     try {
-      text = movedNotes(source.text(part), change);
+      text = movedNotes(source.text(part), to);
     } catch (error) {
       if (error instanceof CannotMove) throw error;
       throw new CannotMove("unknown", part);
@@ -392,39 +457,36 @@ function movedNames(
 function withoutResults(
   source: WorkbookPackage,
   next: WorkbookPackage,
-  change: LineChange,
-  cells: readonly { readonly sheet: number; readonly cell: MovedCell }[],
+  follow: Follow,
+  cells: readonly ChangedCell[],
   excels: ReadonlySet<string>,
   files: Map<string, string>,
 ): ReadonlySet<string> {
   const [before, after] = [workbookNames(source), workbookNames(next)];
   const sheets = source.sheets.map(({ name }) => name.toLowerCase());
   const asked = definitionsIn(source).some(asksPlace);
-  const same = (sheet: number, cell: MovedCell) => {
+  const same = ({ sheet, to, cell }: ChangedCell) => {
     if (cell.other) return false;
     if (!cell.names) return true;
     if (asked) return false;
     const [was, is] = [
       formulaUses(cell.before.text, undefined, before(sheet)),
-      formulaUses(cell.text, undefined, after(sheet)),
+      formulaUses(cell.text, undefined, after(to)),
     ];
     if (was.unknown || is.unknown || was.cells.length !== is.cells.length) return false;
-    const on = (name: string | undefined) =>
-      name === undefined ? sheet : sheets.indexOf(name.toLowerCase());
+    const on = (name: string | undefined, own: number) =>
+      name === undefined ? own : sheets.indexOf(name.toLowerCase());
     return was.cells.every((one, index) => {
-      const now = is.cells[index]?.box;
-      if (!now) return false;
-      const [first, last] = [on(one.sheet), on(one.last ?? one.sheet)];
-      if (change.sheet < Math.min(first, last) || change.sheet > Math.max(first, last))
-        return equalBox(one.box, now);
-      const moved = movedBox(change, one.box);
-      if (first !== last || !moved) return false;
-      return staysWhole(change, one.box) && equalBox(moved, now);
+      const now = is.cells[index];
+      const ends = [on(one.sheet, sheet), on(one.last ?? one.sheet, sheet)];
+      const went = follow(Math.min(...ends), Math.max(...ends), one.box);
+      if (!now || !went || !equalBox(went.box, now.box)) return false;
+      return one.last !== undefined || went.sheet === on(now.sheet, to);
     });
   };
   const wrong = new Set(
-    cells.flatMap(({ sheet, cell }) =>
-      same(sheet, cell) ? [] : [nodeKey({ sheet, box: boxOf(cell.at) })],
+    cells.flatMap((one) =>
+      same(one) ? [] : [nodeKey({ sheet: one.to, box: boxOf(one.cell.at) })],
     ),
   );
   if (wrong.size === 0) return wrong;
@@ -437,9 +499,9 @@ function withoutResults(
   ).reached(starts, () => false);
   const stale = new Set([...wrong, ...[...reached].map(nodeKey)]);
   const left = new Set(
-    cells.flatMap(({ sheet, cell }) =>
+    cells.flatMap(({ sheet, to, cell }) =>
       excels.has(nodeKey({ sheet, box: boxOf(cell.before.at) }))
-        ? [nodeKey({ sheet, box: boxOf(cell.at) })]
+        ? [nodeKey({ sheet: to, box: boxOf(cell.at) })]
         : [],
     ),
   );

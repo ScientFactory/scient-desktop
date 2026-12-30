@@ -974,7 +974,7 @@ function SpreadsheetGrid(props: {
       // SCIENT-FORK:END
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
-        return;
+        return false; // SCIENT-FORK: cells are only cut once they are copied
       }
       const failed = () => {
         if (!controller.signal.aborted)
@@ -986,7 +986,7 @@ function SpreadsheetGrid(props: {
         const read = () => engine.call("copy", { sheet, range: selected, cut });
         const { mark, whole } = editing.copying(sheet, selected, cut, read);
         void copyCells(root.ownerDocument, mark, whole).catch(failed);
-        return;
+        return true;
       }
       // SCIENT-FORK:END
       void engine
@@ -996,6 +996,7 @@ function SpreadsheetGrid(props: {
           return writeTextToClipboard(text);
         })
         .catch(failed);
+      return true; // SCIENT-FORK
     };
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
     const offer = (anchorLeft: number | null) => {
@@ -1186,6 +1187,7 @@ function SpreadsheetGrid(props: {
             : { axis: "column", at: found.cell.col };
         },
         asking: () => (quote.current ? offer : undefined),
+        copy,
         select: (next) => {
           select("anchor" in next ? next : at(next));
           // Whole rows and columns begin at the edge, which is no reason to scroll there.

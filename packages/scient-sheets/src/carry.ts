@@ -1,3 +1,4 @@
+import { changesFile } from "./blocks.ts";
 import type { SheetBook } from "./book.ts";
 import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
@@ -72,7 +73,7 @@ export function carry(
   const since = sinceSaved(commands, saved);
   // What the file had when these were made is not known, so nothing tells what they changed. Or they moved rows or
   // columns, and which lines of the changed file these are is not sure.
-  if (!known || since.some(({ kind }) => kind === "insert" || kind === "remove")) {
+  if (!known || since.some(changesFile)) {
     const cells = since.map((command) => {
       const title = "sheet" in command ? before.sheets[command.sheet]?.name : undefined;
       return `${title ?? ""}!${placeOf(command)}`;

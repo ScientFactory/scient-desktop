@@ -109,7 +109,7 @@ const sameAcross = (axis: LineChange["axis"], a: CellBox, b: CellBox) => {
 };
 
 /** The element with these texts in place of those of the formulas in it, in order. */
-function withTexts(
+export function withTexts(
   source: string,
   element: XmlElement,
   inside: readonly XmlElement[],
@@ -126,7 +126,7 @@ function withTexts(
 }
 
 /** All elements with one of these names, however deep. */
-function* within(
+export function* within(
   source: string,
   parent: XmlElement,
   names: ReadonlySet<string>,

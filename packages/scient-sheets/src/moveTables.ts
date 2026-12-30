@@ -39,7 +39,7 @@ interface TableShape {
   readonly columns: readonly XmlElement[];
 }
 
-function shapeOf(source: string): TableShape {
+export function shapeOf(source: string): TableShape {
   const root = rootElement(source);
   const { attributes } = root;
   const box = parseBox(attributes.get("ref") ?? "");

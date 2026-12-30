@@ -62,7 +62,8 @@ Type in a cell or in the bar above the grid, which shows the selected cell's for
 While you write a formula, click or drag over cells to put them in it, also on another sheet.
 Right-click a cell or the heading of a row or column to add or delete rows and columns. Formulas,
 charts and tables follow, and Scient refuses when it can't move something in the workbook.
-Paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
+Cut, paste, fill and undo as in Excel, then choose **Save**. Formulas follow the cells you cut and
+paste. Scient writes to the same file.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
 off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays
 open and says so. To go on with stored edits, choose **Recover edits**, or open the file again. If
@@ -70,7 +71,7 @@ the file changed in the meantime, Scient asks whether to keep or discard them.
 
 Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
 out the next time you open the workbook there. New column widths aren't saved. Formulas that fill
-several cells at once can't be entered yet. Cells can't be cut yet.
+several cells at once can't be entered yet.
 
 ## Save and reuse a data view
 
