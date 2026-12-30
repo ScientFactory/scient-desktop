@@ -505,7 +505,8 @@ function CellEditor(props: {
             if (typing) return;
             event.preventDefault();
             const text = event.clipboardData.getData("text/plain");
-            if (text !== "") void paste(text, copiedMark(event.clipboardData));
+            const mark = copiedMark(event.clipboardData);
+            if (text !== "" || mark !== "") void paste(text, mark);
           }}
         />
         {items.length > 0 && !typing ? (

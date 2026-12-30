@@ -49,6 +49,18 @@ it("offers the other readings of every column that was pasted, also to the keybo
   expect(document.activeElement).toBe(field);
 });
 
+it("copies what was there, though it is deleted right after", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}{Delete}");
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  await until(() => expect(cell("B3")?.textContent).toBe(""));
+  await userEvent.keyboard("{ArrowDown}{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(cell("B4")?.textContent).toBe("302"));
+});
+
 it("writes down what is typed with every key, until it is entered or given up", async () => {
   await using sheet = await openSheet();
   const { root, grid } = sheet;

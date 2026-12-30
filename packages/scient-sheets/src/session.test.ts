@@ -413,11 +413,11 @@ describe("cells for another workbook", () => {
   };
   const from1904 = makeWorkbook(
     {
-      S: `<sheetData><row r="1">${numberCell("A1", 1.23456, 1)}${textCell("B1", "+972501234567")}${numberCell("C1", 44623, 2)}${numberCell("D1", 0.5, 3)}<c r="E1" t="e"><v>#N/A</v></c><c r="F1"><f>A1*2</f><v>2.46912</v></c><c r="G1" t="b"><v>1</v></c></row></sheetData>`,
+      S: `<sheetData><row r="1">${numberCell("A1", 1.23456, 1)}${textCell("B1", "+972501234567")}${numberCell("C1", 44623, 2)}${numberCell("D1", 0.5, 3)}<c r="E1" t="e"><v>#N/A</v></c><c r="F1"><f>A1*2</f><v>2.46912</v></c><c r="G1" t="b"><v>1</v></c><c r="H1"><f>IF(G1,"","no")</f><v></v></c></row></sheetData>`,
     },
     { parts: styles, properties: '<workbookPr date1904="1"/>' },
   );
-  const box = parseBox("A1:G1")!;
+  const box = parseBox("A1:H1")!;
 
   it("have all their digits, the same day and no formula", () => {
     const source = open(from1904);
@@ -430,8 +430,8 @@ describe("cells for another workbook", () => {
         given.rows.map((row) => [...row]),
       ).ok,
     ).toBe(true);
-    const cells = ["M5", "N5", "O5", "P5", "Q5", "R5", "S5"];
-    const values = [1.23456, "+972501234567", 46085, 0.5, "#N/A", 2.46912, true];
+    const cells = ["M5", "N5", "O5", "P5", "Q5", "R5", "S5", "T5"];
+    const values = [1.23456, "+972501234567", 46085, 0.5, "#N/A", 2.46912, true, ""];
     expect(cells.map(book.value)).toEqual(values);
     expect([book.shown("M5"), book.shown("P5")]).toEqual(["1.23", "12:00:00"]);
     expect(book.saved("N5").xml).toContain(">+972501234567</t>");
@@ -447,7 +447,28 @@ describe("cells for another workbook", () => {
   it("are not given while Excel still has to work one out", () => {
     const source = open(from1904);
     source.type("F1", '=COUNTIF(A1:B1,">1")');
-    expect(source.session.values(0, box)).toEqual({ missing: "F1" });
+    expect(source.session.values(0, box)).toMatchObject({ refused: { cell: "F1" } });
+  });
+
+  it("are not given as days where only some numbers show as one", () => {
+    const format = { kind: "custom", pattern: "[>=40000]yyyy-mm-dd;0.00" } as const;
+    const source = open(from1904);
+    expect(reasons(source.set("A5", [[{ number: 37.5, format }]]))[0]).toContain("count days");
+    const book = open();
+    book.set("M5", [[{ number: 37.5, format }]]);
+    expect(book.session.values(0, parseBox("M5:M5")!)).toEqual({
+      rows: [[{ number: 37.5, format }]],
+    });
+  });
+
+  it("are not changed into what a list has", () => {
+    const list = makeWorkbook({
+      S: `<sheetData><row r="1">${numberCell("J1", 1.23456, 3)}${numberCell("K1", 1.23)}</row></sheetData><dataValidations count="2"><dataValidation type="list" showErrorMessage="1" sqref="A1"><formula1>$J$1:$J$1</formula1></dataValidation><dataValidation type="list" showErrorMessage="1" sqref="A2"><formula1>$J$1:$K$1</formula1></dataValidation></dataValidations>`,
+    });
+    const book = open(list);
+    expect(reasons(book.set("A1", [[{ number: 1.23 }]]))).toHaveLength(1);
+    book.set("A2", [[{ number: 1.23 }]]);
+    expect(book.value("A2")).toBe(1.23);
   });
 });
 

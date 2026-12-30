@@ -58,11 +58,17 @@ export function ScientSheetSurface(props: {
     // Opened again while hidden, it would not count as one of the documents the shelf keeps.
     if (hidden || url === undefined || !document.current) return;
     const controller = new AbortController();
-    void fetch(url, { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) return;
+    const { signal } = controller;
+    void document.current
+      .look(async () => {
+        if (signal.aborted) return undefined;
+        const response = await fetch(url, { signal, cache: "no-store" });
+        if (!response.ok) return undefined;
         const now = await officeRevision(new Uint8Array(await response.arrayBuffer()));
-        if (!controller.signal.aborted && document.current?.noticed(now)) reopen("ask");
+        return signal.aborted ? undefined : now;
+      })
+      .then((changed) => {
+        if (changed && !signal.aborted) reopen("ask");
       })
       .catch(() => undefined);
     return () => controller.abort();

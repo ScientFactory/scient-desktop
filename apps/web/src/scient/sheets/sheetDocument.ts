@@ -31,6 +31,7 @@ import {
 import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
+import { readMark, writeMark } from "./sheetMark";
 import { type Entry, type TypingNote, typingNotes } from "./typingNotes";
 
 type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
@@ -816,7 +817,7 @@ export class SheetDocument {
         : this.engine?.call("snapshot", { sheet, box }).catch(() => undefined);
     this.copied = { mark, sheet, box, cells, changed: false };
     const values = await this.engine?.call("values", { sheet, box }).catch(() => undefined);
-    return JSON.stringify({ mark, ...values });
+    return writeMark({ mark, ...values });
   }
   /**
    * What the clipboard's mark says was copied: cells of this workbook, with what they held if they were edited since,
@@ -825,19 +826,16 @@ export class SheetDocument {
    */
   async source(marked: string): Promise<Copied | undefined> {
     if (marked === "") return undefined;
-    const { mark, rows, missing } = JSON.parse(marked) as { readonly mark: string } & Partial<
-      Record<"rows", readonly (readonly SetValue[])[]> & Record<"missing", string>
-    >;
+    const { mark, rows, refused } = readMark(marked) ?? {};
     const { copied } = this;
-    if (copied?.mark === mark) {
+    if (copied && copied.mark === mark) {
       while (this.running.size > 0) await Promise.all(this.running);
       const from = { sheet: copied.sheet, box: copied.box };
       if (!copied.changed) return { from };
       const was = await copied.cells;
       if (was) return { from, was };
     } else if (rows) return { rows };
-    else if (missing) return { refused: { cell: missing, reason: "Excel has to calculate it" } };
-    return { refused: { cell: "", reason: "These cells changed. Copy them again" } };
+    return { refused: refused ?? { cell: "", reason: "Copy these cells again" } };
   }
 
   dismiss(what: "message" | "notes") {
@@ -1284,6 +1282,29 @@ export class SheetDocument {
       changed: false,
       message: unkept ? { kind: "unkept" } : rest,
       ...(!this.unsaved && { unkept: false }),
+    });
+  }
+
+  /**
+   * Looks at the file in the project, and tells whether it should be opened again. What is there during a save can be
+   * from before it, so the file is read again after one.
+   */
+  async look(read: () => Promise<string | undefined>): Promise<boolean> {
+    let revision: string | undefined;
+    do {
+      await this.saved();
+      revision = await read();
+    } while (revision !== undefined && this.state.saving);
+    return revision !== undefined && this.noticed(revision);
+  }
+  private saved(): Promise<void> {
+    if (!this.state.saving) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = this.subscribe(() => {
+        if (this.state.saving) return;
+        stop();
+        resolve();
+      });
     });
   }
 

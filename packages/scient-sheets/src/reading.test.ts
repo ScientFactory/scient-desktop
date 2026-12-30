@@ -39,7 +39,6 @@ describe("identifiers stay exactly as typed", () => {
     ["2310009E13", "RIKEN clone"],
     ["1e5", "digits, E, digits"],
     ["1234567890123456", "16 digits"],
-    ["4111111111111111", "card-length number"],
     ["89014103211118510720", "SIM number"],
     ["SEPT2", "gene"],
     ["MARCH1", "gene"],

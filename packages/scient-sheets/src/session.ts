@@ -16,6 +16,7 @@ import {
   general,
   type NumberFormat,
   sameFormat,
+  showsDays,
   textFormat,
 } from "./formats.ts";
 import { CellFacts } from "./cellFacts.ts";
@@ -81,6 +82,12 @@ export type SetValue =
   | { readonly error: string }
   | { readonly formula: string }
   | null;
+
+/** What a cell can have come to. */
+export type SettledValue = Exclude<
+  SetValue,
+  string | { readonly date: string } | { readonly formula: string }
+>;
 
 /** Everything that can change a workbook. People and agents use the same ones. */
 export type SheetCommand =
@@ -286,10 +293,10 @@ export interface CellState {
   readonly look: Captured;
 }
 
-/** Settled values, row by row, or the first cell that has none. */
+/** Settled values, row by row, or the first cell that cannot be given. */
 export type SheetValues =
-  | { readonly rows: readonly (readonly SetValue[])[] }
-  | { readonly missing: string };
+  | { readonly rows: readonly (readonly SettledValue[])[] }
+  | { readonly refused: Refusal };
 
 /** What each cell of a sheet that is not empty holds, by row and by column. For comparing only. */
 export interface SheetContents {
@@ -501,23 +508,25 @@ export class SheetSession {
     }));
   }
 
-  /** What cells came to, to be set in another workbook. With `missing`, that cell has no result here. */
+  /** What cells came to, to be set in another workbook. */
   values(sheet: number, box: CellBox): SheetValues {
     const styles = this.stylesIn(sheet, box);
-    const rows: SetValue[][] = [];
+    const rows: SettledValue[][] = [];
     const without = this.withoutResult(sheet);
     for (const { at, cell } of this.points(sheet, box)) {
       const value = resultOf(cell);
       if (value.kind === "empty" && without.some((one) => inBox(at, one)))
-        return { missing: cellName(at) };
+        return { refused: { cell: cellName(at), reason: "Excel has to calculate it" } };
       const { format } = styles(at);
       const row = (rows[at.row - box.top] ??= []);
       if (value.kind === "number") {
-        const number = value.value + (this.source.date1904 && showsDay(format) ? days1904 : 0);
+        const days = this.source.date1904 ? showsDays(format) : false;
+        if (days === undefined) return { refused: { cell: cellName(at), reason: maybeDate } };
+        const number = value.value + (days ? days1904 : 0);
         row.push(formatKind(format) === "general" ? { number } : { number, format });
       } else if (value.kind === "bool") row.push({ logical: value.value });
       else if (value.kind === "error") row.push({ error: value.value });
-      else row.push(value.kind === "text" && value.value !== "" ? { text: value.value } : null);
+      else row.push(value.kind === "text" ? { text: value.value } : null);
     }
     return { rows };
   }
@@ -1419,7 +1428,8 @@ export class SheetSession {
         refused.push({ cell: cellName(one.at), reason: verdict.reason });
         return one;
       }
-      if (one.put && !sameContent(verdict.reading.value, value)) {
+      // Only what someone typed is read the way the list writes it.
+      if ((one.put || one.input === undefined) && !sameContent(verdict.reading.value, value)) {
         refused.push({ cell: cellName(one.at), reason: "The file writes this value another way" });
         return one;
       }
@@ -1943,7 +1953,7 @@ function settled(value: CellValue): Reading {
 
 /** Days between the two dates that files count from. */
 const days1904 = 1462;
-const showsDay = (format: NumberFormat) => /^date/.test(formatKind(format));
+const maybeDate = "The files count days differently, and this may be one";
 
 /** Reads what an agent or a program said outright, or tells why it cannot be. */
 function settle(value: SetValue, context: ReadingContext, date1904: boolean): Reading | string {
@@ -1958,7 +1968,10 @@ function settle(value: SetValue, context: ReadingContext, date1904: boolean): Re
   if ("number" in value) {
     if (!Number.isFinite(value.number)) return "Not a number a cell can hold";
     if (value.format) {
-      const number = value.number - (date1904 && showsDay(value.format) ? days1904 : 0);
+      const days = date1904 ? showsDays(value.format) : false;
+      if (days === undefined) return maybeDate;
+      const number = value.number - (days ? days1904 : 0);
+      if (days && number < 0) return "Not a date a cell can hold";
       return { ...settled({ kind: "number", value: number }), format: value.format };
     }
     const shows = kind === "general" || kind === "number" || kind === "percent";

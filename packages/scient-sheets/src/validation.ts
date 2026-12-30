@@ -139,6 +139,8 @@ export function checkRule(
     const literal = rule.formula1.startsWith('"');
     const typed = (input ?? shown(reading)).trim();
     const item =
+      // What was not typed is itself, however an item of the list shows.
+      (input === undefined ? items.find((one) => sameValue(one, reading.value)) : undefined) ??
       items.find((one) => one.shown === typed) ??
       items.find((one) => sameValue(one, reading.value)) ??
       // Excel compares a list written in the rule by case, and one kept in cells without.

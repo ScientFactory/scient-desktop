@@ -334,6 +334,25 @@ describe("a save whose answer was lost", () => {
     },
   );
 
+  it("does not hide a change made right after it from the look that was taken meanwhile", async () => {
+    disk = book(1);
+    const answer = Promise.withResolvers<void>();
+    const document = await open("ask", async (input) => {
+      const saved = await store(input);
+      disk = book(9);
+      await answer.promise;
+      return saved;
+    });
+    await run(document, enter("A1", "5"));
+    const saving = document.save();
+    await until(() => expect(disk).toEqual(book(9)));
+    const looked = document.look(() => officeRevision(disk));
+    answer.resolve();
+    await saving;
+    expect(await looked).toBe(true);
+    await document.close();
+  });
+
   it("can be sent again after Keep when the file was opened again and nothing else is known", async () => {
     disk = book(1);
     const document = await open("ask", () => Promise.reject(new TypeError("connection lost")));
@@ -2669,6 +2688,8 @@ describe("cells next to others", () => {
     // Another workbook, or this one opened again, takes the value it had.
     const again = await open();
     expect(await again.source(mark)).toEqual({ rows: [[{ number: 2 }]] });
+    for (const damaged of ["an older mark", mark.slice(0, -2), mark.replace("]]", "],[]]")])
+      expect(await again.source(damaged)).toMatchObject({ refused: {} });
     await again.close();
   });
 });

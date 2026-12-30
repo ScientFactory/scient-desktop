@@ -80,7 +80,20 @@ export function formatWords(format: NumberFormat): string {
 }
 const builtinDollars = new Set([5, 6, 7, 8, 42, 44]);
 
-/** The first section of a pattern without its quoted, escaped and padding characters. */
-function bare(pattern: string): string {
-  return (pattern.replace(/"[^"]*"|\\.|_.|\*./g, "").split(";")[0] ?? "").trim();
+/** Whether it shows numbers as days. Undefined when that depends on the number. */
+export function showsDays(format: NumberFormat): boolean | undefined {
+  const day = (one: NumberFormat) => /^date/.test(formatKind(one));
+  if (format.kind === "builtin") return day(format);
+  const sections = sectionsOf(format.pattern).filter((one) => one !== "" && one !== "@");
+  const days = sections.filter((pattern) => day({ kind: "custom", pattern }));
+  return days.length === 0 ? false : days.length === sections.length ? true : undefined;
 }
+
+/** A pattern's sections without their quoted, escaped and padding characters. */
+function sectionsOf(pattern: string): string[] {
+  return pattern
+    .replace(/"[^"]*"|\\.|_.|\*./g, "")
+    .split(";")
+    .map((one) => one.trim());
+}
+const bare = (pattern: string) => sectionsOf(pattern)[0] ?? "";

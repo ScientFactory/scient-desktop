@@ -913,13 +913,14 @@ function SpreadsheetGrid(props: {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
+      // SCIENT-FORK: asked for in the same moment as the text, so that no edit comes in between.
+      const mark = editing?.copying(sheet, clipped);
       void engine
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
         .then<unknown>(async (text) => {
           if (text === undefined) throw new Error("No cells");
           // SCIENT-FORK: pasted into the same workbook, the cells keep their formulas and looks.
-          if (editing)
-            return copyCells(root.ownerDocument, text, await editing.copying(sheet, clipped));
+          if (mark) return copyCells(root.ownerDocument, text, await mark);
           return writeTextToClipboard(text);
         })
         .catch(() => {
