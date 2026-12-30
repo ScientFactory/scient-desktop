@@ -286,7 +286,10 @@ export default mergeConfig(
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,
-      sequence: { sequencer: WeightedShardSequencer },
+      // SCIENT-FORK:START — Vitest requires a separate group for the server's serial worker limit
+      // in mixed runs. Keep both server projects together for parallel CI shards.
+      sequence: { sequencer: WeightedShardSequencer, groupOrder: 1 },
+      // SCIENT-FORK:END
       projects: [
         {
           extends: true,

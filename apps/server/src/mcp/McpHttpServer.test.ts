@@ -64,9 +64,15 @@ import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-// SCIENT-FORK:START — a snapshot without its picture still counts the picture's failure.
+// SCIENT-FORK:START — tool analytics.
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+import {
+  ScientAnalyticsAvailability,
+  disabledAnalyticsService,
+} from "../telemetry/ScientAnalytics.ts";
+import { ToolCallLedger, ToolCalls } from "../telemetry/ToolTurnAnalytics.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
 // SCIENT-FORK:END
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
@@ -562,8 +568,8 @@ it.effect("keeps screenshot results only for provider instances that recover the
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
-// SCIENT-FORK:START — A failed picture leaves the page's text; a picture brings its scale.
-it.effect("answers with the page's text and why when the requested picture failed", () => {
+// SCIENT-FORK:START — tool analytics.
+const captureToolEvent = () => {
   // Recording runs detached from the tool response, so the event is awaited.
   const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
   const analytics = Layer.succeed(
@@ -577,6 +583,101 @@ it.effect("answers with the page's text and why when the requested picture faile
           : Effect.succeed(true),
     }),
   );
+  return { analytics, recorded };
+};
+
+// Exercise the registered tools and their result schemas without starting real work.
+const handoffResult = {
+  threadId: ThreadId.make("private-target"),
+  runId: RunId.make("private-run"),
+  status: "running",
+} as const;
+const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
+const handoffToolkit = Toolkit.make(
+  ProjectToolkit.tools.scient_thread_launch,
+  AttachmentToolkit.tools.scient_thread_send_attachments,
+);
+const handoffRegistration = McpHttpServer.toolkitRegistration(
+  handoffToolkit,
+  McpToolAccess.toLayer(handoffToolkit, {
+    scient_thread_launch: McpToolAccess.reads(() =>
+      Effect.succeed({
+        ...handoffResult,
+        projectId: ProjectId.make("private-project"),
+        modelSelection,
+      }),
+    ),
+    scient_thread_send_attachments: McpToolAccess.reads(() =>
+      Effect.succeed({ ...handoffResult, messageId: MessageId.make("private-message-id") }),
+    ),
+  }),
+);
+
+it.effect.each([
+  {
+    name: "scient_thread_launch",
+    tool: "t3_thread_launch",
+    args: { title: "private-title", scratch: true, modelSelection },
+    settings: { targetChosen: true, workspace: "scratch" },
+  },
+  {
+    name: "scient_thread_send_attachments",
+    tool: "t3_thread_send_attachments",
+    args: {
+      threadId: handoffResult.threadId,
+      attachments: [
+        {
+          type: "image",
+          id: "private-id",
+          name: "private.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        },
+      ],
+    },
+    settings: { delivery: "auto" },
+  },
+])("records a handoff for $name without text or IDs", ({ name, tool, args, settings }) => {
+  const { analytics, recorded } = captureToolEvent();
+  const calls = new ToolCallLedger();
+  return Effect.gen(function* () {
+    const result = yield* callTool(name, {
+      ...args,
+      message: "private-message",
+      clientRequestId: "private-request",
+    });
+    expect(result.isError).toBe(false);
+    const turn = calls.take(threadId, "run:mcp-test");
+    expect(Array.from(turn?.tallies.keys() ?? [])).toEqual([tool]);
+    const event = yield* Deferred.await(recorded);
+    expect(event).toMatchObject({
+      tool,
+      outcome: "ok",
+      callerOrigin: "user",
+      targetRuntimeMode: "full-access",
+      ...settings,
+    });
+    const serialized = JSON.stringify(event);
+    expect(serialized).not.toContain("private");
+    expect(serialized).not.toContain(threadId);
+    expect(serialized).not.toContain(invocation.thread.providerSessionId);
+  }).pipe(
+    Effect.provide(
+      handoffRegistration.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(layerLiveThreadShell),
+        Layer.provide(makeLayerMcpSupport("t3-mcp-handoff-")),
+        Layer.provide(NodeServices.layer),
+        Layer.provide(analytics),
+        Layer.provide(Layer.succeed(ScientAnalyticsAvailability, { available: true })),
+        Layer.provide(Layer.succeed(ToolCalls, calls)),
+      ),
+    ),
+  );
+});
+
+it.effect("answers with the page's text and why when the requested picture failed", () => {
+  const { analytics, recorded } = captureToolEvent();
   return Effect.scoped(
     Effect.gen(function* () {
       const reason =
