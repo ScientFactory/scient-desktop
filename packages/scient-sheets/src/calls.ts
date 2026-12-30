@@ -98,3 +98,52 @@ export function callsIn(formula: string): FormulaCall[] {
   }
   return all;
 }
+
+/** Every power in a formula, as a call of POWER: 2^3^2 has 2^3 and (2^3)^2. */
+export function powersIn(formula: string): FormulaCall[] {
+  // Same places, without what texts and sheet names hold.
+  const plain = formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, (all) => "_".repeat(all.length));
+  const all: FormulaCall[] = [];
+  let before: { readonly start: number; readonly end: number } | undefined;
+  for (const { index } of plain.matchAll(/\^/g)) {
+    let start = plain.slice(0, index).trimEnd().length;
+    if (before && start === before.end) start = before.start;
+    else {
+      while (plain[start - 1] === "%") start--;
+      if (plain[start - 1] === ")")
+        for (let open = 0; start > 0;) {
+          start--;
+          if (plain[start] === ")") open++;
+          else if (plain[start] === "(" && --open === 0) break;
+        }
+      while (start > 0 && partOfName.test(plain[start - 1] ?? "")) start--;
+      // A minus belongs to the number unless something stands before it.
+      if (/(?:^|[-+*/^&=<>(,;{])\s*[-+]$/.test(plain.slice(Math.max(0, start - 20), start)))
+        start--;
+    }
+    let end = index + 1;
+    while (/[\s+-]/.test(plain[end] ?? "")) end++;
+    while (partOfName.test(plain[end] ?? "")) end++;
+    if (plain[end] === "(")
+      for (let open = 0; end < plain.length;) {
+        if (plain[end] === "(") open++;
+        else if (plain[end] === ")") open--;
+        end++;
+        if (open === 0) break;
+      }
+    while (plain[end] === "%") end++;
+    before = { start, end };
+    const part = (from: number, to: number): FormulaPart => ({
+      text: formula.slice(from, to).trim(),
+      operator: true,
+      calls: [],
+    });
+    all.push({
+      name: "POWER",
+      args: [part(start, index), part(index + 1, end)],
+      text: formula.slice(start, end),
+    });
+  }
+  return all;
+}
+const partOfName = /[\p{L}\p{N}_.$!:]/u;

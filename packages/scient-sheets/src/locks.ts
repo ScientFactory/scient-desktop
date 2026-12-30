@@ -1,3 +1,4 @@
+import { firstFrom } from "./cellFacts.ts";
 import type { WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, inBox, lastRow, parseBox } from "./refs.ts";
 import type { Refusal } from "./session.ts";
@@ -47,6 +48,7 @@ export function readLocks(
           columns.push({ top: 0, bottom: lastRow, left: min ?? 0, right: max ?? 0 });
       }
   const rows = rowsUnlike(sheet, shownRows);
+  const inOrder = [...rows].toSorted((a, b) => a - b);
   const filtered = [
     sheet,
     ...source.linked(part, "/table").map((table) => source.text(table)),
@@ -59,7 +61,7 @@ export function readLocks(
     headings: tableHeadings(source, part),
     hidden: (at) => rows.has(at.row) === shownRows || columns.some((box) => inBox(at, box)),
     hiddenRows: ({ top, bottom }) => {
-      const unlike = [...rows].filter((row) => row >= top && row <= bottom).length;
+      const unlike = firstFrom(inOrder, bottom + 1) - firstFrom(inOrder, top);
       if (shownRows ? unlike === 0 : unlike > bottom - top) return undefined;
       return filtered ? "filter" : "hand";
     },

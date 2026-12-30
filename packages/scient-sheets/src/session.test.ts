@@ -778,6 +778,7 @@ describe("results left to Excel", () => {
     book.type("E1", "4.35");
     book.type("E2", "2014-11-01");
     book.type("E3", "'2020-01-02 7:45");
+    book.type("E4", "1.15");
     return book;
   };
   it.each([
@@ -793,7 +794,7 @@ describe("results left to Excel", () => {
     ["a number just below", "=TRUNC(8.94-8,2)", 0.94],
     ["a number just below", "=INT((0.1+0.7)*10)", 8],
     ["a number just below", "=FLOOR(0.3,0.1)", 0.3],
-    ["a mean that can be just below", "=ROUNDDOWN(AVERAGE(E1,E1),2)", 4.35],
+    ["a mean just below", "=ROUNDDOWN(AVERAGE(E1,E1),2)", 4.35],
     ["days from a Saturday", "=WORKDAY(E2,5)", 41950],
     ["days from a Saturday", "=WORKDAY(DATE(2014,11,1),-5)", 41939],
     ["a day off written as text", '=WORKDAY(E2,5,"2014-11-05")', 41953],
@@ -809,6 +810,28 @@ describe("results left to Excel", () => {
     ["a list in the formula", '=VLOOKUP(2,{1,"a";2,"b"},2,FALSE)', "b"],
     ["zero with a minus", '=TEXT(-0.001,"0.00")', "0.00"],
     ["the pica of print", '=CONVERT(1,"pica","in")', 1 / 6],
+    ["the pica of print, put together", '=CONVERT(1,"pi"&"ca","in")', 1 / 6],
+    // What the engine gets wrong is hidden by what stands around it.
+    ["an error caught", '=IFERROR(VLOOKUP(2,{1,"a";2,"b"},2,FALSE),"none")', "b"],
+    ["an error caught", "=IFERROR(XMATCH(2,{1,2,3}),42)", 2],
+    ["an error caught", "=IFERROR(POWER(-8,1/3),0)", -2],
+    ["an error caught", "=IFERROR((-8)^(1/3),0)", -2],
+    ["an error caught", "=IFERROR(HYPGEOM.DIST(5,4,12,20,TRUE),0)", 1],
+    ["a comparison", '=TEXT(-0.001,"0.00")="0.00"', true],
+    ["days counted on", "=WORKDAY(E2,5)+1", 41951],
+    // What is given to it is worked out first.
+    ["a number just below, from a function", "=ROUNDDOWN(SUM(E4)*100,0)", 115],
+    ["a number just below, from a function", "=INT(SUM(0.1,0.7)*10)", 8],
+    ["a number just below, from a function", "=FLOOR(SUM(E4)*100,1)", 115],
+    ["part of a minute, from a function", "=TIME(1,AVERAGE(2,3),0)", 0.0430555555555556],
+    ["a text put together", '=HOUR("2020-01-02"&" 7:45")', 7],
+    ["a unit chosen", '=DATEDIF(DATE(2008,1,1),DATE(2009,7,1),IF(FALSE,"d","yd"))', 182],
+    ["zero to the power of zero", "=A3^A3", "#NUM!"],
+    ["zero to the power of zero", "=POWER(SUM(0),0)", "#NUM!"],
+    ["TRUE among numbers, in brackets", "=COUNTIF(A1:A6,(1))", 1],
+    ["TRUE among numbers, written otherwise", "=COUNTIF(A1:A6,1E0)", 1],
+    ['the text "TRUE", in brackets', "=COUNTIF(A1:A6,(TRUE))", 1],
+    ["a text of no letters, put together", '=COUNTIF(D1:D3,""&"")', 2],
   ])("%s: %s", (_, formula, excel) => {
     const book = mixed();
     expect(noted(book.type("G1", formula)), `Excel gives ${excel}`).toEqual(["waiting"]);
@@ -824,7 +847,16 @@ describe("results left to Excel", () => {
     ['=COUNTIF(D1:D3,"x")', 1],
     ["=SUM(A1:A6)", 3],
     ["=ROUNDDOWN(4.36,1)", 4.3],
-    ["=ROUNDDOWN(AVERAGE(B1:B6),0)", 3],
+    ["=ROUNDDOWN(AVERAGE(B1:B6),1)", 3.5],
+    ["=ROUNDDOWN(ROW()/3,1)", 0.3],
+    ['=IFERROR(VLOOKUP("z",A1:B6,2,FALSE),"none")', "none"],
+    ["=WORKDAY(DATE(2014,11,1),4)", 41949],
+    ["=YEAR(WORKDAY(DATE(2014,11,3),5))", 2014],
+    ["=WORKDAY.INTL(DATE(2014,11,3),5,1)", 41953],
+    ["=TIME(1,SUM(B1:B2),0)", 0.04375],
+    ["=(-8)^3", -512],
+    ["=2^0", 1],
+    ["=0^2", 0],
     ["=INT(-4.2)", -5],
     ["=INT(B3/2)", 1],
     ["=FLOOR(5,2)", 4],
@@ -870,6 +902,32 @@ describe("results left to Excel", () => {
     expect(total(filter, "=AGGREGATE(9,6,A1:A4)")).toBe(1111);
     expect(total(filter, "=SUBTOTAL(9,A3:A4)")).toBe(1100);
     expect(total(filter, "=SUM(A1:A4)")).toBe(1111);
+    // Which cells these mean shows only while calculating.
+    for (const range of ["OFFSET(A1,0,0,3,1)", 'INDIRECT("A"&1&":A3")'])
+      expect(total("", `=SUBTOTAL(109,${range})`), range).toBeNull();
+  });
+
+  it("knows the weekend of a workbook that counts its days from 1904", () => {
+    const book = open(
+      makeWorkbook({ S: "<sheetData/>" }, { properties: '<workbookPr date1904="1"/>' }),
+    );
+    // A Sunday, for which Excel gives Friday 40488, and the Monday after it.
+    expect(noted(book.type("A1", "=WORKDAY(DATE(2014,11,2),5)"))).toEqual(["waiting"]);
+    book.type("A2", "=WORKDAY(DATE(2014,11,3),5)");
+    expect(book.value("A2")).toBe(40491);
+  });
+
+  it("works parts of a formula out without leaving anything behind", () => {
+    const book = mixed();
+    book.type("G1", "=INT(SUM(B1:B6)/4)");
+    const used = () => book.workbook.selectionData(0, 0, 0, "usedRange").usedRange;
+    expect(used()).toMatchObject({ bottom: 5, right: 6 });
+    book.session.run({ kind: "undo" });
+    expect(book.value("G1")).toBeNull();
+    book.session.run({ kind: "redo" });
+    expect([book.value("G1"), book.session.canRedo]).toEqual([5, false]);
+    expect(book.formula("G1")).toBe("INT(SUM(B1:B6)/4)");
+    expect(used()).toMatchObject({ bottom: 5, right: 6 });
   });
 
   it("leaves only the groups with an error among them to Excel", () => {

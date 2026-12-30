@@ -12,6 +12,9 @@ interface SheetCells {
   /** The cells of the box that are in the used ones. */
   read(sheet: number, box: CellBox): readonly (readonly XlsxCellRead[])[];
   hidden(sheet: number, box: CellBox): "filter" | "hand" | undefined;
+  /** Whether any row of the workbook is hidden. */
+  anyHidden(): boolean;
+  readonly date1904: boolean;
 }
 
 interface Column {
@@ -39,9 +42,12 @@ export class CellFacts {
 
   of(
     find: (text: string) => { readonly boxes: readonly SheetBox[]; readonly uses: FormulaUses },
+    result: ArgumentCells["result"],
   ): ArgumentCells {
     const boxes = ({ text }: FormulaPart) => find(text).boxes;
     return {
+      result,
+      date1904: this.cells.date1904,
       unsure: ({ text }) => {
         const { unknown, definitions } = find(text).uses;
         return unknown || definitions.length > 0;
@@ -71,7 +77,11 @@ export class CellFacts {
       },
       has: (arg, kind) => boxes(arg).some((one) => this.has(one, kind)),
       hidden: (arg) => {
-        const found = boxes(arg).map(({ sheet, box }) => this.cells.hidden(sheet, box));
+        const { boxes, uses } = find(arg.text);
+        // OFFSET and INDIRECT tell only while calculating which cells they mean.
+        if (uses.unknown || uses.loose || uses.definitions.length > 0)
+          return this.cells.anyHidden() ? "filter" : undefined;
+        const found = boxes.map(({ sheet, box }) => this.cells.hidden(sheet, box));
         return found.includes("filter") ? "filter" : found.find((one) => one !== undefined);
       },
       errors: (arg, like) => {
@@ -206,7 +216,7 @@ export class CellFacts {
 }
 
 /** The place in a list of rows from which on they are at or below this one. */
-function firstFrom(rows: readonly number[], row: number): number {
+export function firstFrom(rows: readonly number[], row: number): number {
   let [from, to] = [0, rows.length];
   while (from < to) {
     const middle = (from + to) >> 1;

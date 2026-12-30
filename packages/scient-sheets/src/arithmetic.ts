@@ -39,7 +39,8 @@ export function numberOf(
   };
   const power = (): number => {
     let value = one();
-    while (takes("^")) value **= one();
+    // Nothing that is no number may become one again, as 0/0 would by ^0.
+    while (takes("^")) value = Number.isFinite(value) ? value ** one() : NaN;
     return value;
   };
   const product = (): number => {
