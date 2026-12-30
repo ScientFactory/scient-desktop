@@ -9,6 +9,7 @@ import {
 
 import {
   PLACE_IS_EVENT,
+  tidyZoteroText,
   zoteroExtraCreator,
   zoteroExtraLineTarget,
   zoteroExtraLines,
@@ -272,18 +273,30 @@ const creatorIdentity = (creator: {
     .map((part) => (part ?? "").trim().toLowerCase())
     .join("\0");
 
+/**
+ * As `zoteroItemDigest` compares, so a difference it does not see is never written over. Here an
+ * abstract's lines do not count either: Scient may keep Zotero's paragraphs as one text.
+ */
 function comparable(field: string, value: unknown): unknown {
   if (field === "tags" && Array.isArray(value)) {
-    return value.map((tag: { readonly tag?: unknown }) => String(tag.tag ?? "")).toSorted();
+    return value
+      .map((tag: { readonly tag?: unknown }) => tidyZoteroText(field, String(tag.tag ?? "")))
+      .toSorted();
   }
   if (field === "creators" && Array.isArray(value)) {
     return value.map((creator: Record<string, unknown>) =>
       typeof creator.name === "string" && creator.name
-        ? [creator.creatorType, creator.name]
-        : [creator.creatorType, creator.firstName ?? "", creator.lastName ?? ""],
+        ? [creator.creatorType, tidyZoteroText(field, creator.name)]
+        : [
+            creator.creatorType,
+            ...[creator.firstName, creator.lastName].map((name) =>
+              tidyZoteroText(field, typeof name === "string" ? name : ""),
+            ),
+          ],
     );
   }
-  return typeof value === "string" ? value.trim() : value;
+  if (typeof value !== "string") return value;
+  return field === "extra" ? tidyZoteroText(field, value) : value.replace(/\s+/gu, " ").trim();
 }
 
 /** Only the fields whose value differs from the item as Zotero has it now. */
@@ -315,8 +328,12 @@ export function zoteroPatchFor(input: {
   });
   // Zotero replaces the whole list, so a tag it holds goes back with its type.
   if (Array.isArray(data.tags)) {
-    const held = new Map(input.current.data.tags?.map((entry) => [entry.tag, entry]));
-    data.tags = data.tags.map((entry: { readonly tag: string }) => held.get(entry.tag) ?? entry);
+    const held = new Map(
+      input.current.data.tags?.map((entry) => [tidyZoteroText("tags", entry.tag), entry]),
+    );
+    data.tags = data.tags.map(
+      (entry: { readonly tag: string }) => held.get(tidyZoteroText("tags", entry.tag)) ?? entry,
+    );
   }
   const patch: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(data)) {

@@ -466,26 +466,34 @@ function provenance(
 /** Text fields that are not the item's details, or that Better BibTeX may add on one side only. */
 const NOT_DETAILS = new Set(["key", "parentItem", "dateAdded", "dateModified", "citationKey"]);
 
+/**
+ * A field's text without the white space Zotero tidies when it saves, so that two copies of an
+ * item compare equal. An abstract and Extra keep their lines, which mean something.
+ */
+export function tidyZoteroText(field: string, value: string): string {
+  const tidy = (text: string) => text.replace(/\s+/gu, " ").trim();
+  return field === "extra" || field === "abstractNote"
+    ? value.trim().split(/\r?\n/u).map(tidy).join("\n")
+    : tidy(value);
+}
+
 /** The item's details as Zotero holds them, the same from zotero.org and from any computer. */
 function zoteroItemDigest(raw: ZoteroRawItem): string {
   const { creators, tags } = raw.data;
-  // Zotero tidies white space when it saves, so the two may differ in it; Extra is read by line.
-  const tidy = (value = "") => value.replace(/\s+/gu, " ").trim();
   const details = [
     Object.entries(fieldsOf(raw))
       .filter(([name]) => !NOT_DETAILS.has(name))
-      .map(([name, value]) => [
-        name,
-        name === "extra" ? value.trim().split(/\r?\n/u).map(tidy).join("\n") : tidy(value),
-      ])
+      .map(([name, value]) => [name, tidyZoteroText(name, value)])
       .toSorted(([a], [b]) => (a! < b! ? -1 : 1)),
     (creators ?? []).map((entry) => [
       entry.creatorType ?? "",
-      tidy(entry.name),
-      tidy(entry.firstName),
-      tidy(entry.lastName),
+      ...[entry.name, entry.firstName, entry.lastName].map((name) =>
+        tidyZoteroText("creators", name ?? ""),
+      ),
     ]),
-    (tags ?? []).map((entry) => `${entry.type ?? 0} ${tidy(entry.tag)}`).toSorted(),
+    (tags ?? [])
+      .map((entry) => `${entry.type ?? 0} ${tidyZoteroText("tags", entry.tag)}`)
+      .toSorted(),
   ];
   return NodeCrypto.createHash("sha256").update(JSON.stringify(details)).digest("hex").slice(0, 32);
 }

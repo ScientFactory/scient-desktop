@@ -4249,11 +4249,13 @@ reports zotero.org's versions and sends no such header. The link and the base
 keep the ID as `zoteroServerId`, and versions are ordered only within one
 database. Each database may also lag behind the others until Zotero syncs, so
 the base's `versionsRead` holds the item's version when last read or written in
-each (`syncLag`). One still at that version, with other details than Scient last
-read, has not synced yet: Refresh reports the source as stale and asks to sync
-Zotero, rather than take the older values back. When only Zotero's
-`dateModified` says a copy is older, or it is the same on both, the item is read
-on the other side too: two that hold the same have synced, whatever their dates.
+each. One still at that version, or whose `dateModified` is earlier, with other
+details than Scient last read, has not synced yet (`awaitsSync`): Refresh
+reports the source as stale and asks to sync Zotero, rather than take the older
+values back. An equal date is taken as a change, since Zotero does not date
+every change (a renamed tag). If that copy was old after all, the next refresh
+after Zotero syncs brings the newer values, and Send refuses until then unless
+zotero.org itself holds what was read.
 
 The note has its own rule, because the text here is a conversion of Zotero's
 HTML. The base holds `note`, the text Scient last wrote from Zotero, and
