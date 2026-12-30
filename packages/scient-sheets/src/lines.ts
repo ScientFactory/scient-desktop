@@ -110,6 +110,7 @@ export type Obstacle =
   | "filter"
   | "hidden"
   | "name"
+  | "overlap"
   | "picture"
   | "pivotTable"
   | "link"
