@@ -491,3 +491,18 @@ it("adds rows from a heading's menu, takes what is typed meanwhile, and undoes i
   await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
   await until(() => expect(cell("A7")?.textContent).toBe("501"));
 });
+
+it("types in the first cell of a row whose heading was clicked, not in the sheet's last", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const { left, top } = root.getBoundingClientRect();
+  const row = grid.rect({ top: 2, left: 0, bottom: 2, right: 0 })!;
+  const at = { clientX: left + 10, clientY: top + row.top + row.height / 2, pointerId: 1 };
+  root.dispatchEvent(new PointerEvent("pointerdown", { ...at, bubbles: true, cancelable: true }));
+  root.dispatchEvent(new PointerEvent("pointerup", { ...at, bubbles: true }));
+  expect(grid.range()).toEqual({ top: 2, left: 0, bottom: 2, right: 16_383 });
+  await userEvent.keyboard("5{Enter}");
+  const cell = root.querySelector('[role="gridcell"][aria-label="A3"]');
+  await until(() => expect(cell?.textContent).toBe("5"));
+  expect(grid.active()).toEqual({ row: 3, col: 0 });
+});

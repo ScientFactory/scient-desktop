@@ -1939,6 +1939,25 @@ it("withdraws the document selection while the Word view is hidden", async () =>
   await vi.waitFor(() => expect(panels.at(-1)?.selection).toBeUndefined());
 });
 
+it.each(["immediate", "deferred"])(
+  "offers to comment on selected words in a document without comments after %s opening",
+  async (opening) => {
+    // A document past the editor's size limit shows before its pages are in.
+    const padding = opening === "deferred" ? `<!--${"x".repeat(600 * 1024)}-->` : "";
+    const { screen, placeCaret } = await opened({ turn: 1 }, [
+      run("Plain line") + padding,
+      run("Dose 50"),
+    ]);
+    await using _ = screen;
+    expect(reader.opening).toBe(opening === "deferred");
+    placeCaret("Plain line");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    await expect
+      .element(screen.getByRole("button", { name: "Add comment", exact: true }))
+      .toBeVisible();
+  },
+);
+
 const FILE_OF_ONE = new Uint8Array(1);
 /** A document of its size in the panel, kept as the Word editor keeps it. */
 function Kept({ id, children }: { readonly id: string; readonly children?: ReactElement }) {
