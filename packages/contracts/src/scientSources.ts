@@ -1271,6 +1271,8 @@ export const ScientSourcesZoteroRefreshRequest = Schema.Struct({
   connection: Schema.optionalKey(ZoteroConnection),
   useZotero: Schema.optionalKey(RefreshFields),
   keepLocal: Schema.optionalKey(RefreshFields),
+  /** With sourceIds: take Zotero's copy although it looks older than the one last read. */
+  olderCopy: Schema.optionalKey(Schema.Boolean),
 });
 export type ScientSourcesZoteroRefreshRequest = typeof ScientSourcesZoteroRefreshRequest.Type;
 

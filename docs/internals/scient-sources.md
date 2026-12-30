@@ -4243,6 +4243,22 @@ Without a sync file (sources imported before this
 existed), every difference counts as a Zotero change. The citation key is never
 changed by a refresh.
 
+From Zotero 10, the local API counts versions in its own database, unrelated to
+zotero.org's, and names the database in `Zotero-Server-ID`. Earlier Zotero
+reports zotero.org's versions and sends no such header. The link and the base
+keep the ID as `zoteroServerId`, and versions are ordered only within one
+database. Each database may also lag behind the others until Zotero syncs, so
+the base's `versionsRead` holds the item's version when last read or written in
+each. A copy still at that version, or not dated later (`dateModified`), with
+other details than Scient last read, looks older (`looksOlder`): Refresh leaves
+the source as it is, reports it as stale with `olderCopy` and asks to sync
+Zotero. An equal date in a database read before is a change when its version
+moved, since Zotero does not date every change (a renamed tag). Dates come from
+different computers' clocks and can mislead, so the person may take that copy
+(**Use Zotero's copy**, `olderCopy` in the request, for named sources only, and
+not offered to agents); the
+usual merge then applies, and edits made here are kept.
+
 The note has its own rule, because the text here is a conversion of Zotero's
 HTML. The base holds `note`, the text Scient last wrote from Zotero, and
 `notes`, the digest of each of Zotero's notes. The note is untouched when it
@@ -4263,6 +4279,17 @@ the source note as a child note, and the source is linked to the new item. A
 linked source is patched with only the fields that differ, using the item's
 own field set and `If-Unmodified-Since-Version`; if the item changed in Zotero
 since Scient last read it, nothing is sent and the user is asked to refresh.
+What Scient last read is the link's `zoteroDigest`, a digest of the item's
+details, not its version, and it is read again just before the write in case a
+refresh moved it. A link saved before digests were kept may hold a version of
+any database, so the user is asked to refresh once first; a second library's
+link, which Refresh does not read, still goes by its version. A clash of details
+that Refresh reported marks the link (`zoteroClash`), and nothing of the source
+is sent, to any library, until it is settled, or the item is gone from Zotero.
+Restoring an earlier revision keeps the current links, so neither the mark nor
+the digest goes back with the details. A Send leaves the item's
+own `citationKey` field and the types of its tags as they are, and sends the
+unchanged entries of a list as Zotero holds them (`asZoteroHolds`).
 The base then moves only by what the Send wrote: to Zotero's item as read back
 when it is still at the version the write left it at (else the earlier base
 stays and the link keeps that version, so Zotero's change is seen by the next

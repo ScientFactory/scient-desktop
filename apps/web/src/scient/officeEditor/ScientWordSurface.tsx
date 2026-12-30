@@ -9,7 +9,7 @@ import {
   useFonts,
 } from "@docx-editor.dev/react";
 import { useAtomMount } from "@effect/atom-react";
-import { WordClient } from "@scientfactory/scient-office/session";
+import { WordClient, type WordView } from "@scientfactory/scient-office/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
@@ -181,7 +181,8 @@ interface Address {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
-  readonly onPendingChange: (path: string, pending: boolean) => void;
+  /** `isOurs`: this window has something that would be lost without it. */
+  readonly onPendingChange: (path: string, pending: boolean, isOurs: boolean) => void;
   /** Goes to the reader, once what is pending is in the file. */
   readonly onRead: () => void;
 }
@@ -267,12 +268,38 @@ export function useWordNavigation() {
 }
 
 /**
- * Registers pending Word edits with the panel's rename and departure guards until saved or
- * unmounted. It does so anew when the view hides or shows, as the panel ignores a left editor.
+ * What holds the file, and whether that is this window's own. A draft waits for this person to
+ * decide, which an editor left for the reader cannot offer, so once it is in storage it holds only
+ * the open editor. It is there again when the editor is.
  */
-export function usePendingWord(pending: boolean, onChange: (pending: boolean) => void) {
+export function pendingWord({
+  opened,
+  isWaiting,
+  drafts,
+  isKept,
+  status,
+}: Pick<WordView, "opened" | "isWaiting" | "drafts" | "isKept" | "status">) {
+  // A document that never opened here holds nothing of this window.
+  if (opened === null) return { pending: false, isOurs: false };
+  const hasDrafts = drafts.length > 0;
+  return {
+    pending: isWaiting || hasDrafts || status?.saved === false,
+    isOurs: isWaiting || (hasDrafts && !isKept),
+  };
+}
+
+/**
+ * Registers pending Word edits with the panel's rename and departure guards until saved or
+ * unmounted. It does so anew when the view hides or shows, or what is pending becomes this window's
+ * own: the panel ignores what only others have pending in an editor that was left.
+ */
+export function usePendingWord(
+  pending: boolean,
+  isOurs: boolean,
+  onChange: (pending: boolean) => void,
+) {
   const hidden = useShelfHidden();
-  const where = pending ? (hidden ? "hidden" : "shown") : null;
+  const where = pending ? `${hidden ? "hidden" : "shown"} ${isOurs ? "ours" : "theirs"}` : null;
   const announce = useEffectEvent(onChange);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel's guards are told by the view that holds the edits.
   useEffect(() => {
@@ -330,9 +357,8 @@ function WordEditor(props: {
   const { opened, status, drafts, isWaiting, isKept, refused, hasUnread, problem } =
     useSyncExternalStore(word.subscribe, word.view);
   useAtomMount(officeLine({ environmentId, input: { cwd, path, clientId } }));
-  // A document that never opened here holds nothing of this window.
-  const pending = opened !== null && (isWaiting || drafts.length > 0 || status?.saved === false);
-  usePendingWord(pending, (value) => address.onPendingChange(path, value));
+  const { pending, isOurs } = pendingWord({ opened, isWaiting, drafts, isKept, status });
+  usePendingWord(pending, isOurs, (value) => address.onPendingChange(path, value, isOurs));
   const noteUnsentComment = useKeptWord(clientId, opened?.file);
   const [dismissedRecovery, setDismissedRecovery] = useState<string | null>(null);
   const recovery = status?.recoveryWarning && !problem;

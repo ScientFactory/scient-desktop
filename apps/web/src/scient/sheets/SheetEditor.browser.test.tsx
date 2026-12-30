@@ -93,11 +93,15 @@ it("writes down what is typed with every key, until it is entered or given up", 
   const { root, grid } = sheet;
   root.focus();
   grid.select({ row: 2, col: 1 });
-  await userEvent.keyboard("42");
-  const [key = ""] = typing();
-  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
-    entries: [{ kind: "enter", sheet: 0, at: { row: 2, col: 1 }, text: "42" }],
-  });
+  for (const [key, text] of [
+    ["4", "4"],
+    ["2", "42"],
+  ] as const) {
+    await userEvent.keyboard(key);
+    expect(JSON.parse(localStorage.getItem(typing()[0] ?? "") ?? "{}")).toMatchObject({
+      entries: [{ kind: "enter", sheet: 0, at: { row: 2, col: 1 }, text }],
+    });
+  }
   await userEvent.keyboard("{Escape}");
   expect(typing()).toEqual([]);
   await userEvent.keyboard("43{Enter}");

@@ -13,7 +13,10 @@ describe("Excel's day numbers", () => {
           const date = { year, month, day };
           if (dateSerial(date, date1904) !== expected)
             throw new Error(`${year}-${month}-${day} should be ${expected}`);
-          expect(serialDate(expected, date1904)).toEqual(date);
+          const back = serialDate(expected, date1904);
+          // An assertion for each of 110,000 days would take most of the time.
+          if (back?.year !== year || back.month !== month || back.day !== day)
+            expect(back).toEqual(date);
           expected++;
         }
   });

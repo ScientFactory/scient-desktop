@@ -25,6 +25,8 @@ export interface ZoteroRefreshChoices {
   readonly useZotero?: ReadonlySet<ZoteroRefreshField>;
   /** Keep this source's value and stop reporting the difference. */
   readonly keepLocal?: ReadonlySet<ZoteroRefreshField>;
+  /** For named sources: take Zotero's copy although it looks older than the one last read. */
+  readonly olderCopy?: boolean;
 }
 
 export interface ZoteroRefreshPlan {

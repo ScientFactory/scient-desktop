@@ -9,6 +9,7 @@ import {
 
 import {
   PLACE_IS_EVENT,
+  tidyZoteroText,
   zoteroExtraCreator,
   zoteroExtraLineTarget,
   zoteroExtraLines,
@@ -125,6 +126,28 @@ function fieldFor(fields: ReadonlySet<string>, general: string): string | undefi
 }
 
 /**
+ * The entries to send, each as Zotero already holds it where the two differ only in white
+ * space, so that a list sent whole leaves the entries Scient did not change as they are.
+ */
+function asZoteroHolds<Entry>(
+  entries: ReadonlyArray<Entry>,
+  held: ReadonlyArray<Entry>,
+  text: (entry: Entry) => string,
+): ReadonlyArray<Entry> {
+  const left = [...held];
+  const take = (matches: (entry: Entry) => boolean): Entry | undefined => {
+    const index = left.findIndex(matches);
+    return index === -1 ? undefined : left.splice(index, 1)[0];
+  };
+  const tidy = (entry: Entry) => text(entry).replace(/\s+/gu, " ").trim();
+  // Exact ones first: two entries may differ from each other only in white space.
+  const exact = entries.map((entry) => take((other) => text(other) === text(entry)));
+  return entries.map(
+    (entry, index) => exact[index] ?? take((other) => tidy(other) === tidy(entry)) ?? entry,
+  );
+}
+
+/**
  * The record as Zotero item fields, limited to `fields`. Empty values are left out, so
  * sending never clears something Zotero has. A further detail goes to the field the item's
  * type has for it; one the type has no field for goes to Extra as `variable: value`, which
@@ -182,13 +205,21 @@ export function zoteroDataFromRecord(input: {
       );
     if (!placed) extraFromMore.push(`${name}: ${value}`);
   }
-  // Lines kept as written: one that names a field this type has goes back to that field.
+  // Lines kept as written: one that names a field this type has goes back to that field, but
+  // never over Zotero's own citation key.
   for (const { line, name, value } of zoteroExtraLines(record.more?.extra)) {
     const field =
       name === undefined
         ? undefined
         : [...fields].find((entry) => entry.toLowerCase() === name.replace(/[\s_-]+/gu, ""));
-    if (field && field !== "extra" && data[field] === undefined && value) data[field] = value;
+    if (
+      field &&
+      field !== "extra" &&
+      (input.creating || field !== "citationKey") &&
+      data[field] === undefined &&
+      value
+    )
+      data[field] = value;
     else extraFromMore.push(line);
   }
 
@@ -210,12 +241,17 @@ export function zoteroDataFromRecord(input: {
           !(key === "pmcid" && data.PMCID !== undefined),
       )
       .map(([, label, value]) => `${label}: ${value}`);
-    const ours = [...managed, ...extraFromMore];
+    const zoteroLines = zoteroExtraLines(input.existingExtra);
+    const ours = asZoteroHolds(
+      [...managed, ...extraFromMore],
+      zoteroLines.map(({ line }) => line),
+      (line) => line,
+    );
     const said = new Set(ours);
     // A line of Zotero's that Scient has no value for stays, so sending never deletes it; one
     // that names a detail written above (to its field or as a line) is replaced by it.
     const sent = new Set(input.creatorsKept ? [] : record.creators.map(creatorIdentity));
-    const kept = zoteroExtraLines(input.existingExtra).flatMap(({ line, name, value }) => {
+    const kept = zoteroLines.flatMap(({ line, name, value }) => {
       if (said.has(line)) return [];
       // A creator the import read from this line is sent as a creator: not kept twice.
       const creator = name && value ? zoteroExtraCreator(name, value) : undefined;
@@ -264,18 +300,30 @@ const creatorIdentity = (creator: {
     .map((part) => (part ?? "").trim().toLowerCase())
     .join("\0");
 
+/**
+ * As `zoteroItemDigest` compares, so a difference it does not see is never written over. Here an
+ * abstract's lines do not count either: Scient may keep Zotero's paragraphs as one text.
+ */
 function comparable(field: string, value: unknown): unknown {
   if (field === "tags" && Array.isArray(value)) {
-    return value.map((tag: { readonly tag?: unknown }) => String(tag.tag ?? "")).toSorted();
+    return value
+      .map((tag: { readonly tag?: unknown }) => tidyZoteroText(field, String(tag.tag ?? "")))
+      .toSorted();
   }
   if (field === "creators" && Array.isArray(value)) {
     return value.map((creator: Record<string, unknown>) =>
       typeof creator.name === "string" && creator.name
-        ? [creator.creatorType, creator.name]
-        : [creator.creatorType, creator.firstName ?? "", creator.lastName ?? ""],
+        ? [creator.creatorType, tidyZoteroText(field, creator.name)]
+        : [
+            creator.creatorType,
+            ...[creator.firstName, creator.lastName].map((name) =>
+              tidyZoteroText(field, typeof name === "string" ? name : ""),
+            ),
+          ],
     );
   }
-  return typeof value === "string" ? value.trim() : value;
+  if (typeof value !== "string") return value;
+  return field === "extra" ? tidyZoteroText(field, value) : value.replace(/\s+/gu, " ").trim();
 }
 
 /** Only the fields whose value differs from the item as Zotero has it now. */
@@ -305,6 +353,10 @@ export function zoteroPatchFor(input: {
     creating: false,
     creatorsKept: keepCreators,
   });
+  // Zotero replaces the list whole: a tag it holds goes back with its type.
+  if (Array.isArray(data.tags)) {
+    data.tags = asZoteroHolds(data.tags, input.current.data.tags ?? [], ({ tag }) => tag);
+  }
   const patch: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(data)) {
     if (field === "creators" && keepCreators) continue;

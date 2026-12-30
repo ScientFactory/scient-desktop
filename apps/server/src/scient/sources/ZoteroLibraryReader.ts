@@ -80,6 +80,12 @@ function libraryVersionOf(response: ZoteroResponse): number | null {
   return Number.isSafeInteger(version) && version >= 0 ? version : null;
 }
 
+/** An item as Zotero answered it, with the database its version counts in (Zotero 10 names it). */
+export function zoteroItemFrom(response: ZoteroResponse, item: ZoteroRawItem): ZoteroRawItem {
+  const serverId = response.headers["zotero-server-id"]?.trim();
+  return serverId ? { ...item, serverId } : item;
+}
+
 /** The library's version now, from a listing; null when Zotero does not say. */
 export async function readZoteroLibraryVersion(transport: ZoteroTransport): Promise<number | null> {
   const { response } = await getJson(transport, "/items?format=json&limit=1");
@@ -202,7 +208,7 @@ async function readItemPage(
   const query = input.query.trim();
   if (query) parameters.set("q", query);
   const { response, value } = await getJson(transport, `${input.path}?${parameters.toString()}`);
-  const rawItems = decodeZoteroRawItems(value);
+  const rawItems = decodeZoteroRawItems(value).map((item) => zoteroItemFrom(response, item));
   return { rawItems, total: totalResults(response, rawItems.length) };
 }
 
@@ -469,12 +475,15 @@ async function readZoteroItemWithChildren(
   itemKey: string,
 ): Promise<{ readonly item: ZoteroRawItem; readonly children: ReadonlyArray<ZoteroRawItem> }> {
   if (!ZOTERO_ITEM_KEY_PATTERN.test(itemKey)) throw new Error("The Zotero item key is invalid.");
-  const [{ value }, children] = await Promise.all([
+  const [{ response, value }, children] = await Promise.all([
     getJson(transport, `/items/${itemKey}?format=json`),
     readZoteroItemChildren(transport, itemKey),
   ]);
   const annotations = await readZoteroAnnotations(transport, itemKey, children);
-  return { item: decodeZoteroRawItem(value), children: [...children, ...annotations] };
+  return {
+    item: zoteroItemFrom(response, decodeZoteroRawItem(value)),
+    children: [...children, ...annotations],
+  };
 }
 
 /** One item with its notes, PDFs and citation key; Better BibTeX fills a key Zotero lacks. */

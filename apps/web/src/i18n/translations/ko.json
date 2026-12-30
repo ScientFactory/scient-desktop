@@ -20054,6 +20054,7 @@
   "3c8a9bd88338b8f9": ["Zotero: ", ["value"]],
   "0729a780f42029b3": "여기와 Zotero 모두에서 변경되었습니다. 내 버전을 유지했습니다.",
   "58845e5de4ecea15": "Zotero 버전 사용",
+  "0409e271173453ca": "Zotero 사본 사용",
   "cf57a2aa2c1c3afb": [["count", "plural", { "other": ["다른 문헌 ", ["shown"], "개는 변경되지 않았습니다."] }]],
   "9e2ddab3840b5ff3": [["count", "plural", { "other": ["다른 문헌 ", ["shown"], "개는 추가되지 않았습니다."] }]],
   "5fa3e903453b9979": [["count", "plural", { "other": ["문헌 ", ["shown"], "개에 대한 응답이 없어 변경 여부를 알 수 없습니다."] }]],
