@@ -576,7 +576,7 @@ function NumbersSection({
     if (mine.card || scients.card)
       return (
         <DetailSection title={mine.card ? gt`From your number` : gt`From its own number`}>
-          <div className="max-w-2xl">{mine.card ?? scients.card}</div>
+          <div className="max-w-180">{mine.card ?? scients.card}</div>
           {feedback}
         </DetailSection>
       );
