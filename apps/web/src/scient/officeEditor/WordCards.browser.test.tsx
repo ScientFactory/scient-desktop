@@ -22,6 +22,7 @@ import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
 
 const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+const footnote = '<w:r><w:footnoteReference w:id="1"/></w:r>';
 const proposed = (text: string, id = 1) =>
   `<w:ins w:id="${id}" w:author="Ada" w:date="2026-12-24T10:00:00Z">${run(text)}</w:ins>`;
 
@@ -71,9 +72,10 @@ function wordFile(body: readonly string[], withStories: boolean) {
       );
       files[`word/${name}.xml`] = xml;
     }
+    const note = body.some((part) => part.includes(footnote)) ? "" : footnote;
     files["word/document.xml"] = files["word/document.xml"]!.replace(
       "</w:body>",
-      `<w:p><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
+      `<w:p>${note}<w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
     );
   }
   const zip = zipSync(
@@ -862,6 +864,9 @@ const bookmark = (text: string) =>
   '<w:bookmarkStart w:id="1" w:name="Study"/>' +
   (text ? run(text) : "") +
   '<w:bookmarkEnd w:id="1"/>';
+const inLink = run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`;
+const inControl =
+  run("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${run("here Z")}</w:sdtContent></w:sdt>`;
 const cite =
   run("number ") +
   '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
@@ -883,12 +888,24 @@ it.each([
   ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
   ["suggested move", bookmark("number") + run(" "), "bookmark"],
   ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
+  ["suggested suffix", run("number") + proposed("ed") + run(" "), "pending change"],
+  ["part of insertion", proposed("numbers") + run(" "), "pending change"],
+  ["inserted suffix", run("number "), "pending change", run("Move here") + proposed("Z")],
+  ["bookmark into link", bookmark("number") + run(" "), "Drop outside", inLink],
+  ["note into link", run("number") + footnote + run(" "), "Drop outside", inLink],
+  ["embedded citation", cite, "Drop outside", inControl],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
-  async (kind, content, refusal) => {
+  async (kind, content, refusal, destination = run("Move here Z")) => {
+    const note = kind === "note into link";
     const { screen, words, placeCaret, give, drafts } = await opened(
       kind === "late turn" ? { later: true } : { turn: 1 },
-      [run("A ") + content + run("to review"), run("Dose 50"), run("Move here Z")],
+      [
+        run("A ") + content + run("to review"),
+        note ? bookmark("Dose 50") : run("Dose 50"),
+        destination,
+      ],
+      note,
     );
     await using _ = screen;
     const editor = reader.editor!;
@@ -900,7 +917,7 @@ it.each([
     const select = () =>
       editor.surface!.setSelection({
         anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
-        head: { paragraphId, offset: citation ? 11 : 8 },
+        head: { paragraphId, offset: citation ? 11 : note ? 9 : 8 },
       });
     if (kind !== "first move" && kind !== "late turn") give();
     if (kind.endsWith("comment")) {

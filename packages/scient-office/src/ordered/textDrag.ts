@@ -9,6 +9,7 @@ import {
   type OoxmlPart,
   paragraphOffsetIndex,
   paragraphOrderOfPart,
+  paragraphTextOf,
   walkParagraphInline,
 } from "@docx-editor.dev/core/store";
 import { attributeOf, childNamed } from "../word/props.ts";
@@ -66,16 +67,51 @@ function hasPointComment(
   return found;
 }
 
-// A suggested cut through an insertion can make a deletion-only draft.
-// Dropping inside the insertion can also silently accept the other writer's text.
-function touchesRevision(p: OoxmlParagraphNode, start: number, end: number) {
+// An edit can take a pending change anywhere in the same word or number.
+// In Suggesting it can instead leave just the deletion as a draft. An
+// ordinary move may carry an intact revision, but must not cut one in two.
+function touchesRevision(
+  part: OoxmlPart,
+  p: OoxmlParagraphNode,
+  start: number,
+  end: number,
+  carries?: (mark: Span) => boolean,
+) {
   let found = false;
+  let text: string | undefined;
   walkParagraphInline(p.children, 0, (node) => {
-    if (!isContentRevisionKind(node.kind)) return;
+    if (found || !isContentRevisionKind(node.kind)) return;
     const pos = paragraphOffsetIndex(p).spanOf(node);
-    if (!pos || (pos.start < end && start < pos.end)) found = true;
+    if (!pos) {
+      found = true;
+      return;
+    }
+    if (pos.start < end && start < pos.end) {
+      const point = (offset: number) => ({ paragraphId: p.id, offset });
+      found =
+        node.kind === "revisionMoveFrom" ||
+        node.kind === "revisionMoveTo" ||
+        !carries?.({ start: point(pos.start), end: point(pos.end) });
+      return;
+    }
+    // Match the extent of a pending change in suggestions.ts. A space or
+    // an atomic object separates the two, even at a revision boundary.
+    text ??= paragraphTextOf(part, p.id) ?? "";
+    const [left, right] = pos.end <= start ? [pos.end, start] : [end, pos.start];
+    found = left > 0 && right < text.length && !/[\s\ufffc]/u.test(text.slice(left - 1, right + 1));
   });
   return found;
+}
+
+// Rich insertion can split a run, but falls back to plain text inside
+// an inline container. By then a move has already deleted the source.
+function insideContainer(p: OoxmlParagraphNode, offset: number) {
+  const index = paragraphOffsetIndex(p);
+  return p.children.some((child) => {
+    if (child.kind === "run") return false;
+    const span = index.spanOf(child);
+    return span && span.start < offset && offset < span.end;
+  });
 }
 
 /** Check both the transferred selection and the editor's actual deletion,
@@ -149,7 +185,10 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
 
     const dest = paragraphIn(part, span.drop.paragraphId);
     if (!dest) return changed;
-    if (touchesRevision(dest, span.drop.offset, span.drop.offset)) return revision;
+    if (touchesRevision(part, dest, span.drop.offset, span.drop.offset)) return revision;
+    if (insideContainer(dest, span.drop.offset))
+      return "Drop outside this link or embedded item to keep the content and formatting.";
+    const carries = suggest ? undefined : (mark: Span) => contains({ start, end }, mark);
     const first = order.get(span.start.paragraphId)!;
     const last = order.get(span.end.paragraphId)!;
     for (const [id, rank] of order) {
@@ -160,7 +199,7 @@ export function textDrag(turn: Turn, before: WordPackage, selection: DragSelecti
       const a = rank === first ? span.start.offset : 0;
       const b = rank === last ? span.end.offset : index.length;
       if (ranged && hasPointComment(p, a, b, ranged)) return comment;
-      if (suggest && touchesRevision(p, a, b)) return revision;
+      if ((!copy || suggest) && touchesRevision(part, p, a, b, carries)) return revision;
       if (
         !keepsFields &&
         index.segments.some(
