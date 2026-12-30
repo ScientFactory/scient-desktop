@@ -1,6 +1,7 @@
 import type { StoryScope } from "@docx-editor.dev/core/store";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import { citationXml, runXml } from "../testPeers.ts";
 import { openWord } from "../word/open.ts";
 import type { Change } from "./change.ts";
 import { OrderedSession } from "./session.ts";
@@ -85,6 +86,128 @@ const next = () => Promise.resolve();
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+it("keeps the turn during a drag, then lets a waiting agent write after the drop", () => {
+  const { session, b, server } = attached();
+  const anchor = { paragraphId: b.place(0), offset: 0 };
+  const selection = { anchor, head: { ...anchor, offset: 2 } };
+  const drag = session.scientTextDrag(b.pkg, selection);
+  expect(session.turn.isMine).toBe(false);
+  drag.begin();
+  server.room.turns.hear(server.room.name("agent", true), { ask: { patient: true } });
+  vi.advanceTimersByTime(1500);
+  expect(session.turn.isMine).toBe(true);
+  drag.end();
+  const span = { start: anchor, end: selection.head, split: false, drop: { ...anchor, offset: 5 } };
+  expect(drag.problem(b.pkg, selection, span, false, false)).toBeNull();
+  expect(drag.problem(b.pkg, { ...selection, head: anchor }, span, false, false)).toContain(
+    "changed",
+  );
+  expect(drag.problem(openWord(server.file), selection, span, false, false)).toContain("changed");
+  vi.advanceTimersByTime(100);
+  expect(session.turn.isMine).toBe(true);
+  vi.advanceTimersByTime(PAUSE_MS);
+  expect(session.turn.isMine).toBe(false);
+});
+
+const marker = (id: number) => `<w:bookmarkStart w:id="${id}" w:name="_Toc1"/>`;
+const stop = (id: number) => `<w:bookmarkEnd w:id="${id}"/>`;
+const line = runXml("Study");
+it.each([
+  ["hidden bookmark", "<w:p>" + marker(1) + line + "</w:p>" + stop(1)],
+  ["section break", "<w:p><w:pPr><w:sectPr/></w:pPr>" + line + "</w:p>"],
+  ["citation", "<w:p>" + runXml("See ") + citationXml("(1)") + "</w:p>"],
+] as const)("protects the selected %s on a paragraph move", (reason, source) => {
+  const { session, b, take } = attached([source, "Next", "End"]);
+  take();
+  const start = { paragraphId: b.place(0), offset: 0 };
+  const selection = { anchor: start, head: { ...start, offset: 5 } };
+  const span = {
+    start,
+    end: { paragraphId: b.place(1), offset: 0 },
+    drop: { paragraphId: b.place(2), offset: 0 },
+    split: false,
+  };
+  const drag = session.scientTextDrag(b.pkg, selection);
+  expect(drag.problem(b.pkg, selection, span, false, false)).toContain(reason);
+});
+
+it("keeps a pending word separate at both ends of a cut, including a paragraph join", () => {
+  const pending = (text: string, id: number) =>
+    `<w:ins w:id="${id}" w:author="Ada">${runXml(text)}</w:ins>`;
+  const { session, b, take } = attached([
+    "<w:p>" + runXml("Alpha ") + pending("ted", 1) + runXml(" tail") + "</w:p>",
+    "One. Dose was 50 mg. Three.",
+    "<w:p>" + runXml("Intro. ") + pending("Ada added this.", 2) + "</w:p>",
+    "<w:p>" + runXml("Table ") + citationXml("2") + pending("a", 3) + runXml(" shows") + "</w:p>",
+    '<w:p><w:del w:id="4" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>',
+  ]);
+  take();
+  const at = (i: number, offset: number) => ({ paragraphId: b.place(i), offset });
+  const check = (
+    start: ReturnType<typeof at>,
+    end: typeof start,
+    drop: typeof start,
+    { copy = false, suggest = false } = {},
+  ) => {
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, copy, suggest);
+  };
+  expect(check(at(0, 2), at(0, 6), at(1, 0))).toContain("pending change");
+  expect(check(at(1, 5), at(1, 21), at(2, 22))).toContain("pending change");
+  expect(check(at(1, 3), at(2, 7), at(0, 0))).toContain("pending change");
+  // The visible field result and the suffix are a single word.
+  expect(check(at(1, 5), at(1, 9), at(3, 6))).toContain("pending change");
+  // An ordinary copy can carry a deletion. A new suggestion cannot nest it.
+  expect(check(at(4, 0), at(4, 3), at(1, 0), { copy: true })).toBeNull();
+  expect(check(at(4, 0), at(4, 3), at(1, 0), { copy: true, suggest: true })).toContain(
+    "pending change",
+  );
+  // A blank left in the file still separates the cut from Ada's insertion.
+  expect(check(at(0, 2), at(0, 5), at(1, 0))).toBeNull();
+});
+
+it("protects the middle of a bibliography and keeps nearby text draggable", () => {
+  const field = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  const { session, b, take } = attached([
+    "Intro",
+    `<w:p>${field("begin")}<w:r><w:instrText> ADDIN ZOTERO_BIBL {} </w:instrText></w:r>${field("separate")}${runXml("First")}</w:p>`,
+    "Middle",
+    `<w:p>${runXml("Last")}${field("end")}</w:p>`,
+    "Outro",
+  ]);
+  take();
+  const check = (from: number, to: number, target: number) => {
+    const start = { paragraphId: b.place(from), offset: 0 };
+    const end = { paragraphId: b.place(to), offset: 4 };
+    const drop = { paragraphId: b.place(target), offset: 1 };
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false, true);
+  };
+  expect(check(1, 3, 4)).toContain("field");
+  expect(check(2, 2, 0)).toContain("field");
+  expect(check(0, 0, 2)).toContain("field");
+  expect(check(0, 0, 4)).toBeNull();
+});
+
+it("checks every duplicate bookmark but leaves unrelated text draggable", () => {
+  const { session, b, take } = attached(
+    [1, 2].map((id) => "<w:p>" + marker(id) + line + stop(id) + "</w:p>").concat("Other text"),
+  );
+  take();
+  const drop = { paragraphId: b.place(2), offset: 9 };
+  const check = (at: number) => {
+    const start = { paragraphId: b.place(at), offset: 0 };
+    const end = { ...start, offset: 5 };
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false);
+  };
+  expect(check(1)).toContain("duplicate");
+  expect(check(2)).toBeNull();
+});
 
 it("lets nothing in without the turn, and everything with it", () => {
   const { session, does, gate, erase, take, insert, b, go, server } = attached();
