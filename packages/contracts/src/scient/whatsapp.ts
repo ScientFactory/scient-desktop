@@ -300,6 +300,9 @@ export const WhatsAppTalkCommand = Schema.Union([
     query: Schema.String.check(Schema.isMaxLength(200)),
     offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   }),
+  /** Turns Talk on with the usual settings, or as it was before it was turned off. */
+  Schema.Struct({ action: Schema.Literal("start") }),
+  /** Older apps confirm a number with a code before they enable it. */
   Schema.Struct({
     action: Schema.Literal("test"),
     chat: NonEmptyText,
@@ -328,17 +331,14 @@ export const WhatsAppTalkCommand = Schema.Union([
     threadId: Schema.optionalKey(ThreadId),
     notify: Schema.Boolean,
   }),
-  /** Whether Scient answers from its own number wherever that number is in the chat. */
-  Schema.Struct({ action: Schema.Literal("number"), on: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("disable") }),
 ]);
 export type WhatsAppTalkCommand = typeof WhatsAppTalkCommand.Type;
 
-/** A WhatsApp number of Scient's own. */
+/** A WhatsApp number of Scient's own. It answers in every chat it is in. */
 export const WhatsAppNumber = Schema.Struct({
   /** `+<digits>`. */
   account: NonEmptyText,
-  on: Schema.Boolean,
   /** Whose number it is, once they confirmed it. */
   owner: Schema.optionalKey(NonEmptyText),
   /**
@@ -383,6 +383,8 @@ export const WhatsAppTalkStatus = Schema.Struct({
   homeProjectId: Schema.optionalKey(NonEmptyText),
   anywhere: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.Boolean,
+  /** The number was just linked, so Talk is about to turn on by itself. */
+  starting: Schema.optionalKey(Schema.Boolean),
   projects: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

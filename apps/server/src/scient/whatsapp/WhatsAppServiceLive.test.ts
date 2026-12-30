@@ -333,6 +333,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect((NodeFS.statSync(storeDir).mode & 0o777).toString(8)).toBe("700");
           // A second press while linked changes nothing.
           expect((yield* service.startLink).state._tag).toBe("Linked");
+          // New until Talk took it up, and only for as long as this link lasts.
+          expect(yield* service.talk!.isNew).toBe(true);
+          yield* service.talk!.settleNew;
+          expect(yield* service.talk!.isNew).toBe(false);
         }),
     ),
   );
@@ -388,6 +392,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
         Effect.gen(function* () {
           const service = yield* WhatsAppService;
           yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          // Linked before this start: an update must not turn Talk on for it.
+          expect(yield* service.talk!.isNew).toBe(false);
           const backup = NodePath.join(NodePath.dirname(storeDir), "store-backup");
           // The session's keys are never copied.
           expect(NodeFS.existsSync(backup) ? NodeFS.readdirSync(backup) : undefined).toEqual(

@@ -17,8 +17,8 @@ out, and forwarded messages are marked as forwarded.
 3. On your phone, open **WhatsApp → Settings → Linked devices → Link a device**.
    Scan the code on your screen. It renews itself for about half an hour while the
    page is open. The computer appears under its own name in **Linked devices**.
-4. Once your chats are in, the setup for **Talk to Scient** opens. Close it if you
-   only want agents to use your messages.
+4. Once your chats are in, [Talk to Scient](#talk-to-scient) turns on and Scient
+   writes to you. Turn it off if you only want agents to use your messages.
 
 ## Know the risks
 
@@ -36,21 +36,24 @@ Scient stays disconnected until then.
 ## Talk to Scient
 
 You can continue a conversation from your phone while Scient is running and
-connected. Talk starts off, and comes on by itself when you give Scient
-[its own number](#give-scient-its-own-number). Only use it if you trust everyone who can use
-your WhatsApp account, including on other linked devices. They can read replies
-and give instructions with the permissions of the threads you connect.
+connected. Talk turns on by itself when you link a number. Only use it if you
+trust everyone who can use your WhatsApp account, including on other linked
+devices. They can read replies and give instructions with the permissions of the
+threads you connect.
 
-1. On the WhatsApp page, choose **Talk to Scient → Set up**.
-2. Choose **Continue** for a new **Scient** group with only you in it.
-   If **Scient** is taken, the group gets the first available name in the
-   sequence **Scient 2**, **Scient 3** and so on. The default
-   assistant runs in a dedicated **WhatsApp** project with **Full access**. It can
-   edit files and run commands without asking first. Notifications and **@scient anywhere** start on. You can turn them off.
-3. Enter the six digits from **Message Yourself** within five minutes. You can
-   paste the whole message in any box. The sixth digit confirms setup and creates
-   the group. If no code arrives, check your link and choose **Send a new code**.
-   Scient asks for a code once per number.
+- With your own number, tag `@scient` in **Message Yourself** or any other chat.
+- With [Scient's own number](#give-scient-its-own-number), just write to it.
+
+The assistant runs in a dedicated **WhatsApp** project with **Full access**. It
+can edit files and run commands without asking first. Notifications,
+**@scient anywhere** and **Chat memory** start on.
+
+Use the switch beside **Talk to Scient** to turn it off. Agents can still find,
+read and send messages when you ask them in Scient, but nobody can write to
+Scient from WhatsApp. It stays off if you link the same number again. Turn it back
+on and your chats and settings are as you left them.
+
+If you linked your number before this version, turn the switch on yourself.
 
 Ask the assistant to check another project, continue a thread by name or start a
 new conversation. For example, try `Ask the methods thread in my thesis project
@@ -59,17 +62,23 @@ it. Edit `AGENTS.md` in the WhatsApp project to add preferences. Reconnecting
 the same account on this computer offers the previous assistant when available.
 Turning off Talk or unlinking leaves the project and conversations in Scient.
 
-**Customize** lets you change the defaults before entering the code.
+Choose **Change** next to your Scient chat, then **Use another chat**, to adjust it.
 
-- Use **Message Yourself** or choose an existing solo group. If a group is missing,
-  send a message in it from your phone and reopen the picker.
-- Choose another project or agent, or **Use an existing thread** from any project.
-  It keeps its permissions.
-- Turn off **@scient anywhere** to keep requests in your chosen chat.
+- Pick **New Scient group** for a group with only you in it, where you don't need
+  a tag. If **Scient** is taken, the group gets the first available name in the
+  sequence **Scient 2**, **Scient 3** and so on.
+- Choose an existing solo group. If a group is missing, send a message in it from
+  your phone and reopen the picker.
+- Choose another project or agent, or an existing thread from any project. It
+  keeps its permissions.
+
+These switches are on the page itself.
+
+- **@scient anywhere**: turn it off to keep requests in your Scient chat.
 - **Notifications** delivers scheduled results and updates from work you launch.
   Direct answers still arrive when notifications are off.
-- Choose **Send verification code** when ready. Open **How to use Scient on WhatsApp**
-  for examples.
+
+Open **How to use Scient on WhatsApp** for examples.
 
 ### Choose which thread answers in a chat
 
@@ -134,16 +143,15 @@ Message Yourself is then a chat like any other: tag `@scient` there.
 - People can write to Scient's number directly. Nobody gets an answer until you
   let them: choose **Connect a chat**, pick their chat **with Scient's number**,
   and set **Who can ask**.
-- Turn the switch off to have all answers come from your number again. Every chat
-  keeps its thread and settings. What people write to Scient's number while it is
-  off stays unanswered.
+- Unlink Scient's number to have all answers come from your number again. Every
+  chat keeps its thread and settings.
 
 WhatsApp can end a link when the phone hasn't used the account for about 14
 days. Open Scient's account on your phone now and then.
 
 ### Personalize the WhatsApp assistant
 
-In **Customize**, choose **Response speed** when creating a dedicated assistant.
+Choose **Response speed** when you create a new assistant under **Change → Use another chat**.
 **Balanced** uses medium reasoning where available. **Fast** requests faster service
 on supported models and may use more credits. **Use agent defaults** keeps your
 model settings. New chats inherit the assistant's settings. Existing threads keep theirs.
@@ -215,8 +223,8 @@ stays visible as an "About …" conversation in the WhatsApp project.
 
 ### Daily review
 
-For a dedicated assistant, open **Customize** (or **Change** after setup), leave
-**Chat memory** on and enable **Daily review**. It starts off. After 24 hours,
+For a dedicated assistant, leave **Chat memory** on and turn on **Daily review**
+on the WhatsApp page. It starts off. After 24 hours,
 Scient looks for a quiet period while connected. If your computer was off for
 several days it catches up once. The review runs silently.
 

@@ -192,7 +192,6 @@ const SavedOwner = Schema.fromJsonString(
     proof: Schema.String,
     since: Schema.Finite,
     from: Schema.Tuple([Schema.String, Schema.String]),
-    off: Schema.optional(Schema.Boolean),
   }),
 );
 const decodeOwner = Schema.decodeUnknownEffect(SavedOwner);
@@ -245,6 +244,8 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   const talkOutboxDir = path.join(whatsappDir, "talk-outbox");
   /** In a store no phone was linked to yet, so holding no chats: the app may close meanwhile. */
   const linkingPath = path.join(storeDir, "scient-linking");
+  /** Present from the scan until Talk turned on for it, or didn't. */
+  const newLinkPath = path.join(storeDir, "scient-new");
   /** Inside the store, so the proof goes when the link does. */
   const ownerPath = path.join(storeDir, "scient-owner.json");
   const owner = fileSystem.readFileString(ownerPath).pipe(
@@ -766,6 +767,7 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
         ) {
           // This release wrote the whole store: there is nothing older to keep a copy of.
           yield* fileSystem.writeFileString(storeVersionPath, install.version).pipe(Effect.ignore);
+          if (!scients) yield* fileSystem.writeFileString(newLinkPath, "").pipe(Effect.ignore);
           yield* setLinked(account);
           yield* startConnection;
           yield* usage("linked");
@@ -2182,6 +2184,8 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
     }, asAgentCall),
     talk: {
       createGroup,
+      isNew: fileSystem.exists(newLinkPath).pipe(Effect.orElseSucceed(() => false)),
+      settleNew: fileSystem.remove(newLinkPath, { force: true }).pipe(Effect.ignore),
       checkpoint: () => talkCall(talkTransport.checkpoint()),
       changes: (checkpoint, mentions) => talkCall(talkTransport.changes(checkpoint, mentions)),
       selfChat: () => talkCall(talkTransport.selfChat()),

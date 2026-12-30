@@ -1,5 +1,3 @@
-import { DirectionProvider } from "@base-ui/react/direction-provider";
-import { OTPField } from "@base-ui/react/otp-field";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
@@ -16,9 +14,8 @@ import {
   NotebookPenIcon,
   ListChecksIcon,
   AtSignIcon,
-  MessagesSquareIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import {
@@ -56,7 +53,7 @@ import { useProjects } from "../../state/entities";
 import { whatsAppTalk } from "./whatsAppTalkState";
 
 /** Answers that leave out part of the status, so they never replace it. */
-const partialAnswers: ReadonlySet<TalkAction> = new Set(["groups", "test", "people"]);
+const partialAnswers: ReadonlySet<TalkAction> = new Set(["groups", "people"]);
 
 /** What the owner needs to know before @scient answers in chats shared with others. */
 function AnswersWhereYouAsk({
@@ -81,7 +78,8 @@ function AnswersWhereYouAsk({
   );
 }
 
-function TalkSetup({
+/** Moves the owner's private chat, or gives it another thread. */
+function MoveHome({
   environmentId,
   ownLinked,
   talk,
@@ -101,16 +99,11 @@ function TalkSetup({
   const gt = useGT();
   const projects = talk.projects ?? [];
   const agents = talk.agents ?? [];
-  const suggested =
-    !talk.enabled && talk.suggestedThreadId
-      ? talk.threads.find((t) => t.id === talk.suggestedThreadId)
-      : undefined;
-  const [selected, setSelected] = useState<TalkThread | undefined>(
-    () => suggested ?? talk.threads.find((t) => t.id === talk.threadId),
+  const [selected, setSelected] = useState<TalkThread | undefined>(() =>
+    talk.threads.find((t) => t.id === talk.threadId),
   );
-  const [create, setCreate] = useState(!talk.enabled && !suggested);
-  const [step, setStep] = useState<"setup" | "threads" | "groups" | "verify">("setup");
-  const [customize, setCustomize] = useState(talk.enabled || (!agents.length && !suggested));
+  const [create, setCreate] = useState(false);
+  const [step, setStep] = useState<"setup" | "threads" | "groups">("setup");
   const [project, setProject] = useState(
     selected?.projectId === talk.homeProjectId ? "" : (selected?.projectId ?? ""),
   );
@@ -123,20 +116,12 @@ function TalkSetup({
     },
     ...otherProjects,
   ];
-  const [memory, setMemory] = useState(talk.memory ?? create);
-  const [maintenance, setMaintenance] = useState(talk.maintenance ?? false);
   const [speed, setSpeed] = useState<"balanced" | "fast" | "default">("balanced");
   const [agentId, setAgentId] = useState("");
   const [groups, setGroups] = useState<readonly Choice[]>([]);
   // With a number of its own, Scient already has a private chat with the owner.
-  const direct = talk.number?.on === true;
+  const direct = talk.number?.owner !== undefined;
   const [chat, setChat] = useState(ownLinked ? (talk.chat ?? (direct ? "self" : "new")) : "self");
-  const [anywhere, setAnywhere] = useState(!!talk.anywhere || !talk.enabled);
-  const [notify, setNotify] = useState(!talk.enabled || talk.notify);
-  const [code, setCode] = useState("");
-  const [codeEntry, setCodeEntry] = useState(0);
-  const codeId = useId();
-  const codeLabel = gt`Verification code`;
   const home = projects.find((p) => p.id === project);
   const preferred = agentId || home?.defaultAgent;
   const agent = agents.find((a) => a.id === preferred) ?? agents[0];
@@ -144,84 +129,33 @@ function TalkSetup({
     agent?.id === home?.defaultAgent && home?.defaultModel ? home.defaultModel : agent?.model;
   const managed = create && !project;
   const responseSpeed = speed === "fast" && !agent?.fast ? "balanced" : speed;
-  const memoryChoice = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-4">
-      <div>
-        <p className="text-sm font-medium">
-          <T>Chat memory</T>
-        </p>
-        <p className={hint}>
-          <T>
-            After 15 minutes of inactivity, review new requests in each chat. Uses model credits.
-          </T>
-        </p>
-      </div>
-      <Switch
-        aria-label={gt`Chat memory`}
-        checked={memory}
-        disabled={busy !== null}
-        onCheckedChange={setMemory}
-      />
-    </div>
-  );
   const self = chat === "self";
   const newGroup = chat === "new";
 
   const locked = busy !== null;
   const valid = create ? !!agent && (!project || !!home) : !!selected;
-  const resetCode = () => {
-    setCode("");
-    setCodeEntry((entry) => entry + 1);
-  };
-  const sendCode = async () => {
-    if (
-      await run({
-        action: "test",
-        chat,
-        ...(anywhere ? { anywhere: true } : {}),
-      })
-    ) {
-      resetCode();
-      setStep("verify");
-    }
-  };
-  const submitting = useRef(false);
-  const enable = async (digits = code) => {
-    if (locked || submitting.current || (!talk.verified && digits.length !== 6)) return;
-    submitting.current = true;
-    if (
-      await run({
-        action: "enable",
-        chat,
-        ...(talk.verified ? {} : { code: digits }),
-        notify,
-        memory,
-        maintenance: memory && maintenance,
-        ...(anywhere ? { anywhere: true } : {}),
-        ...(!create && selected ? { threadId: selected.id as ThreadId } : {}),
-        ...(create && agent && model
-          ? {
-              assistant: {
-                projectId: project || null,
-                ...(managed ? { speed: responseSpeed } : {}),
-                agentId: agent.id,
-                model,
-                runtimeMode: "full-access",
-              },
-            }
-          : {}),
-      }).finally(() => {
-        submitting.current = false;
-      })
-    ) {
-      onClose();
-    } else {
-      resetCode();
-    }
-  };
-  const enterCode = (value: string) => {
-    setCode(value);
-    if (value.length === 6) void enable(value);
+  const save = async () => {
+    const saved = await run({
+      action: "enable",
+      chat,
+      notify: talk.notify,
+      memory: !!talk.memory,
+      maintenance: !!talk.maintenance,
+      ...(talk.anywhere ? { anywhere: true } : {}),
+      ...(!create && selected ? { threadId: selected.id as ThreadId } : {}),
+      ...(create && agent && model
+        ? {
+            assistant: {
+              projectId: project || null,
+              ...(managed ? { speed: responseSpeed } : {}),
+              agentId: agent.id,
+              model,
+              runtimeMode: "full-access",
+            },
+          }
+        : {}),
+    });
+    if (saved) onClose();
   };
   const groupPicker = async () => {
     setStep("groups");
@@ -233,9 +167,7 @@ function TalkSetup({
       ? gt`Dedicated WhatsApp group`
       : step === "threads"
         ? gt`Choose a thread`
-        : step === "verify"
-          ? gt`Verify WhatsApp`
-          : gt`Talk to Scient`;
+        : gt`Talk to Scient`;
   return (
     <Dialog
       open
@@ -248,96 +180,7 @@ function TalkSetup({
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
-          {step === "setup" && !customize ? (
-            <div className="grid gap-4">
-              <p className="text-sm">
-                <T>Ask about any project, continue a conversation or start a task from WhatsApp.</T>
-              </p>
-              <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
-                <CardRow>
-                  {direct ? (
-                    <MessageCircleIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <div>
-                    <p className="text-sm font-medium">
-                      {direct ? <T>Your chat with Scient</T> : <T>New Scient group</T>}
-                    </p>
-                    <p className={hint}>
-                      {direct ? (
-                        <T>Write to Scient's number. No tag needed.</T>
-                      ) : (
-                        <T>Starts with only you. Ask and get replies here.</T>
-                      )}
-                    </p>
-                  </div>
-                </CardRow>
-                <CardRow>
-                  <MessagesSquareIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">
-                      {suggested?.title ?? gt`WhatsApp assistant`}
-                    </p>
-                    <p className={hint}>
-                      {suggested ? (
-                        <>
-                          <bdi>{suggested.project}</bdi> · {suggested.permissions}
-                        </>
-                      ) : (
-                        <>
-                          <T>WhatsApp project</T> · {agent?.name} · <T>Full access</T>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                </CardRow>
-                <CardRow>
-                  <BellIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <div>
-                    <p className="text-sm font-medium">
-                      <T>Notifications on</T>
-                    </p>
-                    <p className={hint}>
-                      <T>Get scheduled results where you asked and alerts in your Scient chat.</T>
-                    </p>
-                  </div>
-                </CardRow>
-                <CardRow>
-                  <AtSignIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium">
-                      <T>@scient anywhere</T>
-                    </p>
-                    <p className={hint}>
-                      <AnswersWhereYouAsk direct={direct} ownLinked={ownLinked} />
-                    </p>
-                  </div>
-                  <Switch
-                    aria-label={gt`@scient anywhere`}
-                    checked={anywhere}
-                    disabled={locked}
-                    onCheckedChange={setAnywhere}
-                  />
-                </CardRow>
-                <CardRow>
-                  <NotebookPenIcon className="size-4 shrink-0 text-muted-foreground" />
-                  {memoryChoice}
-                </CardRow>
-              </div>
-              <p className={hint}>
-                {suggested ? (
-                  <T>This thread keeps its current permissions.</T>
-                ) : (
-                  <T>
-                    With Full access, the assistant can edit files and run commands without asking
-                    you first.
-                  </T>
-                )}{" "}
-                <T>Anyone using your WhatsApp can give it instructions.</T>
-              </p>
-            </div>
-          ) : step === "setup" ? (
+          {step === "setup" ? (
             <div className="grid min-w-0 gap-4">
               <div className="grid min-w-0 gap-2">
                 <p className="text-sm font-medium">
@@ -514,65 +357,6 @@ function TalkSetup({
                   </Button>
                 </div>
               )}
-              {/* Once on, these are switches on the settings page itself. */}
-              {talk.enabled ? null : (
-                <>
-                  {memoryChoice}
-                  {memory ? (
-                    <div className="flex items-center justify-between gap-4 border-t pt-4">
-                      <div>
-                        <p className="text-sm font-medium">
-                          <T>Daily review</T>
-                        </p>
-                        <p className={hint}>
-                          <T>
-                            Check follow-ups and organize changed shared notes. Repeated reply
-                            preferences may apply across chats. Uses model credits.
-                          </T>
-                        </p>
-                      </div>
-                      <Switch
-                        aria-label={gt`Daily review`}
-                        checked={maintenance}
-                        disabled={locked}
-                        onCheckedChange={setMaintenance}
-                      />
-                    </div>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-4 border-t pt-4">
-                    <div>
-                      <p className="text-sm font-medium">
-                        <T>@scient anywhere</T>
-                      </p>
-                      <p className={hint}>
-                        <AnswersWhereYouAsk direct={direct} ownLinked={ownLinked} />
-                      </p>
-                    </div>
-                    <Switch
-                      aria-label={gt`@scient anywhere`}
-                      checked={anywhere}
-                      disabled={locked}
-                      onCheckedChange={setAnywhere}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <p className="text-sm font-medium">
-                        <T>Notifications</T>
-                      </p>
-                      <p className={hint}>
-                        <T>Get scheduled results where you asked and alerts in your Scient chat.</T>
-                      </p>
-                    </div>
-                    <Switch
-                      aria-label={gt`Notifications`}
-                      checked={notify}
-                      disabled={locked}
-                      onCheckedChange={setNotify}
-                    />
-                  </div>
-                </>
-              )}
             </div>
           ) : step === "threads" ? (
             <ThreadPicker
@@ -584,7 +368,7 @@ function TalkSetup({
                 setStep("setup");
               }}
             />
-          ) : step === "groups" ? (
+          ) : (
             <div className="grid gap-3">
               <p className={hint}>
                 <T>
@@ -617,69 +401,6 @@ function TalkSetup({
                 ))}
               </div>
             </div>
-          ) : (
-            <div className="grid gap-4">
-              <p className="text-sm">
-                <T>Enter the code from Message Yourself within five minutes.</T>
-              </p>
-              <DirectionProvider direction="ltr">
-                <label className="sr-only" htmlFor={codeId}>
-                  {codeLabel}
-                </label>
-                <OTPField.Root
-                  key={codeEntry}
-                  id={codeId}
-                  dir="ltr"
-                  length={6}
-                  value={code}
-                  disabled={locked}
-                  onValueChange={enterCode}
-                  onPasteCapture={(event) => {
-                    // A complete code replaces all six digits even when pasted mid-entry.
-                    const text = event.clipboardData.getData("text/plain");
-                    // WhatsApp can prepend a timestamp when copying a message.
-                    const codes = text.match(/(?<!\d)\d{6}(?!\d)/g);
-                    const digits = codes?.length === 1 ? codes[0] : text.replace(/\D/g, "");
-                    if (!digits || digits.length < 6) return;
-                    event.preventDefault();
-                    if (locked || digits.length !== 6) return;
-                    enterCode(digits);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
-                    if (code.length === 6 && !locked && !event.repeat) void enable();
-                  }}
-                  className="mx-auto flex w-full max-w-[19.5rem] gap-2 py-1"
-                >
-                  {[1, 2, 3, 4, 5, 6].map((position) => (
-                    <OTPField.Input
-                      key={position}
-                      aria-label={position === 1 ? undefined : `${codeLabel} ${position}/6`}
-                      autoFocus={position === 1}
-                      className="h-13 w-0 min-w-0 flex-1 rounded-lg border border-input bg-background text-center text-2xl font-semibold text-foreground tabular-nums shadow-xs/5 outline-none transition-shadow nth-of-type-4:ms-2 focus:border-ring focus:ring-3 focus:ring-inset focus:ring-ring/20 disabled:opacity-60 disabled:selection:bg-transparent dark:bg-input/32"
-                    />
-                  ))}
-                </OTPField.Root>
-              </DirectionProvider>
-              <p className="text-center text-xs leading-5 text-muted-foreground">
-                {newGroup ? (
-                  <T>The last digit creates your group and turns on Scient.</T>
-                ) : talk.enabled ? (
-                  <T>The last digit saves your changes.</T>
-                ) : (
-                  <T>The last digit turns on Scient.</T>
-                )}
-              </p>
-              <Button
-                size="sm"
-                variant="ghost-muted"
-                disabled={locked}
-                onClick={() => void sendCode()}
-              >
-                <T>Send a new code</T>
-              </Button>
-            </div>
           )}
           <ActionError message={error} />
         </DialogPanel>
@@ -689,17 +410,12 @@ function TalkSetup({
             size="sm"
             disabled={locked}
             onClick={() => {
-              if (step === "setup" && !customize) setCustomize(true);
-              else if (step === "setup") onClose();
+              if (step === "setup") onClose();
               else setStep("setup");
             }}
           >
             {step === "setup" ? (
-              customize ? (
-                gt`Cancel`
-              ) : (
-                gt`Customize`
-              )
+              gt`Cancel`
             ) : (
               <>
                 <ArrowLeftIcon />
@@ -708,29 +424,9 @@ function TalkSetup({
             )}
           </Button>
           {step === "setup" ? (
-            <Button
-              size="sm"
-              disabled={locked || !valid}
-              onClick={() => void (talk.verified ? enable() : sendCode())}
-            >
+            <Button size="sm" disabled={locked || !valid} onClick={() => void save()}>
               {locked ? <Spinner size="sm" /> : null}
-              {!talk.verified
-                ? customize
-                  ? gt`Send verification code`
-                  : gt`Continue`
-                : talk.enabled
-                  ? gt`Save changes`
-                  : gt`Turn on`}
-            </Button>
-          ) : null}
-          {step === "verify" ? (
-            <Button size="sm" disabled={locked || code.length !== 6} onClick={() => void enable()}>
-              {busy === "enable" ? <Spinner size="sm" /> : null}
-              {newGroup
-                ? gt`Create group and turn on`
-                : talk.enabled
-                  ? gt`Save changes`
-                  : gt`Turn on`}
+              {gt`Save changes`}
             </Button>
           ) : null}
         </DialogFooter>
@@ -742,13 +438,8 @@ function TalkSetup({
 export function WhatsAppTalkSection({
   environmentId,
   ownLinked,
-  setUp = false,
-  onSetUp,
 }: {
   readonly environmentId: EnvironmentId;
-  /** Opens the setup by itself, unless Talk is on. */
-  readonly setUp?: boolean;
-  readonly onSetUp?: () => void;
   /** False when only Scient's own number is linked: there are no groups to talk in then. */
   readonly ownLinked: boolean;
 }) {
@@ -760,7 +451,7 @@ export function WhatsAppTalkSection({
   const [talk, setTalk] = useState<WhatsAppTalkStatus | null>(null);
   const [busy, setBusy] = useState<TalkAction | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [openChat, setOpenChat] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [showAll, setShowAll] = useState(false);
@@ -781,13 +472,9 @@ export function WhatsAppTalkSection({
     if (!partialAnswers.has(input.action)) setTalk(result.value);
     return result.value;
   };
-  const open = async () => {
-    if (await run({ action: "setup" })) setEditing(true);
+  const move = async () => {
+    if (await run({ action: "setup" })) setMoving(true);
   };
-  const startSetup = useEffectEvent((enabled: boolean) => {
-    onSetUp?.();
-    if (!enabled) void open();
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- inspect the linked account once when its settings open
   useEffect(() => {
     if (!permitted || inspected.current === environmentId) return;
@@ -795,9 +482,21 @@ export function WhatsAppTalkSection({
     void send({ environmentId, input: { action: "inspect" } }).then((result) => {
       if (result._tag !== "Success") return setError(whatsAppFailureMessage(result, messages));
       setTalk(result.value);
-      if (setUp) startSetup(result.value.enabled);
     });
-  }, [environmentId, permitted, send, messages, setUp]);
+  }, [environmentId, permitted, send, messages]);
+  const starting = talk?.starting === true;
+  const refresh = useEffectEvent(() => {
+    if (busy) return;
+    void send({ environmentId, input: { action: "inspect" } }).then((result) => {
+      if (result._tag === "Success") setTalk(result.value);
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server turns Talk on after a link; ask until it has
+  useEffect(() => {
+    if (!starting) return;
+    const timer = window.setInterval(refresh, 2000);
+    return () => window.clearInterval(timer);
+  }, [starting]);
   const conversations = talk?.conversations ?? [];
   const home = conversations.find((c) => c.kind === "home");
   const others = conversations.filter((c) => c.kind !== "home");
@@ -810,7 +509,7 @@ export function WhatsAppTalkSection({
   const shown = conversations.find((c) => c.chat === openChat);
   const first = talk?.threads.find((t) => t.id === talk.threadId);
   const group = talk?.chat !== "self";
-  const direct = talk?.number?.on === true;
+  const direct = talk?.number?.owner !== undefined;
   const chatName = home?.name ?? (group ? gt`WhatsApp group` : gt`Message Yourself`);
   const workspaces = [
     { id: "", name: first?.project ?? gt`WhatsApp` },
@@ -819,7 +518,7 @@ export function WhatsAppTalkSection({
       .map((p) => ({ id: p.id as string, name: p.title })),
   ];
   const closeDialog = () => {
-    setEditing(false);
+    setMoving(false);
     setOpenChat(null);
     setConnecting(false);
     setError(null);
@@ -828,12 +527,12 @@ export function WhatsAppTalkSection({
     <DetailSection
       title={gt`Talk to Scient`}
       action={
-        talk?.enabled ? (
+        permitted && talk && !starting ? (
           <Switch
             aria-label={gt`Talk to Scient`}
-            checked
+            checked={talk.enabled}
             disabled={locked}
-            onCheckedChange={() => void run({ action: "disable" })}
+            onCheckedChange={(on) => void run({ action: on ? "start" : "disable" })}
           />
         ) : null
       }
@@ -855,6 +554,15 @@ export function WhatsAppTalkSection({
           {talk ? (
             talk.enabled ? (
               <>
+                {group ? null : (
+                  <MutedLine>
+                    {direct ? (
+                      <T>Write to Scient's number, no tag needed.</T>
+                    ) : (
+                      <T>Write @scient and your request in Message Yourself.</T>
+                    )}
+                  </MutedLine>
+                )}
                 <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
                   <CardRow>
                     {group ? (
@@ -1146,14 +854,16 @@ export function WhatsAppTalkSection({
                 </Dialog>
               </>
             ) : (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <MutedLine>
-                  <T>Send messages, voice notes and files to Scient from WhatsApp.</T>
-                </MutedLine>
-                <Button size="sm" disabled={locked} onClick={() => void open()}>
-                  <T>Set up</T>
-                </Button>
-              </div>
+              <MutedLine>
+                {starting || busy === "start" ? (
+                  <T>Turning on…</T>
+                ) : (
+                  <T>
+                    Turn on to write to Scient from WhatsApp. It answers only you, with full access
+                    to this computer.
+                  </T>
+                )}
+              </MutedLine>
             )
           ) : error ? (
             <Button
@@ -1167,8 +877,8 @@ export function WhatsAppTalkSection({
           ) : (
             <Spinner size="md" tone="muted" />
           )}
-          {editing && talk ? (
-            <TalkSetup
+          {moving && talk ? (
+            <MoveHome
               environmentId={environmentId}
               ownLinked={ownLinked}
               talk={talk}
@@ -1190,7 +900,7 @@ export function WhatsAppTalkSection({
                 shown.kind === "home"
                   ? () => {
                       setOpenChat(null);
-                      void open();
+                      void move();
                     }
                   : undefined
               }

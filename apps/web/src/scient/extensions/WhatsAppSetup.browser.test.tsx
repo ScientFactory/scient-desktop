@@ -188,38 +188,45 @@ describe("WhatsApp setup", () => {
     expect(mocks.startLink).toHaveBeenCalledOnce();
   });
 
-  it("goes on to the Talk setup after linking, and not when the page opens linked", async () => {
-    await using fixture = await setup({ _tag: "Syncing", messagesSynced: 0 });
+  it("says what linking your number allows, then shows Talk without a setup", async () => {
+    await using fixture = await setup({ _tag: "AwaitingScan", qr: "code", issuedAt: 0 });
+    await expect.element(page.getByText(/with full access to this computer/)).toBeVisible();
+    await fixture.update({ _tag: "Syncing", messagesSynced: 0 });
     await fixture.update(linked);
-    const dialog = page.getByRole("dialog", { name: "Talk to Scient" });
-    await expect.element(dialog).toBeVisible();
-    expect(mocks.talk).toHaveBeenCalledWith({ environmentId, input: { action: "setup" } });
+    await expect
+      .element(page.getByRole("region", { name: "Talk to Scient" }).getByRole("switch"))
+      .toBeVisible();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(mocks.talk).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { action: "inspect" },
+    });
   });
 
-  it("looks again, and goes on to the setup, when yours joins Scient's number", async () => {
+  it("looks again when yours joins Scient's number", async () => {
     await using fixture = await setup();
     const inspected = {
       ...(await mocks.talk()),
-      number: { account: "+15550102000", owner: account, on: true },
+      enabled: true,
+      chat: "self",
+      number: { account: "+15550102000", owner: account },
     };
     mocks.talk.mockReset();
     mocks.talk.mockResolvedValue(inspected);
     await fixture.updateNumber({ ...linked, account: "+15550102000" });
-    await expect.element(button("Set up")).toBeVisible();
-    await expect.element(page.getByText(/It answers in every chat it's in\./)).toBeVisible();
+    await expect.element(page.getByText(/no tag needed/)).toBeVisible();
+    await expect.element(page.getByText(/Tag Scient in any group it's in/)).toBeVisible();
     await button("Add your number").click();
     await fixture.update({ _tag: "AwaitingScan", qr: "code", issuedAt: 0 });
-    const dialog = page.getByRole("dialog", { name: "Talk to Scient" });
     await expect.element(code()).toBeInTheDocument();
-    await expect.element(dialog).not.toBeInTheDocument();
     await fixture.update(linked);
-    await expect.element(dialog).toBeVisible();
+    await expect.element(page.getByText(/and from yours elsewhere\. Reply/)).toBeVisible();
   });
 
   it("shows the linked account and confirms before unlinking", async () => {
     await using fixture = await setup(linked);
     await expect.element(fixture.screen.getByText(account)).toBeVisible();
-    await expect.element(button("Set up")).toBeVisible();
+    await expect.element(page.getByRole("switch", { name: "Talk to Scient" })).toBeVisible();
     expect(mocks.talk).toHaveBeenCalledExactlyOnceWith({
       environmentId,
       input: { action: "inspect" },
@@ -243,7 +250,7 @@ describe("WhatsApp setup", () => {
 
     // While Scient proves the number itself, there is nothing to do.
     const off = { enabled: false, notify: false, threads: [], chats: [] };
-    const account2 = { account: "+15550102000", on: false };
+    const account2 = { account: "+15550102000" };
     mocks.talk.mockResolvedValue({ ...off, number: account2 });
     await fixture.updateNumber({ ...linked, account: account2.account });
     await expect.element(section.getByText("Connecting it to you…")).toBeVisible();
@@ -263,19 +270,13 @@ describe("WhatsApp setup", () => {
     await expect.element(section.getByRole("button", { name: "Copy message" })).toBeVisible();
 
     // The owner's message arrives: the page notices by itself.
-    const number = { account: "+15550102000", on: true, owner: account };
+    const number = { account: "+15550102000", owner: account };
     mocks.talk.mockResolvedValue({ ...off, enabled: true, number });
-    const answer = section.getByRole("switch", { name: "Answer from this number" });
-    await expect.element(answer, { timeout: 5000 }).toBeChecked();
     // Talk came on with it, so there is nothing to set up.
-    await expect.element(page.getByRole("switch", { name: "Talk to Scient" })).toBeVisible();
+    await expect
+      .element(page.getByRole("switch", { name: "Talk to Scient" }), { timeout: 5000 })
+      .toBeChecked();
+    await expect.element(section.getByText("Connect me to Scient 1a2b")).not.toBeInTheDocument();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    mocks.talk.mockResolvedValue({ ...off, enabled: true, number: { ...number, on: false } });
-    await answer.click();
-    expect(mocks.talk).toHaveBeenCalledWith({
-      environmentId,
-      input: { action: "number", on: false },
-    });
-    await expect.element(section.getByText(/Scient answers from your number\./)).toBeVisible();
   });
 });

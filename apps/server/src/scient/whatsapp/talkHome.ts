@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import { initializeScientProject } from "@scientfactory/project-init";
 import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { WhatsAppError } from "@t3tools/contracts/scient/whatsapp";
+import { WhatsAppError, WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -26,6 +26,9 @@ const binding = Schema.fromJsonString(
 type Binding = typeof binding.Type;
 const decode = Schema.decodeUnknownEffect(binding);
 const encode = Schema.encodeEffect(binding);
+const statusFile = Schema.fromJsonString(WhatsAppTalkStatus);
+const decodeStatus = Schema.decodeUnknownEffect(statusFile);
+const encodeStatus = Schema.encodeEffect(statusFile);
 const unavailable = () =>
   new WhatsAppError({
     message:
@@ -162,7 +165,7 @@ export const makeTalkHome = Effect.gen(function* () {
     if (!current || current.projectId !== projectId) return yield* unavailable();
     return yield* save(account, { ...current, threadId });
   }, Effect.mapError(unavailable));
-  // Whoever set Scient up on this number proved once that they read its private chat.
+  // Whoever scanned the link or answered from this number proved once that it is theirs.
   const marker = (account: string) => file(account).replace(/\.json$/u, ".verified");
   const verified = (account: string) =>
     fs.exists(marker(account)).pipe(Effect.orElseSucceed(() => false));
@@ -170,6 +173,40 @@ export const makeTalkHome = Effect.gen(function* () {
     yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
     yield* fs.writeFileString(marker(account), "", { mode: 0o600 });
   }, Effect.mapError(unavailable));
-  return { lookup, ensure, remember, upgrade, verified, markVerified };
+  // The owner turned Talk off for this number: linking it again leaves it off, and turning it on
+  // again brings back how it was.
+  const offMarker = (account: string) => file(account).replace(/\.json$/u, ".off");
+  const isOff = (account: string) =>
+    fs.exists(offMarker(account)).pipe(Effect.orElseSucceed(() => false));
+  const settingsBefore = (account: string) =>
+    fs.readFileString(offMarker(account)).pipe(
+      Effect.flatMap(decodeStatus),
+      Effect.orElseSucceed((): WhatsAppTalkStatus | undefined => undefined),
+    );
+  const setOff = Effect.fn("WhatsApp.home.setOff")(function* (
+    account: string,
+    before: WhatsAppTalkStatus | undefined,
+  ) {
+    yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+    const target = offMarker(account);
+    yield* fs.writeFileString(target + ".next", before ? yield* encodeStatus(before) : "", {
+      mode: 0o600,
+    });
+    yield* fs.rename(target + ".next", target);
+  }, Effect.mapError(unavailable));
+  const clearOff = (account: string) =>
+    fs.remove(offMarker(account), { force: true }).pipe(Effect.mapError(unavailable));
+  return {
+    lookup,
+    ensure,
+    remember,
+    upgrade,
+    verified,
+    markVerified,
+    isOff,
+    settingsBefore,
+    setOff,
+    clearOff,
+  };
 });
 export type TalkHome = Effect.Success<typeof makeTalkHome>;

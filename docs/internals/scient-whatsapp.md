@@ -155,7 +155,14 @@ yet, so it is deleted and the page starts clean. A pending restriction and the p
 ## Talk to Scient
 
 The environment owns one primary input and an optional @scient shortcut in other chats. Settings write, orchestration
-read and orchestration operate are all required. A six-digit challenge lives in
+read and orchestration operate are all required. Linking takes the owner's phone, so it
+is the proof that a number is theirs. A fresh link of the owner's number leaves
+`scient-new` in its store, and `makeTalkStart` then turns Talk on in Message Yourself with
+the usual settings. Accounts linked before that marker existed stay as they were. An
+owner who turns Talk off leaves a `.off` marker beside the home binding, outside the
+store, so linking again doesn't undo it. It holds the settings, which `start` brings back
+one by one, skipping chats and threads that are gone. The `start` command is the switch on the page.
+Older apps still ask for a six-digit code (`test`, then `enable`), which lives in
 memory for five minutes and is needed once per number (`talkHome.verified`).
 Enabling takes a fresh change checkpoint. Removing the link or losing the checkpoint requires
 a new setup. The background loop waits for command readiness before dispatch.
@@ -164,15 +171,15 @@ Opening the page reads only the saved destinations. Setup loads active projects
 and agents that support Full access. A title search fetches ten conversations
 at a time in one project. Only the group picker requests the list of solo groups.
 A new assistant is
-launched with Full access at the project root only after verification. The
+launched with Full access at the project root. The
 client must explicitly request that mode. Existing conversations keep their
 permissions, and `/new` copies the owner's own WhatsApp thread. A settings change keeps
 outstanding replies, quote routing and unread requests of the other chats.
 Agent sends can target the Scient group. Owner reads wait for in-flight agent
 sends to record their IDs so even a command sent by an agent cannot trigger Talk.
-The setup code binds the input chat to the linked account.
+An older app's setup code binds the input chat to the linked account.
 
-The default assistant requests a null project ID. After code and provider
+The default assistant requests a null project ID. After provider
 validation, `talkHome.ts` creates a private folder under the server’s projects
 directory and registers its explicit path with ProjectService. This leaves
 name-only project creation disabled. Scient initializes the project and writes
@@ -283,7 +290,7 @@ the link does. With the owner's account linked too, the code must come from it.
 
 Talking is what the number is for, so `enableForNumber` then turns Talk on with the
 setup's defaults, before the settings page shows the number as theirs. With no agent to
-use, or when that fails, Talk stays off and the page opens the setup instead.
+use, or when that fails, Talk stays off until the owner turns its switch on.
 
 `talkNumbers.ts` shows the bridge one transport over both accounts:
 
@@ -291,14 +298,13 @@ use, or when that fails, Talk stays off and the page opens the setup instead.
   place of Message Yourself as their private chat: it needs no tag, and sign-in
   links, approvals and alerts go there. Its store may name them by several JIDs.
 - Every other chat keeps its JID, Message Yourself included, whether the number is
-  on or off. Nothing saved is ever renamed, so nothing can end up in another chat.
+  linked or not. Nothing saved is ever renamed, so nothing can end up in another chat.
 - Both accounts see a shared group. The owner's reads it, because it has the
   history; Scient's reads only groups the owner isn't in. Scient's account answers
   wherever it is a member, the owner's everywhere else, with the signature.
 - One checkpoint holds both feeds, and either account can go away while the other
   goes on. Scient's feed starts where the proof was asked for, so a message sent
-  right after it isn't missed. A code is good for one answer. Switched on again, it
-  starts from then: what was written meanwhile is not for Scient.
+  right after it isn't missed. A code is good for one answer.
 - Messages from Scient's number are never requests. Neither is what an agent sent
   from the owner's number to Scient's (`sentHere`), or an agent could approve its
   own request. The ids of sent messages therefore outlive an unlink, and so do
@@ -309,10 +315,10 @@ use, or when that fails, Talk stays off and the page opens the setup instead.
 Each chat keeps its own thread, settings and pending answers throughout. An earlier
 home group goes on answering every message; others may be added to it, so the
 private chat gets a new thread instead of the group's. After an earlier Message
-Yourself it goes on in the same thread, which only the owner reads. Switched off,
+Yourself it goes on in the same thread, which only the owner reads. Without the number,
 answers still owed to the private chat go to Message Yourself, and an open approval
 is asked there again. Answers owed to other people wait for the number.
-The switch keeps the link and only stops its use. An account that is away keeps
+An account that is away keeps
 its place in the checkpoint; the owner's direct chats never move to Scient's
 account. Typing is shown from Scient's number alone.
 

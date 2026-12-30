@@ -25,7 +25,6 @@ import { Button } from "../../components/ui/button";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 import { Spinner } from "../../components/ui/spinner";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { Switch } from "../../components/ui/switch";
 import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -346,9 +345,14 @@ function useDeviceLink(
         : stepCard(
             state.qr,
             <T>Scan with your phone</T>,
-            <p>
-              <T>WhatsApp → Settings → Linked devices → Link a device</T>
-            </p>,
+            <>
+              <p>
+                <T>WhatsApp → Settings → Linked devices → Link a device</T>
+              </p>
+              <p>
+                <T>After that, Scient answers only you, with full access to this computer.</T>
+              </p>
+            </>,
           )
       : state?._tag === "Syncing"
         ? stepCard(null, <T>Bringing in your chats…</T>)
@@ -519,7 +523,6 @@ function NumbersSection({
   const send = useAtomCommand(whatsAppTalk, { reportFailure: false });
   const [loaded, setNumber] = useState<WhatsAppNumber | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const linked = scientStatus?.state._tag === "Linked";
   const number = linked ? loaded : null;
   type Answer = Awaited<ReturnType<typeof send>>;
@@ -541,12 +544,6 @@ function NumbersSection({
     const timer = window.setInterval(ask, 3000);
     return () => window.clearInterval(timer);
   }, [allowed, linked, waiting, environmentId, send]);
-  const setOn = async (on: boolean) => {
-    setBusy(true);
-    receive(await send({ environmentId, input: { action: "number", on } }));
-    setBusy(false);
-  };
-
   if (!status.platformSupported && !mine.kept && !scients.kept)
     return (
       <MutedLine>
@@ -627,40 +624,13 @@ function NumbersSection({
             status={scients.connection}
             text={
               scients.message ??
-              (!number?.owner ? (
-                scientStatus.state._tag === "Linked" ? (
-                  <bdi>{scientStatus.state.account}</bdi>
-                ) : (
-                  <T>Let Scient answer as itself</T>
-                )
+              (scientStatus.state._tag === "Linked" ? (
+                <bdi>{scientStatus.state.account}</bdi>
               ) : (
-                <>
-                  <bdi>{number.account}</bdi>
-                  {" · "}
-                  {number.on && !mine.kept ? (
-                    <T>Write to Scient here, no tag needed. It answers in every chat it's in.</T>
-                  ) : number.on ? (
-                    <T>
-                      Write to Scient here, no tag needed. It answers from this number in every chat
-                      it's in, and from yours elsewhere.
-                    </T>
-                  ) : mine.kept ? (
-                    <T>Scient answers from your number.</T>
-                  ) : (
-                    <T>Paused. Turn on to let Scient answer from this number.</T>
-                  )}
-                </>
+                <T>Let Scient answer as itself</T>
               ))
             }
           >
-            {number?.owner ? (
-              <Switch
-                aria-label={gt`Answer from this number`}
-                checked={number.on}
-                disabled={busy || !allowed}
-                onCheckedChange={(on) => void setOn(on)}
-              />
-            ) : null}
             {scients.action}
           </NumberRow>
         ) : null}
@@ -718,11 +688,8 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
     status?.state._tag === "Linked" || status?.state._tag === "Restricted"
       ? status.state.account
       : undefined;
-  // Just linked or confirmed on this page: go on to the setup, which is usually what it was for.
-  const [fresh, setFresh] = useState(false);
-  if (isLinking(status?.state) && !fresh) setFresh(true);
   const [number, setNumber] = useState<WhatsAppNumber | null>(null);
-  const numberOn = scientStatus?.state._tag === "Linked" && number?.on === true;
+  const numberOn = scientStatus?.state._tag === "Linked" && number?.owner !== undefined;
   const unavailable =
     status === null
       ? canWrite
@@ -754,11 +721,7 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
           environmentId={environmentId}
           status={status}
           scientStatus={scientStatus}
-          onChanged={(next) => {
-            // Confirmed just now, rather than already so when the page opened.
-            if (number && !number.owner && next?.owner) setFresh(true);
-            setNumber(next);
-          }}
+          onChanged={setNumber}
         />
       ) : null}
       {status?.state._tag === "Linked" || numberOn ? (
@@ -767,8 +730,6 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
           key={`${environmentId}:${own}:${numberOn}`}
           environmentId={environmentId}
           ownLinked={status?.state._tag === "Linked"}
-          setUp={fresh}
-          onSetUp={() => setFresh(false)}
         />
       ) : null}
       <Link

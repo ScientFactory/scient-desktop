@@ -8,7 +8,7 @@ import {
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "~/index.css";
 
@@ -192,43 +192,95 @@ async function setup(
 
 const calls = () => mocks.talk.mock.calls.map(([input]) => input as WhatsAppTalkCommand);
 
-const firstDigit = () => page.getByRole("textbox", { name: "Verification code", exact: true });
-function pasteCode(text: string) {
-  const clipboardData = new DataTransfer();
-  clipboardData.setData("text/plain", text);
-  document.activeElement!.dispatchEvent(
-    new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-  );
-}
+const talkSwitch = () => section().getByRole("switch", { name: "Talk to Scient" });
+const openMove = async () => {
+  await button("Change").click();
+  await button("Use another chat").click();
+};
 
 describe("Talk to Scient", () => {
-  it("opts in to daily review only with chat memory in the managed workspace", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    await button("Customize").click();
-    const daily = page.getByRole("switch", { name: "Daily review" });
-    await expect.element(daily).toHaveAttribute("aria-checked", "false");
-    await daily.click();
-    const memory = page.getByRole("switch", { name: "Chat memory" });
-    await memory.click();
-    expect(daily.elements()).toHaveLength(0);
-    await memory.click();
-    await button("Send verification code").click();
-    pasteCode("482913");
-    await expect
-      .poll(() => calls().at(-1))
-      .toMatchObject({ action: "enable", memory: true, maintenance: true });
+  it("is one switch: on with the usual settings, and off", async () => {
+    await using _ = await setup(off, (input) => (input.action === "start" ? on : undefined));
+    await expect.element(talkSwitch()).not.toBeChecked();
+    await expect.element(section().getByText(/with full access to this computer/)).toBeVisible();
+    await talkSwitch().click();
+    await expect.element(talkSwitch()).toBeChecked();
+    await expect.element(section().getByText("Message Yourself")).toBeVisible();
+    expect(calls()).toEqual([{ action: "inspect" }, { action: "start" }]);
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("offers paid Fast only on capable models and verifies the selected memory preference", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    await page.getByRole("switch", { name: "Chat memory" }).click();
-    await button("Customize").click();
-    const speed = page.getByRole("combobox", { name: "Response speed" });
-    await expect.element(speed).toHaveTextContent("Balanced");
+  it("stays off and says why when it can't turn on", async () => {
+    await using _ = await setup(off, (input) =>
+      input.action === "start"
+        ? { _tag: "Failure", cause: new WhatsAppError({ message: "Connect an agent first." }) }
+        : undefined,
+    );
+    await talkSwitch().click();
+    await expect.element(section().getByText("Connect an agent first.")).toBeVisible();
+    await expect.element(talkSwitch()).not.toBeChecked();
+  });
+
+  it("shows itself turning on after a new link, without anyone asking", async () => {
+    let asked = 0;
+    await using _ = await setup(off, (input) =>
+      input.action !== "inspect" ? undefined : ++asked < 2 ? { ...off, starting: true } : on,
+    );
+    await expect.element(section().getByText("Turning on…")).toBeVisible();
+    await expect.element(talkSwitch()).not.toBeInTheDocument();
+    await expect.element(talkSwitch(), { timeout: 5000 }).toBeChecked();
+    expect(calls().every((c) => c.action === "inspect")).toBe(true);
+  });
+
+  it("moves the Scient chat to a new group and keeps the other settings", async () => {
+    await using _ = await setup({ ...on, anywhere: true, memory: true });
+    await openMove();
+    await button("New Scient group").click();
+    await button("Save changes").click();
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(calls()).toEqual([
+      { action: "inspect" },
+      { action: "setup" },
+      {
+        action: "enable",
+        chat: "new",
+        threadId: "thread-b",
+        anywhere: true,
+        notify: true,
+        memory: true,
+        maintenance: false,
+      },
+    ]);
+    // On the page the switches apply at once.
+    await page.getByRole("switch", { name: "@scient anywhere" }).click();
+    expect(calls().at(-1)).toEqual({ action: "settings", anywhere: false });
+    await page.getByText("How to use Scient on WhatsApp").click();
+    const guide = page.getByRole("dialog");
+    await expect.element(guide.getByText(/If you add people, they see answers/)).toBeVisible();
+    await expect.element(guide.getByText("@scient /connect")).toBeVisible();
+  });
+
+  it("finds groups only when asked", async () => {
+    await using _ = await setup(on);
+    await openMove();
+    expect(calls().some((i) => i.action === "groups")).toBe(false);
+    await button("Use an existing solo group").click();
+    await button("Scient notes").click();
+    expect(calls().at(-1)).toEqual({ action: "groups" });
+    await expect.element(page.getByText(/Every new message/)).toBeVisible();
+    await button("Save changes").click();
+    expect(calls().at(-1)).toMatchObject({ action: "enable", chat: "120363000000000001@g.us" });
+  });
+
+  it("creates another assistant, with paid Fast only on capable models", async () => {
+    await using _ = await setup(on);
+    await openMove();
+    await button("Create a new assistant").click();
+    await page.getByRole("combobox", { name: "Project" }).click();
+    await page.getByRole("option", { name: "WhatsApp" }).click();
     await page.getByRole("combobox", { name: "Agent" }).click();
     await page.getByRole("option", { name: "Claude" }).click();
+    const speed = page.getByRole("combobox", { name: "Response speed" });
     await speed.click();
     expect(page.getByRole("option", { name: "Fast" }).elements()).toHaveLength(0);
     await page.getByRole("option", { name: "Use agent defaults" }).click();
@@ -237,75 +289,47 @@ describe("Talk to Scient", () => {
     await speed.click();
     await page.getByRole("option", { name: "Fast" }).click();
     await expect.element(page.getByText("Fast mode may use more credits.")).toBeVisible();
-    await button("Send verification code").click();
-    await expect.element(firstDigit()).toHaveFocus();
-    pasteCode("482913");
-    await expect
-      .poll(() => calls().at(-1))
-      .toMatchObject({ action: "enable", memory: false, assistant: { speed: "fast" } });
+    await expect.element(page.getByText(/With Full access/)).toBeVisible();
+    await button("Save changes").click();
+    expect(calls().at(-1)).toMatchObject({
+      action: "enable",
+      chat: "self",
+      assistant: {
+        projectId: null,
+        speed: "fast",
+        agentId: "codex",
+        model: "gpt-6-luna",
+        runtimeMode: "full-access",
+      },
+    });
+    expect(calls().at(-1)).not.toHaveProperty("threadId");
   });
 
-  it("lets you type, correct and paste a six-digit code before confirming", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    await button("Customize").click();
-    await button("Message Yourself").click();
-    await button("Send verification code").click();
-    await expect.element(firstDigit()).toHaveFocus();
-    const slots = page.getByRole("textbox", { name: /Verification code/ }).elements();
-    expect(slots).toHaveLength(6);
-    await expect.element(firstDigit()).toHaveAttribute("autocomplete", "one-time-code");
-    await userEvent.keyboard("0a23{Backspace}4{Enter}");
-    expect(slots.map((slot) => (slot as HTMLInputElement).value).join("")).toBe("024");
-    expect(document.activeElement).toBe(slots[3]);
-    await expect.element(button("Turn on")).toBeDisabled();
-    await button("Send a new code").click();
-    await expect.element(firstDigit()).toHaveFocus();
-    await expect.element(firstDigit()).toHaveValue("");
-    await userEvent.keyboard("99");
-    pasteCode(
-      "✦ *Scient*\nEnter 083215 in Scient to enable this conversation. This code expires in five minutes.",
-    );
-    await expect.poll(() => calls().filter((i) => i.action === "enable").length).toBe(1);
-    await expect
-      .element(page.getByRole("switch", { name: "Talk to Scient" }))
-      .toHaveAttribute("aria-checked", "true");
-    expect(calls().at(-1)).toMatchObject({ action: "enable", code: "083215" });
-  });
-
-  it("refocuses after rejection and ignores timestamps when pasting WhatsApp messages", async () => {
-    await using _fixture = await setup(off, (input) =>
-      input.action === "enable" && input.code === "111111"
-        ? { _tag: "Failure", cause: new WhatsAppError({ message: "Incorrect code." }) }
+  it("searches every project's threads in bounded pages", async () => {
+    await using _ = await setup(on, (input) =>
+      input.action === "search" && !input.query
+        ? {
+            ...on,
+            threads: Array.from({ length: 10 }, (_, i) => ({
+              ...threads[0]!,
+              id: String(i + input.offset),
+              title: "Study " + (i + input.offset),
+            })),
+            more: input.offset < 9990,
+          }
         : undefined,
     );
-    await button("Set up").click();
-    await button("Customize").click();
-    await button("Message Yourself").click();
-    await button("Send verification code").click();
-    await firstDigit().fill("111111");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    await expect.element(page.getByText("Incorrect code.")).toBeVisible();
-    await expect.element(firstDigit()).toHaveFocus();
-    await expect.element(firstDigit()).toHaveValue("");
-    pasteCode("111111 222222");
-    await expect.element(button("Turn on")).toBeDisabled();
-    pasteCode(
-      "[10:31, 13/12/2026] Me: ✦ *Scient*\nEnter 083215 in Scient to enable this conversation.",
-    );
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toMatchObject({ action: "enable", code: "083215" });
-  });
-
-  it("saves without a code once the number was verified", async () => {
-    await using _ = await setup({ ...on, verified: true });
-    await button("Change").click();
-    await button("Use another chat").click();
+    await openMove();
+    await page.getByRole("dialog").getByRole("button", { name: "Change", exact: true }).click();
+    await expect.element(page.getByText("Study 9", { exact: true })).toBeVisible();
+    expect(page.getByText(/^Study \d+$/).elements()).toHaveLength(10);
+    await button("Next").click();
+    await expect.element(page.getByText("Study 19", { exact: true })).toBeVisible();
+    await page.getByRole("searchbox").fill("Survival");
+    await page.getByText("Survival analysis").click();
+    expect(calls().at(-1)).toEqual({ action: "search", offset: 0, query: "Survival" });
     await button("Save changes").click();
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    expect(calls().map((c) => c.action)).toEqual(["inspect", "setup", "enable"]);
-    expect(calls().at(-1)).toMatchObject({ chat: "self", threadId: "thread-b", notify: true });
-    expect(calls().at(-1)).not.toHaveProperty("code");
+    expect(calls().at(-1)).toMatchObject({ action: "enable", threadId: "thread-a" });
   });
 
   it("changes a chat's thread and settings at once, each only when chosen", async () => {
@@ -354,247 +378,6 @@ describe("Talk to Scient", () => {
     expect(calls().at(-1)).toEqual({ action: "connect", chat: "lab@g.us", threadId: "thread-b" });
   });
 
-  it("defaults to a dedicated assistant and verifies before creating anything", async () => {
-    await using _fixture = await setup(off);
-    await expect.element(button("Set up")).toBeVisible();
-    expect(calls()).toEqual([{ action: "inspect" }]);
-    await button("Set up").click();
-    await button("Customize").click();
-    await button("Message Yourself").click();
-    await expect.element(page.getByText("New WhatsApp assistant")).toBeVisible();
-    await expect.element(page.getByText(/With Full access/)).toBeVisible();
-    expect(calls()).toEqual([{ action: "inspect" }, { action: "setup" }]);
-    expect(page.getByRole("checkbox").elements()).toHaveLength(0);
-    await page.getByRole("combobox", { name: "Project" }).click();
-    await page.getByRole("option", { name: "Cohort study" }).click();
-    await page.getByRole("combobox", { name: "Agent" }).click();
-    await page.getByRole("option", { name: "Claude" }).click();
-    await expect
-      .element(page.getByRole("switch", { name: "Notifications" }))
-      .toHaveAttribute("aria-checked", "true");
-    await button("Send verification code").click();
-    expect(calls().at(-1)).toEqual({
-      action: "test",
-      chat: "self",
-      anywhere: true,
-    });
-    await expect.element(button("Turn on")).toBeDisabled();
-    await expect.element(page.getByText(/The last digit turns on/)).toBeVisible();
-    pasteCode(" 482913 ");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toEqual({
-      action: "enable",
-      chat: "self",
-      anywhere: true,
-      code: "482913",
-      notify: true,
-      assistant: {
-        projectId: "cohort",
-        agentId: "claude",
-        model: "Opus",
-        runtimeMode: "full-access",
-      },
-      memory: true,
-      maintenance: false,
-    });
-    await expect
-      .element(page.getByRole("switch", { name: "Talk to Scient" }))
-      .toHaveAttribute("aria-checked", "true");
-  });
-
-  it("searches every project in bounded pages and starts from an existing thread", async () => {
-    await using _fixture = await setup(off, (input) =>
-      input.action === "search" && !input.query
-        ? {
-            ...off,
-            threads: Array.from({ length: 10 }, (_, i) => ({
-              ...threads[0]!,
-              id: String(i + input.offset),
-              title: "Study " + (i + input.offset),
-            })),
-            more: input.offset < 9990,
-          }
-        : undefined,
-    );
-    await button("Set up").click();
-    await button("Customize").click();
-    await button("Message Yourself").click();
-    await button("Use an existing thread").click();
-    await expect.element(page.getByText("Study 9", { exact: true })).toBeVisible();
-    expect(page.getByText(/^Study \d+$/).elements()).toHaveLength(10);
-    await button("Next").click();
-    await expect.element(page.getByText("Study 19", { exact: true })).toBeVisible();
-    await page.getByRole("searchbox").fill("Survival");
-    await page.getByText("Survival analysis").click();
-    expect(calls().at(-1)).toEqual({ action: "search", offset: 0, query: "Survival" });
-    await page.getByRole("switch", { name: "Notifications" }).click();
-    await button("Send verification code").click();
-    await firstDigit().fill("482913");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toEqual({
-      action: "enable",
-      chat: "self",
-      anywhere: true,
-      code: "482913",
-      notify: false,
-      memory: true,
-      maintenance: false,
-      threadId: "thread-a",
-    });
-    await page.getByText("How to use Scient on WhatsApp").click();
-    await expect.element(page.getByRole("dialog").getByText("@scient /connect")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("defaults to a new verified group, keeps anywhere separate and only creates on confirmation", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    await button("Customize").click();
-    await expect.element(button("New Scient group")).toHaveAttribute("aria-pressed", "true");
-    const toggle = page.getByRole("switch", { name: "@scient anywhere" });
-    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
-    await button("Send verification code").click();
-    expect(calls()).toEqual([
-      { action: "inspect" },
-      { action: "setup" },
-      { action: "test", chat: "new", anywhere: true },
-    ]);
-    await expect.element(page.getByText(/The last digit creates/)).toBeVisible();
-    await expect.element(button("Create group and turn on")).toBeDisabled();
-    await firstDigit().fill("482913");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toMatchObject({
-      action: "enable",
-      chat: "new",
-      anywhere: true,
-    });
-    await expect.element(section().getByText(/WhatsApp assistant/)).toBeVisible();
-    await expect.element(toggle).toHaveAttribute("aria-checked", "true");
-    // On the page the switches apply at once.
-    await toggle.click();
-    expect(calls().at(-1)).toEqual({ action: "settings", anywhere: false });
-    await expect.element(toggle).toHaveAttribute("aria-checked", "false");
-    await toggle.click();
-    expect(calls().at(-1)).toEqual({ action: "settings", anywhere: true });
-  });
-  it("discovers groups only on demand and requires a fresh code when changing chat", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    await button("Customize").click();
-    await button("Message Yourself").click();
-    await button("Send verification code").click();
-    await button("Back").click();
-    expect(calls().some((i) => i.action === "groups")).toBe(false);
-    await button("Use an existing solo group").click();
-    await button("Scient notes").click();
-    expect(calls().at(-1)).toEqual({ action: "groups" });
-    await expect.element(page.getByText(/Every new message/)).toBeVisible();
-    await button("Send verification code").click();
-    expect(calls().at(-1)).toEqual({
-      action: "test",
-      chat: "120363000000000001@g.us",
-      anywhere: true,
-    });
-    await expect.element(button("Turn on")).toBeDisabled();
-  });
-
-  it("sets up with no projects, hides internal model IDs and submits typed digits once", async () => {
-    const model = "scient_01234/long%2Fmodel";
-    await using _fixture = await setup(off, (input) =>
-      input.action === "setup"
-        ? { ...off, projects: [], agents: [{ id: "scient_01234", name: "Scient", model }] }
-        : undefined,
-    );
-    await button("Set up").click();
-    await expect.element(page.getByText(/WhatsApp project · Scient · Full access/)).toBeVisible();
-    expect(page.getByRole("combobox").elements()).toHaveLength(0);
-    await button("Continue").click();
-    await expect.element(firstDigit()).toHaveFocus();
-    expect(document.body.textContent).not.toContain("scient_01234");
-    await userEvent.keyboard("01234");
-    expect(calls().at(-1)?.action).toBe("test");
-    await userEvent.keyboard("5");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().filter((i) => i.action === "enable")).toEqual([
-      {
-        action: "enable",
-        chat: "new",
-        anywhere: true,
-        code: "012345",
-        notify: true,
-        memory: true,
-        maintenance: false,
-        assistant: {
-          projectId: null,
-          speed: "balanced",
-          agentId: "scient_01234",
-          model,
-          runtimeMode: "full-access",
-        },
-      },
-    ]);
-  });
-
-  it("offers the previous assistant on relink and submits its reviewed permissions", async () => {
-    await using _fixture = await setup(off, (input) =>
-      input.action === "setup"
-        ? {
-            ...off,
-            ...options,
-            suggestedThreadId: ThreadId.make("thread-a"),
-            threads: [threads[0]],
-          }
-        : undefined,
-    );
-    await button("Set up").click();
-    await expect.element(page.getByText("Survival analysis")).toBeVisible();
-    await button("Continue").click();
-    await expect.element(firstDigit()).toHaveFocus();
-    pasteCode("482913");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toMatchObject({ threadId: "thread-a" });
-    expect(calls().at(-1)).not.toHaveProperty("assistant");
-  });
-
-  it("offers existing threads if no agent supports Full access", async () => {
-    await using _fixture = await setup(off, (input) =>
-      input.action === "setup" ? { ...off, projects: options.projects, agents: [] } : undefined,
-    );
-    await button("Set up").click();
-    await expect.element(page.getByText(/Choose an agent that supports/)).toBeVisible();
-    await expect.element(button("Use an existing thread")).toBeEnabled();
-    await expect.element(button("Send verification code")).toBeDisabled();
-  });
-
-  it("tells new setups where answers appear and lets them turn off @scient anywhere first", async () => {
-    await using _fixture = await setup(off);
-    await button("Set up").click();
-    const anywhere = page.getByRole("dialog").getByRole("switch", { name: "@scient anywhere" });
-    await expect.element(anywhere).toHaveAttribute("aria-checked", "true");
-    await expect
-      .element(page.getByRole("dialog").getByText(/Scient answers there from your number/))
-      .toBeVisible();
-    await expect.element(page.getByRole("dialog").getByText(/within 3 minutes/)).toBeVisible();
-    await anywhere.click();
-    await button("Continue").click();
-    expect(calls().at(-1)).toEqual({
-      action: "test",
-      chat: "new",
-    });
-    pasteCode("482913");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).not.toHaveProperty("anywhere");
-    await expect.element(section().getByText(/Solo group/)).not.toBeInTheDocument();
-    await expect
-      .element(section().getByRole("switch", { name: "Answer where you ask" }))
-      .not.toBeInTheDocument();
-    await page.getByText("How to use Scient on WhatsApp").click();
-    const guide = page.getByRole("dialog");
-    await expect.element(guide.getByText(/If you add people, they see answers/)).toBeVisible();
-    await expect.element(guide.getByText(/Notifications bring scheduled results/)).toBeVisible();
-    await expect.element(guide.getByText(/Keep the group private/)).not.toBeInTheDocument();
-  });
   it("reports real server warnings and keeps the on state after a failed disable", async () => {
     await using _fixture = await setup(
       { ...on, problem: "A chosen thread was archived." },

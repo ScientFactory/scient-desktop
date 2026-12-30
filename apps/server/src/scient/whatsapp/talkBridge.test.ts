@@ -7,6 +7,7 @@ import {
   WhatsAppToolError,
   WhatsAppTalkCommand,
   type WhatsAppMessage,
+  type WhatsAppTalkStatus,
 } from "@t3tools/contracts/scient/whatsapp";
 import type {
   OrchestrationV2ThreadShell,
@@ -25,7 +26,7 @@ import {
 } from "../../orchestration-v2/ThreadManagementService.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
-import { enableForNumber, makeTalkHandoffs } from "./WhatsAppTalk.ts";
+import { enableForNumber, makeTalkHandoffs, makeTalkStart } from "./WhatsAppTalk.ts";
 import { paperSite } from "./paperHandoff.testkit.ts";
 import { hasAboutSection } from "./talkChatNotes.ts";
 import {
@@ -516,6 +517,10 @@ const fixture = Effect.gen(function* () {
             : undefined,
         ),
       home: {
+        isOff: () => Effect.succeed(false),
+        settingsBefore: () => Effect.undefined,
+        setOff: () => Effect.void,
+        clearOff: () => Effect.void,
         verified: () => Effect.sync(() => data.verified),
         markVerified: () =>
           Effect.sync(() => {
@@ -1882,6 +1887,135 @@ it.effect("answers on a number of its own as soon as the owner confirmed it", ()
     expect(yield* enableForNumber(f.bridge.command)).toBe(true);
     expect(f.data.saved?.notify).toBe(false);
     expect(f.data.created).toBe(1);
+  }),
+);
+
+const newLink = (f: Effect.Success<typeof fixture>) => {
+  const link = {
+    isNew: true,
+    off: false,
+    before: undefined as WhatsAppTalkStatus | undefined,
+    connection: "offline" as "offline" | "connected",
+  };
+  return Object.assign(
+    link,
+    makeTalkStart({
+      command: f.bridge.command,
+      selfChat: Effect.succeed(self),
+      link: {
+        isNew: Effect.sync(() => link.isNew),
+        settleNew: Effect.sync(() => {
+          link.isNew = false;
+        }),
+        selfChat: () => Effect.succeed(self),
+        status: Effect.sync(() => ({
+          state: { _tag: "Linked", account: "+15550101000", connection: link.connection } as const,
+          deviceName: "test",
+          platformSupported: true,
+        })),
+      },
+      home: {
+        markVerified: () =>
+          Effect.sync(() => {
+            f.data.verified = true;
+          }),
+        isOff: () => Effect.sync(() => link.off),
+        settingsBefore: () => Effect.sync(() => link.before),
+        clearOff: () =>
+          Effect.sync(() => {
+            link.off = false;
+          }),
+      },
+    }),
+  );
+};
+
+it.effect("a number just linked answers in Message Yourself, with no code and no new group", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.agents = [
+      { id: ProviderInstanceId.make("agent"), name: "Agent", model: "model", fast: false },
+    ];
+    const link = newLink(f);
+    // Waits for the connection, and says so meanwhile.
+    expect(yield* link.startNew).toBeUndefined();
+    expect(yield* link.starting).toBe(true);
+    link.connection = "connected";
+    expect(yield* link.startNew).toBe(self);
+    expect(yield* link.starting).toBe(false);
+    expect(f.data.saved).toMatchObject({ chat: self, anywhere: true, notify: true });
+    expect(f.sent).toEqual([]);
+    yield* TestClock.adjust("2 seconds");
+    f.add("@scient hello");
+    yield* f.bridge.tick;
+    expect(f.calls[0]?.threadId).toBe(f.data.saved?.threadId);
+    // Once turned off, nothing turns it on again but the owner.
+    yield* f.bridge.command({ action: "disable" });
+    expect(yield* link.startNew).toBeUndefined();
+    expect(f.data.saved).toBeUndefined();
+  }),
+);
+
+it.effect("linking again leaves Talk off for an owner who turned it off, until they ask", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.agents = [
+      { id: ProviderInstanceId.make("agent"), name: "Agent", model: "model", fast: false },
+    ];
+    const link = newLink(f);
+    link.connection = "connected";
+    link.off = true;
+    expect(yield* link.starting).toBe(false);
+    expect(yield* link.startNew).toBeUndefined();
+    expect(link.isNew).toBe(false);
+    expect(f.data.saved).toBeUndefined();
+    expect(yield* link.start()).toBe(true);
+    expect(f.data.saved).toMatchObject({ chat: self });
+    expect(link.off).toBe(false);
+  }),
+);
+
+it.effect("turned off and on again, Talk is as the owner left it", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.agents = [
+      { id: ProviderInstanceId.make("agent"), name: "Agent", model: "model", fast: false },
+    ];
+    const link = newLink(f);
+    expect(yield* link.start()).toBe(true);
+    const { command } = f.bridge;
+    yield* command({ action: "connect", chat: dm, threadId: ThreadId.make("b") });
+    yield* command({ action: "chat", chat: dm, answers: "always", people: "everyone" });
+    yield* command({ action: "settings", notify: false, memory: false });
+    const before = yield* command({ action: "inspect" });
+    yield* command({ action: "disable" });
+    link.before = before;
+    expect(yield* link.start()).toBe(true);
+    const again = yield* command({ action: "inspect" });
+    expect(again).toMatchObject({ chat: "self", notify: false, memory: false, anywhere: true });
+    expect(again.threadId).toBe(before.threadId);
+    expect(again.conversations).toEqual(before.conversations);
+    // With the chat and its thread gone, the usual ones do.
+    yield* command({ action: "disable" });
+    link.before = { ...before, chat: "gone@g.us" };
+    expect(yield* link.start()).toBe(true);
+    expect(yield* command({ action: "inspect" })).toMatchObject({ chat: "self", notify: false });
+  }),
+);
+
+it.effect("a new link stops trying when Talk keeps failing to turn on", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.data.agents = [
+      { id: ProviderInstanceId.make("agent"), name: "Agent", model: "model", fast: false },
+    ];
+    f.data.failSaves = 5;
+    const link = newLink(f);
+    link.connection = "connected";
+    for (let i = 0; i < 4; i++) yield* Effect.flip(link.startNew);
+    expect(link.isNew).toBe(true);
+    yield* Effect.flip(link.startNew);
+    expect(link.isNew).toBe(false);
   }),
 );
 

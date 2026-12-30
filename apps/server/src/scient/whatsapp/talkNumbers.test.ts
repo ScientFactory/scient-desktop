@@ -242,36 +242,20 @@ it.effect("goes on with the account that is left", () =>
     // Without the owner's account, Scient's reads the groups it is in.
     f.scient.messages.push({ chat: shared, id: "x", at: 1, text: "@scient hi" });
     expect((yield* transport.changes(alone.checkpoint)).changes).toMatchObject([{ chat: shared }]);
-    // Off, with nothing else linked, Talk waits rather than ends.
-    f.saved.owner = { ...confirmed, off: true };
-    expect((yield* transport.status).state).toMatchObject({ connection: "offline" });
   }).pipe(Effect.scoped),
 );
 
-it.effect("leaves what was written while Scient's number was off", () =>
+it.effect("leaves what was written before the number was theirs, also when it syncs late", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
     f.scient.numbered = true;
-    f.saved.owner = confirmed;
-    // With and without a look at WhatsApp in between.
-    for (const look of [true, false]) {
-      const { transport, setOn } = yield* f.build();
-      const on = yield* transport.changes("own0");
-      yield* setOn(false);
-      f.scient.messages.push({ chat: dana, id: "off" + look, at: 1, text: "hi", from: dana });
-      const off = look ? yield* transport.changes(on.checkpoint) : on;
-      yield* setOn(true);
-      f.scient.messages.push({ chat: dana, id: "on" + look, at: 1, text: "hi", from: dana });
-      const found = (yield* transport.changes(off.checkpoint)).changes.map((c) => c.id);
-      expect(found).toEqual(["on" + look]);
-      // Written before it was on again, and synced only after.
-      f.saved.owner = { ...f.saved.owner!, since: 1000 };
-      f.scient.messages.push({ chat: dana, id: "late" + look, at: 900, text: "hi", from: dana });
-      f.scient.messages.push({ chat: dana, id: "new" + look, at: 1100, text: "hi", from: dana });
-      const read = (id: string) => transport.message("scient:" + dana, id + look, true, true, true);
-      expect(yield* read("late")).toBeUndefined();
-      expect(yield* read("new")).toMatchObject({ from: dana });
-    }
+    f.saved.owner = { ...confirmed, since: 1000 };
+    const { transport } = yield* f.build();
+    f.scient.messages.push({ chat: dana, id: "late", at: 900, text: "hi", from: dana });
+    f.scient.messages.push({ chat: dana, id: "new", at: 1100, text: "hi", from: dana });
+    const read = (id: string) => transport.message("scient:" + dana, id, true, true, true);
+    expect(yield* read("late")).toBeUndefined();
+    expect(yield* read("new")).toMatchObject({ from: dana });
   }).pipe(Effect.scoped),
 );
 
@@ -313,11 +297,11 @@ it.effect("writes to the owner it has now, never to the one before", () =>
 it.effect("takes a number as the owner's only from the owner's own message", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
-    const { transport, number, confirm, setOn } = yield* f.build();
+    const { transport, number, confirm } = yield* f.build();
     expect(yield* confirm()).toBeUndefined();
     // WhatsApp won't take the message from this computer, so the owner writes it.
     f.own.broken = true;
-    expect(yield* number).toEqual({ account: "+222", on: false });
+    expect(yield* number).toEqual({ account: "+222" });
     expect(yield* confirm()).toBeUndefined();
     expect(yield* number).toMatchObject({ confirm: expect.any(String) });
     const row = (fields: Partial<WhatsAppMessage>) =>
@@ -353,15 +337,12 @@ it.effect("takes a number as the owner's only from the owner's own message", () 
       proof: "m2",
       from: ["scient", "scient0"],
     });
-    expect(yield* number).toEqual({ account: "+222", on: true, owner: "+111" });
+    expect(yield* number).toEqual({ account: "+222", owner: "+111" });
     expect(yield* transport.direct).toBe(Date.parse("2026-12-30T10:00:00.000Z") - 1);
-    yield* setOn(false);
-    expect(yield* transport.direct).toBeUndefined();
     // Another account linked later isn't the one that confirmed it.
-    yield* setOn(true);
     f.own.state = linked("+444");
     expect(yield* transport.direct).toBeUndefined();
-    expect(yield* number).toEqual({ account: "+222", on: false });
+    expect(yield* number).toEqual({ account: "+222" });
   }).pipe(Effect.scoped),
 );
 
@@ -369,7 +350,7 @@ it.effect("proves the number itself while the owner's account is linked", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
     const { transport, number, confirm } = yield* f.build();
-    expect(yield* number).toEqual({ account: "+222", on: false });
+    expect(yield* number).toEqual({ account: "+222" });
     expect(yield* confirm()).toBeUndefined();
     expect(yield* confirm()).toBeUndefined();
     // Written once, and the owner is asked for nothing while it is on its way.
@@ -392,7 +373,7 @@ it.effect("proves the number itself while the owner's account is linked", () =>
         during.push(yield* number, yield* transport.direct);
       });
     expect(yield* confirm(connect)).toMatchObject({ jid: owner, proof: "proof" });
-    expect(during).toEqual([{ account: "+222", on: false }, expect.any(Number)]);
-    expect(yield* number).toMatchObject({ on: true, owner: "+111" });
+    expect(during).toEqual([{ account: "+222" }, expect.any(Number)]);
+    expect(yield* number).toMatchObject({ owner: "+111" });
   }).pipe(Effect.scoped),
 );

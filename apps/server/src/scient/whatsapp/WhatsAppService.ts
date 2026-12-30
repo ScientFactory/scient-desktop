@@ -27,8 +27,6 @@ export interface NumberOwner {
   /** When Scient last began to answer there, in epoch ms, and where its change feed was then. */
   readonly since: number;
   readonly from: readonly [storeId: string, checkpoint: string];
-  /** They switched back to answers from their own number. */
-  readonly off?: boolean | undefined;
 }
 
 /**
@@ -126,6 +124,9 @@ export interface WhatsAppAccount {
   readonly talk?:
     | (WhatsAppTalkTransport & {
         readonly createGroup: Effect.Effect<TalkGroup, WhatsAppToolError>;
+        /** Linked here and not used for Talk yet. Kept with the link until `settleNew`. */
+        readonly isNew: Effect.Effect<boolean>;
+        readonly settleNew: Effect.Effect<void>;
         /** Whether Scient, not the user on their phone, sent this from the user's number. */
         readonly sentHere: (
           chat: string,

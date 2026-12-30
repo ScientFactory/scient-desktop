@@ -977,11 +977,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   followUp?: Effect.Success<typeof makeFollowUp>;
   transport: WhatsAppTalkTransport;
   createGroup: Effect.Effect<TalkGroup, WhatsAppToolError>;
-  /** Scient's own number, and whether it answers. */
-  number?: {
-    readonly status: Effect.Effect<WhatsAppNumber | undefined>;
-    readonly setOn: (on: boolean) => Effect.Effect<void, WhatsAppError | WhatsAppToolError>;
-  };
+  /** Scient's own number. */
+  number?: Effect.Effect<WhatsAppNumber | undefined>;
   threads: TalkThreads;
   home: TalkHome;
   status: Effect.Effect<WhatsAppStatus>;
@@ -1254,7 +1251,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ? "Daily review couldn’t update the workspace. Check the shared notes and model in Scient."
         : undefined) ??
       (incomplete ? incompleteMessage(incomplete) : undefined);
-    const number = yield* options.number?.status ?? Effect.undefined;
+    const number = yield* options.number ?? Effect.undefined;
     return {
       ...(number ? { number } : {}),
       enabled: config !== undefined,
@@ -1440,11 +1437,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     if (input.action === "disable") {
       paused = true;
       yield* clear;
-      return;
-    }
-    if (input.action === "number") {
-      yield* options.number?.setOn(input.on) ?? Effect.void;
-      if (state) yield* followNumber(state);
       return;
     }
     if (input.action === "share") {
@@ -1653,8 +1645,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         input.action === "settings" ||
         input.action === "connect" ||
         input.action === "disconnect" ||
-        input.action === "chat" ||
-        input.action === "number"
+        input.action === "chat"
       )
         yield* lock(configure(input));
       return yield* inspect(input);

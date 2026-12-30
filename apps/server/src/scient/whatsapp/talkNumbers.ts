@@ -101,11 +101,11 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     return {
       own: mine,
       account,
-      /** Scient's number, whether or not it answers. */
+      /** Scient's number, whether or not it is the owner's. */
       jid,
       owner,
       scient:
-        scient && owner && !owner.off && jid && other?._tag === "Linked"
+        scient && owner && jid && other?._tag === "Linked"
           ? { talk: scient, jid, owner }
           : undefined,
     };
@@ -226,7 +226,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     if (!use.jid) return message;
     const scients = yield* namesOf(use);
     if (message.from && scients.includes(message.from)) return undefined;
-    // What was written before the number was on can still arrive late.
+    // What was written before the number was theirs can still arrive late.
     if (at.side === "scient" && use.scient && message.at <= use.scient.owner.since)
       return undefined;
     // Neither the message that proved the number nor what an agent sent from the owner's number is
@@ -354,7 +354,7 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       const began = use.scient?.owner.from;
       const others = use.scient
         ? yield* feed("scient", use.scient.talk, [
-            // What was written while the number was off is not for Scient.
+            // What was written before the number was theirs is not for Scient.
             before.began === began![1] ? before.scient : undefined,
             began,
           ])
@@ -364,7 +364,6 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
         own: mine ? undefined : before.own,
         scient: others ? undefined : before.scient,
       };
-      if (use.owner?.off) away.scient = undefined;
       const pages = [mine, others].filter((page) => page !== undefined);
       const failed = pages.map((page) => ("error" in page ? page.error : undefined));
       if (failed.length && failed.every((error) => error !== undefined)) return yield* failed[0]!;
@@ -436,10 +435,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
           ? mine
           : others;
       if (use.own) return mine;
-      // Only Scient's number is linked, and it is switched off or restricted: Talk waits for it.
-      return others.state._tag === "Linked"
-        ? { ...others, state: { ...others.state, connection: "offline" as const } }
-        : others;
+      // Only Scient's number is linked, and it is restricted: Talk waits for it.
+      return others;
     }),
     direct: Effect.map(accounts, (use) => use.scient?.owner.since),
     place: (chat) =>
@@ -598,8 +595,8 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     const use = yield* accounts;
     if (!use.jid) return undefined;
     const account = accountOf(use.jid);
-    if (use.owner && connecting) return { account, on: false };
-    if (use.owner) return { account, on: !use.owner.off, owner: accountOf(use.owner.jid) };
+    if (use.owner && connecting) return { account };
+    if (use.owner) return { account, owner: accountOf(use.owner.jid) };
     if (proof?.account !== use.jid || proof.expected !== use.account) yield* challenge(use);
     if (!proof) return undefined;
     const { written } = proof;
@@ -610,7 +607,6 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     const text = encodeURIComponent(proofText(proof.code));
     return {
       account,
-      on: false,
       ...(byOwner ? { confirm: `https://wa.me/${account.slice(1)}?text=${text}` } : {}),
       ...(proof.problem ? { problem: proof.problem } : {}),
     };
@@ -674,14 +670,5 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     );
     return owner;
   });
-  const setOn = Effect.fn("WhatsApp.setNumberOn")(function* (on: boolean) {
-    const { owner } = yield* accounts;
-    if (!owner || !second || !scient || on === !owner.off) return;
-    if (!on) return yield* second.setOwner({ ...owner, off: true });
-    const { off: _off, ...rest } = owner;
-    const { storeId, checkpoint: place } = yield* scient.checkpoint();
-    const since = Math.floor((yield* Clock.currentTimeMillis) / 1000) * 1000 - 1;
-    yield* second.setOwner({ ...rest, since, from: [storeId, place] });
-  });
-  return { transport, number, confirm, setOn };
+  return { transport, number, confirm };
 });
