@@ -296,6 +296,19 @@ export class SheetDocument {
 
   /** Opens the workbook in a new worker, with the edits it should have. */
   async open(engine: Engine, input: OpenInput, signal: AbortSignal): Promise<OpenOutput> {
+    const value = await this.openWith(engine, input, signal);
+    if (this.state.mode === "editing") {
+      const { sheet, notes } = await engine.call("left", {}, { signal });
+      if (notes.length > 0) this.update({ notes: { sheet, list: notes } });
+    }
+    return value;
+  }
+
+  private async openWith(
+    engine: Engine,
+    input: OpenInput,
+    signal: AbortSignal,
+  ): Promise<OpenOutput> {
     this.closed = false;
     this.engine = engine;
     // The view this one replaces may still be putting its edits away.

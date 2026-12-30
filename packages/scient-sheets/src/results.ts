@@ -32,6 +32,13 @@ export interface FileResult {
   readonly value: CellValue | undefined;
 }
 
+/** Whether the cell has no place for a result at all, as a formula left to Excel is written. */
+export function isBare(source: string, { contentStart, contentEnd }: XmlElement): boolean {
+  for (const one of children(source, contentStart, contentEnd))
+    if (one.name === "v" || one.name === "is") return false;
+  return true;
+}
+
 export function pointKey({ row, col }: CellPoint): string {
   return `${row},${col}`;
 }

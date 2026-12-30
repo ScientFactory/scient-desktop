@@ -4133,7 +4133,12 @@ describe("keeping edits when the file changed", () => {
         "=SUM(Data!C:C)",
         book(start.replace(">Mass<", ">Dose<")),
       ],
-      ["cells it only names while calculating", '=SUM(INDIRECT("Data!C2"))', book(grown)],
+      ["cells it only names while calculating", '=SUM(INDIRECT("Data!C"&2))', book(grown)],
+      [
+        "a cell named in a text that is another sample's",
+        '=SUM(INDIRECT("Data!C2"))',
+        book(subjects(other, two, three)),
+      ],
     ])("does not take it to %s", async (_, formula, outside) => {
       disk = new Uint8Array(book(start));
       await leave([enter("B1", formula)], outside);
@@ -4518,4 +4523,24 @@ describe("steps right after each other", () => {
     await again.close();
     expect(cell("B3")).toContain("<f>A3*2</f>");
   });
+});
+
+it("tells on opening that the file has formulas left to Excel", async () => {
+  disk = new Uint8Array(
+    makeWorkbook({ Data: sheetOf([[textCell("A1", "apple"), textCell("B1", "ap*")]]) }),
+  );
+  const first = await open();
+  await run(first, enter("C1", "=MATCH(B1,A1:A2,0)"));
+  await first.save();
+  await first.close();
+  const again = await open();
+  expect(again.snapshot().notes).toMatchObject({
+    sheet: 0,
+    list: [{ kind: "waiting", label: "Data!C1", cells: 1 }],
+  });
+  await run(again, enter("B1", "apple"));
+  expect(again.snapshot().notes).toBeUndefined();
+  await again.save();
+  await again.close();
+  expect(cell("C1")).toContain("<v>1</v>");
 });

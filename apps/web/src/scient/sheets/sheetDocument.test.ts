@@ -62,6 +62,7 @@ async function open(resolve: Resolve = "ask") {
   const engine = {
     async call(method: string, input: any): Promise<any> {
       if (method === "open") return { editable: true, layout: { info: {} } };
+      if (method === "left") return { sheet: 0, notes: [] };
       if (method === "edit") return { result: enter(input.command.text), ...can };
       if (method === "save") {
         const base = new Uint8Array(original)[0] ?? 0;

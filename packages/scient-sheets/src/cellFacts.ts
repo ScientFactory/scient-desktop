@@ -34,9 +34,17 @@ export class CellFacts {
     this.cells = cells;
   }
 
-  of(find: (text: string) => readonly SheetBox[]): ArgumentCells {
-    const boxes = ({ text }: FormulaPart) => find(text);
+  of(
+    find: (text: string) => { readonly boxes: readonly SheetBox[]; readonly unknown: boolean },
+  ): ArgumentCells {
+    const boxes = ({ text }: FormulaPart) => find(text).boxes;
     return {
+      unknown: ({ text }) => find(text).unknown,
+      count: (arg) =>
+        boxes(arg).reduce(
+          (sum, { box }) => sum + (box.bottom - box.top + 1) * (box.right - box.left + 1),
+          0,
+        ),
       has: (arg, kind) => boxes(arg).some((one) => this.has(one, kind)),
       errors: (arg, like) => {
         const [size] = like ? boxes(like) : [];

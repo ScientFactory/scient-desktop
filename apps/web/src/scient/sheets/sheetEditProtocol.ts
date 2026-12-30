@@ -6,6 +6,7 @@ import type {
   Refusal,
   SaveProblem,
   SheetCommand,
+  SheetNote,
   SheetResult,
 } from "@scientfactory/scient-sheets";
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
@@ -54,6 +55,11 @@ export type SheetEditMethods = {
   >;
   /** The workbook with the kept edits in it, as it would have been saved had the file not changed. */
   readonly mine: Method<KeptEdits, SavedBytes>;
+  /** What the opened workbook has no result for, so that an empty cell is not taken for the result. */
+  readonly left: Method<
+    Record<string, never>,
+    { readonly sheet: number; readonly notes: readonly SheetNote[] }
+  >;
   /** A cell as its editor shows it, the items it can be chosen from, and whether its column is kept as text. */
   readonly inspect: Method<
     { readonly sheet: number; readonly at: CellPoint },

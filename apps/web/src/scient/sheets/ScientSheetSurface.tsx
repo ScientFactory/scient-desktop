@@ -1,14 +1,15 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { officeRevision } from "../office/saveOfficeFile";
-import type { Resolve, SheetDocument } from "./sheetDocument";
+import type { SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
+import { useOpenedAddress } from "./useOpenedAddress";
 
 /**
  * A project workbook, open to be edited in the Office preview. Its own saves leave it as it is; a change from
@@ -27,26 +28,16 @@ export function ScientSheetSurface(props: {
   const url = asset._tag === "Success" ? asset.url : undefined;
   const revision = asset._tag === "Success" ? asset.fileRevision : undefined;
   const document = useRef<SheetDocument | null>(null);
-  // One download address for as long as the file is open: a newer one must not open it again.
-  const [opened, setOpened] = useState<{ url: string; count: number; resolve: Resolve }>();
-  const [wish, setWish] = useState<Resolve>();
-  const [asked, setAsked] = useState(reloadKey);
-  if (asked !== reloadKey) {
-    setAsked(reloadKey);
-    setWish("ask");
-  }
-  if (url !== undefined && (!opened || wish)) {
-    setOpened({ url, count: (opened?.count ?? 0) + 1, resolve: wish ?? "ask" });
-    setWish(undefined);
-  }
+  const { opened, reopen, setLoaded } = useOpenedAddress(url, reloadKey);
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
     document.current = next;
+    setLoaded(next !== null);
   });
   const host = {
     file: { environmentId, cwd, relativePath },
     resolve: opened?.resolve ?? "ask",
-    reload: setWish,
+    reload: reopen,
     onDocument,
   };
 
@@ -58,12 +49,12 @@ export function ScientSheetSurface(props: {
       .then(async (response) => {
         if (!response.ok) return;
         const now = await officeRevision(new Uint8Array(await response.arrayBuffer()));
-        if (!controller.signal.aborted && document.current?.noticed(now)) setWish("ask");
+        if (!controller.signal.aborted && document.current?.noticed(now)) reopen("ask");
       })
       .catch(() => undefined);
     return () => controller.abort();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the address can stay the same when the file changes
-  }, [url, revision]);
+  }, [url, revision, reopen]);
 
   if (!opened) return <FileSurfaceLoading />;
   return (

@@ -305,6 +305,8 @@ export class SheetSession {
   private readonly engine: EngineCopy;
   private readonly names: (sheet: number) => NameLookup;
   private waits: Waits = noWaits;
+  /** What was waiting when the file was opened. */
+  private readonly opened: Waits;
   private get waiting(): Waiting {
     return this.waits.all;
   }
@@ -326,6 +328,10 @@ export class SheetSession {
     this.workbook = this.engine.workbook;
     this.region = options.region;
     this.year = options.year;
+    const waits = this.waitingInFile();
+    const empty = this.emptied(waits.all);
+    if (empty.length > 0) this.apply(empty);
+    this.waits = this.opened = waits;
   }
 
   run(command: SheetCommand): SheetResult {
@@ -567,7 +573,8 @@ export class SheetSession {
         const next = now.get(key);
         if (this.waiting.has(formula.key)) waiting.add(cell);
         else if (formula.kept || (timed.has(formula) && !follows.has(formula))) continue;
-        else if (value && next && !equalResult(value, next)) results.set(cell, next);
+        else if (value && next && (this.opened.all.has(formula.key) || !equalResult(value, next)))
+          results.set(cell, next);
       }
       const typed = [...cells].flatMap(([cell, { value, styleOnly }]) =>
         value.kind === "formula" && !styleOnly ? [{ cell, formula: value.formula }] : [],
@@ -631,6 +638,29 @@ export class SheetSession {
     ));
   }
   private fileCanDiffer: boolean | undefined;
+
+  /** The formulas without a result in the file whose result, as the engine works it out, cannot be trusted. */
+  private waitingInFile(): Waits {
+    const open = [...this.engine.formulas.values()].filter(({ result }) => result !== "held");
+    if (open.length === 0) return noWaits;
+    const check = new Map(open.map((one) => [one.key, one.text()] as const));
+    for (const [key, text] of check) if (!canDiffer(text)) check.delete(key);
+    const starts = open.filter(({ kept }) => kept);
+    const stuck = new Set(starts.map(({ key }) => key));
+    const doubted = new Set<string>();
+    for (;;) {
+      const nodes = [...starts, ...this.reached(starts)].map((node) => nodeKey(node));
+      const all = new Map(nodes.map((key) => [key, this.engine.formulas.get(key)?.text() ?? ""]));
+      for (const key of all.keys()) check.delete(key);
+      const more = this.doubtful(check);
+      // Nothing shows any more why these were left to Excel.
+      const lost = open.filter(({ key, result }) => result === "left" && !all.has(key));
+      const next = more.size > 0 ? open.filter(({ key }) => more.has(key)) : lost;
+      if (next.length === 0) return { all, stuck, doubted };
+      for (const { key } of next) (more.size > 0 ? doubted : stuck).add(key);
+      starts.push(...next);
+    }
+  }
 
   /**
    * The formulas Scient cannot work out once these cells have changed: those it gets wrong that follow from the
@@ -757,13 +787,15 @@ export class SheetSession {
       const [on = "", cell = ""] = key.split("!");
       const at = parseCell(cell);
       if (!at) continue;
-      const cells = facts.of((text) =>
-        formulaUses(text, undefined, this.names(Number(on))).cells.flatMap((used) => {
+      const cells = facts.of((text) => {
+        const uses = formulaUses(text, undefined, this.names(Number(on)));
+        const boxes = uses.cells.flatMap((used) => {
           const sheet =
             used.sheet === undefined ? Number(on) : sheets.get(used.sheet.toLowerCase());
           return sheet === undefined ? [] : [{ sheet, box: used.box }];
-        }),
-      );
+        });
+        return { boxes, unknown: uses.unknown };
+      });
       const result = facts.value(Number(on), at);
       if (differsFromExcel(formula, result, cells)) found.add(key);
     }
@@ -1249,7 +1281,7 @@ export class SheetSession {
       placed.map(({ at, reading: { value } }) => [cellName(at), { value, style: null }]),
     );
     const steps = (waiting: Waiting) => [
-      ...this.emptied(waiting),
+      ...this.emptied(waiting, sheet, changed),
       ...this.givenBack(waiting, sheet, changed),
       ...placed.map(({ at, reading: { value }, style }) => ({
         type: "setCell",
@@ -1323,12 +1355,15 @@ export class SheetSession {
   }
 
   /** Empties the cells that start to wait, so that no result is shown that no longer holds. */
-  private emptied(waiting: Waiting) {
+  private emptied(waiting: Waiting, on?: number, changed?: ReadonlyMap<string, Written>) {
     const cells = [...waiting.keys()].flatMap((key) => {
-      if (this.waiting.has(key) || this.written.has(key)) return [];
-      const known = this.engine.formulas.get(key);
-      if (!known) return [];
-      const { box, sheet } = known;
+      const [sheetText = "", cell = ""] = key.split("!");
+      const sheet = Number(sheetText);
+      if (this.waiting.has(key) || (sheet === on && changed?.has(cell))) return [];
+      const own = this.written.get(key);
+      const box =
+        (own && !own.styleOnly ? undefined : this.engine.formulas.get(key)?.box) ?? parseBox(cell);
+      if (!box) return [];
       const styles = this.stylesIn(sheet, box);
       const points: { sheet: number; at: CellPoint; style: number | null }[] = [];
       for (let row = box.top; row <= box.bottom; row++)
@@ -1360,6 +1395,12 @@ export class SheetSession {
         },
       ];
     });
+  }
+
+  /** Tells what is left to Excel now, and on which sheet it starts. */
+  get left(): { readonly sheet: number; readonly notes: readonly SheetNote[] } {
+    const keys = [...this.waiting.keys()];
+    return { sheet: Number(keys[0]?.split("!")[0] ?? 0), notes: this.waitingNotes(keys) };
   }
 
   private waitingNotes(keys: readonly string[]): SheetNote[] {

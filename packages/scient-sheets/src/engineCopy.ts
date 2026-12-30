@@ -11,6 +11,7 @@ import {
   type FileFormula,
   type FileSheet,
   fileSheet,
+  isBare,
   isoSerial,
   plainStrings,
   pointKey,
@@ -33,6 +34,8 @@ export interface KnownFormula extends FormulaNode {
   readonly kept: boolean;
   /** It fills one cell, without a mark the engine cannot write. */
   readonly plain: boolean;
+  /** Whether the file has a result for it. `left`: a save left it to Excel, which did not open the file since. */
+  readonly result: "held" | "none" | "left";
 }
 
 export interface EngineCopy {
@@ -144,11 +147,17 @@ function cellsOf({ box }: KnownFormula, sheet: FileSheet): [string, CellPoint][]
   );
 }
 
+const asksToCalculate = (book: string): boolean =>
+  /<(?:\w+:)?calcPr[^>]*\sfullCalcOnLoad\s*=\s*["'](?:1|true)["']/.test(book);
+
 function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<string, Node> {
   const lookup = workbookNames(source);
   const nodes = new Map<string, Node>();
-  for (const [sheet, { formulas, firsts }] of sheets.entries())
+  const recalculated = asksToCalculate(source.text(source.workbookPart));
+  for (const [sheet, { source: text, results, formulas, firsts }] of sheets.entries())
     for (const formula of formulas) {
+      const held = results.get(pointKey(formula.at))?.value !== undefined;
+      const left = recalculated && !held && isBare(text, formula.cell.element);
       const first = formula.shared === undefined ? undefined : firsts.get(formula.shared);
       const from = formula.text === "" && first ? first : formula;
       const moved = {
@@ -162,6 +171,7 @@ function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<s
         // The engine does not work out data tables, so what it shows for one is what the file holds.
         kept: formula.fills === "dataTable",
         plain: formula.fills === "cell",
+        result: held ? ("held" as const) : left ? ("left" as const) : ("none" as const),
         uses:
           formula.fills === "dataTable"
             ? tableUses(formula)

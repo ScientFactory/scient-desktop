@@ -59,6 +59,7 @@ export function sheetEditing(
         session.workbook.dispose();
       }
     },
+    left: () => editing().session.left,
     inspect: ({ sheet, at }) => {
       const { session } = editing();
       return {

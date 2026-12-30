@@ -674,6 +674,7 @@ describe("formulas Excel does not take", () => {
 
   it.each([
     ["=COUNTBLANK(D2:D3,E2)", "COUNTBLANK has the wrong number of arguments"],
+    ["=LET(x,1)", "LET has the wrong number of arguments"],
     ["=MAX()", "MAX has the wrong number of arguments"],
     ["=2*ROUND(D2)", "ROUND has the wrong number of arguments"],
     ["=IF(SUM(D2,D3)>1,LEFT())", "LEFT has the wrong number of arguments"],
@@ -703,6 +704,7 @@ describe("formulas Excel does not take", () => {
     "=PI()",
     "=ROW()",
     "=MYADDIN()",
+    "=LET(x,1,x)",
     '=SUM({1,2;3,4},1E+2,"3")',
   ])("takes %s", (text) => {
     expect(taken(text), text).toBe(true);
@@ -812,6 +814,122 @@ describe("results left to Excel", () => {
     book.type("B2", "6");
     expect([book.value("C1"), book.value("D1")]).toEqual([8, 16]);
     expect(book.saved("D1").xml).toContain("<f>C1*2</f><v>16</v>");
+  });
+});
+
+describe("what is left to Excel, later on", () => {
+  // Excel finds "ap*" at the second place.
+  const lookup = "=IFERROR(MATCH(A3,A1:A2,0),0)";
+  const book = (third = "ap*", more: Record<string, string> = {}) => {
+    const made = open(makeWorkbook({ Data: "<sheetData/>" }));
+    const cells = { A1: "pear", A2: "apple", A3: third, ...more };
+    for (const [cell, text] of Object.entries(cells)) expect(made.type(cell, text).ok).toBe(true);
+    return made;
+  };
+  const again = (one: ReturnType<typeof open>) => {
+    const outcome = one.session.save();
+    if (!outcome.ok) throw new Error(JSON.stringify(outcome.problems));
+    return open(outcome.bytes);
+  };
+
+  it("waits after the file is opened again, with what is typed then", () => {
+    const next = again(book("ap*", { C1: lookup }));
+    expect(next.value("C1")).toBeNull();
+    expect(next.session.editText(0, { row: 0, col: 2 })).toBe(lookup);
+    expect(next.session.edited).toBe(false);
+    next.type("D1", "=C1+5");
+    expect(next.value("D1")).toBeNull();
+    expect(next.saved("D1").xml).toContain("<f>C1+5</f></c>");
+    expect(next.saved("C1").xml).toMatch(/<\/f><\/c>/);
+    // Once it can be worked out, its result is in the file, even where the engine had the same one all along.
+    next.type("A3", "plum");
+    expect([next.value("C1"), next.value("D1")]).toEqual([0, 5]);
+    expect(next.saved("C1").xml).toContain("<v>0</v>");
+    next.session.run({ kind: "undo" });
+    next.session.run({ kind: "undo" });
+    expect(next.value("C1")).toBeNull();
+    expect(next.session.canUndo).toBe(false);
+  });
+
+  it("waits after the file is opened again though nothing shows why", () => {
+    // The file has another result than the engine, which cannot be told any more once it is gone.
+    const made = makeWorkbook({
+      Data: `<sheetData><row r="1">${numberCell("A1", 1)}<c r="B1"><f>A1*2</f><v>3</v></c></row></sheetData>`,
+    });
+    const first = open(made);
+    first.type("A1", "2");
+    expect(first.value("B1")).toBeNull();
+    const next = again(first);
+    next.type("C1", "=B1+1");
+    expect([next.value("B1"), next.value("C1")]).toEqual([null, null]);
+    next.type("B1", "=A1+A1");
+    expect([next.value("B1"), next.value("C1")]).toEqual([4, 5]);
+  });
+
+  it("is worked out here when a program wrote the file without results", () => {
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${numberCell("A1", 3)}<c r="B1"><f>A1*2</f><v></v></c><c r="C1"><f>B1+1</f></c><c r="D1"><f>MATCH("a*",A1:A2,0)</f><v/></c></row></sheetData>`,
+      }),
+    );
+    expect([made.value("B1"), made.value("C1"), made.value("D1")]).toEqual([6, 7, null]);
+  });
+
+  it.each([
+    'MATCH(INDIRECT("A3"),A1:A2,0)',
+    'MATCH(INDIRECT("A"&3),A1:A2,0)',
+    "MATCH(OFFSET(A1,2,0),A1:A2,0)",
+    'MATCH("ap"&CHAR(42),A1:A2,0)',
+    "MATCH(CHOOSE(2,A1,A3),A1:A2,0)",
+    "LET(k,A3,MATCH(k,A1:A2,0))",
+    "MATCH(A2,A1:A3,F1)",
+    'COUNTIF(A1:A3,INDIRECT("E"&1))',
+    "LOOKUP(2,E1:E3,G1)",
+  ])("is what is looked up but only known while calculating: %s", (formula) => {
+    const made = book("ap*", { E1: "'>=2025-01-31", E2: "2", F1: "1" });
+    made.type("C1", `=IFERROR(${formula},0)`);
+    expect(made.value("C1")).toBeNull();
+    expect(made.saved("C1").xml).toMatch(/<\/f><\/c>/);
+  });
+
+  it("is out of sight at once where it was typed before", () => {
+    const made = book("apple", { C1: lookup, D1: "=C1+5" });
+    const both = () => [made.value("C1"), made.value("D1")];
+    expect(both()).toEqual([2, 7]);
+    const result = made.type("A3", "ap*");
+    expect(result.ok && result.notes.map((one) => [one.kind, one.cells])).toEqual([["waiting", 2]]);
+    expect(both()).toEqual([null, null]);
+    made.session.run({ kind: "undo" });
+    expect(both()).toEqual([2, 7]);
+    made.session.run({ kind: "redo" });
+    expect(both()).toEqual([null, null]);
+    made.type("A3", "pear");
+    expect(both()).toEqual([1, 6]);
+    expect(made.saved("D1").xml).toContain("<v>6</v>");
+  });
+
+  it.each(["SUMIF(A5:A6,1,B5)", "AVERAGEIF(A5:A6,1,B5)*2", 'SUMIF(A5:A6,1,INDIRECT("B5"))'])(
+    "is followed into the cells %s takes without naming them",
+    (formula) => {
+      const made = book("", { A5: "1", A6: "1", B5: "2" });
+      made.type("C1", `=${formula}`);
+      made.type("B6", "4");
+      expect(made.value("C1")).toBe(6);
+      made.type("B6", '=IFERROR(MATCH("ap*",A1:A2,0),0)');
+      expect(made.value("C1")).toBeNull();
+    },
+  );
+
+  it("does not take in a formula that has nothing to do with it", () => {
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${numberCell("A1", 3)}<c r="B1"><f>SUM(INDIRECT("A1"),INDIRECT("Data!A1:A2"))</f><v>6</v></c><c r="C1"><f>A5*2</f><v>7</v></c></row></sheetData>`,
+      }),
+    );
+    made.type("A5", "4");
+    expect([made.value("C1"), made.value("B1")]).toEqual([null, 6]);
+    made.type("A1", "4");
+    expect(made.value("B1")).toBe(8);
   });
 });
 

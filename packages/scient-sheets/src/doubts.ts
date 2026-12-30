@@ -3,8 +3,11 @@ import type { CellValue } from "./choices.ts";
 import type { CellPoint } from "./refs.ts";
 import { excelWouldConvert } from "./reading.ts";
 
-/** What the cells an argument names hold. Nothing is found for cells only known while calculating. */
+/** What the cells an argument names hold. */
 export interface ArgumentCells {
+  /** Whether it also takes something from cells only known while calculating. Nothing is found in those. */
+  unknown(arg: FormulaPart): boolean;
+  count(arg: FormulaPart): number;
   has(arg: FormulaPart, what: "error" | "number as text" | "wildcard"): boolean;
   /** Where in the cells there is an error, counted from the first. `like` gives them another argument's size. */
   errors(arg: FormulaPart, like?: FormulaPart): readonly CellPoint[];
@@ -29,6 +32,8 @@ const checked = new Set([
     "RANK.AVG RANK.EQ SEARCH SEARCHB SUMIF SUMIFS VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
 ]);
+/** What these give can hold a wildcard or a comparison that no cell or text shows. */
+const makesText = /\b(?:FORMULATEXT|(?:UNI)?CHAR)\s*\(/i;
 const anyChecked = new RegExp(
   `(?<![\\p{L}\\p{N}_])(?:${[...checked].join("|").replaceAll(".", "\\.")})\\s*\\(`,
   "iu",
@@ -54,12 +59,20 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
   const [first, second, third] = args;
   if (!first) return false;
   const wild = () =>
-    stringsIn(first.text).some((text) => /[*?~]/.test(text)) || cells.has(first, "wildcard");
-  const empty = () => cells.values(first).some(({ kind }) => kind === "empty");
+    stringsIn(first.text).some((text) => /[*?~]/.test(text)) ||
+    makesText.test(first.text) ||
+    cells.has(first, "wildcard") ||
+    cells.unknown(first);
+  const empty = () =>
+    cells.unknown(first) || cells.values(first).some(({ kind }) => kind === "empty");
   /** The engine finds a wildcard nowhere, and looks through all of a list that Excel searches by halves. */
   const search = (mode: FormulaPart | undefined, along: "column" | "row" | "longest") => {
-    if (mode !== undefined && !/^(?:-?1|TRUE)$/i.test(mode.text)) return wild();
-    return second !== undefined && !cells.sorted(second, along, mode?.text === "-1");
+    if (mode !== undefined && /^(?:0|FALSE(?:\(\))?|)$/i.test(mode.text)) return wild();
+    if (mode !== undefined && !/^(?:-?1|TRUE(?:\(\))?)$/i.test(mode.text)) return true;
+    return (
+      second !== undefined &&
+      (cells.unknown(second) || !cells.sorted(second, along, mode?.text === "-1"))
+    );
   };
   switch (name) {
     case "MATCH":
@@ -69,18 +82,26 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     case "HLOOKUP":
       return search(args[3], "row");
     case "LOOKUP":
-      return search(undefined, "longest");
+      // Excel goes on past the end of a shorter list of results.
+      return (
+        (second !== undefined &&
+          third !== undefined &&
+          cells.count(second) !== cells.count(third)) ||
+        search(undefined, "longest")
+      );
     case "SEARCH":
     case "SEARCHB":
       return wild();
     case "XLOOKUP":
-      return empty() || !/^0?$/.test(args[4]?.text ?? "") || /2/.test(args[5]?.text ?? "");
+      return (
+        empty() || !/^0?$/.test(args[4]?.text ?? "") || !/^(?:-?1)?$/.test(args[5]?.text ?? "")
+      );
     case "XMATCH":
-      return !/^(?:0|-?1)?$/.test(third?.text ?? "") || /2/.test(args[3]?.text ?? "");
+      return !/^(?:0|-?1)?$/.test(third?.text ?? "") || !/^(?:-?1)?$/.test(args[3]?.text ?? "");
     case "RANK":
     case "RANK.AVG":
     case "RANK.EQ":
-      return second !== undefined && cells.has(second, "error");
+      return second !== undefined && (cells.unknown(second) || cells.has(second, "error"));
     case "CONVERT":
       return result.kind === "error";
     case "NUMBERVALUE":
@@ -114,6 +135,7 @@ function takesError(
   pairs: readonly FormulaPart[],
   cells: ArgumentCells,
 ): boolean {
+  if (cells.unknown(worked)) return true;
   return cells
     .errors(worked, pairs[0])
     .some(
@@ -160,6 +182,8 @@ function criterionDiffers(
   criterion: FormulaPart,
   cells: ArgumentCells,
 ): boolean {
+  if (cells.unknown(range) || cells.unknown(criterion) || makesText.test(criterion.text))
+    return true;
   // Excel does not compare text with a number, even where the text is one.
   const comparesText = () => cells.has(range, "number as text");
   const written = stringsIn(criterion.text);

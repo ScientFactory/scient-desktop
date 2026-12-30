@@ -1,4 +1,5 @@
-import { type CellBox, columnName, parseBox } from "./refs.ts";
+import { callsIn } from "./calls.ts";
+import { type CellBox, columnName, lastCol, lastRow, parseBox } from "./refs.ts";
 
 // Functions whose result fills several cells, and those that take whole ranges into account themselves.
 const spilling = new Set(
@@ -81,6 +82,10 @@ interface Shift {
 /** What a defined name or a table stands for, as a formula. */
 export type NameLookup = (name: string) => string | undefined;
 
+/** INDIRECT of cells written out, or any text. */
+const written =
+  /(?<!\bROWS?\s*\(\s*)\bINDIRECT\s*\(\s*"([^"]*)"\s*(?:,\s*(?:TRUE|1)\s*)?\)|"(?:[^"]|"")*"/gi;
+
 /** The cells a formula takes its result from. `moved` shifts what a shared formula's first cell says to another. */
 export function formulaUses(
   formula: string,
@@ -90,7 +95,13 @@ export function formulaUses(
 ): FormulaUses {
   const cells: UsedCells[] = [];
   const code = formula
-    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(written, (all, text?: string) => {
+      if (text === undefined) return '""';
+      const inside = depth < 4 ? formulaUses(text, undefined, names, depth + 1) : undefined;
+      if (inside?.cells.length !== 1 || inside.unknown) return 'INDIRECT("")';
+      cells.push(...inside.cells);
+      return " ";
+    })
     .replace(run, (all, a?: string, b?: string, first?: string, last?: string, range = "") => {
       const box = parseBox(shiftRange(range, moved));
       if (!box) return all;
@@ -102,8 +113,7 @@ export function formulaUses(
     const box = parseBox(shiftRange(range, moved));
     if (box) cells.push({ sheet: quoted?.replaceAll("''", "'") ?? bare, box });
   }
-  // Of Sheet1!A1:Sheet1!B9 only the ends are seen.
-  let unknown = computed.test(code) || /:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!/u.test(code);
+  let unknown = computed.test(code);
   let changes = timed.test(code);
   const rest = code
     .replace(reference, " ")
@@ -122,7 +132,31 @@ export function formulaUses(
         return " ";
       },
     );
-  return { cells, unknown: unknown || /[\p{L}_[]/u.test(rest), timed: changes };
+  if (/\b(?:SUMIF|AVERAGEIF)\s*\(/i.test(code))
+    for (const { name, args } of callsIn(formula)) {
+      const [compared, , worked] = args;
+      if (!/^(?:SUMIF|AVERAGEIF)$/.test(name) || !compared || !worked) continue;
+      const [like, own] = [compared, worked].map(({ text, calls, operator }) => {
+        const uses = formulaUses(text, moved, names, depth + 1);
+        const plain = !operator && !uses.unknown && calls.every((one) => one.name === "INDIRECT");
+        return plain && uses.cells.length === 1 ? uses.cells[0] : undefined;
+      });
+      // Excel takes only the first cell from the third argument, and the size from the first.
+      if (like && own) cells.push({ ...own, box: atLeast(own.box, like.box) });
+      else unknown = true;
+    }
+  // Of Sheet1!A1:Sheet1!B9 or A1:INDEX(A:A,9) only the ends are seen.
+  return { cells, unknown: unknown || /[\p{L}_[:]/u.test(rest), timed: changes };
+}
+
+/** The box, made as tall and as wide as the other if it is smaller. */
+function atLeast({ top, left, bottom, right }: CellBox, like: CellBox): CellBox {
+  return {
+    top,
+    left,
+    bottom: Math.min(lastRow, Math.max(bottom, top + like.bottom - like.top)),
+    right: Math.min(lastCol, Math.max(right, left + like.right - like.left)),
+  };
 }
 
 export const spansSheets = ({ cells }: FormulaUses): boolean =>
