@@ -51,6 +51,7 @@
     "@pierre/theme": "1.1.0",
     "@pierre/trees": "catalog:",
     "@pierre/words": "file:deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz",
+    "@scientfactory/analytics": "workspace:*",
     "@scientfactory/conversation": "workspace:*",
     "@scientfactory/document-artifacts": "workspace:*",
     "@scientfactory/scient-citations": "workspace:*",

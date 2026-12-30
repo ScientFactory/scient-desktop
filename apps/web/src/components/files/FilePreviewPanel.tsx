@@ -218,6 +218,7 @@ import {
 import { usePanelFilesOpen } from "~/scient/rightPanel/PanelFilesColumn";
 import { OfficeFileContext } from "~/scient/office/officeQuote"; // SCIENT-FORK
 import { OfficeModeButton } from "~/scient/office/OfficeModeButton"; // SCIENT-FORK
+import { officeLeftFor } from "~/scient/office/officeAnalytics"; // SCIENT-FORK
 import { TabHistoryButtons } from "~/scient/rightPanel/tabHistory";
 // SCIENT-FORK:END
 import { scientificSourceLanguageOverride } from "~/scient/presentation/sourceLanguage";
@@ -3876,6 +3877,11 @@ function FilePreviewPanelContent({
               openInCwdIsFile={file.isFile}
               compact
               fileManagerAction={fileManagerAction}
+              // SCIENT-FORK: usage reports count this only right after a problem with an Office file.
+              onOpened={() => {
+                if (relativePath !== null)
+                  officeLeftFor(environmentId, cwd, relativePath, "other-program");
+              }}
             />
           ) : null}
           {/* Word wrap comes before the view toggle, so the toggle keeps its place

@@ -1,6 +1,19 @@
 import { checkZipDirectory } from "@t3tools/client-runtime/zip/directory";
+import type { OfficeReason } from "@scientfactory/analytics/office";
 import JSZip from "jszip";
 import { OFFICE_PREVIEW_MAX_BYTES } from "~/components/files/officePreviewProtocol";
+
+/** A deck or an edit that this editor leaves alone. The reason is a closed word, for usage reports. */
+// oxlint-disable-next-line effecttsgo/extends-native-error -- plain code, caught by the editor.
+export class SlideRefused extends Error {
+  readonly reason: OfficeReason;
+  constructor(reason: OfficeReason, message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+export const slideReason = (cause: unknown, otherwise: OfficeReason): OfficeReason =>
+  cause instanceof SlideRefused ? cause.reason : otherwise;
 
 export type Parts = ReadonlyMap<string, Uint8Array>;
 export const P = "http://schemas.openxmlformats.org/presentationml/2006/main";
@@ -43,7 +56,7 @@ export const tree = (doc: XMLDocument) =>
 // bytes. An edit replaces individual entries and history shares all unchanged entries.
 export async function openParts(bytes: ArrayBuffer) {
   const { encrypted, entries } = checkZipDirectory(bytes);
-  if (encrypted) throw new Error("Encrypted deck");
+  if (encrypted) throw new SlideRefused("protected", "Encrypted deck");
   const zip = await JSZip.loadAsync(bytes, { checkCRC32: true });
   const items = Object.values(zip.files);
   if (entries && items.length !== entries.length) throw new Error("Ambiguous ZIP entries");
@@ -54,12 +67,12 @@ export async function openParts(bytes: ArrayBuffer) {
       (file.unsafeOriginalName && file.unsafeOriginalName !== file.name) ||
       /^_xmlsignatures\/|vbaProject\.bin$/i.test(file.name)
     )
-      throw new Error("Protected deck");
+      throw new SlideRefused("protected", "Protected deck");
     parts.set(file.name, await file.async("uint8array"));
   }
   const doc = read(parts, main);
   if (doc.documentElement.namespaceURI !== P || child(doc.documentElement, P, "modifyVerifier"))
-    throw new Error("Protected presentation");
+    throw new SlideRefused("protected", "Protected presentation");
   return parts;
 }
 export async function pack(parts: Parts, check = false) {
@@ -72,7 +85,7 @@ export async function pack(parts: Parts, check = false) {
       parts.size > 2048 ||
       (/\.(?:xml|rels)$/i.test(name) && data.length > 8 * 1024 * 1024)
     )
-      throw new Error("Preview limit");
+      throw new SlideRefused("too-large", "Preview limit");
     zip.file(name, data, { createFolders: false, date: new Date(2000, 0, 1) });
   }
   const bytes = await zip.generateAsync({
@@ -82,11 +95,11 @@ export async function pack(parts: Parts, check = false) {
   });
   if (check) {
     const saved = await openParts(bytes);
-    if (saved.size !== parts.size) throw new Error("Part count changed");
+    if (saved.size !== parts.size) throw new SlideRefused("check-failed", "Part count changed");
     for (const [name, data] of parts) {
       const actual = saved.get(name);
       if (!actual || actual.length !== data.length || data.some((v, i) => actual[i] !== v))
-        throw new Error("Unexpected change to " + name);
+        throw new SlideRefused("check-failed", "Unexpected change to " + name);
     }
   }
   return bytes;
@@ -116,7 +129,7 @@ function paragraphs(el: Element) {
       ),
     )
   )
-    throw new Error("Fields or breaks");
+    throw new SlideRefused("fields-or-breaks", "Fields or breaks");
   return paras;
 }
 const texts = (para: Element) =>
@@ -184,7 +197,7 @@ export function editText(parts: Parts, part: string, id: number, text: string, r
   if (lines.length !== ps.length) {
     // A new paragraph may safely inherit one plain run. Never flatten mixed formatting.
     if (ps.some((p) => texts(p).length > 1 || p.getElementsByTagNameNS(A, "hlinkClick").length))
-      throw new Error("Mixed paragraphs");
+      throw new SlideRefused("mixed-formatting", "Mixed paragraphs");
     // Inserting a line must not shift an untouched paragraph into another style.
     const styles = ps.map((p) => {
       const copy = p.cloneNode(true) as Element;
@@ -194,7 +207,7 @@ export function editText(parts: Parts, part: string, id: number, text: string, r
       return copy;
     });
     if (styles.some((style) => !style.isEqualNode(required(styles[0]))))
-      throw new Error("Different paragraph styles");
+      throw new SlideRefused("mixed-formatting", "Different paragraph styles");
     while (ps.length > lines.length) ps.pop()?.remove();
     while (ps.length < lines.length) {
       const last = required(ps.at(-1));

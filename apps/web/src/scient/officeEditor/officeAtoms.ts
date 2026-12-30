@@ -5,15 +5,19 @@ import {
   createEnvironmentSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { OfficeError } from "@t3tools/contracts/scientOffice";
 import type { WordClient } from "@scientfactory/scient-office/session";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
+
+const isOfficeError = Schema.is(OfficeError);
 
 /** Each open editor, by its id, and how to connect it once more. */
 const editors = new Map<string, { readonly word: WordClient; again: () => void }>();
@@ -48,7 +52,8 @@ export const officeLine = createEnvironmentSubscriptionAtomFamily(connectionAtom
         onExpectedFailure: (cause) =>
           Effect.sync(() => {
             const problem = Cause.squash(cause);
-            word()?.fail(problem instanceof Error ? problem.message : String(problem));
+            const code = isOfficeError(problem) ? problem.code : "disconnected";
+            word()?.fail(problem instanceof Error ? problem.message : String(problem), code);
           }),
         resubscribe: Stream.callback<void>((queue) =>
           Effect.sync(() => {

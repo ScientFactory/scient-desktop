@@ -37,7 +37,7 @@ import {
   wordsIn,
   writes,
 } from "./drafts.ts";
-import { type Group, type HandledEditor, Hands } from "./hands.ts";
+import { type Acted, type Group, type HandledEditor, Hands } from "./hands.ts";
 import { rememberInputRuns, withInputRuns } from "./inputRuns.ts";
 import { ParagraphDirection } from "./paragraphDirection.ts";
 import { type Mode, saysOf } from "./suggestions.ts";
@@ -233,6 +233,8 @@ export class OrderedSession implements EditorCollaborationSession {
     readonly onDrafts: () => void;
     /** An edit of this person was not made. What they wrote with it is a draft now. */
     readonly onBlocked?: (why: Blocked) => void;
+    /** What this person did with a command, and whether it was done. */
+    readonly onAct?: ((acted: Acted) => void) | undefined;
   }) {
     this.#options = options;
     this.documentId = options.documentId;
@@ -442,6 +444,7 @@ export class OrderedSession implements EditorCollaborationSession {
       says: () => (this.window === null ? new Map() : saysOf(this.window.shown.pkg)),
       onCompose: (isComposing) => this.#compose(isComposing),
       onBlocked: (why) => this.#options.onBlocked?.(why),
+      onAct: this.#options.onAct,
       onWait: (by) => {
         this.#wordless += by;
         this.#options.onDrafts();

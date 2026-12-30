@@ -1633,6 +1633,9 @@ importers:
       '@pierre/words':
         specifier: file:deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.9-5c6a57ed.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
+      '@scientfactory/analytics':
+        specifier: workspace:*
+        version: link:../../packages/scient-analytics
       '@scientfactory/conversation':
         specifier: workspace:*
         version: link:../../packages/scient-conversation

@@ -277,6 +277,9 @@ export const noteToolFailureClass = Effect.fn("ScientMcpAnalytics.noteToolFailur
   if (note !== undefined) note.failureClass = closedErrorCode(failureClass);
 });
 
+/** A Word edit that is in the open document and not in the file: it worked, and still fell short. */
+export const WORD_NOT_SAVED = "word_not_saved";
+
 /** The fixed reasons a browser snapshot gives for a picture it could not take. */
 const IMAGE_FAILURE_CLASSES: ReadonlySet<string> = new Set([
   "screenshot_no_frames",
@@ -306,7 +309,9 @@ export function scientToolOutcome(
     );
     return imageFailure !== undefined && IMAGE_FAILURE_CLASSES.has(imageFailure)
       ? { ...outcome, failureClass: imageFailure }
-      : outcome;
+      : facts.failureClass === WORD_NOT_SAVED
+        ? { ...outcome, failureClass: WORD_NOT_SAVED }
+        : outcome;
   }
   if (outcome.errorCode === "exception")
     return facts.unresulted === undefined

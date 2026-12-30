@@ -15,10 +15,27 @@ export const OfficeConnectInput = Schema.Struct({
 });
 export type OfficeConnectInput = typeof OfficeConnectInput.Type;
 
+/** What kind of trouble a file is in, for usage reports. The message beside it is for people. */
+export const OfficeProblem = Schema.Literals([
+  "unavailable",
+  "unreadable",
+  "moved",
+  "changed",
+  "read-only",
+  "not-written",
+  "check-failed",
+  "draft-unreadable",
+  "other",
+]);
+export type OfficeProblem = typeof OfficeProblem.Type;
+
 export const OfficeStatus = Schema.Struct({
   saved: Schema.Boolean,
   /** Why the file could not be saved. The edits are kept and Scient tries again. */
   saveProblem: Schema.optional(Schema.String),
+  problem: Schema.optionalKey(OfficeProblem),
+  /** How long the last write of the file took. */
+  saveMs: Schema.optionalKey(Schema.Int),
   /** Only a historical recovery warning may be dismissed in this view. */
   recoveryWarning: Schema.optionalKey(Schema.Boolean),
   /** How many changes made to the file outside Scient did not go in. */
@@ -101,4 +118,6 @@ export type OfficeSendInput = typeof OfficeSendInput.Type;
 
 export class OfficeError extends Schema.TaggedError<OfficeError>()("OfficeError", {
   message: Schema.String,
+  /** One closed word for the message, an `OfficeProblem` or why an edit was refused. */
+  code: Schema.optionalKey(Schema.String),
 }) {}

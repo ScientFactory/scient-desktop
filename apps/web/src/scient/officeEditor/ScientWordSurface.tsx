@@ -39,6 +39,7 @@ import "./ownCopies";
 import "./wordToolbar.css";
 import { WordFind } from "./WordFind";
 import { WordMenus } from "./WordMenus";
+import { WordAnalytics } from "./wordAnalytics";
 import { attachWordPinch } from "./wordPinch";
 import { WordQuoteActions } from "./WordQuoteActions";
 import { type WordEditor as Editor, WordReviewCards } from "./WordReviewCards";
@@ -135,8 +136,9 @@ export function Hands(props: {
   readonly word: WordClient;
   /** How they were editing when this editor went. */
   readonly onLeave: (mode: EditorMode) => void;
+  readonly analytics?: WordAnalytics;
 }) {
-  const { word, onLeave } = props;
+  const { word, onLeave, analytics } = props;
   const editor = useDocxEditor();
   const [here, setHere] = useState<HTMLElement | null>(null);
   // On a deferred open the title bar mounts before the pages enter the scroller.
@@ -147,6 +149,13 @@ export function Hands(props: {
     if (editor === null || !root || opening) return;
     return keepPlace(editor, root);
   }, [editor, here, opening]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pages take typing from here on, which usage reports measure.
+  useEffect(() => {
+    const root = here?.closest("[data-office-editor]");
+    const file = word.view().opened?.file;
+    if (editor === null || !root || opening || !file || !analytics) return;
+    return analytics.ready(file, root);
+  }, [editor, here, opening, word, analytics]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to the editor's own page.
   useEffect(() => {
@@ -210,10 +219,15 @@ export default function ScientWordSurface({
   onRead,
 }: Address) {
   const send = useAtomCommand(officeSend, { reportFailure: false });
-  const [line, setLine] = useState<{ clientId: string; word: WordClient } | null>(null);
+  const [line, setLine] = useState<{
+    clientId: string;
+    word: WordClient;
+    analytics: WordAnalytics;
+  } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an editor's line opens and closes with its place on the screen.
   useEffect(() => {
     const clientId = randomUUID();
+    const analytics = new WordAnalytics(environmentId, cwd, path);
     const word = new WordClient({
       color: COLORS[Number.parseInt(clientId.slice(0, 6), 16) % COLORS.length]!,
       shelf: wordShelf(`${environmentId}:${cwd}/${path}`),
@@ -222,13 +236,17 @@ export default function ScientWordSurface({
         return result._tag === "Success";
       },
       again: () => officeAgain(clientId),
-      onBlocked: ({ fault }) => {
-        if (fault !== undefined) reportError(fault);
+      onBlocked: (why) => {
+        analytics.onBlocked(why);
+        if (why.fault !== undefined) reportError(why.fault);
       },
+      onAct: analytics.onAct,
+      onEdit: analytics.onEdit,
     });
+    const see = word.subscribe(() => analytics.see(word.view()));
     const leave = joinOffice(clientId, word);
     // oxlint-disable-next-line react/set-state-in-effect -- What opens here has to close again, also when nothing was rendered.
-    setLine({ clientId, word });
+    setLine({ clientId, word, analytics });
     // The page closes without telling React.
     const close = ({ persisted }: PageTransitionEvent) => {
       if (!persisted) word.close();
@@ -236,6 +254,8 @@ export default function ScientWordSurface({
     window.addEventListener("pagehide", close);
     return () => {
       window.removeEventListener("pagehide", close);
+      see();
+      analytics.close();
       word.close();
       leave();
     };
@@ -248,6 +268,7 @@ export default function ScientWordSurface({
       address={{ environmentId, cwd, relativePath: path, onPendingChange, onRead }}
       clientId={line.clientId}
       word={line.word}
+      analytics={line.analytics}
     />
   );
 }
@@ -357,8 +378,12 @@ function WordEditor(props: {
   readonly address: Address;
   readonly clientId: string;
   readonly word: WordClient;
+  readonly analytics: WordAnalytics;
 }) {
-  const { address, word, clientId } = props;
+  const { address, word, clientId, analytics } = props;
+  const hidden = useShelfHidden();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- usage reports count only the time a document is on screen.
+  useEffect(() => analytics.show(!hidden), [analytics, hidden]);
   const { environmentId, cwd, relativePath: path } = address;
   const gt = useGT();
   const appearance = useRenderedAppearance();
@@ -383,6 +408,7 @@ function WordEditor(props: {
     <OfficeModeButton
       to="read"
       onPress={() => {
+        analytics.toReader();
         word.save();
         address.onRead();
       }}
@@ -469,9 +495,14 @@ function WordEditor(props: {
             title={path.slice(path.lastIndexOf("/") + 1)}
             renderTitleBarRight={() => (
               <>
-                <Hands word={word} onLeave={setMode} />
+                <Hands word={word} onLeave={setMode} analytics={analytics} />
                 <SaveSign isSaved={!isWaiting && status?.saved !== false} />
-                <WordMenus onSave={() => word.save()} />
+                <WordMenus
+                  onSave={() => {
+                    analytics.save();
+                    word.save();
+                  }}
+                />
                 <Tooltip>
                   <TooltipTrigger
                     render={
