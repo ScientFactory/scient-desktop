@@ -158,7 +158,9 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   on nightly and manual runs and on main pushes that cannot reuse a queue result.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
-  real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`
+  real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
+  from a cache keyed on its SHA-256, then [Scient's mirror](../operations/document-lab-office-mirror.md),
+  then the official archive, and only main saves that cache. The gate skips PR runs when `pnpm-lock.yaml`
   changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
   `workflow_dispatch` runs always execute every platform.
 

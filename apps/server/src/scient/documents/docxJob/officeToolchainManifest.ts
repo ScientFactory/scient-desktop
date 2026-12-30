@@ -18,6 +18,8 @@ export interface OfficeAsset {
 
 const VERSION = "26.2.4.2";
 const BASE = `https://downloadarchive.documentfoundation.org/libreoffice/old/${VERSION}`;
+const MIRROR_REPOSITORY = "ScientFactory/scient-toolchains";
+const MIRROR_TAG = `libreoffice-${VERSION}`;
 
 export const OFFICE_TOOLCHAIN = {
   engine: "LibreOffice",
@@ -27,6 +29,18 @@ export const OFFICE_TOOLCHAIN = {
   license: "MPL-2.0",
   sourceUrl: `${BASE}/src/`,
   allowedHosts: ["downloadarchive.documentfoundation.org"],
+  /**
+   * Byte-for-byte copies of the archives below, tried before the official archive. They live in a
+   * repository of their own, apart from product releases. GitHub answers with one redirect to a
+   * `redirectHosts` name. Runbook: docs/operations/document-lab-office-mirror.md
+   */
+  mirror: {
+    repository: MIRROR_REPOSITORY,
+    releaseTag: MIRROR_TAG,
+    baseUrl: `https://github.com/${MIRROR_REPOSITORY}/releases/download/${MIRROR_TAG}`,
+    allowedHosts: ["github.com"],
+    redirectHosts: ["release-assets.githubusercontent.com", "objects.githubusercontent.com"],
+  },
   assets: {
     "darwin-arm64": {
       fileName: `LibreOffice_${VERSION}_MacOS_aarch64.dmg`,

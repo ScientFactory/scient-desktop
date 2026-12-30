@@ -176,8 +176,10 @@ are unchanged.
 - **Opt-in tool setup.** Run
   `node scripts/document-lab-office.mjs setup` in a candidate checkout. It
   downloads the LibreOffice build pinned in
-  `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts`, rejects
-  any other size or digest and unpacks it without a system install. On macOS it
+  `apps/server/src/scient/documents/docxJob/officeToolchainManifest.ts` from
+  [Scient's mirror](../operations/document-lab-office-mirror.md) or, failing that,
+  the official archive, rejects any other size or digest and unpacks it without a
+  system install. `--archive <file>` uses that file or fails. On macOS it
   copies the app out of the DMG, on Windows it uses an administrative MSI unpack,
   and on Linux it requires `dpkg-deb` and the LibreOffice runtime libraries.
   `--use-installed` records an existing install
