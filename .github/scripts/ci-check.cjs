@@ -11,7 +11,7 @@ const GATED = {
   linux_packaging: ["linux_changed"],
 };
 const REPORTERS = ["test_web_reused", "test_server_reused", "stable_contexts_reused"];
-const STANDARD = ["changes", "fork_archives", "lint", "build", "test", "test_web", "test_server"];
+const STANDARD = ["changes", "lint", "build", "test", "test_web", "test_server"];
 const REPLACED_BY_NOTES = [
   "test",
   "test_web",
@@ -21,6 +21,7 @@ const REPLACED_BY_NOTES = [
 ];
 const JOBS = [
   "queue_ci",
+  "fork_archives",
   "release_notes",
   "test_growth",
   ...STANDARD,
@@ -59,6 +60,8 @@ function jobFailures(needs, { eventName, qualifyingPr = false, receipt = false }
     const qualify = eventName === "merge_group" || (eventName === "pull_request" && qualifyingPr);
     let skip = false;
     if (job === "queue_ci") skip = !probes;
+    // Archive provenance runs on every checkout, including exact queue reuse.
+    else if (job === "fork_archives") skip = false;
     else if (job === "qualification") skip = !qualify;
     else if (job === "release_notes") skip = !notesOnly;
     // Labels and descriptions belong to pull requests; the queue merges what one accepted.

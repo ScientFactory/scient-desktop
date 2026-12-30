@@ -38,6 +38,7 @@ const EXACT = new Set([
   ".node-version",
   ".nvmrc",
   "vite.config.ts",
+  "vite.package.config.ts",
   "infra/task-cache/src/remoteCache.ts",
   "tsconfig.base.json",
 ]);

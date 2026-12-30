@@ -297,6 +297,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            repositoryScopesIfReadable: () => Effect.succeed([]),
             validateRestore: () => Effect.void,
             discardRepositorySnapshots: () => Effect.void,
             restore: () =>
@@ -552,6 +553,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             layerNoTaskFolders,
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
+              repositoryScopesIfReadable: () => Effect.succeed([]),
               validateRestore: () => Effect.void,
               discardRepositorySnapshots: () => Effect.void,
               restore: () =>
@@ -893,6 +895,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         ThreadCommandExecutor.layer,
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
         Layer.mock(CheckpointService.CheckpointServiceV2)({
+          repositoryScopesIfReadable: () => Effect.succeed([]),
           validateRestore: () => Effect.void,
           restore: ({ targets }) =>
             Effect.sync(() => {

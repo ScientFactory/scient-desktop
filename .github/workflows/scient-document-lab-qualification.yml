@@ -57,6 +57,7 @@ on:
       - "scripts/stage-file-exchange.ts"
       - "tsconfig.base.json"
       - "vite.config.ts"
+      - "vite.package.config.ts"
 
 permissions:
   contents: read

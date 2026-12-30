@@ -64,8 +64,15 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     if (node.type === "text") return append(node.value, inPre);
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
-    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
-      const standalone = node.properties.dataMarkdownMath === "display" && parentTag !== "p";
+    // SCIENT-FORK:START — KaTeX puts Find text on inline code or a display formula's pre.
+    if (
+      node.type === "element" &&
+      (node.properties.dataMarkdownMath !== undefined ||
+        node.properties.dataThreadFindMath !== undefined)
+    ) {
+      const standalone =
+        (node.properties.dataMarkdownMath === "display" || tag === "pre") && parentTag !== "p";
+      // SCIENT-FORK:END
       if (standalone) flush();
       const value = String(node.properties.dataThreadFindMath ?? "");
       for (const [index, part] of value.split("\u001e").entries()) {

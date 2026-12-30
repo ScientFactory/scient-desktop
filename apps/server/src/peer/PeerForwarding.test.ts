@@ -938,7 +938,7 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
 
       // An outside client here has no thread to wake, so it is told how to follow the run there.
       const outside = yield* a.callAsClient(
-        "t3_thread_launch",
+        "scient_thread_launch",
         {
           environmentId: box.environmentId,
           projectId: boxProject,
