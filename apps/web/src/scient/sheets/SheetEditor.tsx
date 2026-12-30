@@ -129,6 +129,8 @@ function CellEditor(props: {
     const { aside } = editing;
     return aside && { ...aside.entry, how: aside.how, was: aside.was };
   });
+  /** The fields have the text to go on from, and `typing` is still to be rendered. */
+  const beginning = useRef(false);
   /** The field that was typed in last. */
   const used = useRef<HTMLTextAreaElement>(null);
   /** The part of the formula that the selected cells take, and what they were last called there. */
@@ -204,7 +206,8 @@ function CellEditor(props: {
     if (now.row !== active.row || now.col !== active.col) setActive(now);
     follow();
     const cell = typing && typing.sheet !== sheet ? undefined : rect(boxOf(typing?.at ?? now));
-    if (!typing) write(bar.current, shownIn(now));
+    if (typing) beginning.current = false;
+    else if (!beginning.current) write(bar.current, shownIn(now));
     field.style.left = `${cell?.left ?? 0}px`;
     field.style.top = `${cell?.top ?? 0}px`;
     field.style.minWidth = `${(cell?.width ?? 0) + 1}px`;
@@ -297,6 +300,7 @@ function CellEditor(props: {
     const field = input.current;
     if (!field) return;
     if (text !== undefined) for (const one of [field, bar.current]) write(one, text);
+    beginning.current = true;
     setTyping(next);
   });
   const end = useEffectEvent(() => {
@@ -304,6 +308,7 @@ function CellEditor(props: {
     write(input.current, "");
     pointing.current = undefined;
     used.current = null;
+    beginning.current = false;
     // Pointing went to other cells.
     const now = grid.active();
     if (typing?.sheet === sheet && (typing.at.row !== now.row || typing.at.col !== now.col))
