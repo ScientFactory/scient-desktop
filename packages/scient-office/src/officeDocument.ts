@@ -2,6 +2,7 @@
 import type { AutomationHandle, AutomationOperation } from "@docx-editor.dev/core/automation";
 import { isValidXmlText, type OoxmlPackage, writeOoxmlPackage } from "@docx-editor.dev/core/store";
 
+import { keepInlineObjects, replaceBookmarked } from "./agentReplacement.ts";
 import { type AgentReview, keepPending, reviewSuggestion } from "./agentReview.ts";
 import { type MergeConflict, type MergeEdit, type OfficeStep, planMerge } from "./merge.ts";
 import { type Change, type Entry, isChange, wordVersion } from "./ordered/change.ts";
@@ -165,6 +166,13 @@ function styleName(pkg: WordPackage, style: string): string {
 
 export type { WordParagraph };
 
+interface EditOptions {
+  readonly author: string;
+  readonly suggest?: boolean;
+  /** For a selected range, only this paragraph's text may change, to exactly this value. */
+  readonly expectedText?: { readonly paragraph: string; readonly text: string };
+}
+
 /** What can be done to the document during a turn. */
 export interface OfficeEditor {
   read(): WordParagraph[];
@@ -173,10 +181,7 @@ export interface OfficeEditor {
    * Makes every change or none, as one step that can be undone alone, by the name that comes back.
    * Null when nothing is different by it.
    */
-  edit(
-    changes: ReadonlyArray<OfficeChange>,
-    options: { readonly author: string; readonly suggest?: boolean },
-  ): string | null;
+  edit(changes: ReadonlyArray<OfficeChange>, options: EditOptions): string | null;
 }
 
 interface Job {
@@ -445,7 +450,7 @@ export class OfficeDocument {
     hand: Hand,
     actor: OfficeActor,
     changes: ReadonlyArray<OfficeChange>,
-    options: { readonly author: string; readonly suggest?: boolean },
+    options: EditOptions,
   ): string | null {
     refuseOverlaps(changes);
     for (const change of changes) {
@@ -486,10 +491,13 @@ export class OfficeDocument {
       ...beside("before"),
       ...beside("after").toReversed(),
     ];
-    const operationsOf = (
+    // Run each change against the same unpublished window, one operation at a time.
+    const applyChange = (
       change: Exclude<OfficeChange, { readonly op: "insert" | "replyComment" | "resolveComment" }>,
       handles: ReadonlyMap<string, AutomationHandle>,
-    ): AutomationOperation[] => {
+      view: ServerWindow,
+      trackedBy?: string,
+    ): void => {
       const paragraph = handles.get(change.paragraph);
       const read = paragraphs.get(change.paragraph);
       if (paragraph === undefined || read === undefined)
@@ -512,7 +520,7 @@ export class OfficeDocument {
       });
       switch (change.op) {
         case "table":
-          return [
+          view.run([
             {
               op: "insertTable",
               span: { paragraph },
@@ -521,31 +529,50 @@ export class OfficeDocument {
               rowCount: change.rows.length,
               values: change.rows,
             },
-          ];
-        case "replace":
-          if (change.start === change.end)
-            return change.text === ""
-              ? []
-              : [
-                  {
-                    op: "insertText",
-                    at: { paragraph, offset: behind(change.start) },
-                    text: change.text,
-                  },
-                ];
-          return [{ op: "replaceSpan", span: span(change.start, change.end), text: change.text }];
+          ]);
+          return;
+        case "replace": {
+          if (change.start === change.end) {
+            if (change.text !== "")
+              view.run([
+                {
+                  op: "insertText",
+                  at: { paragraph, offset: behind(change.start) },
+                  text: change.text,
+                },
+              ]);
+            return;
+          }
+          const range = span(change.start, change.end);
+          if (
+            actor !== "outside" &&
+            replaceBookmarked(
+              view,
+              read.nodeId,
+              range,
+              read.text.slice(change.start, change.end),
+              change.text,
+              trackedBy,
+            )
+          )
+            return;
+          view.run([{ op: "replaceSpan", span: range, text: change.text }]);
+          return;
+        }
         case "delete":
-          return [{ op: "deleteParagraph", paragraph }];
+          view.run([{ op: "deleteParagraph", paragraph }]);
+          return;
         case "style":
-          return [
+          view.run([
             {
               op: "setStyle",
               span: { paragraph },
               name: styles.get(change.style)!,
             },
-          ];
+          ]);
+          return;
         case "format":
-          return [
+          view.run([
             {
               op: "setFont",
               span: span(change.start, change.end),
@@ -557,22 +584,60 @@ export class OfficeDocument {
                   : { underline: change.underline ? "Single" : "None" }),
               },
             } as AutomationOperation,
-          ];
+          ]);
+          return;
         case "comment":
-          return [
+          view.run([
             {
               op: "insertComment",
               span: span(change.start, change.end),
               text: change.comment,
               author: options.author,
             } as AutomationOperation,
-          ];
+          ]);
+          return;
       }
     };
     const usual = options.suggest ? options.author : undefined;
     const byOf = (change: OfficeChange) =>
       ("suggestedBy" in change ? change.suggestedBy : undefined) ?? usual;
     const mode = changes.some((change) => byOf(change) !== undefined) ? "suggest" : "direct";
+    const own = new Set<string>();
+    if (options.suggest) {
+      for (const [node, by] of this.#insertions) {
+        if (by !== actor) continue;
+        const mark = this.#room.tree.node(node);
+        if (attributeOf(mark, "author") !== options.author) continue;
+        const id = attributeOf(mark, "id");
+        if (id !== undefined) own.add(id);
+      }
+    }
+    // Keep an agent's correction inside its existing insertion. A second tracked
+    // replacement could move its last word outside the bookmark. Check the actor
+    // as well as the visible author, even if both agents call themselves Scient.
+    const trackingFor = (change: OfficeChange) => {
+      const by = byOf(change);
+      if (
+        by === undefined ||
+        actor === "outside" ||
+        change.op !== "replace" ||
+        change.start === change.end ||
+        !change.text
+      )
+        return by;
+      const pending = paragraphs
+        .get(change.paragraph)
+        ?.insertions.find(({ start, end }) => start <= change.start && change.end <= end);
+      if (!pending) return by;
+      if (
+        this.#insertions.get(pending.nodeId) !== actor ||
+        attributeOf(this.#room.tree.node(pending.nodeId), "author") !== by
+      )
+        throw new Error(
+          "This is part of someone else's suggestion. Accept or reject that first, or comment on it.",
+        );
+      return undefined;
+    };
     const made = this.#inWindow(hand, actor, (view) => {
       let handles = this.#handles(view, new Set(changes.map((change) => change.paragraph)));
       let author: string | undefined | null = null;
@@ -589,7 +654,8 @@ export class OfficeDocument {
       const result = view.edit(mode, () => {
         const split = new Set<string>();
         for (const change of [...placed.toSorted((a, b) => b.start - a.start), ...whole]) {
-          suggestAs(byOf(change));
+          const by = trackingFor(change);
+          suggestAs(by);
           if (change.op === "insert") {
             if (change.at === "before" && change.text.length) split.add(change.paragraph);
             this.#insert(view, change, handles, styles);
@@ -600,9 +666,7 @@ export class OfficeDocument {
                 ? { op: "replyToComment", comment, text: change.text, author: options.author }
                 : { op: "setCommentResolved", comment, resolved: change.resolved },
             ]);
-          }
-          // The engine takes one change to a paragraph at a time.
-          else for (const operation of operationsOf(change, handles)) view.run([operation]);
+          } else applyChange(change, handles, view, by);
         }
         const deleted = changes.filter((c) => c.op === "delete");
         if (split.size) {
@@ -617,21 +681,28 @@ export class OfficeDocument {
         }
         for (const change of deleted) {
           suggestAs(byOf(change));
-          view.run(operationsOf(change, handles));
+          applyChange(change, handles, view);
         }
       });
       if (actor !== "outside") {
-        const own = new Set<string>();
-        if (options.suggest) {
-          for (const [node, by] of this.#insertions) {
-            if (by !== actor) continue;
-            const mark = this.#room.tree.node(node);
-            if (attributeOf(mark, "author") !== options.author) continue;
-            const id = attributeOf(mark, "id");
-            if (id !== undefined) own.add(id);
-          }
-        }
         keepPending(pkg, view.pkg, own);
+        const replaced = new Set(placed.filter((c) => c.op === "replace").map((c) => c.paragraph));
+        for (const id of replaced)
+          keepInlineObjects(this.#room.tree.node(paragraphs.get(id)!.nodeId), view.window.shown);
+      }
+      // Verify the proposed result before the room, journal or any collaborator sees it.
+      const expected = options.expectedText;
+      if (expected) {
+        const after = paragraphsIn(view.pkg);
+        if (
+          now.length !== after.length ||
+          now.some(
+            ({ id, text }, i) =>
+              id !== after[i]!.id ||
+              after[i]!.text !== (id === expected.paragraph ? expected.text : text),
+          )
+        )
+          throw new Error("Could not replace just the selected text. Nothing was changed.");
       }
       return result;
     });

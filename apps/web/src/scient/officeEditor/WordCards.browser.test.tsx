@@ -1,4 +1,5 @@
 import { DocxEditor, useDocxEditor, useEditorState } from "@docx-editor.dev/react";
+import { AgentDesk, OfficeDocument } from "@scientfactory/scient-office";
 import { WordClient, type WordPanel } from "@scientfactory/scient-office/session";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ComposerCitation, isOfficeCitation } from "@t3tools/contracts/fileCitations";
@@ -1200,6 +1201,71 @@ async function quotableWord(body = BODY, answer: Parameters<typeof opened>[0] = 
   return { ...room, citeText, side, file, thread };
 }
 
+it("maps the selected duplicate after hidden text or a citation and stops quotes before fields", async () => {
+  const field =
+    '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> CITATION Li </w:instrText></w:r>' +
+    '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+    run("[12]") +
+    '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+  // In every case the difference between the two counts used to address the other 118.
+  const body = [
+    "<w:r><w:rPr><w:vanish/></w:rPr><w:t>wxyz</w:t></w:r>" + run("118 118 end"),
+    "<w:r><w:t>co</w:t><w:softHyphen/><w:t>op</w:t><w:softHyphen/><w:t>er</w:t><w:softHyphen/><w:t>ation</w:t><w:softHyphen/></w:r>" +
+      run(" 118 118 end"),
+    field + run(" 118/118 end"),
+    run("As reported") + `<w:fldSimple w:instr=" SEQ Table ">${run("12")}</w:fldSimple>`,
+    run("Dose 50"),
+  ];
+  const { screen, panels } = await quotableWord(body);
+  await using _ = screen;
+  const editor = reader.editor!;
+  const bytes = Uint8Array.from(atob(wordFile(body, false)), (c) => c.charCodeAt(0));
+  const paragraphs = editor.getParagraphs().slice(0, 3);
+  expect(paragraphs).toHaveLength(3);
+  for (const [index, p] of paragraphs.entries()) {
+    const at = p.text.lastIndexOf("118");
+    const doc = new OfficeDocument(bytes);
+    const before = doc.read()[index]!;
+    const n = panels.length;
+    editor.exec({
+      type: "setSelection",
+      range: {
+        anchor: { blockId: p.blockId, offset: at + 3 },
+        head: { blockId: p.blockId, offset: at },
+      },
+    });
+    await vi.waitFor(() => expect(panels.length).toBeGreaterThan(n));
+    const selection = panels.at(-1)?.selection;
+    expect(selection).toMatchObject({ text: "118", model: [at, at + 3] });
+    const call = new AgentDesk("agent:1").replaceSelection("handle", "126", () => selection!);
+    try {
+      const result = await call.run(doc, "d");
+      expect(result.changed.map((paragraph) => paragraph.text)).toEqual([
+        before.text.replace(/118 end$/u, "126 end"),
+      ]);
+    } finally {
+      call.leave();
+      doc.destroy();
+    }
+  }
+  // A quote ending immediately before a field must not include the field's result.
+  const beforeField = editor.getParagraphs()[3]!.blockId;
+  const n = panels.length;
+  editor.exec({
+    type: "setSelection",
+    range: {
+      anchor: { blockId: beforeField, offset: 3 },
+      head: { blockId: beforeField, offset: 11 },
+    },
+  });
+  await vi.waitFor(() => expect(panels.length).toBeGreaterThan(n));
+  expect(panels.at(-1)?.selection).toMatchObject({
+    text: "reported",
+    from: { offset: 3 },
+    to: { offset: 11 },
+  });
+});
+
 it("quotes a Hebrew drag and a keyboard selection from Word into their chosen chats", async () => {
   const text = "תחילת המחקר הרפואי בישראל";
   const { screen, words, goTo, citeText, side, file, thread } = await quotableWord([
@@ -1215,6 +1281,10 @@ it("quotes a Hebrew drag and a keyboard selection from Word into their chosen ch
     targetPosition: { x: 1, y: 7 },
     force: true,
   });
+  await expect.element(ask()).toBeVisible();
+  const action = ask().element().getBoundingClientRect();
+  const selected = line.getBoundingClientRect();
+  expect(action.top >= selected.bottom || action.bottom <= selected.top).toBe(true);
   await ask().click();
   expect(citeText).toHaveBeenCalledOnce();
   const [citation, anchor] = citeText.mock.calls[0]!;

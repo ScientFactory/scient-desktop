@@ -4,7 +4,7 @@ import {
   type ParagraphText,
 } from "@docx-editor.dev/core";
 
-import type { WordClient } from "@scientfactory/scient-office/session";
+import { readOffsetOf, type WordClient } from "@scientfactory/scient-office/session";
 import type { WordAnchor } from "@t3tools/contracts/scientOffice";
 import { createAssistantTextSelector } from "~/lib/assistantTextSelection";
 import type { WordEditor } from "./WordReviewCards";
@@ -68,10 +68,14 @@ export function wordPassage(editor: WordEditor, selection: EditorSelectionRange 
     editor.query({ type: "selectedText" }) !== passage.text
   )
     return null;
+  // Trim hidden or deleted runs at either edge. Inside the quote, a gap
+  // remains part of the model range and the server checks its contents.
+  const ranges = first === last ? acceptedTextRanges(first, start, end) : [];
+  const final = ranges.at(-1);
   return {
     ...passage,
-    from: { blockId: from.blockId, offset: start },
-    to: { blockId: to.blockId, offset: acceptedOffset(last, to.offset) },
+    from: { blockId: from.blockId, offset: ranges[0]?.start ?? from.offset },
+    to: { blockId: to.blockId, offset: final ? final.start + final.length : to.offset },
   };
 }
 
@@ -104,12 +108,20 @@ export function wordAnchor(
     win.pending.length
   )
     return;
-  const point = ({ blockId, offset }: typeof passage.from) => {
-    const place = win.placeOf(win.nameOf(blockId), offset);
-    return place && { paragraph: place.paragraphId, offset };
+  const project = (blockId: string) => {
+    const name = win.nameOf(blockId);
+    const place = win.placeOf(name, 0);
+    const at = readOffsetOf(win.shown.node(name));
+    if (!place || !at) return;
+    return (position: number) => {
+      const offset = at(position);
+      return offset < 0 ? undefined : { paragraph: place.paragraphId, offset };
+    };
   };
-  const from = point(passage.from);
-  const to = point(passage.to);
+  const start = project(passage.from.blockId);
+  const end = passage.from.blockId === passage.to.blockId ? start : project(passage.to.blockId);
+  const from = start?.(passage.from.offset);
+  const to = end?.(passage.to.offset);
   if (!from || !to) return;
   return { version, from, to };
 }

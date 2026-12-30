@@ -42,6 +42,13 @@ export interface WordParagraph {
   readonly cell?: Cell;
   readonly comments?: readonly ThreadEntry[];
   readonly revisions: ReadonlyArray<WordRevision>;
+  /** Actual insertion nodes in the visible text. A review card can group several
+   * insertions, and its proposed wording includes letters struck by someone else. */
+  readonly insertions: ReadonlyArray<{
+    readonly nodeId: string;
+    readonly start: number;
+    readonly end: number;
+  }>;
   readonly nodeId: string;
   /** Word's own id for it, the same in every copy. */
   readonly id: string;
@@ -241,6 +248,43 @@ export const textAndReview = ({
 }: WordParagraph) =>
   JSON.stringify([text, revisions, comments, style, cell, section, headingLevel]);
 
+function projectParagraph(node: WordElement) {
+  let text = "";
+  const offsets: number[] = [];
+  const within = new Map<number, number>();
+  const marked = new Map<WordElement, { start: number; end: number; text: string }>();
+  for (const piece of piecesOf(node)) {
+    if (piece.end === piece.start && !piece.text) continue;
+    for (const wrap of piece.wraps) {
+      if (wrap.localName !== "del" && wrap.localName !== "ins") continue;
+      const part = marked.get(wrap) ?? { start: text.length, end: text.length, text: "" };
+      if (!piece.struck) part.end += piece.value.length;
+      part.text += piece.value;
+      marked.set(wrap, part);
+    }
+    if (piece.struck) continue;
+    for (let i = 0; i < piece.value.length; i += 1) {
+      if (piece.within) within.set(offsets.length, piece.end);
+      offsets.push(piece.within ? piece.start : piece.start + i);
+    }
+    text += piece.value;
+  }
+  offsets.push(paragraphOffsetIndex(toEngine(node) as never).length);
+  return { text, offsets, within, marked };
+}
+
+/** The caret counts deleted runs and treats a field as one object. A read
+ * excludes deletions and includes the field's result. At a gap in the read,
+ * both edges of a deletion map to the next surviving letter. */
+export function readOffsetOf(node: WordNode | undefined) {
+  if (!node || isText(node) || !isParagraph(node)) return;
+  const { offsets, within } = projectParagraph(node);
+  // A field's displayed characters share its end offset. Skip them only when
+  // the caret has reached that end, so a quote can stop just before a field.
+  return (position: number) =>
+    offsets.findIndex((offset, i) => (within.has(i) ? offset > position : offset >= position));
+}
+
 /** Every paragraph as a reader sees it: tracked deletions left out, objects as one sign. */
 export function paragraphsIn(pkg: WordPackage): WordParagraph[] {
   const found: WordParagraph[] = [];
@@ -285,26 +329,7 @@ export function paragraphsIn(pkg: WordPackage): WordParagraph[] {
       for (const each of node.children) walk(each, inner, cell, grid);
       return;
     }
-    let text = "";
-    const offsets: number[] = [];
-    const within = new Map<number, number>();
-    const marked = new Map<WordElement, { start: number; text: string }>();
-    for (const piece of piecesOf(node)) {
-      if (piece.end === piece.start && !piece.text) continue;
-      for (const wrap of piece.wraps) {
-        if (wrap.localName !== "del" && wrap.localName !== "ins") continue;
-        const part = marked.get(wrap) ?? { start: text.length, text: "" };
-        part.text += piece.value;
-        marked.set(wrap, part);
-      }
-      if (piece.struck) continue;
-      for (let i = 0; i < piece.value.length; i += 1) {
-        if (piece.within) within.set(offsets.length, piece.end);
-        offsets.push(piece.within ? piece.start : piece.start + i);
-      }
-      text += piece.value;
-    }
-    offsets.push(paragraphOffsetIndex(toEngine(node) as never).length);
+    const { text, offsets, within, marked } = projectParagraph(node);
     const props = childNamed(node, "pPr");
     const styleId = attributeOf(props && childNamed(props, "pStyle"), "val");
     const style = styleId === undefined ? styles.usual : (styles.names.get(styleId) ?? styleId);
@@ -349,6 +374,12 @@ export function paragraphsIn(pkg: WordPackage): WordParagraph[] {
       within,
       style,
       revisions,
+      insertions:
+        marked.size === 0
+          ? []
+          : Array.from(marked).flatMap(([mark, { start, end }]) =>
+              mark.localName === "ins" && end > start ? [{ nodeId: mark.id, start, end }] : [],
+            ),
       // Anchor the table to its first own paragraph, not an engine-local node ID.
       ...(cell && grid && { cell: { ...cell, table: (grid.first ??= id) } }),
       ...(headingLevel && { headingLevel }),
