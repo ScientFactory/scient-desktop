@@ -3,7 +3,7 @@ import type { XlsxCellRead } from "@betteroffice/xlsx";
 import type { FormulaPart } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
 import type { SheetBox } from "./dependents.ts";
-import type { ArgumentCells } from "./doubts.ts";
+import type { ArgumentCells, FoundKind } from "./doubts.ts";
 import type { FormulaUses } from "./formulas.ts";
 import type { CellBox, CellPoint } from "./refs.ts";
 
@@ -11,23 +11,28 @@ interface SheetCells {
   used(sheet: number): CellBox | undefined;
   /** The cells of the box that are in the used ones. */
   read(sheet: number, box: CellBox): readonly (readonly XlsxCellRead[])[];
+  hidden(sheet: number, box: CellBox): "filter" | "hand" | undefined;
+  /** Whether any row of the workbook is hidden. */
+  anyHidden(): boolean;
+  readonly date1904: boolean;
 }
 
-const kinds = ["error", "number as text", "wildcard"] as const;
-type Kind = (typeof kinds)[number];
 interface Column {
   readonly top: number;
   readonly values: readonly CellValue[];
   /** The rows that hold each kind, from the top. */
-  readonly rows: Readonly<Record<Kind, readonly number[]>>;
+  readonly rows: Readonly<Record<FoundKind, readonly number[]>>;
 }
 
 const mostValues = 100;
+/** So many cells of a column are read one by one before it is read as a whole. */
+const mostSingles = 20;
 const order = new Intl.Collator("en", { sensitivity: "accent" });
 
 /** Finds out about cells for as long as they do not change, reading each column once however many formulas use it. */
 export class CellFacts {
   private readonly columns = new Map<string, Column>();
+  private readonly singles = new Map<string, Map<number, CellValue>>();
   private readonly orders = new Map<string, boolean>();
   private readonly cells: SheetCells;
 
@@ -37,9 +42,12 @@ export class CellFacts {
 
   of(
     find: (text: string) => { readonly boxes: readonly SheetBox[]; readonly uses: FormulaUses },
+    result: ArgumentCells["result"],
   ): ArgumentCells {
     const boxes = ({ text }: FormulaPart) => find(text).boxes;
     return {
+      result,
+      date1904: this.cells.date1904,
       unsure: ({ text }) => {
         const { unknown, definitions } = find(text).uses;
         return unknown || definitions.length > 0;
@@ -68,6 +76,14 @@ export class CellFacts {
         return sizes.size === 1 && !uses.loose ? [...sizes][0] : undefined;
       },
       has: (arg, kind) => boxes(arg).some((one) => this.has(one, kind)),
+      hidden: (arg) => {
+        const { boxes, uses } = find(arg.text);
+        // OFFSET and INDIRECT tell only while calculating which cells they mean.
+        if (uses.unknown || uses.loose || uses.definitions.length > 0)
+          return this.cells.anyHidden() ? "filter" : undefined;
+        const found = boxes.map(({ sheet, box }) => this.cells.hidden(sheet, box));
+        return found.includes("filter") ? "filter" : found.find((one) => one !== undefined);
+      },
       errors: (arg, like) => {
         const [size] = like ? boxes(like) : [];
         return boxes(arg).flatMap(({ sheet, box }) => this.errors(sheet, sized(box, size?.box)));
@@ -88,8 +104,18 @@ export class CellFacts {
   }
 
   value(sheet: number, { row, col }: CellPoint): CellValue {
-    const { top, values } = this.column(sheet, col);
-    return values[row - top] ?? { kind: "empty" };
+    const key = `${sheet} ${col}`;
+    const singles = this.singles.get(key) ?? new Map<number, CellValue>();
+    if (this.columns.has(key) || singles.size >= mostSingles) {
+      const { top, values } = this.column(sheet, col);
+      return values[row - top] ?? { kind: "empty" };
+    }
+    const known = singles.get(row);
+    if (known) return known;
+    const [[cell] = []] = this.cells.read(sheet, { top: row, left: col, bottom: row, right: col });
+    const value = cell?.value ?? { kind: "empty" };
+    this.singles.set(key, singles.set(row, value));
+    return value;
   }
 
   private valuesIn(sheet: number, box: CellBox): CellValue[] {
@@ -103,7 +129,7 @@ export class CellFacts {
     return values;
   }
 
-  private has({ sheet, box }: SheetBox, kind: Kind): boolean {
+  private has({ sheet, box }: SheetBox, kind: FoundKind): boolean {
     const right = Math.min(box.right, this.cells.used(sheet)?.right ?? -1);
     for (let col = box.left; col <= right; col++) {
       const rows = this.column(sheet, col).rows[kind];
@@ -130,7 +156,14 @@ export class CellFacts {
     const key = `${sheet} ${col}`;
     const known = this.columns.get(key);
     if (known) return known;
-    const rows: Record<Kind, number[]> = { error: [], "number as text": [], wildcard: [] };
+    const rows: Record<FoundKind, number[]> = {
+      error: [],
+      "number as text": [],
+      wildcard: [],
+      logical: [],
+      "logical as text": [],
+      "empty text": [],
+    };
     const used = this.cells.used(sheet);
     const top = used?.top ?? 0;
     const read = used && col >= used.left && col <= used.right;
@@ -141,8 +174,11 @@ export class CellFacts {
           .map(([cell]): CellValue => cell?.value ?? { kind: "empty" });
     for (const [index, value] of values.entries()) {
       if (value.kind === "error") rows.error.push(top + index);
+      if (value.kind === "bool") rows.logical.push(top + index);
       if (value.kind !== "text") continue;
+      if (value.value === "") rows["empty text"].push(top + index);
       const text = value.value.trim();
+      if (/^(?:TRUE|FALSE)$/i.test(text)) rows["logical as text"].push(top + index);
       if (text !== "" && Number.isFinite(Number(text))) rows["number as text"].push(top + index);
       if (/[*?~]/.test(text)) rows.wildcard.push(top + index);
     }
@@ -180,7 +216,7 @@ export class CellFacts {
 }
 
 /** The place in a list of rows from which on they are at or below this one. */
-function firstFrom(rows: readonly number[], row: number): number {
+export function firstFrom(rows: readonly number[], row: number): number {
   let [from, to] = [0, rows.length];
   while (from < to) {
     const middle = (from + to) >> 1;

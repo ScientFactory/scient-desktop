@@ -98,3 +98,61 @@ export function callsIn(formula: string): FormulaCall[] {
   }
   return all;
 }
+
+/** Every power in a formula, as a call of POWER: 2^3^2 has 2^3 and (2^3)^2. */
+export function powersIn(formula: string): FormulaCall[] {
+  const tokens = [...formula.matchAll(piece)].map(({ 0: text, index }) => ({
+    text,
+    start: index,
+    end: index + text.length,
+  }));
+  const is = (at: number, texts: string) => texts.split(" ").includes(tokens[at]?.text ?? " ");
+  /** The other bracket of the one here, `step` ahead or back, or the last token there is. */
+  const across = (from: number, step: 1 | -1): number => {
+    let at = from;
+    for (let open = 0; at >= 0 && at < tokens.length; at += step) {
+      if (is(at, "( {")) open += step;
+      else if (is(at, ") }")) open -= step;
+      if (open === 0) return at;
+    }
+    return at - step;
+  };
+  const starts = new Map<number, number>();
+  return tokens.flatMap(({ text }, caret) => {
+    if (text !== "^") return [];
+    let first = caret - 1;
+    while (is(first, "%")) first--;
+    if (is(first, ") }")) {
+      first = across(first, -1);
+      if (is(first, "(") && word.test(tokens[first - 1]?.text ?? "")) first--;
+    }
+    // A sign belongs to the number unless something stands before it: -2^2 is 4, and 1-2^2 is -3.
+    while (is(first - 1, "+ -") && (first === 1 || operator.test(tokens[first - 2]?.text ?? "")))
+      first--;
+    // Powers go from the left.
+    if (is(first - 1, "^")) first = starts.get(first - 1) ?? first;
+    starts.set(caret, first);
+    let last = caret + 1;
+    while (is(last, "+ -")) last++;
+    if (word.test(tokens[last]?.text ?? "") && is(last + 1, "(")) last++;
+    if (is(last, "( {")) last = across(last, 1);
+    while (is(last + 1, "%")) last++;
+    const part = (from: number, to: number): FormulaPart => ({
+      text: formula.slice(tokens[from]?.start, tokens[to]?.end),
+      operator: true,
+      calls: [],
+    });
+    if (first < 0 || last >= tokens.length) return [];
+    return [
+      {
+        name: "POWER",
+        args: [part(first, caret - 1), part(caret + 1, last)],
+        text: part(first, last).text,
+      },
+    ];
+  });
+}
+const piece =
+  /"(?:[^"]|"")*"|(?:\d+(?:\.\d*)?|\.\d+)(?:E[-+]?\d+)?(?![\p{L}\p{N}_.!:])|(?:'(?:[^']|'')*'|\[(?:[^[\]]|\[[^\]]*\])*\]|[\p{L}\p{N}_.$!:\\#])+|[^\s]/giu;
+const word = /^[\p{L}_\\][\p{L}\p{N}_.\\]*$/u;
+const operator = /^[-+*/^&=<>(,;{]$/;
