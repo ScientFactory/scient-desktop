@@ -2431,8 +2431,16 @@ can use that time. Chat runtimes and other drivers keep the upstream default.
 
 An isolated fresh-user dev app started with
 `SCIENT_DEV_ANTIGRAVITY_BROWSER=1` uses a separate Antigravity profile
-and can request the native sign-in page in agy 1.6.5 on Windows and macOS,
-plus 1.6.4 on macOS. Only the interactive ACP process omits the synthetic
+and can request the native sign-in page on a local desktop. Stable agy 1.x
+builds qualify for a probe from 1.6.4 on macOS and 1.6.5 on Windows. Recheck
+file storage before widening that range. The actual ACP process must identify
+itself as the matching CLI server and advertise agent-managed Google OAuth.
+ACP has no separate automatic-return flag. If initialization fails, times out,
+or disagrees with discovery, close the probe before starting code entry.
+After handing off to the browser, only the user can restart with a code.
+Catalog qualification checks the handshake and the CLI's advertised
+`acp --login` fallback without requesting a Google account. This does not
+prove a live callback. Only the interactive ACP process omits the synthetic
 SSH marker and browser capture helper. The isolated Windows backend uses
 worktree-local app data and the Windows system path.
 The provider handles both Google return and code entry in its tab. No

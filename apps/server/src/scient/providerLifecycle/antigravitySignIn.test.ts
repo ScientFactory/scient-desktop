@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
-import { signInProblem } from "./antigravitySignIn.ts";
+import type { AuthMethod } from "effect-acp/compat";
+import { signInProblem, supportsAntigravityBrowser } from "./antigravitySignIn.ts";
+
+// The real 1.6.4 and 1.6.5 initialize replies omit the method type.
+const google = { id: "oauth-personal", name: "Continue with Google" };
+it.each([
+  { name: "native", methods: [google], allowed: true },
+  { name: "agent", methods: [{ ...google, type: "agent" }], allowed: true },
+  { name: "terminal", methods: [{ ...google, type: "terminal" }], allowed: false },
+  { name: "missing", methods: [], allowed: false },
+] satisfies Array<{ name: string; methods: AuthMethod[]; allowed: boolean }>)(
+  "checks the $name Google sign-in method when qualifying or starting agy",
+  ({ methods, allowed }) => {
+    const info = {
+      agentInfo: { name: "Antigravity ACP Server", version: "1.6.5" },
+      protocolVersion: 2,
+      authMethods: methods,
+    };
+    expect(supportsAntigravityBrowser(info, "1.6.5")).toBe(allowed);
+    expect(supportsAntigravityBrowser({ ...info, protocolVersion: 3 }, "1.6.5")).toBe(false);
+  },
+);
 
 describe("Antigravity connection guidance", () => {
   it("keeps specific failures when output streams finish in either order", () => {
@@ -34,6 +55,11 @@ describe("Antigravity connection guidance", () => {
     ["wsarecv: WSAECONNRESET", "offline"],
     ["wsasend: WSAECONNABORTED", "offline"],
     ["[Errno 11001] getaddrinfo failed", "dns"],
+    ["unknown flag: --login", "unsupported"],
+    ["flag provided but not defined: -login", "unsupported"],
+    ["Error: flags provided but not defined: -login", "unsupported"],
+    ["unknown flag: --login-other", undefined],
+    ["unknown flag: --other", undefined],
     ["secret provider output", undefined],
   ])("reduces %s to a fixed category", (text, expected) => {
     expect(signInProblem(text)).toBe(expected);

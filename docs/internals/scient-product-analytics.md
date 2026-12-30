@@ -519,7 +519,8 @@ A failed Antigravity sign-in also sends `provider.sign_in.diagnostic`: `failedSt
 `protocol_parse`, `transport`, `request`), `beforeSignInPage`, and when known the process
 `exitCode`, an allowlisted `systemErrorCode` (`ENOENT`, `EACCES` …), `setupOperation`, the ACP
 `acpMethod` and JSON-RPC `acpCode`, and `runtimeSource` (`path`, `managed`, `override`) with
-`runtimeVersionKnown`. Before this, every Antigravity failure before its sign-in page was
+`runtimeVersionKnown`. The fixed problem category `unsupported` means the CLI
+rejected the code sign-in flag. Before this, every Antigravity failure before its sign-in page was
 `provider_failed`; one that exited or never started is now `provider_exited` or `start_failed`.
 No URL, host, path or error text is sent. Builds up to 0.6.29 sent `compressed` instead of
 `downloadVariant`, and `failureClass: unknown` on the other lifecycle events.

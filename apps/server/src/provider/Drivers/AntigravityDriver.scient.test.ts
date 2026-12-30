@@ -224,6 +224,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
   const stalled = yield* makeExecutable("runtime stalled", { stalled: true });
   const controls = {
     selected: first as AntigravityInstallation.AntigravityExecutable,
+    nativeAgent: {} as Record<string, string> | null,
     failResolution: false,
     beforeAcquire: Effect.void,
     beforeSpawn: Effect.void,
@@ -344,11 +345,21 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
           : command.args.includes("--login")
             ? loginScript
             : command.args[0] === "acp"
-              ? mockAgentPath
+              ? controls.nativeAgent === null
+                ? loginScript
+                : mockAgentPath
               : undefined;
       const handle = yield* spawner.spawn(
         fixture
-          ? ChildProcess.make(nodePath, [fixture, ...command.args], command.options)
+          ? ChildProcess.make(nodePath, [fixture, ...command.args], {
+              ...command.options,
+              env: {
+                ...command.options.env,
+                T3_ACP_AGENT_NAME: "Antigravity ACP Server",
+                T3_ACP_AGENT_VERSION: controls.selected.version ?? "unknown",
+                ...controls.nativeAgent,
+              },
+            })
           : command,
       );
       const environment = command.options.env ?? {};
@@ -372,7 +383,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* () {
         agent: environment.ANTIGRAVITY_HARNESS_PATH !== undefined,
         handle,
       });
-      if (environment.ANTIGRAVITY_HARNESS_PATH !== undefined) yield* controls.afterSpawn;
+      if (environment.ANTIGRAVITY_HARNESS_PATH !== undefined || fixture === mockAgentPath)
+        yield* controls.afterSpawn;
       return handle;
     }),
   );
@@ -614,9 +626,9 @@ const isolatedDesktop = {
 it.each(["darwin", "win32"] as const)(
   "limits automatic return on %s to a local isolated development sign-in",
   (platform) => {
-    for (const version of ["1.6.4", "1.6.5"]) {
+    for (const version of ["1.6.4", "1.6.5", "1.6.6", "1.6.10", "1.10.0"]) {
       expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(
-        platform === "darwin" || version === "1.6.5",
+        platform === "darwin" || version !== "1.6.4",
       );
       for (const key of Object.keys(isolatedDesktop)) {
         expect(
@@ -629,7 +641,7 @@ it.each(["darwin", "win32"] as const)(
         ).toBe(false);
       }
       expect(canOpenAntigravityBrowser("linux", isolatedDesktop, {}, version)).toBe(false);
-      for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]) {
+      for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "Ssh_Connection"]) {
         expect(
           canOpenAntigravityBrowser(platform, isolatedDesktop, { [key]: "remote" }, version),
         ).toBe(false);
@@ -638,86 +650,180 @@ it.each(["darwin", "win32"] as const)(
         ).toBe(false);
       }
     }
-    for (const version of [null, "1.5.30", "1.6.6", "1.6.5-beta"])
+    for (const version of [
+      null,
+      "unknown",
+      "1.5.30",
+      "1.6.3",
+      "1.6.5-beta",
+      "1.7",
+      "2.0.0",
+      "1.7.0+custom",
+    ])
       expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(false);
   },
 );
 
 it.layer(testLayer)("AntigravityDriver", (it) => {
-  it.effect("lets agy handle both browser paths, then verifies with a fresh normal runtime", () =>
+  it.effect.each(["1.6.5", "1.7.0"])(
+    "lets agy %s handle both browser paths, then verifies with a fresh normal runtime",
+    (version) =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const ordinary = yield* resolveAntigravityInstanceDirectories(
+          (yield* ServerConfig.ServerConfig).stateDir,
+          h.instanceId,
+        ).pipe(Effect.provideService(HostProcess.Environment, {}));
+        expect(h.profileDirectory).not.toBe(ordinary.profile);
+        const { actions } = actionsFor(h);
+        h.controls.selected = {
+          ...h.first,
+          executablePath: yield* HostProcess.ExecutablePath,
+          version,
+          harnessPath: null,
+        };
+        const attempt = yield* actions
+          .start("antigravity_google")
+          .pipe(
+            Effect.provideService(AntigravityBrowserRequested, true),
+            Effect.provideService(HostProcess.Environment, isolatedDesktop),
+          );
+        expect(attempt.initialStatus).toBe("waiting_for_browser");
+        expect(attempt.authorizationUrl).toBeUndefined();
+        expect(attempt.submitAuthorizationCode).toBeUndefined();
+        expect(attempt.responseExpiresAt).toBeDefined();
+        yield* attempt.waitForCompletion;
+        const sessions = h.launches.filter((launch) => launch.args[0] === "acp");
+        expect(sessions).toHaveLength(2);
+        const [interactive, verify] = sessions;
+        expect(interactive!.environment.SSH_CONNECTION).toBeUndefined();
+        expect(interactive!.environment.BROWSER).toBeUndefined();
+        expect(verify!.environment.SSH_CONNECTION).toBeTruthy();
+        for (const session of sessions) {
+          expect(session.forceFileStorage).toBe("1");
+          expect(session.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+          expect(session.profileDirectory).toBe(h.profileDirectory);
+          expect(session.args).not.toContain("--login");
+        }
+        yield* assertProcessesClosed(h, sessions);
+        const requests = yield* h.readRequests;
+        expect(requests.map((request) => request.method).slice(0, 5)).toEqual([
+          "initialize",
+          "auth/login",
+          "initialize",
+          "auth/login",
+          "session/new",
+        ]);
+        expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Platform, windowsHost ? "win32" : "darwin"),
+        Effect.provideService(HostProcess.Environment, {
+          ...HostProcess.Environment.defaultValue(),
+          ...isolatedDesktop,
+        }),
+      ),
+  );
+
+  it.effect.each([
+    { name: "older CLI", version: "1.5.30", agent: {}, probe: "skip" },
+    { name: "failed initialization", version: "1.6.6", agent: null, probe: "exit" },
+    { name: "unverified CLI", version: null, agent: {}, probe: "skip" },
+    {
+      name: "stalled initialization",
+      version: "1.6.6",
+      agent: { T3_ACP_INITIALIZE_DELAY_MS: "300000" },
+      probe: "timeout",
+    },
+    {
+      name: "launcher switched versions",
+      version: "1.6.6",
+      agent: { T3_ACP_AGENT_VERSION: "1.5.30" },
+      probe: "initialize",
+    },
+    {
+      name: "missing Google method",
+      version: "1.6.6",
+      agent: { T3_ACP_AUTH_METHOD_ID: "gemini-api-key" },
+      probe: "initialize",
+    },
+    {
+      name: "unexpected agent",
+      version: "1.6.6",
+      agent: { T3_ACP_AGENT_NAME: "other" },
+      probe: "initialize",
+    },
+  ] as const)("opens exactly one code flow for $name", ({ version, agent, probe }) =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
-      const ordinary = yield* resolveAntigravityInstanceDirectories(
-        (yield* ServerConfig.ServerConfig).stateDir,
-        h.instanceId,
-      ).pipe(Effect.provideService(HostProcess.Environment, {}));
-      expect(h.profileDirectory).not.toBe(ordinary.profile);
       const { actions } = actionsFor(h);
-      h.controls.selected = {
-        ...h.first,
-        executablePath: yield* HostProcess.ExecutablePath,
-        version: "1.6.5",
-        harnessPath: null,
-      };
-      const attempt = yield* actions
+      yield* h.useLoginFixture(`
+          if (!process.argv.includes("--login") || !process.env.SSH_CONNECTION) process.exit(12);
+          console.log("https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=synthetic-state");
+          process.stdin.resume();
+        `);
+      h.controls.selected = { ...h.controls.selected, version };
+      h.controls.nativeAgent = agent;
+      const spawned = yield* Deferred.make<void>();
+      h.controls.afterSpawn = Deferred.succeed(spawned, undefined).pipe(Effect.asVoid);
+      const start = actions
         .start("antigravity_google")
         .pipe(
           Effect.provideService(AntigravityBrowserRequested, true),
           Effect.provideService(HostProcess.Environment, isolatedDesktop),
         );
-      expect(attempt.initialStatus).toBe("waiting_for_browser");
-      expect(attempt.authorizationUrl).toBeUndefined();
-      expect(attempt.submitAuthorizationCode).toBeUndefined();
-      expect(attempt.responseExpiresAt).toBeDefined();
-      yield* attempt.waitForCompletion;
-      const sessions = h.launches.filter((launch) => launch.args[0] === "acp");
-      expect(sessions).toHaveLength(2);
-      const [interactive, verify] = sessions;
-      expect(interactive!.environment.SSH_CONNECTION).toBeUndefined();
-      expect(interactive!.environment.BROWSER).toBeUndefined();
-      expect(verify!.environment.SSH_CONNECTION).toBeTruthy();
-      for (const session of sessions) {
-        expect(session.forceFileStorage).toBe("1");
-        expect(session.environment.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-        expect(session.profileDirectory).toBe(h.profileDirectory);
-        expect(session.args).not.toContain("--login");
+      const pending = yield* start.pipe(Effect.forkScoped);
+      if (probe === "timeout") {
+        yield* Deferred.await(spawned);
+        const previous = h.launches.filter((launch) => launch.args[0] === "acp");
+        expect(previous).toHaveLength(1);
+        expect(yield* previous[0]!.handle.isRunning).toBe(true);
+        h.controls.beforeSpawn = Effect.gen(function* () {
+          expect(yield* previous[0]!.handle.isRunning.pipe(Effect.orDie)).toBe(false);
+        });
+        yield* TestClock.adjust("2 minutes");
       }
-      yield* assertProcessesClosed(h, sessions);
-      const requests = yield* h.readRequests;
-      expect(requests.map((request) => request.method).slice(0, 5)).toEqual([
-        "initialize",
-        "auth/login",
-        "initialize",
-        "auth/login",
-        "session/new",
-      ]);
-      expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+      const attempt = yield* Fiber.join(pending);
+      expect(attempt.authorizationResponseKind).toBe("code");
+      expect(attempt.submitAuthorizationCode).toBeDefined();
+      expect(h.launches.filter((launch) => launch.args[0] === "acp")).toHaveLength(
+        probe === "skip" ? 1 : 2,
+      );
+      expect(h.launches.filter((launch) => launch.args.includes("--login"))).toHaveLength(1);
+      const methods = (yield* h.readRequests).map((r) => r.method);
+      if (probe === "timeout") expect(methods).not.toContain("auth/login");
+      else expect(methods).toEqual(probe === "initialize" ? ["initialize"] : []);
+      for (const launch of h.launches.filter(
+        (l) => l.args[0] === "acp" && !l.args.includes("--login"),
+      ))
+        expect(yield* launch.handle.isRunning).toBe(false);
+      yield* attempt.cancel;
+      yield* assertProcessesClosed(h);
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, windowsHost ? "win32" : "darwin"),
-      Effect.provideService(HostProcess.Environment, {
-        ...HostProcess.Environment.defaultValue(),
-        ...isolatedDesktop,
-      }),
     ),
   );
 
-  it.effect(
-    "keeps the network explanation when the CLI exits before input with stderr still open",
-    () =>
+  it.effect.each([
+    { stderr: "dial tcp: i/o timeout", guidance: "network" },
+    { stderr: "Error: flags provided but not defined: -login", guidance: "Update Antigravity" },
+  ])(
+    "keeps the $guidance explanation when the CLI exits before input with stderr still open",
+    ({ stderr, guidance }) =>
       Effect.gen(function* () {
         const h = yield* makeHarness();
         const { actions } = actionsFor(h);
         // A descendant holds stderr briefly after the parent closes stdin.
         yield* h.useLoginFixture(`
-          console.error("dial tcp: i/o timeout");
+          console.error(${JSON.stringify(stderr)});
           require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 300)"], {
             stdio: ["ignore", "ignore", "inherit"],
           }).unref();
           process.exitCode = 1;
         `);
         const failure = yield* Effect.flip(actions.start("antigravity_google"));
-        expect(failure.message).toContain("network");
+        expect(failure.message).toContain(guidance);
         expect(failure.message).not.toContain("read the code");
         yield* assertProcessesClosed(h);
       }).pipe(Effect.scoped),

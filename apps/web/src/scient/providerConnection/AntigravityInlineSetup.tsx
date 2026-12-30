@@ -350,17 +350,16 @@ export function AntigravityInlineSetup(props: {
       const report = connectionOperationId
         ? beginSignInMeasurement(props.controller.signInKey, connectionOperationId, "recovery")
         : undefined;
-      try {
-        const refreshed = await props.controller.refresh({ refreshModels: true });
-        if (refreshed.auth.status !== "authenticated" || refreshed.models.length === 0)
-          throw new Error();
-        report?.("recovered");
-      } catch {
+      const refreshed = await props.controller
+        .refresh({ refreshModels: true })
+        .catch(() => undefined);
+      if (refreshed?.auth.status !== "authenticated" || refreshed.models.length === 0) {
         report?.("failed");
         throw new Error(
           gt`Couldn’t start Antigravity with a saved account. Check your connection or sign in again.`,
         );
       }
+      report?.("recovered");
     });
 
   const savedAction = (

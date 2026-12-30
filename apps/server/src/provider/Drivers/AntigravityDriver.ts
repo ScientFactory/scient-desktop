@@ -71,6 +71,7 @@ import type { ScientProviderDriver, ScientProviderInstance } from "../ScientProv
 import {
   AntigravityBrowserRequested,
   canOpenAntigravityBrowser,
+  supportsAntigravityBrowser,
   signInLimits,
   signInMessages,
   signInProblem,
@@ -1027,13 +1028,17 @@ export const AntigravityDriver: ScientProviderDriver<
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
       // SCIENT-FORK:START — explicit dev sign-in only. Keep profile and file storage flags,
       // and close the browser process before the ordinary separate session check.
+      const version = executable.version;
+      const refused = yield* runtimeIncompatibility(executable, version);
+      if (refused)
+        return yield* new AcpErrors.AcpTransportError({ detail: refused.detail, cause: refused });
       if (
         (yield* AntigravityBrowserRequested) &&
         canOpenAntigravityBrowser(
           hostPlatform,
           yield* HostProcess.Environment,
           processEnvironment,
-          executable.version,
+          version,
         )
       ) {
         // The helper captures a link for manual sign-in. Here the CLI opens its own page.
@@ -1056,11 +1061,11 @@ export const AntigravityDriver: ScientProviderDriver<
             startupRequestTimeout: signInLimits.session,
           });
           const info = yield* runtime.initialize();
-          return info.authMethods?.some((method) => method.id === "oauth-personal")
-            ? runtime
-            : undefined;
+          return supportsAntigravityBrowser(info, version) ? runtime : undefined;
         }).pipe(
           Effect.provideService(Scope.Scope, browserScope),
+          // Reserve time for code entry within the preparation deadline if initialize hangs.
+          Effect.timeout("2 minutes"),
           Effect.orElseSucceed(() => undefined),
         );
         if (interactive) {

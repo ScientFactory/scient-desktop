@@ -1,3 +1,5 @@
+import { compareSemverVersions } from "@t3tools/shared/semver";
+import type { InitializeResponse } from "effect-acp/compat";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +17,8 @@ export const signInLimits = {
 export type SignInStage = keyof typeof signInLimits;
 
 export const signInMessages = {
+  unsupported:
+    "This Antigravity version doesn’t support Google sign-in with a code. Update Antigravity or choose the Scient-managed installation in Settings → Providers.",
   proxy:
     "Antigravity could not connect through the proxy. Check the proxy settings on the computer running Antigravity.",
   certificate:
@@ -36,6 +40,10 @@ export const signInMessages = {
 export type SignInProblem = keyof typeof signInMessages;
 
 const patterns: ReadonlyArray<readonly [SignInProblem, RegExp]> = [
+  [
+    "unsupported",
+    /(?:unknown|unrecognized|unsupported|undefined) (?:flag|option|argument)[:= ]+['"]?--?login(?![\w-])|flags? provided but not defined: -{1,2}login(?![\w-])/iu,
+  ],
   [
     "invalid",
     /invalid_grant|invalid[_ ](?:authorization |auth )?code|code (?:has )?expired|code was already redeemed/iu,
@@ -97,9 +105,38 @@ export const usesBrowserTestProfile = (platform: NodeJS.Platform, host: NodeJS.P
   host.SCIENT_NEXT_DEVELOPMENT_STATE === "true" &&
   host.SCIENT_DEV_IDENTITY === "off";
 
-/** Restrict the browser experiment to a version selected for this local desktop.
- * Earlier CLI builds depend on the synthetic SSH marker for file storage.
- */
+/** Earlier builds need the SSH marker for profile storage. Stay on the
+ * verified CLI major until its storage contract can be checked again. */
+export function canProbeAntigravityBrowser(
+  platform: NodeJS.Platform,
+  version: string | null,
+): boolean {
+  return (
+    (platform === "darwin" || platform === "win32") &&
+    version !== null &&
+    /^1\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/u.test(version) &&
+    compareSemverVersions(version, platform === "darwin" ? "1.6.4" : "1.6.5") >= 0
+  );
+}
+
+/** Check the process we will actually authenticate. A launcher can switch
+ * binaries after discovery. Terminal and env-var methods need different UIs. */
+export function supportsAntigravityBrowser(
+  info: InitializeResponse,
+  version: string | null,
+): boolean {
+  return (
+    version !== null &&
+    info.agentInfo?.name === "Antigravity ACP Server" &&
+    info.agentInfo.version === version &&
+    (info.protocolVersion === 1 || info.protocolVersion === 2) &&
+    info.authMethods?.some(
+      (method) =>
+        method.id === "oauth-personal" && (method.type === undefined || method.type === "agent"),
+    ) === true
+  );
+}
+
 export function canOpenAntigravityBrowser(
   platform: NodeJS.Platform,
   host: NodeJS.ProcessEnv,
@@ -108,8 +145,10 @@ export function canOpenAntigravityBrowser(
 ): boolean {
   return (
     usesBrowserTestProfile(platform, host) &&
-    (version === "1.6.5" || (platform === "darwin" && version === "1.6.4")) &&
-    ![host, environment].some((env) => env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY)
+    canProbeAntigravityBrowser(platform, version) &&
+    ![host, environment].some((env) =>
+      Object.keys(env).some((key) => /^SSH_(CONNECTION|CLIENT|TTY)$/iu.test(key) && env[key]),
+    )
   );
 }
 

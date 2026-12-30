@@ -2114,6 +2114,7 @@ function signInDiagnosticProperties(input: Readonly<Record<string, unknown>>) {
       "denied",
       "busy",
       "delivery",
+      "unsupported",
       "proxy",
       "certificate",
       "dns",

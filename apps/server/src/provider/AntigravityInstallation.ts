@@ -67,6 +67,10 @@ import {
 import { type AntigravityReleaseAsset } from "./antigravityRelease.ts";
 // SCIENT-FORK:START — the catalog's release may be the paired server or the agy CLI.
 import {
+  canProbeAntigravityBrowser,
+  supportsAntigravityBrowser,
+} from "../scient/providerLifecycle/antigravitySignIn.ts";
+import {
   antigravityReleaseId,
   antigravityReleaseIdentity,
   supersedesAntigravityRelease,
@@ -222,6 +226,8 @@ export interface AntigravityInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: AntigravityReleaseAsset | AntigravityCliReleaseAsset | null;
   // SCIENT-FORK:START — Scient's qualified catalog supplies the release to install.
+  /** Catalog qualification only. Normal installs must not depend on experimental browser support. */
+  readonly qualifyGoogleSignIn?: boolean;
   readonly latestRelease?: Effect.Effect<AntigravityManagedRelease | null>;
   readonly refreshLatestRelease?: Effect.Effect<AntigravityManagedRelease | null>;
   // SCIENT-FORK:END
@@ -1407,6 +1413,18 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           );
         yield* Effect.gen(function* () {
           const initialized = yield* runtime.initialize();
+          // SCIENT-FORK:START — verify the browser handshake in catalog CI without signing in.
+          if (
+            options.qualifyGoogleSignIn &&
+            executable.harnessPath === null &&
+            canProbeAntigravityBrowser(platform, expectedVersion) &&
+            !supportsAntigravityBrowser(initialized, expectedVersion)
+          )
+            return yield* installationError(
+              "verify",
+              "Antigravity did not advertise agent-managed Google sign-in.",
+            );
+          // SCIENT-FORK:END
           if (
             (executable.harnessPath === null
               ? initialized.agentInfo?.name !== "Antigravity ACP Server"

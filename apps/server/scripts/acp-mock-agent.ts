@@ -76,6 +76,8 @@ const hangPromptForever = process.env.T3_ACP_HANG_PROMPT_FOREVER === "1";
 const agentVersion = process.env.T3_ACP_AGENT_VERSION ?? "0.0.0";
 const geminiApiKey = process.env.GEMINI_API_KEY;
 const idleError = process.env.T3_ACP_IDLE_ERROR;
+// SCIENT-FORK: distinguish CLI handshakes from the paired server.
+const antigravityAgentName = process.env.T3_ACP_AGENT_NAME ?? "antigravity-acp";
 const antigravityAgentVersion = process.env.T3_ACP_AGENT_VERSION ?? "mock";
 const tokenLimit = process.env.T3_ACP_TOKEN_LIMIT === "1";
 const tokenLimitFirst = process.env.T3_ACP_TOKEN_LIMIT_FIRST === "1";
@@ -668,12 +670,23 @@ const program = Effect.gen(function* () {
       if (antigravityProfile) {
         return {
           protocolVersion: 2,
-          info: { name: "antigravity-acp", version: antigravityAgentVersion },
+          // SCIENT-FORK:START — the CLI and the paired ACP server identify differently.
+          info: {
+            name: antigravityAgentName,
+            version: antigravityAgentVersion,
+          },
+          // SCIENT-FORK:END
           capabilities: {
             session: { prompt: { image: {}, embeddedContext: {} } },
           },
           authMethods: [
-            { type: "agent" as const, methodId: "oauth-personal", name: "Sign in with Google" },
+            // SCIENT-FORK:START — allow an agent without personal Google sign-in.
+            {
+              type: "agent" as const,
+              methodId: advertisedAuthMethodId ?? "oauth-personal",
+              name: "Sign in with Google",
+            },
+            // SCIENT-FORK:END
           ],
         };
       }
