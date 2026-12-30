@@ -127,6 +127,12 @@ here, write the rule first.
    footnotes and endnotes are reviewed together and one Undo restores them all. Anything newer stays open, also what
    the person's own undo or redo brought back a moment before. If someone else decided or changed one of
    those first, the person is told. What they decided or took back themselves is no news to them.
+   When Word tracks the deletion of an inline content control together with its entire text,
+   accepting removes the control and rejecting restores its text and tag. Both decisions clear
+   the two matching markup deletion ranges and keep surviving reply anchors in place. As with
+   ordinary text, a comment can go away when all its text is removed. Undo restores it.
+   A deletion or replacement split by the control appears on one review card, including the words
+   on both sides that the same decision covers. If the ranges conflict, leave the decision pending.
 6. **Review opens by itself for what a file has when it opens, and when there is one more** comment or
    suggestion, whoever made it. Someone who closes it keeps it closed until then. A draft is none of
    those: its card shows without Review.
