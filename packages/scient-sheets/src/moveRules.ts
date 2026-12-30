@@ -207,15 +207,21 @@ const priorities = /(<(?:\w+:)?cfRule\s(?:[^>]*?\s)?priority=)"(\d+)(?:\.(\d+))?
 
 /** Counts the rules of a sheet again if any became several. */
 export function ordered(sheet: string): string {
-  const parts = Math.max(
-    0,
-    ...[...sheet.matchAll(priorities)].map(([, , , one]) => Number(one ?? 0)),
+  const all = [...sheet.matchAll(priorities)].map(([, , priority, part]) => ({
+    key: `${priority}.${part ?? 0}`,
+    priority: Number(priority),
+    part: Number(part ?? 0),
+    several: part !== undefined,
+  }));
+  if (!all.some(({ several }) => several)) return sheet;
+  const sorted = all.toSorted((a, b) => a.priority - b.priority || a.part - b.part);
+  const places = new Map(
+    [...new Set(sorted.map(({ key }) => key))].map((key, at) => [key, at + 1]),
   );
-  if (parts === 0) return sheet.replace(priorities, '$1"$2"');
   return sheet.replace(
     priorities,
     (_, start: string, priority: string, part = "0") =>
-      `${start}"${Number(priority) * (parts + 1) + Number(part)}"`,
+      `${start}"${places.get(`${priority}.${part}`)}"`,
   );
 }
 

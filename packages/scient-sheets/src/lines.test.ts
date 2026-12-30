@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { type Lines, movedFormula } from "./lines.ts";
+import { ordered } from "./moveRules.ts";
 
 /** What Microsoft Excel 16.118 made of the same formulas on a sheet called Data. */
 const cases: readonly [formula: string, inserted: string, deleted: string][] = [
@@ -64,7 +65,14 @@ describe("formulas when rows and columns are added or deleted", () => {
       ["SUM(A1:A8)", "ROW(A9)", "SUM(A:A)", 'INDIRECT("A9")', "SUM(A1:(Data!A8))"].map(of),
     ).toEqual(Array(5).fill("other"));
     expect(
-      ["rate*A9", "SUM(Doses[v])", 'SUMIF(A5:A9,">1",B5)', "SUM(Data:Last!A1)"].map(of),
-    ).toEqual(Array(4).fill("names"));
+      ["rate*A9", "SUM(Doses[v])", 'SUMIF(A5:A9,">1",B5)', "SUM(Data:Last!A1)", "SUM(P0)"].map(of),
+    ).toEqual(Array(5).fill("names"));
+  });
+
+  it("counts rules again from the first when one became several", () => {
+    const rules = (...all: string[]) =>
+      all.map((one) => `<cfRule type="top10" priority="${one}"/>`).join("");
+    expect(ordered(rules("7.1", "2147483647", "7", "3"))).toBe(rules("3", "4", "2", "1"));
+    expect(ordered(rules("7", "3"))).toBe(rules("7", "3"));
   });
 });

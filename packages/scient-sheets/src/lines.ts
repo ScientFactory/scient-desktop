@@ -169,7 +169,10 @@ export function movedFormula(formula: string, change: Lines, place: FormulaPlace
         ? named + move(there)
         : all;
     }
-    if (here !== undefined) return place.own ? move(here) : all;
+    if (here !== undefined) {
+      names ||= parseBox(here) === undefined;
+      return place.own ? move(here) : all;
+    }
     if (call !== undefined) {
       const kind = asks(call);
       other ||= kind === "computed";
