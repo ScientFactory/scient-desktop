@@ -34,6 +34,12 @@ const ownCopies = {
   read(fragment: string, bytes: Uint8Array) {
     if (this.list().includes(digestOf(fragment))) this.own.add(bytes);
   },
+  // A direct drag comes straight from the selection's in-memory fragment.
+  // The HTML path must pass the same check as an ordinary paste.
+  canDrag(bytes: Uint8Array, direct: boolean) {
+    if (direct) this.own.add(bytes);
+    return this.own.has(bytes);
+  },
   paste<T>(bytes: Uint8Array, run: () => T): T {
     const before = this.pasting;
     this.pasting = this.own.has(bytes);

@@ -22,6 +22,7 @@ import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
 
 const run = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`;
+const footnote = '<w:r><w:footnoteReference w:id="1"/></w:r>';
 const proposed = (text: string, id = 1) =>
   `<w:ins w:id="${id}" w:author="Ada" w:date="2026-12-24T10:00:00Z">${run(text)}</w:ins>`;
 
@@ -71,9 +72,10 @@ function wordFile(body: readonly string[], withStories: boolean) {
       );
       files[`word/${name}.xml`] = xml;
     }
+    const note = body.some((part) => part.includes(footnote)) ? "" : footnote;
     files["word/document.xml"] = files["word/document.xml"]!.replace(
       "</w:body>",
-      `<w:p><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
+      `<w:p>${note}<w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference xmlns:r="${rel}" w:type="default" r:id="header1"/><w:footerReference xmlns:r="${rel}" w:type="default" r:id="footer1"/></w:sectPr></w:body>`,
     );
   }
   const zip = zipSync(
@@ -889,6 +891,143 @@ function middleOf(line: Element, letters: string) {
   ];
   return { x: left + width / 2 - all.left, y: top + height / 2 - all.top };
 }
+
+const bookmark = (text: string) =>
+  '<w:bookmarkStart w:id="1" w:name="Study"/>' +
+  (text ? run(text) : "") +
+  '<w:bookmarkEnd w:id="1"/>';
+const inLink = run("Move ") + `<w:hyperlink w:anchor="Study">${run("here Z")}</w:hyperlink>`;
+const inControl =
+  run("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${run("here Z")}</w:sdtContent></w:sdt>`;
+const replacement =
+  run("Move here ") +
+  '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
+  proposed("50") +
+  run(" mg");
+const citationField = (label: string) =>
+  '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
+  '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+  run(label) +
+  '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+const cite = run("number ") + citationField("(1)") + run(" ");
+const moved = (part: "From" | "To", id: number) =>
+  `<w:move${part}RangeStart w:id="${id}" w:author="Ada" w:name="move1"/>` +
+  `<w:move${part} w:id="${id + 1}" w:author="Ada">${run("old")}</w:move${part}>` +
+  `<w:move${part}RangeEnd w:id="${id}"/>`;
+
+it.each([
+  ["first move", run("number "), ""],
+  ["late turn", run("number "), "turn"],
+  ["comment", run("number "), "comment"],
+  ["copy comment", run("number "), ""],
+  ["copy citation", cite, ""],
+  ["move citation", cite, ""],
+  [
+    "pending after field",
+    run("number") + citationField("12") + proposed(",13") + run(" "),
+    "pending change",
+  ],
+  [
+    "suggested near tracked move citation",
+    cite + run("before ") + moved("From", 5) + run(" and ") + moved("To", 7) + run(" "),
+    "tracked move",
+  ],
+  ["whole bookmark", bookmark("number") + run(" "), ""],
+  ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
+  ["adjacent space", run("number") + bookmark(" "), "bookmark"],
+  ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
+  ["suggested move", bookmark("number") + run(" "), "bookmark"],
+  ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
+  ["suggested suffix", run("number") + proposed("ed") + run(" "), "pending change"],
+  ["part of insertion", proposed("numbers") + run(" "), "pending change"],
+  ["inserted suffix", run("number "), "pending change", run("Move here") + proposed("Z")],
+  ["copy after replacement", run("number "), "pending change", replacement, "0"],
+  [
+    "suggested after insertion",
+    run("number "),
+    "pending change",
+    run("Move here ") + proposed("now") + run(" or later"),
+    "w",
+  ],
+  ["bookmark into link", bookmark("number") + run(" "), "Drop outside", inLink],
+  ["note into link", run("number") + footnote + run(" "), "Drop outside", inLink],
+  ["embedded citation", cite, "Drop outside", inControl],
+] as const)(
+  "drags selected text without losing its anchor (%s)",
+  async (kind, content, refusal, destination = run("Move here Z"), afterLetter?: string) => {
+    const note = kind === "note into link";
+    const { screen, words, placeCaret, give, drafts } = await opened(
+      kind === "late turn" ? { later: true } : { turn: 1 },
+      [
+        run("A ") + content + run("to review"),
+        note ? bookmark("Dose 50") : run("Dose 50"),
+        destination,
+      ],
+      note,
+    );
+    await using _ = screen;
+    const editor = reader.editor!;
+    const copy = kind.startsWith("copy");
+    const citation = kind.endsWith("citation");
+    if (kind.startsWith("suggested")) editor.setEditingMode("suggesting");
+    placeCaret("A number");
+    const { paragraphId } = editor.surface!.state().selection.anchor;
+    const select = () =>
+      editor.surface!.setSelection({
+        anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
+        // Include the space when dropping just after a change. The editor
+        // then pastes the text as-is, with no leading space of its own.
+        head: { paragraphId, offset: citation ? 11 : note || afterLetter ? 9 : 8 },
+      });
+    if (kind !== "first move" && kind !== "late turn") give();
+    if (kind.endsWith("comment")) {
+      select();
+      editor.exec({ type: "addComment", text: "Please check the number." });
+    }
+    select();
+    const saved = () => unzipSync(editor.surface!.session.save());
+    const before = saved();
+    if (kind.endsWith("comment"))
+      expect(strFromU8(before["word/comments.xml"]!)).toContain("Please check");
+    if (copy) await userEvent.keyboard("{Alt>}");
+    try {
+      const source = words("A number")!.querySelector(".docx-line")!;
+      const target = words("Move here")!.querySelector(".docx-line")!;
+      const drop = middleOf(target, afterLetter ?? "Z");
+      await userEvent.dragAndDrop(source, target, {
+        sourcePosition: middleOf(source, "umb"),
+        targetPosition: { ...drop, x: drop.x + (afterLetter ? 2 : -2) },
+        force: true,
+      });
+    } finally {
+      if (copy) await userEvent.keyboard("{/Alt}");
+    }
+    if (refusal) {
+      if (kind === "late turn") give();
+      await vi.waitFor(() => expect(notices()[0]?.textContent).toContain(refusal));
+      expect(saved()).toEqual(before);
+      expect(drafts()).toHaveLength(0);
+      return;
+    }
+    await vi.waitFor(() =>
+      expect(words(citation ? "Move here number (1) Z" : "Move here number Z")).toBeDefined(),
+    );
+    expect(words(copy ? "A number" : "A to review")).toBeDefined();
+    const after = saved();
+    const xml = strFromU8(after["word/document.xml"]!);
+    if (citation) expect(xml.match(/ADDIN ZOTERO_ITEM/g)).toHaveLength(copy ? 2 : 1);
+    if (kind === "whole bookmark")
+      expect(xml).toMatch(/Move here.*bookmarkStart.*Study.*number.*bookmarkEnd/);
+    if (kind === "copy comment") {
+      expect(after["word/comments.xml"]).toEqual(before["word/comments.xml"]);
+      expect(xml.match(/<w:commentRangeStart/g)).toHaveLength(1);
+    }
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await vi.waitFor(() => expect(words("Move here Z")).toBeDefined());
+    expect(words(citation ? "A number (1) to review" : "A number to review")).toBeDefined();
+  },
+);
+
 it.each([
   ["before the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
