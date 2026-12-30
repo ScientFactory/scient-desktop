@@ -1028,11 +1028,21 @@ it.each([
   },
 );
 
+/** Keeps letters waiting for the turn however slow the machine is. The editor gives up after 2 s. */
+function keepHolding() {
+  const { setTimeout: later } = globalThis;
+  return vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation(((run: () => void, ms?: number, ...rest: []) =>
+      ms === 2000 ? 0 : later(run, ms, ...rest)) as typeof setTimeout);
+}
+
 it.each([
   ["before the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["on a box", "\u2610", "Test End 30 days \u2610 or \u2612"],
 ])("what one clicks while letters wait is what changes, %s", async (when, what, says) => {
+  using _hold = keepHolding();
   const { screen, placeCaret, words, give, drafts, refused } = await opened({ later: true });
   await using _screen = screen;
   const LINE = "End 30 days";
@@ -1059,6 +1069,7 @@ it.each([
   "a number they changed in part is not replaced as well, turn %s, who %s",
   async (when, how, says, card) => {
     const isLate = when === "late";
+    using _hold = isLate ? undefined : keepHolding();
     const { screen, word, placeCaret, words, give, refused } = await opened(
       isLate ? { busy: true } : { later: true },
     );
