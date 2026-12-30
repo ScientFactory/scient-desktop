@@ -384,7 +384,7 @@ function useDeviceLink(
 const isLinking = (state: WhatsAppStatus["state"] | undefined) =>
   state?._tag === "Installing" || state?._tag === "AwaitingScan" || state?._tag === "Syncing";
 
-/** One way to talk to Scient. Choosing it goes straight to its code. */
+/** One way to talk to Scient. The whole card is the button; its "Link" only shows that. */
 function Choice({
   title,
   text,
@@ -407,7 +407,12 @@ function Choice({
     >
       <span className="text-base font-medium">{title}</span>
       <span className="text-sm text-muted-foreground">{text}</span>
-      <span className="mt-auto pt-2 text-xs text-muted-foreground">{needs}</span>
+      <span className="mt-auto flex w-full items-center justify-between gap-3 pt-2">
+        <span className="min-w-0 text-xs text-muted-foreground">{needs}</span>
+        <Button size="sm" variant="outline" render={<span />}>
+          <T context="verb, button that links a WhatsApp number to Scient">Link</T>
+        </Button>
+      </span>
     </button>
   );
 }
