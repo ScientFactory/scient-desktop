@@ -118,7 +118,7 @@ async function request(
   if (!REDIRECTS.has(response.status) || source.redirectHosts.length === 0) return response;
   await response.body?.cancel();
   const location = response.headers.get("location");
-  if (location === null || !URL.canParse(location, first))
+  if (location === null || !URL.canParse(location, first.href))
     throw new DownloadError("the redirect had no usable target", false);
   const target = new URL(location, first);
   requireAllowed(target, source.redirectHosts);
