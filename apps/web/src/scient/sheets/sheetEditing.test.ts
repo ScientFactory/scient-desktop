@@ -3018,30 +3018,100 @@ describe("steps right after each other", () => {
     expect(after).toMatchObject({ message: undefined, row: ["7", "9", ""] });
   });
 
-  it("does not guess what the worker had not answered when it failed while the file was left", async () => {
-    disk = new Uint8Array(limited());
+  /** A document whose worker does not answer any more from `stops` on, and fails once it is left. */
+  const failing = async (save?: typeof store) => {
     const engine = worker() as { call(...asked: readonly unknown[]): Promise<unknown> };
-    const { promise: failing, reject: fail } = Promise.withResolvers<never>();
+    const { promise: never, reject: fail } = Promise.withResolvers<never>();
     let fails = false;
-    const document = make();
+    const document = make("ask", save);
     await document.open(
       {
-        call: (...asked: readonly unknown[]) => (fails ? failing : engine.call(...asked)),
+        call: (...asked: readonly unknown[]) => (fails ? never : engine.call(...asked)),
       } as unknown as Engine,
       { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1],
       new AbortController().signal,
     );
+    const stops = () => {
+      fails = true;
+      setTimeout(() => fail(new Error("gone")));
+    };
+    return { document, stops };
+  };
+
+  it("does not guess what the worker had not answered when it failed while the file was left", async () => {
+    disk = new Uint8Array(limited());
+    const { document, stops } = await failing();
     const { mark } = copy(document, "A1:A1");
     await run(document, enter("A1", "7"));
-    fails = true;
+    stops();
     const asked = [paste(document, coming(mark), "C1:C1"), document.run(undo)];
     asked.push(document.run(enter("B1", "9")));
-    const all = [...asked, document.resize(wide), document.run(undo)];
-    setTimeout(() => fail(new Error("gone")));
+    const all: Promise<unknown>[] = [...asked, document.resize(wide), document.run(undo)];
+    // It would take what was there before the paste.
+    const from = box("C1:C1");
+    all.push(paste(document, coming(mark), "C1:C1"));
+    all.push(document.run({ kind: "fill", sheet: 0, from, to: box("A1:A1"), how: "copy" }));
     expect(await left(document, all)).toMatchObject({
       message: { kind: "refused", cell: "C1" },
       row: ["7", "9", ""],
     });
+  });
+
+  it.each(["refused", "never answered"])(
+    "knows a save that arrives later, though an edit after it was %s",
+    async (what) => {
+      disk = new Uint8Array(limited());
+      const { promise: held, resolve: release } = Promise.withResolvers<void>();
+      const { document, stops } = await failing(async (sent) => {
+        await held;
+        return store(sent);
+      });
+      const { mark } = copy(document, "A1:A1");
+      await run(document, enter("A1", "7"));
+      const saving = document.save();
+      await until(() => expect(document["draft"].sends).toHaveLength(1));
+      const refused = what === "refused";
+      if (!refused) stops();
+      const asked = refused
+        ? [paste(document, { text: "99", mark: "" }, "E1:E1")]
+        : [paste(document, coming(mark), "C1:C1"), document.run(undo)];
+      asked.push(document.run(undo));
+      await Promise.all([...asked, document.close()]);
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ message: { kind: "refused" } });
+      release();
+      await saving;
+      await until(() => expect(again.snapshot().dirty).toBe(true));
+      expect(values(1)[0]).toBe("7");
+      await again.save();
+      expect(values(1)[0]).toBe("1");
+      await again.close();
+    },
+  );
+
+  it("does not save what was typed after the file was left and opened again", async () => {
+    disk = new Uint8Array(limited());
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const first = await open("ask", async (sent) => {
+      await held;
+      return store(sent);
+    });
+    await run(first, enter("A1", "7"));
+    const saves = [first.save()];
+    await until(() => expect(first["draft"].sends).toHaveLength(1));
+    await first.close();
+    const next = await open();
+    await run(next, enter("B1", "8"));
+    saves.push(next.save());
+    await until(() => expect(next.snapshot().saving).toBe(true));
+    await next.close();
+    await show(next);
+    await run(next, enter("C1", "9"));
+    release();
+    await Promise.all(saves);
+    expect(next.snapshot()).toMatchObject({ dirty: true, saving: false });
+    expect(values(1).slice(0, 3)).toEqual(["7", "102", ""]);
+    await next.close();
   });
 
   it("copies a whole column with what was put there right before", async () => {

@@ -8,7 +8,10 @@ export type KeptCommand = SheetCommand & {
   /** It was refused with nobody there to be told. It is no step, so an undo after it is about the one before. */
   readonly refused?: Refusal;
 };
-/** The outcome of a command that got no answer. What it would have done is not known, so it is not done again. */
+/**
+ * The outcome of a command that got no answer. What it would have done is not known, so it is not done again. An undo
+ * or redo with it was only meant if the edit just before it was accepted.
+ */
 export const unknownOutcome = "";
 
 export interface Replayed {
@@ -34,6 +37,8 @@ export function replay(
   // Whether each step is one here too. Only then it can be undone here.
   const done: boolean[] = [];
   let undone: boolean[] = [];
+  // Whether the last edit was accepted, or it is not known.
+  let accepted = true;
   for (const [index, command] of commands.entries()) {
     if (command.refused) {
       left.push(index);
@@ -41,6 +46,10 @@ export function replay(
       continue;
     }
     if (command.kind === "undo" || command.kind === "redo") {
+      if (!accepted && command.outcome === unknownOutcome) {
+        left.push(index);
+        continue;
+      }
       const [from, to] = command.kind === "undo" ? [done, undone] : [undone, done];
       const here = from.pop();
       if (here !== undefined) to.push(here);
@@ -75,6 +84,9 @@ export function replay(
       }
     } else if (here) ran.push(command);
     if (!here) left.push(index);
+    accepted = result.ok;
+    // It never was a step if it got no answer then and comes to nothing now.
+    if (!here && outcome === undefined && index >= saved && command.kind !== "size") continue;
     done.push(here);
     undone = [];
   }

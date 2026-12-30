@@ -120,6 +120,23 @@ describe("edits kept from an earlier window", () => {
     }
   });
 
+  it("with no answer are a step only if they come to something", () => {
+    const [seven] = recorded([enter("B3", "7")]);
+    const nothing: SheetCommand = { kind: "clear", sheet: 0, box: parseBox("B4:B4")! };
+    const pressed: KeptCommand = { ...undo, outcome: unknownOutcome };
+    for (const [late, step, text] of [
+      [nothing, undo, ""],
+      [enter("B4", "999"), undo, ""],
+      // Pressed while B4 was still being typed in, which was refused.
+      [enter("B4", "999"), pressed, "7"],
+      [enter("B4", "9"), pressed, "7"],
+    ] as const) {
+      const session = open(book(30));
+      replay(session, [seven!, late, step]);
+      expect(texts(session, "B3", "B4")).toEqual([text, ""]);
+    }
+  });
+
   it("are named by the cells they go to", () => {
     const from = { sheet: 0, box: parseBox("A2:B3")! };
     const place = (to: string) => placeOf({ kind: "copy", from, sheet: 0, to: parseBox(to)! });

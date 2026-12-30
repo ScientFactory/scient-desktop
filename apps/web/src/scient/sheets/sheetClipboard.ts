@@ -1,4 +1,5 @@
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { focusedClipboard } from "~/threadPopoutStore";
 
 /** Marks cells copied from an open workbook. Other programs, and text copied after them, do not carry it. */
 const markType = "application/x-scient-sheet";
@@ -39,12 +40,23 @@ export async function copyCells(
     const written = write(within, clip);
     writing = false;
     // Without the mark, pasting takes the text for what it says, as from any other program.
-    if (!written && !(await writeTextToClipboard(clip.text))) throw new Error("Nothing to write");
+    if (!written) await writeText(clip.text);
+  } catch (cause) {
+    // Something else is on the clipboard now, as it should be.
+    if (last === mine) throw cause;
   } finally {
     writing = false;
     reading.abort();
     replaced();
   }
+}
+
+async function writeText(text: string): Promise<void> {
+  if (text === "") throw new Error("Nothing to write");
+  const clipboard = focusedClipboard();
+  // Tried once: by the time that this fails, something else can have been copied.
+  if (clipboard) await clipboard.writeText(text);
+  else await writeTextToClipboard(text);
 }
 
 /** What a paste brings. */

@@ -55,6 +55,17 @@ export interface CopiedCells {
 const copyAgain: Refusal = { cell: "", reason: "Copy these cells again" };
 export const stillCopying: Refusal = { cell: "", reason: "Still copying. Paste again" };
 
+/** The commands that say themselves all that they enter, and the steps. */
+const standsAlone: ReadonlySet<SheetCommand["kind"]> = new Set([
+  "enter",
+  "paste",
+  "set",
+  "put",
+  "clear",
+  "undo",
+  "redo",
+]);
+
 /** What else the worker has to know of an edit. */
 type EditHow = Omit<SheetMethods["edit"]["input"], "command">;
 
@@ -444,8 +455,13 @@ export class SheetDocument {
     this.commands = [...again.ran];
     if (changed && this.commands.length === 0) await this.drop();
     else if (changed) {
-      // The save that was sent holds other edits than the first of these.
+      // A save that was sent holds the first of these, unless one of those it was sent with is left out.
+      const [first = 0] = again.left;
+      const { sends } = this.draft;
+      const same = first >= this.draft.saved && (sends ?? []).every(({ count }) => count <= first);
       this.before = namesOf(this.draft, this.before);
+      this.whole = same ? this.commands.length : 0;
+      this.undone = 0;
       const brought = outside && {
         ...outside,
         edits: outside.edits - again.left.filter((index) => index < outside.edits).length,
@@ -454,7 +470,7 @@ export class SheetDocument {
         ...this.draft,
         by: this.newId(),
         was: undefined,
-        sends: undefined,
+        sends: same ? sends : undefined,
         outside: brought,
       };
       await this.keepAll();
@@ -533,6 +549,7 @@ export class SheetDocument {
       const other = stored?.draft !== undefined && !known.includes(stored.draft.state.by);
       this.owns = stored !== undefined && !(left && other);
       this.before = left?.before ?? [];
+      this.whole = 0;
       const last = left?.draft ?? stored?.draft;
       if (!last) {
         if (!stored && resolve === "discard" && asked !== undefined) {
@@ -719,6 +736,14 @@ export class SheetDocument {
     return unsavedAfter(this.commands, this.draft.saved);
   }
 
+  /** Whether it takes carrying them out again to know what these edits come to, or there is one to be told of. */
+  private get unsettled(): boolean {
+    const plain = new Set(["undo", "redo", "size"]);
+    return this.commands
+      .slice(this.draft.saved)
+      .some(({ kind, outcome, refused }) => refused || (!outcome && !plain.has(kind)));
+  }
+
   /** Enters what is being typed. False when it was refused, and is still in its cell. */
   private enterTyping: (() => Promise<boolean>) | undefined;
   onEnterTyping(enter: () => Promise<boolean>) {
@@ -797,8 +822,9 @@ export class SheetDocument {
         return { ok: false, refused: [{ cell: "", reason: failure ?? "" }], count: 1 };
       // The file was left with something still being typed: it is there when the file is opened again.
       await Promise.allSettled(before);
-      // The worker had the cells that it pastes. They can be others now.
-      this.keep(how.pastes === undefined ? command : { ...command, outcome: unknownOutcome });
+      // What it takes from other cells can be something else now, for an edit before it may not be there.
+      const known = standsAlone.has(command.kind) && !how.afterEntry;
+      this.keep(known ? command : { ...command, outcome: unknownOutcome });
       return undefined;
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
@@ -998,6 +1024,8 @@ export class SheetDocument {
 
   /** Lists that these edits took the place of, other than by adding to them. The store may still have one. */
   private before: readonly string[] = [];
+  /** How many of these edits the file must have before it has all it should of those lists. */
+  private whole = 0;
   /** Whether the store has a draft of the file, as far as this session knows. */
   private filled = false;
   /** Whether it has one that the file already has too, and nothing tells so. */
@@ -1026,7 +1054,7 @@ export class SheetDocument {
       };
     };
     const notes = [
-      ...this.before.map((one) => [one, of(0)] as const),
+      ...this.before.map((one) => [one, of(this.whole)] as const),
       ...was.map((one) => [one.by, of(one.count)] as const),
       [by, { revision, saved, sends, rests }] as const,
     ];
@@ -1071,6 +1099,7 @@ export class SheetDocument {
   private right() {
     savedNotes.clear(this.key, [this.draft.by, ...this.before]);
     this.before = [];
+    this.whole = 0;
     this.leftover = false;
   }
 
@@ -1171,8 +1200,10 @@ export class SheetDocument {
   async save(): Promise<void> {
     // Once the file is known to have changed, only a decision may lead to writing it, even if it is back as it was.
     if (!this.engine || !this.state.editable || this.state.saving || this.state.changed) return;
+    // The file can be left, and even be opened here again, while this waits. Then nobody asked to save what is there.
+    const { signal } = this.leaving;
     // A refused entry is back in its cell, with the reason beside it: it must not look saved.
-    if (!(await this.settled()) || this.state.saving) return;
+    if (!(await this.settled()) || signal.aborted || this.state.saving) return;
     if (!this.unsaved && !this.attempt) return;
     // Scient quits, or did not after all. The edits stay as unsaved ones if the note cannot be taken back.
     if (this.ended && !this.noteEnd(false)) {
@@ -1187,7 +1218,7 @@ export class SheetDocument {
       if (before) {
         // The view before this one is still saving. What comes of it decides what may be sent, if anything.
         await before;
-        if (!this.engine || !this.state.editable || this.state.changed) return;
+        if (signal.aborted || !this.state.editable || this.state.changed) return;
         this.update({ message: undefined });
       }
       if (this.attempt && !(await this.send())) return;
@@ -1198,8 +1229,8 @@ export class SheetDocument {
         return;
       }
       while (this.running.size > 0) await Promise.all(this.running);
+      signal.throwIfAborted();
       const count = this.commands.length;
-      const { signal } = this.leaving;
       const outcome = await this.engine.call("save", {}, { signal });
       if (!outcome.ok) {
         this.stopped(outcome.problems);
@@ -1482,8 +1513,7 @@ export class SheetDocument {
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
     // With a save still unanswered, the file may have what was undone since.
-    const untold = this.commands.some((command) => command.refused);
-    if (!this.unsaved && !untold && !this.attempt && !this.draft.sends?.length) {
+    if (!this.unsaved && !this.unsettled && !this.attempt && !this.draft.sends?.length) {
       this.kept = false;
       return this.drop();
     }
