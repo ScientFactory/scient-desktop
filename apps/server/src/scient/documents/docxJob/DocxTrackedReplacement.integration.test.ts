@@ -26,7 +26,12 @@ import {
 } from "./docxJob.testkit.ts";
 import { runDocxTrackedReplacement, type DocxJobResult } from "./DocxTrackedReplacementJob.ts";
 import { OfficeRenderer, makeOfficeRenderer, probeOfficeVersion } from "./OfficeRenderer.ts";
-import { OFFICE_TOOLCHAIN, isPinnedOfficeVersion } from "./officeToolchainManifest.ts";
+import {
+  OFFICE_TOOLCHAIN,
+  isPinnedOfficeVersion,
+  officePlatformArch,
+  pinnedOfficeVersion,
+} from "./officeToolchainManifest.ts";
 import { readPdfLayout, type PdfLayout } from "./pdfLayout.ts";
 
 function lineRightEdge(layout: PdfLayout, page: number, text: string): number {
@@ -42,6 +47,7 @@ const soffice = process.env.SCIENT_DOCUMENT_LAB_SOFFICE?.trim() || null;
 const evidenceDirectory = process.env.SCIENT_DOCUMENT_LAB_EVIDENCE_OUT?.trim() || null;
 const stagingRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-docx-job-"));
 const platform = HostProcess.Platform.defaultValue();
+const platformArch = officePlatformArch(platform, HostProcess.Architecture.defaultValue());
 const hostEnvironment = HostProcess.Environment.defaultValue();
 const sha256 = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -71,7 +77,7 @@ const pagesWith = (layout: PdfLayout, text: string) =>
 
 const evidence: Record<string, unknown> = {
   platform: `${platform}-${HostProcess.Architecture.defaultValue()}`,
-  pinned: `${OFFICE_TOOLCHAIN.engine} ${OFFICE_TOOLCHAIN.version} ${OFFICE_TOOLCHAIN.buildId}`,
+  pinned: platformArch === undefined ? null : pinnedOfficeVersion(platformArch),
   scenarios: {},
 };
 const record = (name: string, result: DocxJobResult, extra: Record<string, unknown>) => {
@@ -113,7 +119,7 @@ describe.skipIf(soffice === null)("tracked replacement with the pinned LibreOffi
         hostEnvironment,
       }).pipe(Effect.provide(NodeServices.layer));
       evidence.engine = printed.trim();
-      expect(isPinnedOfficeVersion(printed)).toBe(true);
+      expect(platformArch !== undefined && isPinnedOfficeVersion(printed, platformArch)).toBe(true);
     }),
   );
 

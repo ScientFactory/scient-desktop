@@ -12,6 +12,7 @@ import {
   AgentDesk,
   type AgentDone,
   changedSince,
+  EditRefused,
   type MergeConflict,
   type OfficeActor,
   type OfficeAgentEdit,
@@ -26,6 +27,7 @@ import {
   type OfficeConnectInput,
   OfficeError,
   type OfficeEvent,
+  OfficeProblem,
   type OfficeSendInput,
   type OfficeStatus,
   type WordPanel,
@@ -35,6 +37,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
@@ -68,7 +71,22 @@ const TICK_MS = 500;
 /** The last letters of a window can come after its line is gone. */
 const LAST_LETTERS_MS = 5_000;
 
-const fail = (message: string) => new OfficeError({ message });
+const fail = (message: string, code?: string) =>
+  new OfficeError({ message, ...(code !== undefined && { code }) });
+const isReadOnly = (cause: unknown): boolean =>
+  typeof cause === "object" &&
+  cause !== null &&
+  (["EACCES", "EPERM", "EROFS"].includes(String((cause as { code?: unknown }).code)) ||
+    ("cause" in cause && isReadOnly(cause.cause)));
+/** Why the file was not written, for usage reports. */
+const writeProblem = (cause: { readonly _tag: string }): OfficeProblem =>
+  cause._tag === "WorkspaceFileRevisionConflictError" ||
+  cause._tag === "WorkspaceFileTargetChangedError"
+    ? "changed"
+    : isReadOnly(cause)
+      ? "read-only"
+      : "not-written";
+const isOfficeProblem = Schema.is(OfficeProblem);
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const base64 = (bytes: Uint8Array) => NodeBuffer.Buffer.from(bytes).toString("base64");
 const NOTES: Record<OfficeJournalNote, string> = {
@@ -110,6 +128,11 @@ interface Client {
   handle: string | null;
 }
 
+interface Trouble {
+  readonly message: string;
+  readonly code?: string | undefined;
+}
+
 interface OpenDocument {
   /** The person at this computer. */
   readonly author: string;
@@ -140,9 +163,11 @@ interface OpenDocument {
   editedAt: number;
   /** A version from outside waits for whoever is writing to pause. */
   merging: boolean;
-  saveProblem: string | null;
+  saveProblem: Trouble | null;
   /** Why the file could not be looked at. */
-  fileProblem: string | null;
+  fileProblem: Trouble | null;
+  /** How long the last write of the file took. */
+  saveMs: number | null;
   /** What could not be brought over from before the last stop. */
   note: OfficeJournalNote | null;
   /** Where edits of the first Word editor are that never came into this file. */
@@ -184,10 +209,10 @@ export const makeOfficeStore = Effect.gen(function* () {
         Effect.map((name) => name || NodeOS.userInfo().username),
       );
 
-  const attempt = <A>(work: (signal: AbortSignal) => Promise<A> | A) =>
+  const attempt = <A>(work: (signal: AbortSignal) => Promise<A> | A, code?: OfficeProblem) =>
     Effect.tryPromise({
       try: async (signal) => work(signal),
-      catch: (cause) => fail(describe(cause)),
+      catch: (cause) => fail(describe(cause), cause instanceof EditRefused ? cause.reason : code),
     });
 
   // ── what the editors hear ────────────────────────────────────────────────────────────────
@@ -200,16 +225,20 @@ export const makeOfficeStore = Effect.gen(function* () {
       open.fileProblem === null &&
       open.saveProblem === null && { recoveryWarning: true }),
     notAdded: open.notAdded.length,
+    ...(open.saveMs !== null && { saveMs: open.saveMs }),
   });
   const problemOf = ({ fileProblem, saveProblem, note, earlier }: OpenDocument) => {
-    const problem =
-      fileProblem ??
-      saveProblem ??
-      (note === null ? null : NOTES[note]) ??
-      (earlier === null
-        ? null
-        : `Edits made in an earlier version of Scient are not in this file. They are kept in ${earlier}.`);
-    return problem === null ? {} : { saveProblem: problem };
+    const trouble = fileProblem ?? saveProblem;
+    if (trouble !== null) {
+      const { message, code } = trouble;
+      return { saveProblem: message, problem: isOfficeProblem(code) ? code : ("other" as const) };
+    }
+    if (note !== null) return { saveProblem: NOTES[note], problem: "draft-unreadable" as const };
+    return earlier === null
+      ? {}
+      : {
+          saveProblem: `Edits made in an earlier version of Scient are not in this file. They are kept in ${earlier}.`,
+        };
   };
   const tell = (open: OpenDocument, event: OfficeEvent, except?: Client) => {
     for (const client of open.clients)
@@ -247,6 +276,8 @@ export const makeOfficeStore = Effect.gen(function* () {
   /** Tells what happened, once the journal has it. An editor never knows more than the disk. */
   const publish = (open: OpenDocument) => {
     const isWritten = write(open);
+    // First, so that no editor hears its edit was taken while it still believes the file is saved.
+    tellStatus(open);
     while (open.news[0] !== undefined && (isWritten || open.news[0].kind === "word")) {
       const news = open.news.shift()!;
       if (news.kind === "answers") {
@@ -257,7 +288,6 @@ export const makeOfficeStore = Effect.gen(function* () {
         if (window === news.window && joining === null)
           Queue.offerUnsafe(queue, { _tag: "turn", word: JSON.stringify(news.word) });
     }
-    tellStatus(open);
     for (const client of open.clients) {
       if (client.joining === null) continue;
       if (isWritten) welcome(open, client);
@@ -301,7 +331,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       return true;
     } catch (cause) {
       if (state === "overtaken") attemptQuietly(() => journalOvertaken(journal));
-      open.saveProblem = describe(cause);
+      open.saveProblem = { message: describe(cause), code: "not-written" };
       journalNote.write(journal, "unwritten");
       return false;
     }
@@ -330,7 +360,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       .resolveRelativePathWithinRoot({ workspaceRoot: address.cwd, relativePath: address.path })
       .pipe(Effect.mapError(() => fail("This document is outside the project.")));
     // An agent and a window can name the same folder differently.
-    const absolutePath = yield* attempt(() => NodeFSP.realpath(target.absolutePath));
+    const absolutePath = yield* attempt(() => NodeFSP.realpath(target.absolutePath), "unavailable");
     const root = yield* attempt(() => NodeFSP.realpath(address.cwd));
     const { relativePath } = yield* workspacePaths
       .resolveRelativePathWithinRoot({
@@ -340,8 +370,10 @@ export const makeOfficeStore = Effect.gen(function* () {
       .pipe(Effect.mapError(() => fail("This document is outside the project.")));
     const existing = documents.get(absolutePath);
     if (existing !== undefined) return existing;
-    const bytes = new Uint8Array(yield* attempt(() => NodeFSP.readFile(absolutePath)));
-    const state = yield* attempt(() => NodeFSP.stat(absolutePath));
+    const bytes = new Uint8Array(
+      yield* attempt(() => NodeFSP.readFile(absolutePath), "unavailable"),
+    );
+    const state = yield* attempt(() => NodeFSP.stat(absolutePath), "unavailable");
     const name = NodeCrypto.createHash("sha256").update(absolutePath).digest("hex").slice(0, 32);
     const journal = NodePath.join(config.stateDir, "scient-word", name);
     const before = NodePath.join(config.stateDir, "scient-office", name);
@@ -363,7 +395,8 @@ export const makeOfficeStore = Effect.gen(function* () {
         journalNote.write(journal, "unreadable");
       });
     const document =
-      recovered?.document ?? (yield* attempt(() => new OfficeDocument(bytes, [], now)));
+      recovered?.document ??
+      (yield* attempt(() => new OfficeDocument(bytes, [], now), "unreadable"));
     const base = recovered === null ? bytes : kept!.base;
     const same = NodeBuffer.Buffer.from(base).equals(bytes);
     const savedEntries = recovered === null ? 0 : kept!.savedEntries;
@@ -391,6 +424,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       merging: false,
       saveProblem: null,
       fileProblem: null,
+      saveMs: null,
       note: journalNote.read(journal),
       earlier,
       retry: null,
@@ -444,15 +478,19 @@ export const makeOfficeStore = Effect.gen(function* () {
       if ((await NodeFSP.realpath(path)) !== open.absolutePath)
         throw new Error("It is another file.");
     }).pipe(
-      Effect.mapError(() => fail("The file is not there any more. The document is kept here.")),
+      Effect.mapError(() =>
+        fail("The file is not there any more. The document is kept here.", "moved"),
+      ),
     );
   /** Takes in a file changed outside. Nothing unsaved: read it anew. Otherwise merge. */
   const takeOutside = Effect.fn("OfficeStore.takeOutside")(function* (open: OpenDocument) {
     if (open.merging) return;
     yield* isThere(open);
-    const state = yield* attempt(() => NodeFSP.stat(open.absolutePath));
+    const state = yield* attempt(() => NodeFSP.stat(open.absolutePath), "unavailable");
     if (state.mtimeMs === open.mtimeMs && state.size === open.size) return;
-    const bytes = new Uint8Array(yield* attempt(() => NodeFSP.readFile(open.absolutePath)));
+    const bytes = new Uint8Array(
+      yield* attempt(() => NodeFSP.readFile(open.absolutePath), "unavailable"),
+    );
     const known = () => {
       open.base = bytes;
       open.mtimeMs = state.mtimeMs;
@@ -460,7 +498,7 @@ export const makeOfficeStore = Effect.gen(function* () {
     };
     if (NodeBuffer.Buffer.from(bytes).equals(open.base)) return known();
     if (open.document.isSameSince(open.savedEntries)) {
-      const document = yield* attempt(() => new OfficeDocument(bytes, [], now));
+      const document = yield* attempt(() => new OfficeDocument(bytes, [], now), "unreadable");
       // Someone may have gone on while it was read.
       if (open.document.isSameSince(open.savedEntries)) {
         replace(open, document, bytes);
@@ -483,7 +521,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       .catch((cause: unknown) => {
         // It is read again: another program may still be writing it.
         open.merging = false;
-        open.fileProblem = describe(cause);
+        open.fileProblem = { message: describe(cause), code: "unreadable" };
         tellStatus(open);
       });
     publish(open);
@@ -492,11 +530,13 @@ export const makeOfficeStore = Effect.gen(function* () {
   const save = Effect.fn("OfficeStore.save")(function* (open: OpenDocument) {
     publish(open);
     if (open.document.isSameSince(open.savedEntries)) return;
+    const startedAt = now();
     const saved = yield* attempt(() => open.document.save());
     if (saved.faults.length > 0) {
       open.retry = { entries: saved.entries, at: Infinity, delay: 0 };
       return yield* fail(
         `The file was left as it was, because what would be written differs from the document (${saved.faults[0]}).`,
+        "check-failed",
       );
     }
     const journaled = open.unwritten.length === 0 && open.journalState === "good";
@@ -510,7 +550,8 @@ export const makeOfficeStore = Effect.gen(function* () {
         expectedRevision: bytesRevision(NodeBuffer.Buffer.from(open.base)),
         ...(open.keepNext ? { keepPreviousVersion: true as const } : {}),
       })
-      .pipe(Effect.mapError((cause) => fail(describe(cause))));
+      .pipe(Effect.mapError((cause) => fail(describe(cause), writeProblem(cause))));
+    open.saveMs = now() - startedAt;
     open.keepNext = false;
     open.base = saved.bytes;
     open.savedEntries = saved.entries;
@@ -540,7 +581,7 @@ export const makeOfficeStore = Effect.gen(function* () {
       ),
       Effect.catch((error) =>
         Effect.sync(() => {
-          open.saveProblem = error.message;
+          open.saveProblem = error;
           const last = open.retry?.entries === entries ? open.retry : null;
           if (last?.at === Infinity) return;
           const delay = last ? Math.min(last.delay * 2, 30_000) : SAVE_QUIET_MS;
@@ -558,7 +599,7 @@ export const makeOfficeStore = Effect.gen(function* () {
   const tick = Effect.fn("OfficeStore.tick")(function* (open: OpenDocument, isAsked = false) {
     const problem = yield* takeOutside(open).pipe(
       Effect.as(null),
-      Effect.catch(({ message }) => Effect.succeed(message)),
+      Effect.catch((error) => Effect.succeed(error)),
     );
     if (problem !== null || !open.merging) open.fileProblem = problem;
     tellStatus(open);
@@ -868,12 +909,13 @@ export const makeOfficeStore = Effect.gen(function* () {
   ) {
     const address = selections.get(handle);
     const stale = "This request made no new edit. The Word selection is unavailable or changed.";
-    if (!address || !sameScope(address, scope)) return yield* fail(stale);
+    if (!address || !sameScope(address, scope)) return yield* fail(stale, "selection");
     // A supplied path is only an assertion about the handle, including on retries.
     // Never normalize it or use it to look up a file or an earlier receipt.
     if (path !== undefined && path !== address.path)
       return yield* fail(
         "This request made no new edit. The path differs from the selected document.",
+        "selection",
       );
     const { cwd, actor } = scope;
     const root = yield* attempt(() => NodeFSP.realpath(cwd));
@@ -890,7 +932,7 @@ export const makeOfficeStore = Effect.gen(function* () {
           active.panel.waitingDrafts ||
           active.panel.selection?.version !== versionOf(active.open)
         )
-          throw new Error(stale);
+          throw new EditRefused("selection", stale);
         return active.panel.selection;
       }),
     );

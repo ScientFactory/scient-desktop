@@ -33,6 +33,7 @@ import {
   isChange,
   isRefused,
   NotApplicable,
+  type RefusalKind,
   OPENING,
   refuse,
 } from "./change.ts";
@@ -115,6 +116,8 @@ export interface Blocked {
   readonly isStale?: boolean;
   /** What they wrote with it is a draft, and shows that it did not go in. */
   readonly isKept?: boolean;
+  /** What stood in the way, for usage reports, where it is neither of these. */
+  readonly kind?: RefusalKind;
   /** Something that should not happen. The document is sound all the same. */
   readonly fault?: unknown;
 }
@@ -132,6 +135,7 @@ function movedAgain({ effects }: CanonicalPrimitiveJournal, at: number): string 
 }
 /** A suggestion about someone else's suggestion. The document takes it only as a comment. */
 class OverOther extends NotApplicable {
+  override readonly kind = "other-suggestion";
   readonly paragraphs: ReadonlyArray<WordElement>;
   constructor(paragraphs: ReadonlyArray<WordElement>) {
     super("it is about someone else's suggestion");
@@ -650,8 +654,9 @@ export class WordWindow {
       const { pkg } = this.shown;
       const why = breaks(from.pkg, pkg, back ? this.#options.opening : undefined);
       if (why !== null) refuse(why);
-      if (!back && isAboutOther(from.pkg, pkg)) refuse("it is about someone else's suggestion");
-      if (this.#options.turn() === null) refuse("it is not their turn");
+      if (!back && isAboutOther(from.pkg, pkg))
+        refuse("it is about someone else's suggestion", "other-suggestion");
+      if (this.#options.turn() === null) refuse("it is not their turn", "waiting");
     } catch (cause) {
       this.#giveUp(cause);
       return false;
@@ -689,7 +694,7 @@ export class WordWindow {
       );
       if (over.length > 0) throw new OverOther(over);
       if (changed.some(({ was, now }) => was && now && meetIn(was, now)))
-        refuse("it would run into someone else's suggestion");
+        refuse("it would run into someone else's suggestion", "other-suggestion");
     }
     const seen = mode === "decide" ? (this.#options.seen?.() ?? null) : null;
     const now = seen && saysOf(from.pkg);
@@ -743,7 +748,9 @@ export class WordWindow {
       else this.comment(draft);
     if (over.length > 0) return;
     this.#options.onBlocked?.({
-      ...(cause instanceof NotApplicable ? { why: cause.message } : { fault: cause }),
+      ...(cause instanceof NotApplicable
+        ? { why: cause.message, kind: cause.kind }
+        : { fault: cause }),
       isKept: this.drafts.length > length,
     });
   }

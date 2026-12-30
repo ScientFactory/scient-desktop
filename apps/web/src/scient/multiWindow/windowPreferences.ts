@@ -52,7 +52,8 @@ export function writeWindowPreference<T, E>(
 ): void {
   const desktop = keepsOwnChoices();
   if (desktop) cache.set(key, Schema.encodeSync(Schema.fromJsonString(schema))(value));
-  writeLocalStorageValue(key, value, initial, schema);
+  // Without room to store it, the choice still holds here until a reload.
+  writeLocalStorageValue(key, value, initial, schema, { keepRejected: true });
   if (desktop) listeners.get(key)?.forEach((fn) => fn());
 }
 

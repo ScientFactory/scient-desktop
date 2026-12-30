@@ -17,6 +17,11 @@ import { sheetFonts } from "./sheet-fonts";
 import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
+// SCIENT-FORK:START
+import { copyable, inBox, type SheetBook, type SheetCommand } from "@scientfactory/scient-sheets";
+import { markMissing, missingResult } from "~/scient/sheets/missingResults";
+import { openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
+// SCIENT-FORK:END
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
 // window terminates the worker when the workbook closes, which is the only way the engine's memory is given back.
@@ -30,6 +35,7 @@ type Opened = {
   /** The one canvas every frame paints on and hands over as a bitmap. */
   readonly surface: OffscreenCanvas;
   readonly view: WorkbookView;
+  readonly book: SheetBook | undefined; // SCIENT-FORK
 };
 
 /** The workbook this worker opened, once it has. */
@@ -45,15 +51,21 @@ serveWorker<SheetMethods>({
 
     await initWasm();
 
-    const workbook = openWorkbook(new Uint8Array(input.bytes));
+    // SCIENT-FORK: a workbook that cannot be edited still opens to be read.
+    const book = input.edit && attempt(() => openForEditing(input.edit!));
+    const workbook = book?.workbook ?? openWorkbook(new Uint8Array(input.bytes));
     const info = workbook.sheetInfo();
 
     state.opened = {
-      workbook,
+      // SCIENT-FORK: another one takes its place when rows or columns are added or deleted.
+      get workbook() {
+        return book?.workbook ?? workbook;
+      },
       info,
       ends: new Map(),
       surface: new OffscreenCanvas(1, 1),
       view: input.view,
+      book, // SCIENT-FORK
     };
 
     const tabs = visibleTabs(workbook, info);
@@ -62,7 +74,8 @@ serveWorker<SheetMethods>({
 
     if (!first) return undefined;
 
-    return { tabs, layout: show(state.opened, first.index) };
+    // SCIENT-FORK: tells whether it can be edited.
+    return { tabs, layout: show(state.opened, first.index), editable: book !== undefined };
   },
   show: (input) => {
     const opened = required();
@@ -99,6 +112,20 @@ serveWorker<SheetMethods>({
       minimumTrackSize,
       Math.min(maximum, column ? Math.round(target) : target),
     );
+    // SCIENT-FORK:START — while editing, a new size is a step to undo like any other.
+    if (opened.book) {
+      const command: SheetCommand = {
+        kind: "size",
+        sheet: input.sheet,
+        axis: input.axis,
+        index: input.index,
+        size: column ? size / digitWidth : size * 0.75,
+      };
+      opened.book.run(command);
+      const { info, chartWidth, chartHeight } = redrawn(opened);
+      return { info, chartWidth, chartHeight, command };
+    }
+    // SCIENT-FORK:END
     const operation = column
       ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: size / digitWidth }
       : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
@@ -111,9 +138,12 @@ serveWorker<SheetMethods>({
     const opened = active(input.sheet);
     const frozen = { rows: opened.info.frozenRows, cols: opened.info.frozenCols };
     const viewport = { x: input.x, y: input.y, width: input.width, height: input.height };
-    const frame = drawFrame(opened.workbook, viewport, frozen, input.wider);
+    const plain = drawFrame(opened.workbook, viewport, frozen, input.wider);
 
-    if (!frame) return undefined;
+    if (!plain) return undefined;
+
+    // SCIENT-FORK
+    const frame = markMissing(plain, opened.book?.session.withoutResult(input.sheet) ?? []);
 
     const drawn = chartFonts(frame, opened.view.themeFonts);
 
@@ -131,7 +161,8 @@ serveWorker<SheetMethods>({
 
     if (!context) return undefined;
 
-    paintFrame(context, drawn, { ratio: input.ratio, origin: input.offset });
+    const editing = opened.book !== undefined; // SCIENT-FORK
+    paintFrame(context, drawn, { ratio: input.ratio, origin: input.offset, editing });
 
     const bitmap = surface.transferToImageBitmap();
     const grid = drawn.list.grid;
@@ -167,17 +198,26 @@ serveWorker<SheetMethods>({
   cells: (input) => {
     const cells = read(required(), input.sheet, input.range);
     const range = input.range;
+    // SCIENT-FORK: only what is read out has the mark. A copy must not, as it can be pasted into a cell.
+    const missing = (required().book?.session.withoutResult(input.sheet) ?? []).filter(
+      (box) => box.bottom >= range.top && box.top <= range.bottom,
+    );
 
     return Array.from({ length: range.bottom - range.top + 1 }, (_, row) =>
-      Array.from(
-        { length: range.right - range.left + 1 },
-        (_, col) => cells?.[row]?.[col]?.displayText ?? "",
-      ),
+      Array.from({ length: range.right - range.left + 1 }, (_, col) => {
+        const at = { row: range.top + row, col: range.left + col };
+        if (missing.some((box) => inBox(at, box))) return missingResult; // SCIENT-FORK
+        return cells?.[row]?.[col]?.displayText ?? "";
+      }),
     );
   },
   // Copies the cells as they show, which is what a reader expects to paste, not the formulas behind them.
   copy: (input) => {
-    const cells = read(required(), input.sheet, input.range);
+    const { sheet, cut } = input;
+    // SCIENT-FORK: an edit that was still under way in the window can have put more cells in use.
+    const { book } = required();
+    const range = cut && book ? copyable(book.session, sheet, input.range, cut) : input.range;
+    const cells = range && read(required(), sheet, range);
 
     if (!cells) return undefined;
 
@@ -190,7 +230,17 @@ serveWorker<SheetMethods>({
       ),
     );
   },
+  ...sheetEditing(() => ({ book: required().book, redrawn: () => redrawn(required()) })), // SCIENT-FORK
 });
+
+// SCIENT-FORK:START
+/** What the grid needs again after the workbook changed. */
+function redrawn(opened: Opened): SheetLayout {
+  opened.ends.clear();
+  opened.info = opened.workbook.sheetInfo();
+  return show(opened, opened.info.activeSheet);
+}
+// SCIENT-FORK:END
 
 function required() {
   if (!state.opened) throw new Error("The worker holds no workbook");
@@ -212,7 +262,8 @@ function show(opened: Opened, sheet: number): SheetLayout {
   opened.workbook.setActiveSheet(sheet);
   opened.info = opened.workbook.sheetInfo();
 
-  return { info: opened.info, ...layout(opened.workbook, sheet) };
+  const charts = opened.book?.charts(sheet); // SCIENT-FORK
+  return { info: opened.info, ...layout(opened.workbook, sheet), charts };
 }
 
 /**

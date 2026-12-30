@@ -56,6 +56,28 @@ describe("UI operation collection context", () => {
       }
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
+  it.effect(
+    "takes an Office session only in its own context, and never the state of a switch",
+    () =>
+      Effect.gen(function* () {
+        const f = fixture();
+        const ui = makeAnalyticsUiAdapter(f.service, { available: true });
+        const collectionContext = (yield* ui.status).collectionContext;
+        const event = {
+          name: "office.session.ended",
+          properties: { app: "word", actions: ["bold"], actionVia: ["menu"], actionCounts: [2] },
+        };
+        expect((yield* ui.record(event)).accepted).toBe(false);
+        expect((yield* ui.record({ ...event, collectionContext: "stale" })).accepted).toBe(false);
+        expect((yield* ui.record({ ...event, collectionContext })).accepted).toBe(true);
+        const forged = {
+          name: "office.switch.observed",
+          properties: { app: "word", enabled: true },
+        };
+        expect((yield* ui.record({ ...forged, collectionContext })).accepted).toBe(false);
+        expect(f.events).toEqual([event]);
+      }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
   it.effect("fences all voice stages across a server restart without exporting the context", () =>
     Effect.gen(function* () {
       const f = fixture();

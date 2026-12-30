@@ -8,6 +8,7 @@ import {
   fileCopyNotice,
   saveEnvironmentFileCopy,
 } from "~/scient/fileOpening/saveEnvironmentFileCopy";
+import { officeLeftFor } from "~/scient/office/officeAnalytics";
 import { assetEnvironment } from "~/state/assets";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -85,7 +86,11 @@ export function useScientFileReadRecovery({
       createAssetUrl: createCopyUrl,
     })
       .then(
-        (result) => fileCopyNotice(result, messages),
+        (result) => {
+          if (["saved", "download-started"].includes(result._tag) && relativePath !== null)
+            officeLeftFor(environmentId, cwd, relativePath, "copy");
+          return fileCopyNotice(result, messages);
+        },
         // The desktop shell or browser refused before any result existed.
         () => fileCopyNotice({ _tag: "failed", reason: "write-failed" }, messages),
       )

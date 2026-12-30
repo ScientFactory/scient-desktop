@@ -428,6 +428,7 @@ Many defaults include `!terminalFocus` so they do not intercept terminal input.
 Keep that condition when remapping them if you want the same behavior.
 `sidebar.toggle` never takes a Ctrl chord from a focused terminal, so tmux's `Ctrl+B`
 prefix reaches it. On macOS, `Cmd+B` still toggles the sidebar there.
+While you edit the text of a Word document, `mod+b`, `mod+i` and `mod+u` format it instead.
 
 ## Find on a browser page
 

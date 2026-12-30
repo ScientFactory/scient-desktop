@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./office": {
+      "types": "./src/officeEvents.ts",
+      "import": "./src/officeEvents.ts"
+    },
     "./worker": {
       "types": "./src/workerRuntime.ts",
       "import": "./src/workerRuntime.ts"

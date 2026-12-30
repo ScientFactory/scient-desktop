@@ -114,6 +114,7 @@ import * as ScientAnalytics from "./telemetry/ScientAnalytics.ts";
 import * as CredentialAnalytics from "./telemetry/CredentialAnalytics.ts";
 import * as AccountCredentialAnalytics from "./telemetry/AccountCredentialAnalytics.ts";
 import * as CredentialInventories from "./telemetry/CredentialInventories.ts";
+import * as OfficeSwitchAnalytics from "./telemetry/OfficeSwitchAnalytics.ts"; // SCIENT-FORK
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -1275,6 +1276,8 @@ export const layerMakeRoutes = Layer.mergeAll(
     AccountCredentialAnalytics.layer,
     CredentialInventories.layer,
     // SCIENT-FORK:END
+    // SCIENT-FORK: who has the Word, PowerPoint and Excel editors switched on.
+    OfficeSwitchAnalytics.layer,
     // SCIENT-FORK:START — generated-image temp files a crash left behind.
     generatedImageTempSweepLayer,
     // SCIENT-FORK:END

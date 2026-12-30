@@ -18,6 +18,8 @@ import {
   workspaceResolverForTest,
   workspaceScopeForTest,
 } from "../projectScope/WorkspaceBindingTestUtils.ts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { inspectionHint, viewWord } from "../../mcp/toolkits/office/view.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import * as DocumentBroker from "../documents/DocumentHostBroker.ts";
@@ -56,6 +58,11 @@ import {
   startJournal,
 } from "./officeJournal.ts";
 import * as OfficeStore from "./OfficeStore.ts";
+import {
+  noteToolFailure,
+  type ToolFailureFacts,
+  ToolFailureNote,
+} from "../../telemetry/ScientMcpAnalytics.ts";
 
 /** The editor that Scient's page uses, without a page. The server has no types for the rest of it. */
 interface Editor {
@@ -214,6 +221,7 @@ const windowOn = Effect.fn("windowOn")(function* (
   const authors: string[] = [];
   /** What the server says does not arrive. */
   const hears = { nothing: false };
+  const events: OfficeEvent[] = [];
   let line: Fiber.Fiber<void, unknown> | null = null;
   const work = yield* Queue.unbounded<Effect.Effect<void>>();
   const connect: Effect.Effect<void> = Stream.suspend(() =>
@@ -221,6 +229,7 @@ const windowOn = Effect.fn("windowOn")(function* (
   ).pipe(
     Stream.runForEach((event) =>
       Effect.sync(() => {
+        events.push(event);
         if (event._tag === "opened") authors.push(event.author);
         // Nobody hears an answer that the disk does not have.
         if ("seq" in event)
@@ -264,7 +273,7 @@ const windowOn = Effect.fn("windowOn")(function* (
     ),
   );
   yield* whenVisible(editor, () => editor.client.view().version !== null);
-  return { editor, authors, shelf, connect, cut, hears };
+  return { editor, authors, shelf, connect, cut, hears, events };
 });
 // The browser's turn uses Date for typing activity. Simulate a pause after
 // acknowledgement without replacing the server's timers or its filesystem.
@@ -1723,13 +1732,14 @@ describe("Word file identity", () => {
           NodeFS.symlinkSync(copies, papers);
           editor.client.save();
           yield* until(() => editor.client.view().status?.saveProblem !== undefined);
-          expect(editor.client.view().status?.saved).toBe(false);
+          expect(editor.client.view().status).toMatchObject({ saved: false, problem: "moved" });
           // Once it is back, they go in.
           NodeFS.unlinkSync(papers);
           NodeFS.renameSync(moved, papers);
           editor.client.save();
           yield* until(() => editor.client.view().status?.saved === true);
-          expect(editor.client.view().status?.saveProblem).toBeUndefined();
+          expect(editor.client.view().status).not.toHaveProperty("problem");
+          expect(editor.client.view().status?.saveMs).toBeGreaterThanOrEqual(0);
         }).pipe(Effect.scoped),
       );
       expect([papers, copies].map((folder) => textIn(NodePath.join(folder, "a.docx")))).toEqual([
@@ -1785,6 +1795,7 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
   on: Fixture,
   store: Store,
   project = "test",
+  settings: Partial<ServerSettings> = {},
 ) {
   const resolver = workspaceResolverForTest(
     new Map([[on.cwd, { projectId: project, scope: workspaceScopeForTest(project, on.cwd) }]]),
@@ -1805,6 +1816,7 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
       Effect.map((items) => items.at(-1)!.encodedResult),
       Effect.provide(broker),
       Effect.provideService(OfficeStore.OfficeStore, store),
+      Effect.provide(ServerSettingsService.layerTest(settings)),
       Effect.provideService(WorkspaceBindingResolver, resolver),
       Effect.provideService(AgentInvocationContext, {
         environmentId: workspace.binding.environmentId,
@@ -1816,6 +1828,141 @@ const wordToolsFor = Effect.fn("wordToolsFor")(function* (
         workspace,
       }),
     );
+});
+
+describe("Word save status", () => {
+  it.live("says the file is behind before it answers the edit", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      NodeFS.writeFileSync(on.file, smallFile(["Dose"]));
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const { editor, events } = yield* windowOn(on, store, "ada");
+          yield* until(() => editor.client.view().status?.saved === true);
+          events.length = 0;
+          editor.type(0, "X");
+          yield* until(() => events.some(({ _tag }) => _tag === "answers"));
+          yield* until(() => textIn(on.file).includes("X"));
+          const isBehind = (event: OfficeEvent) => event._tag === "status" && !event.status.saved;
+          const holdsEdit = (event: OfficeEvent) =>
+            event._tag === "answers" && event.entries.some((entry) => entry.includes("effects"));
+          expect(events.findIndex(isBehind)).toBeGreaterThanOrEqual(0);
+          expect(events.findIndex(isBehind)).toBeLessThan(events.findIndex(holdsEdit));
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
+});
+
+describe("Word tools in usage reports", () => {
+  it.live(
+    "names why an edit was refused, and an edit the file does not have, without its text",
+    () =>
+      Effect.gen(function* () {
+        const on = yield* fixture;
+        const path = NodePath.basename(on.file);
+        NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg and 10 ml"]));
+        let locked = false;
+        const refuseWrite = () =>
+          locked
+            ? Effect.fail(
+                new WorkspaceFileSystem.WorkspaceFileSystemOperationError({
+                  workspaceRoot: on.cwd,
+                  relativePath: path,
+                  resolvedPath: on.file,
+                  operationPath: on.file,
+                  operation: "atomic-write-file",
+                  cause: new Error("file locked"),
+                }),
+              )
+            : Effect.void;
+        yield* serve(
+          on,
+          (store) =>
+            Effect.gen(function* () {
+              const word = yield* wordToolsFor(on, store);
+              const off = yield* wordToolsFor(on, store, "test", { wordEditingEnabled: false });
+              const paragraph = readWord(NodeFS.readFileSync(on.file))[0]!.id;
+              const facts = (
+                tools: typeof word,
+                edit: { readonly old: string; readonly new: string },
+              ) => {
+                const note: ToolFailureFacts = {};
+                return tools("scient_word_edit", { path, paragraph, ...edit }).pipe(
+                  Effect.asVoid,
+                  Effect.catch(noteToolFailure),
+                  Effect.provideService(ToolFailureNote, note),
+                  Effect.as(note),
+                );
+              };
+              const stale = yield* facts(word, { old: "10 mg", new: "12 mg" });
+              yield* word("scient_word_read", { path });
+              const ambiguous = yield* facts(word, { old: "10", new: "12" });
+              const missing = yield* facts(word, { old: "SECRET", new: "12" });
+              expect([
+                stale,
+                ambiguous,
+                missing,
+                yield* facts(off, { old: "10 mg", new: "12 mg" }),
+              ]).toEqual(
+                [
+                  ["word_stale", "input"],
+                  ["word_quote_ambiguous", "input"],
+                  ["word_quote_missing", "input"],
+                  ["word_editing_off", "environment"],
+                ].map(([failureClass, failureOwner]) => ({
+                  tag: "ScientOfficeToolError",
+                  failureClass,
+                  failureOwner,
+                })),
+              );
+              expect(yield* facts(word, { old: "10 mg", new: "12 mg" })).toEqual({});
+              locked = true;
+              const unsaved = yield* facts(word, { old: "12 mg", new: "14 mg" });
+              expect(unsaved).toEqual({ failureClass: "word_not_saved" });
+            }).pipe(Effect.scoped),
+          Effect.suspend(refuseWrite),
+        );
+      }),
+  );
+});
+
+describe("Word editing turned off", () => {
+  it.live("refuses an agent's edit and undo, still reads, and changes nothing in the file", () =>
+    Effect.gen(function* () {
+      const on = yield* fixture;
+      const path = NodePath.basename(on.file);
+      NodeFS.writeFileSync(on.file, smallFile(["Dose 10 mg"]));
+      yield* serve(on, (store) =>
+        Effect.gen(function* () {
+          const allowed = yield* wordToolsFor(on, store);
+          const off = yield* wordToolsFor(on, store, "test", { wordEditingEnabled: false });
+          const paragraph = readWord(NodeFS.readFileSync(on.file))[0]!.id;
+          yield* allowed("scient_word_read", { path });
+          const edited = yield* allowed("scient_word_edit", {
+            path,
+            paragraph,
+            old: "10",
+            new: "12",
+          });
+          expect(textIn(on.file)).toBe("Dose 12 mg");
+          const { edit } = yield* decodeEditReceipt(edited);
+          const before = NodeFS.readFileSync(on.file);
+          expect(yield* off("scient_word_read", { path })).toMatchObject({
+            paragraphs: [{ text: "Dose 12 mg" }],
+          });
+          for (const request of [
+            off("scient_word_edit", { path, paragraph, old: "12", new: "14" }),
+            off("scient_word_undo", { path, edit }),
+          ])
+            expect(yield* Effect.flip(Effect.asVoid(request))).toMatchObject({
+              message: expect.stringMatching(/This request changed nothing.*earlier request may/u),
+            });
+          expect(NodeFS.readFileSync(on.file)).toEqual(before);
+        }).pipe(Effect.scoped),
+      );
+    }),
+  );
 });
 
 describe("Word selection edits", () => {

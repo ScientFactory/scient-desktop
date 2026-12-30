@@ -113,7 +113,7 @@ function record(job: VoiceJob, event: ScientAnalyticsUiEvent): void {
             ? event.properties.stage === "preparing"
               ? "preparing"
               : "empty"
-            : (event.properties.failureClass ?? event.properties.stage ?? "unknown"),
+            : String(event.properties.failureClass ?? event.properties.stage ?? "unknown"),
         elapsedMs: elapsed(d.start),
       });
     }

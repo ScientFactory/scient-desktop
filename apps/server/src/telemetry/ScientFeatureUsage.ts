@@ -296,6 +296,9 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "scient_latex_build",
   "scient_pdf_build",
   "scient_document_export",
+  // Edits in Scient's Word editor. The editor that shows them records nothing for them.
+  "scient_word_edit",
+  "scient_word_undo",
   "scient_overleaf_connect",
   "scient_overleaf_sync",
   "scient_overleaf_undo",

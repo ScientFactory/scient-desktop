@@ -3,7 +3,7 @@ import type { EditorModule } from "@docx-editor.dev/core/contracts/modules";
 
 import { type Entry, isChange, wordVersion } from "../ordered/change.ts";
 import type { WordDraft } from "../ordered/drafts.ts";
-import type { HandledEditor } from "../ordered/hands.ts";
+import type { Acted, HandledEditor } from "../ordered/hands.ts";
 import { type Said, WordLine } from "../ordered/line.ts";
 import { OrderedSession, type Whereabouts } from "../ordered/session.ts";
 import { WordTree } from "../ordered/tree.ts";
@@ -30,6 +30,9 @@ export type WordEvent =
 export interface WordStatus {
   readonly saved: boolean;
   readonly saveProblem?: string | undefined;
+  /** The kind of `saveProblem`, and how long the last write took: for usage reports. */
+  readonly problem?: string | undefined;
+  readonly saveMs?: number | undefined;
   readonly recoveryWarning?: boolean;
   readonly notAdded: number;
 }
@@ -99,7 +102,7 @@ export interface WordView {
   readonly opened: OpenedWord | null;
   readonly status: WordStatus | null;
   readonly drafts: ReadonlyArray<WordDraft>;
-  /** Something is on its way that the server has not taken yet, or waits and is on no card. */
+  /** Something is on its way that the server has not taken yet, or waits for the turn. */
   readonly isWaiting: boolean;
   /** Whether what is not in the document yet would still be there after a crash. */
   readonly isKept: boolean;
@@ -108,6 +111,8 @@ export interface WordView {
   /** An older Scient kept an edit that cannot be shown here. It stays in storage. */
   readonly hasUnread: boolean;
   readonly problem: string | null;
+  /** The kind of `problem`, where that is known. */
+  readonly problemCode?: string | undefined;
 }
 
 export interface WordClientOptions {
@@ -119,11 +124,18 @@ export interface WordClientOptions {
   readonly again: () => void;
   /** An edit was not made. What they wrote with it is a draft. */
   readonly onBlocked?: (why: Blocked) => void;
+  /** They gave a command. */
+  readonly onAct?: (acted: Acted) => void;
+  /** Something they did is in the document that shows. */
+  readonly onEdit?: () => void;
 }
 
 const bytesOf = (text: string) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 const parse = (entries: ReadonlyArray<string>) => entries.map((each) => JSON.parse(each) as Entry);
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+/** With the comment that was being written, which no document has. */
+const withUnsent = ({ unsent }: OrderedSession, left: WordLeft): WordLeft =>
+  unsent === null ? left : { ...left, drafts: [...left.drafts, unsent] };
 const AGAIN_MS = 1000;
 /** Text that stays out of the document for longer than this should be in storage. */
 const UNKEPT_MS = 1000;
@@ -188,11 +200,11 @@ export class WordClient {
   };
   #show(more: Partial<WordView> = {}) {
     const opened = more.opened ?? this.#view.opened;
-    const { window, isWaiting = false } = opened?.session ?? {};
+    const { window, hasUndone = false } = opened?.session ?? {};
     const next: WordView = {
       ...this.#view,
       version: window && opened ? wordVersion(opened.documentId, window.lastChange) : null,
-      ...(window && { drafts: window.drafts, isWaiting: isWaiting || window.pending.length > 0 }),
+      ...(window && { drafts: window.drafts, isWaiting: hasUndone || window.pending.length > 0 }),
       ...more,
     };
     const keys = Object.keys(next) as Array<keyof WordView>;
@@ -250,6 +262,9 @@ export class WordClient {
   }
   #opened(event: Extract<WordEvent, { readonly _tag: "opened" }>) {
     this.lost();
+    // What was on its way may be in the document now and not in the file. The next status tells.
+    const { isWaiting, status } = this.#view;
+    if (isWaiting && status !== null) this.#show({ status: { ...status, saved: false } });
     const { documentId, window, author } = event;
     if (event.file !== undefined) {
       this.#panel = undefined;
@@ -259,7 +274,7 @@ export class WordClient {
       try {
         opening = openWord(file);
       } catch (cause) {
-        return this.#show({ problem: describe(cause) });
+        return this.#show({ problem: describe(cause), problemCode: "unreadable" });
       }
       const old = this.#view.opened;
       const before = { window: this.#window, letGo: this.#letGo };
@@ -302,7 +317,7 @@ export class WordClient {
         this.#show({ opened: now, problem: null, refused });
       };
       if (old !== null) {
-        const left = elsewhere(old.session.left());
+        const left = elsewhere(withUnsent(old.session, old.session.left()));
         old.session.destroy();
         start([left], [...this.#taken, before]);
       } else {
@@ -350,6 +365,7 @@ export class WordClient {
         this.#show({ refused: null });
         changed();
         line.send(change);
+        this.#options.onEdit?.();
       },
       say: line.say,
       tell: (at) => {
@@ -362,6 +378,7 @@ export class WordClient {
         if (why.isKept !== true) this.#show({ refused: why.isStale ? "stale" : "other" });
         this.#options.onBlocked?.(why);
       },
+      onAct: this.#options.onAct,
     });
   }
   #ready() {
@@ -381,8 +398,9 @@ export class WordClient {
   dismissUnread = () => this.#show({ hasUnread: false });
   /** What this window would leave if it closed now. */
   #keep() {
-    const left = this.#view.opened?.session.kept();
-    if (left !== undefined) this.#shelve(left);
+    const session = this.#view.opened?.session;
+    const left = session?.kept();
+    if (session !== undefined && left !== undefined) this.#shelve(withUnsent(session, left));
   }
   #shelve(left: WordLeft) {
     const isEmpty = left.waiting.length + left.drafts.length === 0 && left.isLost !== true;
@@ -464,9 +482,9 @@ export class WordClient {
     this.#others.clear();
   }
   /** It could not connect. It goes on trying. */
-  fail(problem: string) {
+  fail(problem: string, problemCode?: string) {
     this.lost();
-    this.#show({ problem });
+    this.#show({ problem, problemCode });
   }
   close() {
     const { opened } = this.#view;
@@ -474,7 +492,7 @@ export class WordClient {
     this.#isClosed = true;
     // Letters that wait for the turn are drafts in this, and so is what was taken over.
     this.#isReady = true;
-    if (opened !== null) this.#shelve(opened.session.left());
+    if (opened !== null) this.#shelve(withUnsent(opened.session, opened.session.left()));
     // The server takes the last letters for a moment after the window is gone.
     const [documentId, said, before] = [this.#documentId, this.#said.splice(0), this.#sending];
     if (documentId !== null && said.length > 0)

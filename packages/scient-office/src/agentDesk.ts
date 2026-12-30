@@ -8,6 +8,7 @@ import {
 import type { OfficeActor, OfficeDocument, OfficeEditor } from "./officeDocument.ts";
 import { type ParagraphMarks, marksBetween } from "./word/marks.ts";
 import { textAndReview, type WordParagraph } from "./word/read.ts";
+import { EditRefused } from "./refusal.ts";
 
 /** What came of one command. */
 export interface AgentDone {
@@ -139,7 +140,8 @@ export class AgentDesk {
         this.#did(document, documentId, before, { edit: null, changed }),
       );
       if (done === null)
-        throw new Error(
+        throw new EditRefused(
+          "undo",
           "This edit cannot be taken back alone. Check the edit ID and owner, then reread the affected paragraphs before making a correction.",
         );
       // Asked for once more, it is another edit.

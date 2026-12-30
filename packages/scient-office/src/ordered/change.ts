@@ -69,9 +69,17 @@ export const wordVersion = (documentId: string, lastChange: string) =>
   `${documentId}:${lastChange || "0"}`;
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- plain code, caught in the tree.
-export class NotApplicable extends Error {}
-export const refuse = (why: string): never => {
-  throw new NotApplicable(why);
+export class NotApplicable extends Error {
+  readonly kind: RefusalKind;
+  constructor(why: string, kind: RefusalKind = "would-damage") {
+    super(why);
+    this.kind = kind;
+  }
+}
+/** What stood in the way of an edit, as one closed word. Usage reports count these. */
+export type RefusalKind = "would-damage" | "other-suggestion" | "waiting";
+export const refuse = (why: string, kind?: RefusalKind): never => {
+  throw new NotApplicable(why, kind);
 };
 
 /** Bytes as they go over the wire. */

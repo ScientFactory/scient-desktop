@@ -3,6 +3,7 @@ import type { OfficeStep } from "./merge.ts";
 import { textHunks } from "./merge.ts";
 import { type OfficeChange, type OfficeEditor, refuseOverlaps } from "./officeDocument.ts";
 import { OBJECT, paragraphContent, textAndReview, type WordParagraph } from "./word/read.ts";
+import { EditRefused } from "./refusal.ts";
 
 export interface OfficeAgentEditOptions {
   readonly author: string;
@@ -87,10 +88,16 @@ export function applySelectionEdit(
   const { from, to, text } = selection;
   const [p, other] = editor.read().filter(({ id }) => id === from.paragraph);
   if (!p || other || !canReplaceSelection(p, selection))
-    throw new Error("This request made no new edit. The selected text cannot be replaced here.");
+    throw new EditRefused(
+      "selection",
+      "This request made no new edit. The selected text cannot be replaced here.",
+    );
   if (replacement === text) return { edit: null, changed: [] };
   if (/[\r\n\uFFFC\p{Surrogate}]/u.test(replacement))
-    throw new Error("This request made no new edit. Use plain text within one paragraph.");
+    throw new EditRefused(
+      "characters",
+      "This request made no new edit. Use plain text within one paragraph.",
+    );
   const expected = p.text.slice(0, from.offset) + replacement + p.text.slice(to.offset);
   const edit = editor.edit(replaceAt(p.id, from.offset, text, replacement), {
     author: "Scient agent",
@@ -163,9 +170,10 @@ export function applyAgentEdits(
   const paragraphOf = (id: string) => {
     const paragraph = paragraphs.get(id);
     if (paragraph === undefined)
-      throw new Error(`Paragraph ${id} is not in the document. Read it again.`);
+      throw new EditRefused("not-there", `Paragraph ${id} is not in the document. Read it again.`);
     if (targets.has(id) && paragraph.story !== "body")
-      throw new Error(
+      throw new EditRefused(
+        "read-only-part",
         `Paragraph ${id} is in ${paragraph.story}. The live agent tools can only edit the document body.`,
       );
     return paragraph;
@@ -182,23 +190,30 @@ export function applyAgentEdits(
     ];
   });
   if (stale.length > 0)
-    throw new Error(
+    throw new EditRefused(
+      "stale",
       `Nothing was changed. ${stale.join("\n")}\nReread with scient_word_read and recheck any claims against the latest text before retrying.`,
     );
   const find = (id: string, quote: string, occurrence?: number) => {
     const { text } = paragraphOf(id);
     if (occurrence !== undefined && (!Number.isSafeInteger(occurrence) || occurrence < 1 || !quote))
-      throw new Error("Choose a positive occurrence of a nonempty quote.");
+      throw new EditRefused("invalid", "Choose a positive occurrence of a nonempty quote.");
     let start = text.indexOf(quote);
     for (let n = 1; n < (occurrence ?? 1) && start >= 0; n++)
       start = text.indexOf(quote, start + quote.length);
-    if (start < 0) throw new Error(`Paragraph ${id} now reads: ${text}`);
+    if (start < 0) throw new EditRefused("quote-missing", `Paragraph ${id} now reads: ${text}`);
     if (occurrence === undefined && quote !== text && text.includes(quote, start + 1))
-      throw new Error(`"${quote}" occurs more than once in paragraph ${id}. Quote more of it.`);
+      throw new EditRefused(
+        "quote-ambiguous",
+        `"${quote}" occurs more than once in paragraph ${id}. Quote more of it.`,
+      );
     const end = start + quote.length;
     const cut = numberAcross(text, start) ?? numberAcross(text, end);
     if (cut !== null)
-      throw new Error(`"${quote}" is only a part of ${cut} in paragraph ${id}. Quote all of it.`);
+      throw new EditRefused(
+        "quote-cut",
+        `"${quote}" is only a part of ${cut} in paragraph ${id}. Quote all of it.`,
+      );
     return { paragraph: id, start, end };
   };
   // Two replacements by all they quote, not only by the words that change.
@@ -214,7 +229,10 @@ export function applyAgentEdits(
     switch (edit.op) {
       case "review":
         if (edits.length !== 1 || options.suggest)
-          throw new Error("Accept or reject one suggestion in a separate command without suggest.");
+          throw new EditRefused(
+            "invalid",
+            "Accept or reject one suggestion in a separate command without suggest.",
+          );
         return [];
       case "replace": {
         const at = find(edit.paragraph, edit.old, edit.occurrence);
@@ -239,17 +257,23 @@ export function applyAgentEdits(
             (entry) => entry.id === edit.commentId && entry.parentId === undefined,
           )
         )
-          throw new Error("Read the paragraph again and use the root comment ID of its thread.");
+          throw new EditRefused(
+            "not-there",
+            "Read the paragraph again and use the root comment ID of its thread.",
+          );
         return [edit];
       case "insertBlocks": {
         const { paragraph, at, blocks } = edit;
-        if (!blocks.length) throw new Error("Provide at least one block.");
+        if (!blocks.length) throw new EditRefused("invalid", "Provide at least one block.");
         const batch: OfficeChange[] = [];
         let group: { style?: string | undefined; text: string[] } | undefined;
         for (const block of blocks) {
           if (block.kind === "table") {
             if (options.suggest || paragraphOf(paragraph).cell)
-              throw new Error("Insert a table outside other tables, without suggest.");
+              throw new EditRefused(
+                "table",
+                "Insert a table outside other tables, without suggest.",
+              );
             group = undefined;
             batch.push({ op: "table", paragraph, at, rows: block.rows });
           } else {
@@ -268,7 +292,8 @@ export function applyAgentEdits(
         const { bold, italic, underline } = edit;
         const at = find(edit.paragraph, edit.text, edit.occurrence);
         if (overlapsSuggestion(paragraphOf(edit.paragraph), at.start, at.end, "format"))
-          throw new Error(
+          throw new EditRefused(
+            "pending-suggestion",
             "Accept or reject the pending suggestion before formatting it, or comment on it.",
           );
         return [{ op: "format", ...at, bold, italic, underline }];
