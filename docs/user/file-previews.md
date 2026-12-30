@@ -60,8 +60,9 @@ replace. Turn on **Settings → Labs → Excel editing**, then open a project `.
 
 Type, paste, fill and undo as in Excel, then choose **Save**. Scient writes to the same file.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
-off. If they can't be stored there, the workbook stays open and says so. To go on with them, choose **Recover edits**, or open the file again. If the file changed in
-the meantime, Scient asks whether to keep or discard them.
+off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays
+open and says so. To go on with stored edits, choose **Recover edits**, or open the file again. If
+the file changed in the meantime, Scient asks whether to keep or discard them.
 
 Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
 out the next time you open the workbook there. New column widths aren't saved. Formulas that fill
@@ -286,8 +287,8 @@ not yet relocate an already open file automatically.
 Open a project Word file (`.docx`) to edit it in the side panel. Changes save automatically.
 To only read it, choose **Read** in the file header. Word files then open in the reader until you
 choose **Edit**. To turn editing off, use **Settings → Labs → Word editing** or **PowerPoint
-editing**. Files still open in the reader. Agents can read Word files but cannot change them with
-Scient's Word editor.
+editing**. Files still open in the reader. A document that is open for editing closes once its
+changes are safe. Agents can read Word files but cannot change them with Scient's Word editor.
 
 Beside the filename, choose **Editing**, **Suggesting** or **Viewing**. The speech bubble
 shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scroll to zoom.

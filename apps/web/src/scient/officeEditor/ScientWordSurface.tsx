@@ -14,13 +14,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { Ruler } from "lucide-react";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { observeResize } from "~/lib/observeResize";
@@ -28,7 +29,7 @@ import { randomUUID } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { documentCache } from "../documentCache/documentCache";
-import { useShelfPlace } from "../documentShelf/ScientDocumentShelf";
+import { useShelfHidden, useShelfPlace } from "../documentShelf/ScientDocumentShelf";
 import { FileNotice } from "../fileSurfaces/FileNotice";
 import { OfficeModeButton } from "../office/OfficeModeButton";
 import { joinOffice, officeAgain, officeLine, officeSend } from "./officeAtoms";
@@ -265,6 +266,52 @@ export function useWordNavigation() {
   };
 }
 
+/**
+ * Registers pending Word edits with the panel's rename and departure guards until saved or
+ * unmounted. It does so anew when the view hides or shows, as the panel ignores a left editor.
+ */
+export function usePendingWord(pending: boolean, onChange: (pending: boolean) => void) {
+  const hidden = useShelfHidden();
+  const where = pending ? (hidden ? "hidden" : "shown") : null;
+  const announce = useEffectEvent(onChange);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the panel's guards are told by the view that holds the edits.
+  useEffect(() => {
+    if (where === null) return;
+    announce(true);
+    return () => announce(false);
+  }, [where]);
+}
+
+/**
+ * The live connection belongs to this view alone. Keeps it under the reader cache's eviction
+ * limits while hidden, and never reuses it for another view or thread. The returned function says
+ * whether a comment is being written: it is only in this view, which then stays however many
+ * documents are opened after it.
+ */
+export function useKeptWord(clientId: string, file: Uint8Array | undefined) {
+  const place = useShelfPlace();
+  const hasUnsentComment = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shelf owns a cache lease for the lifetime of this opened document.
+  useEffect(() => {
+    if (!place || !file) return;
+    const lease = documentCache.acquire(`word-editor:${clientId}`, async () => file.byteLength, {
+      size: (bytes) => bytes * 2 + 1024 * 1024,
+      dispose: () => {},
+    });
+    const leave = place.keep({
+      hide: (evict, viewBytes) => hasUnsentComment.current || lease.park(evict, viewBytes),
+      show: lease.unpark,
+    });
+    return () => {
+      leave();
+      lease.release({ discard: true });
+    };
+  }, [clientId, file, place]);
+  return useStableCallback((isUnsent: boolean) => {
+    hasUnsentComment.current = isUnsent;
+  });
+}
+
 function WordEditor(props: {
   readonly address: Address;
   readonly clientId: string;
@@ -283,35 +330,10 @@ function WordEditor(props: {
   const { opened, status, drafts, isWaiting, isKept, refused, hasUnread, problem } =
     useSyncExternalStore(word.subscribe, word.view);
   useAtomMount(officeLine({ environmentId, input: { cwd, path, clientId } }));
-  const pending = isWaiting || drafts.length > 0 || status?.saved === false;
-  const announce = useEffectEvent((value: boolean) => address.onPendingChange(path, value));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register pending Word edits with the panel's rename and departure guards until saved or unmounted.
-  useEffect(() => {
-    if (!pending) return;
-    announce(true);
-    return () => announce(false);
-  }, [pending]);
-
-  // The live connection belongs to this view alone. Keep it under the reader cache's
-  // eviction limits while hidden, and never reuse it for another view or thread.
-  const place = useShelfPlace();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the shelf owns a cache lease for the lifetime of this opened document.
-  useEffect(() => {
-    if (!place || !opened) return;
-    const lease = documentCache.acquire(
-      `word-editor:${clientId}`,
-      async () => opened.file.byteLength,
-      {
-        size: (bytes) => bytes * 2 + 1024 * 1024,
-        dispose: () => {},
-      },
-    );
-    const leave = place.keep({ hide: lease.park, show: lease.unpark });
-    return () => {
-      leave();
-      lease.release({ discard: true });
-    };
-  }, [clientId, opened, place]);
+  // A document that never opened here holds nothing of this window.
+  const pending = opened !== null && (isWaiting || drafts.length > 0 || status?.saved === false);
+  usePendingWord(pending, (value) => address.onPendingChange(path, value));
+  const noteUnsentComment = useKeptWord(clientId, opened?.file);
   const [dismissedRecovery, setDismissedRecovery] = useState<string | null>(null);
   const recovery = status?.recoveryWarning && !problem;
   const notice =
@@ -429,7 +451,11 @@ function WordEditor(props: {
               </>
             )}
           >
-            <WordReviewCards session={opened.session} drafts={drafts} />
+            <WordReviewCards
+              session={opened.session}
+              drafts={drafts}
+              onUnsent={noteUnsentComment}
+            />
           </DocxEditor>
         </div>
       </div>

@@ -217,12 +217,20 @@ function CommentForm(props: {
   readonly problem: string | null;
   readonly onSubmit: (text: string) => void;
   readonly onClose: () => void;
+  readonly onUnsent: ((isUnsent: boolean) => void) | undefined;
 }) {
-  const { quote, problem, onSubmit, onClose } = props;
+  const { quote, problem, onSubmit, onClose, onUnsent } = props;
   const gt = useGT();
   const [text, setText] = useState("");
+  const isUnsent = text.trim() !== "";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the document's view that text is only here, until it is sent or given up.
+  useEffect(() => {
+    if (!isUnsent) return;
+    onUnsent?.(true);
+    return () => onUnsent?.(false);
+  }, [isUnsent, onUnsent]);
   const submit = () => {
-    if (text.trim() !== "") onSubmit(text);
+    if (isUnsent) onSubmit(text);
   };
   return (
     <form
@@ -261,7 +269,7 @@ function CommentForm(props: {
       )}
       <div className="flex justify-end gap-1">
         <Button size="xs" variant="ghost" onClick={onClose}>{gt`Cancel`}</Button>
-        <Button size="xs" type="submit" disabled={text.trim() === ""}>{gt`Comment`}</Button>
+        <Button size="xs" type="submit" disabled={!isUnsent}>{gt`Comment`}</Button>
       </div>
     </form>
   );
@@ -356,8 +364,10 @@ function DraftBody(props: { readonly draft: WordDraft; readonly onDiscard: () =>
 export function WordReviewCards(props: {
   readonly session: OrderedSession;
   readonly drafts: ReadonlyArray<WordDraft>;
+  /** Whether a comment is typed that was not sent. It is nowhere else. */
+  readonly onUnsent?: (isUnsent: boolean) => void;
 }) {
-  const { session, drafts } = props;
+  const { session, drafts, onUnsent } = props;
   const gt = useGT();
   const editor = useDocxEditor();
   const rail = useContext(ReviewRailContext);
@@ -528,6 +538,7 @@ export function WordReviewCards(props: {
                 else setDraft({ ...draft!, failed: true });
               }}
               onClose={closeDraft}
+              onUnsent={onUnsent}
             />,
           );
         if (!isCard(key))
@@ -570,6 +581,7 @@ export function WordReviewCards(props: {
                   else setReplying({ key, failed: true });
                 }}
                 onClose={closeReply}
+                onUnsent={onUnsent}
               />
             ) : key === active ? (
               <div className="flex">
