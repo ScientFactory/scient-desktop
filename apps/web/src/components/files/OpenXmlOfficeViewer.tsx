@@ -136,7 +136,8 @@ export default function OfficeViewer(
   const [opened, setOpened] = useState<OfficeDocument>();
   const identity = use(DocumentIdentityContext);
   // Only a workbook that may be edited brings the file's own bytes along.
-  const editable = use(SheetEditContext) !== null;
+  const sheetEditor = use(SheetEditContext);
+  const editable = sheetEditor !== null;
   const cacheKey =
     identity === null ? null : JSON.stringify(["office", props.kind, identity, editable]);
   const failed = useRef(false);
@@ -148,12 +149,15 @@ export default function OfficeViewer(
   const [limited, setLimited] = useState(false);
   const showLimited = useStableCallback(() => setLimited(true));
   // SCIENT-FORK:START — how opening the file went, for usage reports.
-  const reading = useOfficeReading(props.kind);
+  const reading = useOfficeReading(editable ? null : props.kind);
   const { start, waits, failed: readingFailed, left } = reading;
   const wasKept = useRef(false);
   const showDetails = useStableCallback((text: string) => {
     setDetails(text);
     const prepared = opened?.prepared;
+    // Unlocked with a password, a workbook is only shown.
+    if (sheetEditor && prepared && !prepared.originalOfficeBytes)
+      sheetEditor.onFailed?.({ code: "protected" });
     reading.ready({
       bytes: prepared && (prepared.originalOfficeBytes ?? prepared.bytes),
       fileBytes: prepared?.fileBytes,
@@ -162,10 +166,12 @@ export default function OfficeViewer(
     });
   });
   // SCIENT-FORK:END
+  const onPassword = useEffectEvent(() => sheetEditor?.onPassword?.()); // SCIENT-FORK
   const fail = useStableCallback((cause: unknown) => {
     // SCIENT-FORK: a failed document goes at once, its engine with it, and is not kept.
     failed.current = true;
     readingFailed(cause);
+    sheetEditor?.onFailed?.(cause);
     lease.current?.release({ discard: true });
     setError(previewErrorText(cause, m(msg("Could not render this Office document.")), m));
   });
@@ -190,6 +196,7 @@ export default function OfficeViewer(
           protectedFile = true;
           if (!current) return;
           waits();
+          onPassword();
           handleLoad();
           setPasswordPrompt({ incorrect, unlock });
         },
@@ -318,7 +325,7 @@ export default function OfficeViewer(
           original={prepared.originalOfficeBytes} // SCIENT-FORK
           limited={limitedNotice} // SCIENT-FORK
           view={prepared.view}
-          onDetails={setDetails}
+          onDetails={showDetails}
           onError={fail}
         />
       ) : (

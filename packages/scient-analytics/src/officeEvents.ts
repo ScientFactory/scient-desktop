@@ -138,6 +138,7 @@ export const OFFICE_REASONS = {
   engine: "scient",
   changed: "environment",
   moved: "environment",
+  "other-window": "environment",
   "read-only": "environment",
   "not-written": "environment",
   "check-failed": "scient",
@@ -172,7 +173,6 @@ export const OFFICE_REASONS = {
   "sheet-edge": "input",
   "copied-cells": "scient",
   formula: "input",
-  "needs-excel": "scient",
   other: "unknown",
 } as const;
 export type OfficeReason = keyof typeof OFFICE_REASONS;

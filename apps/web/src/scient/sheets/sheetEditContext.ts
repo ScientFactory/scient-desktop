@@ -13,6 +13,9 @@ export interface SheetEditHost {
   readonly reload: (resolve: Resolve) => void;
   /** Told which document is open, and null once it closes. */
   readonly onDocument: (document: SheetDocument | null) => void;
+  /** Told that the workbook could not be opened or shown, and that it asks for its password. */
+  readonly onFailed?: (cause: unknown) => void;
+  readonly onPassword?: () => void;
 }
 
 export const SheetEditContext = createContext<SheetEditHost | null>(null);

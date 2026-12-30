@@ -10,6 +10,7 @@ import type { Region } from "./region.ts";
 import {
   type CellCommand,
   refusal,
+  type RefusalWhy,
   type SaveOutcome,
   type SheetCommand,
   type SheetResult,
@@ -103,18 +104,20 @@ export class SheetBook {
   private change(change: FileChange): SheetResult {
     const { now } = this;
     const sheet = now.sheets[change.sheet]?.name ?? "";
-    const refuse = (reason: string, cell = sheet) => refusal([{ cell, reason }]);
+    const refuse = (reason: string, why: RefusalWhy, cell = sheet) =>
+      refusal([{ cell, reason, why }]);
     const place = placeOf(change);
     if (change.kind === "move") {
       const whole = { top: 0, left: 0, bottom: lastRow, right: lastCol };
       if (!now.sheets[place.sheet] || !contains(whole, place.box))
-        return refuse("The sheet has no room for these cells there");
+        return refuse("The sheet has no room for these cells there", "sheet-edge");
       const { row, col } = change.to.at;
       if (place.sheet === change.sheet && row === change.box.top && col === change.box.left)
         return { ok: true, sheet: change.sheet, box: undefined, notes: [] };
-    } else if (!fits(change)) return refuse("The sheet has no such rows or columns");
+    } else if (!fits(change)) return refuse("The sheet has no such rows or columns", "sheet-edge");
     const saved = now.save();
-    if (!saved.ok) return refuse(saved.problems[0]?.what ?? "The workbook cannot be written");
+    if (!saved.ok)
+      return refuse(saved.problems[0]?.what ?? "The workbook cannot be written", "would-damage");
     const sizes = change.kind === "move" ? this.sizes : movedSizes(this.sizes, change);
     let next: SheetSession;
     try {
@@ -129,7 +132,11 @@ export class SheetBook {
       const { obstacle, detail } = error;
       const on = obstacle === "hidden" ? (now.sheets[place.sheet]?.name ?? "") : sheet;
       const named = obstacle === "arrayFormula" || obstacle === "hidden";
-      return refuse(reasons[obstacle], named ? `${on}!${detail}` : sheet);
+      return refuse(
+        reasons[obstacle],
+        obstacleCodes[obstacle] ?? "unsupported",
+        named ? `${on}!${detail}` : sheet,
+      );
     }
     this.forget();
     this.stretches.push({ base: next.base, change, sizes, commands: [], done: 0 });
@@ -293,4 +300,20 @@ const reasons: Readonly<Record<Obstacle, string>> = {
   views: "The sheet has custom views",
   whatIf: "The sheet has a what-if data table",
   xml: "The sheet is linked to XML data",
+};
+const obstacleCodes: Partial<Record<Obstacle, RefusalWhy>> = {
+  arrayFormula: "array-formula",
+  end: "sheet-edge",
+  hidden: "hidden-cells",
+  merged: "merged-cells",
+  picture: "chart",
+  pivotTable: "pivot-table",
+  protected: "locked",
+  queryTable: "table",
+  rule: "conditional-format",
+  table: "table",
+  tableColumn: "table",
+  tableRows: "table",
+  tableRow: "table",
+  whatIf: "array-formula",
 };

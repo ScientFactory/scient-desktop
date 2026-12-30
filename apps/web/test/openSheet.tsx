@@ -6,6 +6,7 @@ import { expect, vi } from "vite-plus/test";
 import Spreadsheet from "~/components/files/office/Spreadsheet";
 import { randomUUID } from "~/lib/utils";
 import { startWorkspaceFocusIn } from "~/lib/workspaceFocus";
+import type { SheetAnalytics } from "~/scient/sheets/sheetAnalytics";
 import { SheetDocument } from "~/scient/sheets/sheetDocument";
 import { SheetEditContext } from "~/scient/sheets/sheetEditContext";
 import { SheetEditor } from "~/scient/sheets/SheetEditor";
@@ -22,6 +23,7 @@ export async function openSheet(
   onError: (error: unknown) => void = (error) => {
     throw error;
   },
+  analytics?: SheetAnalytics,
 ) {
   const rows = Array.from(
     { length: 60 },
@@ -44,6 +46,7 @@ export async function openSheet(
   cleanup.defer(() => panel.remove());
   cleanup.defer(startWorkspaceFocusIn(document));
   let sheet: SheetDocument | null = null;
+  let unfollow: (() => void) | undefined;
   const file = {
     environmentId: EnvironmentId.make("local"),
     cwd: "/project",
@@ -56,11 +59,14 @@ export async function openSheet(
         <SheetEditContext
           value={{
             file,
-            open: (original) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
+            open: (original) =>
+              new SheetDocument(original, file, "ask", vi.fn(), randomUUID, analytics),
             Editor: SheetEditor,
             Toolbar: SheetToolbar,
             reload: vi.fn(),
             onDocument: (opened) => {
+              unfollow?.();
+              unfollow = opened ? analytics?.follow(opened, opened.original, 1) : undefined;
               sheet = opened;
             },
           }}

@@ -723,7 +723,7 @@ function CellEditor(props: {
       fillDown();
     } else if (pressed("x")) {
       done();
-      if (grid.copy()) editing.cutCopied();
+      if (grid.copy("cut")) editing.cutCopied();
     } else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
       // The field takes it, and typing starts with its input event.
       event.stopImmediatePropagation();
@@ -944,6 +944,7 @@ function CellEditor(props: {
             if (!pasted(event.clipboardData).coming) return;
             event.preventDefault();
             setRefused({ at: typing?.at ?? active, reason: stillCopying.reason });
+            editing.pasteRefused(stillCopying);
           }}
         />
       </div>
@@ -1008,8 +1009,10 @@ function CellEditor(props: {
             const clip = pasted(event.clipboardData);
             if (typing && !clip.coming) return;
             event.preventDefault();
-            if (typing) setRefused({ at: typing.at, reason: stillCopying.reason });
-            else void paste(clip);
+            if (typing) {
+              setRefused({ at: typing.at, reason: stillCopying.reason });
+              editing.pasteRefused(stillCopying);
+            } else void paste(clip);
           }}
         />
         {items.length > 0 && !typing ? (

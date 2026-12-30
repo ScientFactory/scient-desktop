@@ -49,6 +49,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
     link.href = URL.createObjectURL(new Blob([bytes]));
     link.download = name.replace(/(?=\.[^.]*$)/, ` (${gt`my edits`})`);
     link.click();
+    editing.tookMine();
     setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
   };
   return (

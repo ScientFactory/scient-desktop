@@ -201,9 +201,31 @@ export interface SheetNote {
   readonly reason?: string;
 }
 
+/** What stood in the way. It says nothing of the workbook, where `reason` can quote it. */
+export type RefusalWhy =
+  | "array-formula"
+  | "changed"
+  | "chart"
+  | "conditional-format"
+  | "copied-cells"
+  | "data-rule"
+  | "engine"
+  | "formula"
+  | "hidden-cells"
+  | "invalid"
+  | "locked"
+  | "merged-cells"
+  | "other"
+  | "pivot-table"
+  | "sheet-edge"
+  | "table"
+  | "unsupported"
+  | "would-damage";
+
 export interface Refusal {
   readonly cell: string;
   readonly reason: string;
+  readonly why: RefusalWhy;
 }
 
 export type SheetResult =
@@ -307,7 +329,8 @@ export interface CellState {
 /** Settled values, row by row, or the first cell that cannot be given. */
 export type SheetValues =
   | { readonly rows: readonly (readonly SettledValue[])[] }
-  | { readonly refused: Refusal };
+  /** It goes on the clipboard, where other versions of Scient take nothing else with it. */
+  | { readonly refused: Omit<Refusal, "why"> };
 
 /** What each cell of a sheet that is not empty holds, by row and by column. For comparing only. */
 export interface SheetContents {
@@ -444,7 +467,7 @@ export class SheetSession {
 
   run(command: CellCommand): SheetResult {
     if ("sheet" in command && this.locksOf(command.sheet)?.worksheet !== true)
-      return refusal([{ cell: "", reason: "This sheet has no cells" }]);
+      return refusal([{ cell: "", reason: "This sheet has no cells", why: "unsupported" }]);
     switch (command.kind) {
       case "enter":
         return this.enter(command);
@@ -1081,7 +1104,9 @@ export class SheetSession {
     }
     if (text === this.editText(sheet, at)) return same;
     if (text.trim() === "=")
-      return refusal([{ cell: cellName(at), reason: "Nothing follows the equals sign" }]);
+      return refusal([
+        { cell: cellName(at), reason: "Nothing follows the equals sign", why: "formula" },
+      ]);
     // Correcting a digit in an identifier leaves it an identifier.
     const identifier = current?.value.kind === "text" && /^\d+$/.test(current.value.value);
     const context = {
@@ -1146,7 +1171,7 @@ export class SheetSession {
         const reading = settle(value, { ...context, format: own }, this.source.date1904);
         if (typeof reading !== "string")
           return [{ at: cell, ...(typeof value === "string" ? { input: value } : {}), reading }];
-        refused.push({ cell: cellName(cell), reason: reading });
+        refused.push({ cell: cellName(cell), reason: reading, why: "invalid" });
         return [];
       }),
     );
@@ -1160,7 +1185,9 @@ export class SheetSession {
     const backwards = down ? to.bottom === from.top - 1 : to.right === from.left - 1;
     const next = down ? to.top === from.bottom + 1 : to.left === from.right + 1;
     if (down === across || !(backwards || next))
-      return refusal([{ cell: boxName(to), reason: "Fill goes to the cells beside the source" }]);
+      return refusal([
+        { cell: boxName(to), reason: "Fill goes to the cells beside the source", why: "invalid" },
+      ]);
     const source = this.read(sheet, from);
     const styles = this.stylesIn(sheet, from);
     const like = this.lookingLike(styles, sheet, to);
@@ -1211,7 +1238,13 @@ export class SheetSession {
     );
     if (!box) return outside({ row: to.top, col: to.left });
     if (was && was.length !== height * width)
-      return refusal([{ cell: boxName(from.box), reason: "What was copied is not complete" }]);
+      return refusal([
+        {
+          cell: boxName(from.box),
+          reason: "What was copied is not complete",
+          why: "copied-cells",
+        },
+      ]);
     const place = ({ row, col }: CellPoint) =>
       was?.[(row - from.box.top) * width + col - from.box.left];
     const source = was ? [] : this.read(from.sheet, from.box);
@@ -1271,7 +1304,7 @@ export class SheetSession {
       if (!formula) return one;
       if (formula.ok)
         return { ...one, reading: settled({ kind: "formula", formula: formula.formula }) };
-      refused.push({ cell: name, reason: formula.error });
+      refused.push({ cell: name, reason: formula.error, why: "formula" });
       return one;
     });
     if (refused.length > 0) return refusal(refused);
@@ -1361,7 +1394,9 @@ export class SheetSession {
     }
     if (runs.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
     if (this.locksOf(sheet)?.guarded)
-      return refusal([{ cell: boxName(box), reason: "The file protects this sheet" }]);
+      return refusal([
+        { cell: boxName(box), reason: "The file protects this sheet", why: "locked" },
+      ]);
     const stepped = this.apply(
       runs.map((run) => ({
         type: "applyRangeFormat",
@@ -1509,7 +1544,11 @@ export class SheetSession {
     const hidden = boxCells(box) > 1 ? pending.filter(({ at }) => locks?.hidden(at)) : [];
     if (hidden.length > 0)
       return refusal(
-        hidden.map(({ at }) => ({ cell: cellName(at), reason: "This cell is hidden" })),
+        hidden.map(({ at }) => ({
+          cell: cellName(at),
+          reason: "This cell is hidden",
+          why: "hidden-cells",
+        })),
       );
     return this.write(sheet, box, pending, contexts);
   }
@@ -1550,6 +1589,7 @@ export class SheetSession {
         refused.push({
           cell: cellName(one.at),
           reason: "Formulas that work on several cells at once cannot be saved for Excel yet",
+          why: "array-formula",
         });
         return one;
       }
@@ -1558,7 +1598,7 @@ export class SheetSession {
       const context = contexts.get(one.at.col) ?? { region: this.region };
       const verdict = checkRule(rule, one, read, context);
       if (verdict.kind === "refused") {
-        refused.push({ cell: cellName(one.at), reason: verdict.reason });
+        refused.push({ cell: cellName(one.at), reason: verdict.reason, why: "data-rule" });
         return one;
       }
       if (verdict.kind === "unchecked")
@@ -1571,9 +1611,11 @@ export class SheetSession {
       const { protection } = styles(at).captured;
       const locked = locks && lockReason(locks, at, protection?.locked === false);
       const { value } = reading;
-      const reason =
-        locked ?? (value.kind === "formula" ? this.problemOf(value.formula) : undefined);
-      if (reason !== undefined) refused.push({ cell: cellName(at), reason });
+      if (locked) refused.push({ cell: cellName(at), ...locked });
+      else if (value.kind === "formula") {
+        const reason = this.problemOf(value.formula);
+        if (reason !== undefined) refused.push({ cell: cellName(at), reason, why: "formula" });
+      }
     }
     if (refused.length > 0) return refusal(refused);
 
@@ -2039,7 +2081,9 @@ const widthOf = (rows: readonly (readonly unknown[])[]): number =>
   rows.reduce((most, row) => Math.max(most, row.length), 0);
 
 function outside(at: CellPoint): SheetResult {
-  return refusal([{ cell: cellName(at), reason: "The sheet ends before the data does" }]);
+  return refusal([
+    { cell: cellName(at), reason: "The sheet ends before the data does", why: "sheet-edge" },
+  ]);
 }
 
 export function refusal(refused: readonly Refusal[]): SheetResult {

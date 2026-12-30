@@ -25,6 +25,7 @@ import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics"
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "../analytics/client";
 import { clientDimensions } from "../analytics/experience";
 import { type OfficeFacts, readOfficeFacts } from "./officeFacts";
+import { safely } from "./safely";
 import { typingDelay } from "./typingDelay";
 
 type Properties = Record<string, ScientAnalyticsUiEvent["properties"][string] | undefined>;
@@ -49,13 +50,6 @@ const MOST_FILES = 32;
 
 const now = () => performance.now();
 const whole = (ms: number) => Math.max(0, Math.round(ms));
-export const safely = (work: () => void) => {
-  try {
-    work();
-  } catch {
-    // The editor goes on as if nothing were measured.
-  }
-};
 
 /** A code can come from a draft that another version of Scient stored, so it is checked here too. */
 const knownReason = (reason: OfficeReason): OfficeReason =>
@@ -412,7 +406,8 @@ export class OfficeSession {
       const stretch = this.#stretch ?? this.#begin();
       if (stretch === undefined) return;
       const at = now();
-      if (action === "type") {
+      // In a sheet each cell is a step of its own.
+      if (action === "type" && this.#app !== "excel") {
         const goesOn = at - stretch.typedAt < TYPING_RUN_MS;
         stretch.typedAt = at;
         // What was put right is, also in the middle of a run.
@@ -690,6 +685,10 @@ export class OfficeEditing {
     this.open();
     this.#opening?.waits();
   }
+  /** It waits for a password. */
+  waits() {
+    this.#opening?.waits();
+  }
   get isReady() {
     return this.#session !== undefined;
   }
@@ -741,6 +740,10 @@ export class OfficeEditing {
   }
   gaveUp(how: OfficeGiveUp) {
     officeGaveUp(this.#file, how);
+  }
+  /** They decided about it, which puts nothing right, but it is no reason to leave any more. */
+  settled(step: OfficeSessionStep) {
+    if (lastProblems.get(this.#file)?.step === step) lastProblems.delete(this.#file);
   }
   /** They chose the reader. The editor closes for that, or stays hidden for when they return. */
   toReader() {

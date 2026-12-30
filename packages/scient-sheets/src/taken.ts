@@ -1,5 +1,5 @@
 import { boxCells, type CellBox } from "./refs.ts";
-import type { CellState, SheetCommand, SheetResult, SheetSession } from "./session.ts";
+import type { CellState, Refusal, SheetCommand, SheetResult, SheetSession } from "./session.ts";
 
 /** Whether rows or columns were selected to the end of the sheet. A copy of them ends where the sheet does. */
 export interface Cut {
@@ -54,7 +54,11 @@ export class TakenCells {
   }
 }
 
-export const copyAgain = { cell: "", reason: "Copy these cells again" };
+export const copyAgain: Refusal = {
+  cell: "",
+  reason: "Copy these cells again",
+  why: "copied-cells",
+};
 
 const touching = (a: CellBox, b: CellBox) =>
   a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
