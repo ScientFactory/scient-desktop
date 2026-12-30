@@ -17,7 +17,7 @@ import { Transfer } from "~/components/files/office/worker-rpc";
 import { officeRevision } from "../office/officeRevision";
 import type { saveOfficeFile } from "../office/saveOfficeFile";
 import type { Clip } from "./sheetClipboard";
-import { type Resolve, SheetDocument } from "./sheetDocument";
+import { type Resolve, SheetDocument, watchUnsaved } from "./sheetDocument";
 import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
 import { sheetMessage } from "./sheetMessages";
@@ -3335,6 +3335,40 @@ describe("steps right after each other", () => {
       expect(localStorage.getItem(note)).toBeNull();
     },
   );
+
+  it("tells whoever only reads the file that edits wait, and leaves them as they are", async () => {
+    disk = new Uint8Array(limited());
+    const document = await open();
+    const tell = vi.fn();
+    const stop = watchUnsaved(document["file"], tell);
+    await until(() => expect(tell).toHaveBeenLastCalledWith(false));
+    // Out of sight, but not closed.
+    document.typed(enter("C1", "4") as SheetCommand & { kind: "enter" });
+    await until(() => expect(tell).toHaveBeenLastCalledWith(true));
+    document.typed(undefined);
+    await run(document, enter("C1", "42"));
+    await document.close();
+    stop();
+    const read = async () => {
+      const heard = vi.fn();
+      const done = watchUnsaved(document["file"], heard);
+      await until(() => expect(heard).toHaveBeenCalled());
+      done();
+      return heard.mock.lastCall;
+    };
+    const before = await sheetDrafts.peek(document["key"]);
+    // The file can change while it is read. Only its editor asks about that.
+    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 2)]]) }));
+    expect(await read()).toEqual([true]);
+    expect(await sheetDrafts.peek(document["key"])).toEqual(before);
+    disk = new Uint8Array(limited());
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+    await again.save();
+    await again.close();
+    expect(await read()).toEqual([false]);
+    expect(values(1).slice(0, 3)).toEqual(["1", "102", "42"]);
+  });
 
   it("never takes the beginning of a number for it when the rest could not be written down", async () => {
     disk = new Uint8Array(limited());

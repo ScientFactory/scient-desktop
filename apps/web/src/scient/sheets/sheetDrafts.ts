@@ -169,6 +169,16 @@ export const sheetDrafts = {
       ]);
       return { from, draft: base && state && { base, state: withSends(state), commands } };
     }),
+  /** Only looks, so whoever has the draft keeps it. */
+  peek: (key: string): Promise<SheetDraft | undefined> =>
+    transact(async (transaction) => {
+      const [base, state, commands] = await Promise.all([
+        answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
+        answer<DraftState | undefined>(transaction.objectStore("states").get(key)),
+        answer<KeptCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
+      ]);
+      return base && state && { base, state: withSends(state), commands };
+    }),
   /** Claims it later on, unless it is a list of edits other than these. Tells whether it is claimed. */
   take: (key: string, owner: string, names: readonly string[]): Promise<boolean> =>
     transact(async (transaction) => {

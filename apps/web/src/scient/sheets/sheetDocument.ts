@@ -44,6 +44,8 @@ export interface SheetFile {
   readonly cwd: string;
   readonly relativePath: string;
 }
+const keyOf = (file: SheetFile) =>
+  JSON.stringify([file.environmentId, file.cwd, file.relativePath]);
 
 /** Cells to paste. */
 export interface CopiedCells {
@@ -280,7 +282,7 @@ export class SheetDocument {
     this.file = file;
     this.resolve = resolve;
     this.base = original;
-    this.key = JSON.stringify([file.environmentId, file.cwd, file.relativePath]);
+    this.key = keyOf(file);
     this.draft = {
       by: this.newId(),
       revision: "",
@@ -1605,6 +1607,40 @@ export class SheetDocument {
     this.note();
     this.hold();
   }
+}
+
+/** Whether edits of a file wait for its editor. This neither claims nor changes them. */
+async function waiting(key: string): Promise<boolean> {
+  await closing.get(key);
+  const { mode, dirty, typing, changed } = active.get(key)?.snapshot() ?? opening;
+  if (mode === "editing") return dirty || typing || changed;
+  if (typingNotes.read(key)) return true;
+  const drafts = [
+    ...(unstored.get(key) ?? []).map(({ draft }) => draft),
+    await sheetDrafts.peek(key).catch(() => undefined),
+  ];
+  return drafts.some((draft) => {
+    if (!draft) return false;
+    const { commands, state } = savedNotes.applied(key, draft);
+    return unsavedAfter(commands, state.saved);
+  });
+}
+/** Tells whether a file that is only read has unsaved edits, now and when that changes. */
+export function watchUnsaved(file: SheetFile, tell: (unsaved: boolean) => void): () => void {
+  const key = keyOf(file);
+  let looks = 0;
+  const look = async () => {
+    const turn = ++looks;
+    const unsaved = await waiting(key);
+    if (turn === looks) tell(unsaved);
+  };
+  void look();
+  // Its editor can still be there out of sight, with a save under way.
+  const stop = active.get(key)?.subscribe(() => void look());
+  return () => {
+    looks = -1;
+    stop?.();
+  };
 }
 
 function textOf(cause: unknown): string {
