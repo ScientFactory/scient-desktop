@@ -4,12 +4,12 @@ export type Entry = SheetCommand & { readonly kind: "enter" };
 
 /** What was typed in a cell and is not among the stored edits yet. */
 export interface TypingNote {
-  /** The list of edits it goes on from, and how many edits that had. */
+  /** The list of edits it goes on from. */
   readonly by: string;
-  readonly count: number;
   /** The version of the file it was typed in. */
   readonly revision: string;
-  readonly entries: readonly Entry[];
+  /** Each with how many edits there were before it. If one of those after that is the same, it was stored. */
+  readonly entries: readonly (Entry & { readonly after: number })[];
 }
 
 const itemOf = (key: string) => `scient:sheet-typing:${key}`;

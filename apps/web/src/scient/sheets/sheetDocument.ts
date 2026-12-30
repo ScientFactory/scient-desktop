@@ -654,26 +654,27 @@ export class SheetDocument {
   }
 
   /** The stored edits with what was still being typed after them, as if it had been entered. */
-  private async withTyped(draft: SheetDraft, { count, entries }: TypingNote): Promise<SheetDraft> {
-    const has = new Set(
-      draft.commands
-        .slice(count)
-        .map(({ outcome: _, refused: _refused, afterEntry: _after, ...one }) =>
-          JSON.stringify(one),
-        ),
+  private async withTyped(draft: SheetDraft, { entries }: TypingNote): Promise<SheetDraft> {
+    const stored = draft.commands.map(
+      ({ outcome: _, refused: _refused, afterEntry: _after, ...one }) => JSON.stringify(one),
     );
     const commands = [...draft.commands];
-    for (const entry of entries)
-      if (!has.has(JSON.stringify(entry))) {
-        const index = commands.push(entry) - 1;
-        await sheetDrafts.append(this.key, this.owner, index, entry).catch(() => false);
+    let from = 0;
+    for (const { after, ...entry } of entries) {
+      const found = stored.indexOf(JSON.stringify(entry), Math.max(from, after));
+      if (found >= 0) {
+        from = found + 1;
+        continue;
       }
+      const index = commands.push(entry) - 1;
+      await sheetDrafts.append(this.key, this.owner, index, entry).catch(() => false);
+    }
     return { ...draft, commands };
   }
   /** Goes on with what was typed when there were no other edits, unless the file is another now. */
   private takeTyped({ entries, revision }: TypingNote, now: string) {
     const [first] = entries;
-    if (revision === now) this.commands = [...entries];
+    if (revision === now) this.commands = entries.map(({ after: _, ...entry }) => entry);
     else if (first) {
       const cell = `${cellName(first.at)} ${first.text}`;
       const reason = "The file changed since it was typed";
@@ -807,13 +808,14 @@ export class SheetDocument {
     if (typing !== this.state.typing) this.update({ typing });
   }
   private typing: Entry | undefined;
-  /** Entered, but not yet among the stored edits. */
-  private readonly entering = new Set<Entry>();
+  /** Entered, but not yet among the stored edits, with how many edits there were before. */
+  private readonly entering = new Map<Entry, number>();
   private noteTyping() {
     if (latest.get(this.key) !== this.owner) return;
-    const entries = [...this.entering, ...(this.typing ? [this.typing] : [])];
+    const entries = [...this.entering].map(([entry, after]) => ({ ...entry, after }));
+    if (this.typing) entries.push({ ...this.typing, after: this.commands.length });
     const { by, revision } = this.draft;
-    const note = { by, revision, count: this.commands.length, entries };
+    const note = { by, revision, entries };
     typingNotes.write(this.key, entries.length > 0 ? note : undefined);
   }
 
@@ -837,15 +839,20 @@ export class SheetDocument {
     const turn = ++this.turns;
     const waits = this.later !== undefined;
     const { copied } = this;
+    const entering = () => {
+      if (command.kind !== "enter") return;
+      this.entering.set(command, this.commands.length);
+      this.noteTyping();
+    };
     const run = this.inOrder(() => {
+      if (waits) entering();
       if (waits && !this.closed && !this.state.editable) return this.tooLate(command);
       const now = this.runNow(command, how, turn, copied);
       this.running.add(now);
       return now.finally(() => this.running.delete(now));
     });
     if (command.kind === "enter") {
-      this.entering.add(command);
-      this.noteTyping();
+      entering();
       const stored = async () => {
         await run.catch(() => undefined);
         await this.keeping;

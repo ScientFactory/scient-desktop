@@ -3179,6 +3179,38 @@ describe("steps right after each other", () => {
     expect(values(1).slice(0, 3)).toEqual(["7", "102", "444"]);
   });
 
+  it("does not enter an undone cell again when its note is still there after it was stored", async () => {
+    disk = new Uint8Array(limited());
+    const document = await open();
+    await run(document, enter("C1", "1"));
+    await document["keeping"];
+    // The store is slow, and Scient stops before the note of what is being entered is cleared.
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const { append } = sheetDrafts;
+    const slow = vi.spyOn(sheetDrafts, "append").mockImplementation(async (...given) => {
+      await held;
+      return append.apply(sheetDrafts, given);
+    });
+    await run(
+      document,
+      enter("B1", "5"),
+      undo,
+      enter("B1", "6"),
+      enter("B1", "5"),
+      enter("B1", "7"),
+    );
+    const note = `scient:sheet-typing:${document["key"]}`;
+    const left = localStorage.getItem(note)!;
+    release();
+    await document.close();
+    slow.mockRestore();
+    localStorage.setItem(note, left);
+    const again = await open();
+    await again.save();
+    await again.close();
+    expect(values(1).slice(0, 3)).toEqual(["1", "7", "1"]);
+  });
+
   it.each(["only to be read", "not at all"])(
     "names what was typed while the file opened again, if it opens %s",
     async (how) => {
