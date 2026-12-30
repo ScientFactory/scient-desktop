@@ -57,6 +57,14 @@ export class CellFacts {
           (sum, { box }) => sum + (box.bottom - box.top + 1) * (box.right - box.left + 1),
           0,
         ),
+      size: ({ text }) => {
+        const { boxes, uses } = find(text);
+        const sizes = new Set(
+          boxes.map(({ box }) => `${box.bottom - box.top + 1} ${box.right - box.left + 1}`),
+        );
+        sizes.delete("1 1");
+        return sizes.size === 1 && !uses.loose ? [...sizes][0] : undefined;
+      },
       has: (arg, kind) => boxes(arg).some((one) => this.has(one, kind)),
       errors: (arg, like) => {
         const [size] = like ? boxes(like) : [];

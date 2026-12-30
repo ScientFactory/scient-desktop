@@ -1,5 +1,5 @@
+import { boundNames } from "./calls.ts";
 import type { Table } from "./names.ts";
-import { columnKey } from "./names.ts";
 
 const inBrackets = "(?:'.|[^\\[\\]'])*";
 /** Text, the name of a sheet, or what can be a table with the part asked for. */
@@ -22,6 +22,7 @@ export function withTablesSpelled(
   tables: ReadonlyMap<string, Table>,
 ): string | undefined {
   let known = true;
+  const bound = boundNames(formula);
   const spelled = formula.replace(
     token,
     (all: string, name: string | undefined, part: string | undefined, at: number) => {
@@ -29,7 +30,13 @@ export function withTablesSpelled(
       const table = tables.get(name.toLowerCase());
       const before = formula.slice(0, at).trimEnd().at(-1);
       if (part === undefined)
-        return table && before !== "!" && before !== ":" && before !== "[" ? `${all}[]` : all;
+        return table &&
+          !bound.has(name.toLowerCase()) &&
+          before !== "!" &&
+          before !== ":" &&
+          before !== "["
+          ? `${all}[]`
+          : all;
       const inside = table && before !== "!" ? spelledPart(part, table) : undefined;
       if (inside === undefined) known = false;
       return `${name}[${inside}]`;
@@ -40,7 +47,8 @@ export function withTablesSpelled(
 
 function spelledPart(part: string, table: Table): string | undefined {
   const text = part.trim();
-  const has = (column: string) => table.columns.includes(columnKey(column.replace(/'(.)/gs, "$1")));
+  const has = (column: string) =>
+    table.columns.includes(column.replace(/'(.)/gs, "$1").toLowerCase());
   if (text === "") return "";
   if (text === "@") return "#This Row";
   if (text.startsWith("@")) {
@@ -51,8 +59,10 @@ function spelledPart(part: string, table: Table): string | undefined {
     return text.startsWith("#")
       ? parts.find((one) => one.toLowerCase() === text.toLowerCase())
       : has(text)
-        ? part
-        : undefined;
+        ? text
+        : has(part)
+          ? part
+          : undefined;
   const items: string[] = [];
   let rest = text;
   for (let found = item.exec(rest); found; found = item.exec(rest)) {

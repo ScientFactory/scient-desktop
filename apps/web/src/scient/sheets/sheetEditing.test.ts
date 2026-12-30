@@ -3631,11 +3631,14 @@ describe("keeping edits when the file changed", () => {
         let spent = 0;
         await vi.waitFor(
           () => {
-            if (!done) vi.advanceTimersByTime(100);
-            spent += 100;
+            // Only what waits for the clock counts, not how slow the computer is.
+            if (!done && vi.getTimerCount() > 0) {
+              vi.advanceTimersByTime(100);
+              spent += 100;
+            }
             expect(done).toBe(true);
           },
-          { interval: 1 },
+          { interval: 1, timeout: 10_000 },
         );
         expect(spent).toBeLessThan(most);
         return work;
@@ -4105,7 +4108,7 @@ describe("keeping edits when the file changed", () => {
 
   describe("with a formula", () => {
     const names = (ref: string) =>
-      `<definedNames><definedName name="Factor">${ref}</definedName></definedNames>`;
+      `<definedNames><definedName name="Factor">${ref}</definedName><definedName name="P0">${ref}</definedName></definedNames>`;
     const book = (rows: string, factor = "Data!$C$2") =>
       makeWorkbook(
         { Sums: sheetOf([[textCell("A1", "First mass")]]), Data: rows },
@@ -4116,6 +4119,7 @@ describe("keeping edits when the file changed", () => {
 
     it.each<[string, string, Uint8Array]>([
       ["a name that stands for another cell", "=Factor*2", book(start, "Data!$C$3")],
+      ["a name that looks like a cell and holds another number", "=P0*2", book(start, "7")],
       ["a row that is about another sample", "=Data!C2*2", book(subjects(other, two, three))],
       [
         "rows of which one is another sample's",

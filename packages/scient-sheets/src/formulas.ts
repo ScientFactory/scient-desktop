@@ -1,54 +1,11 @@
-import { callsIn } from "./calls.ts";
+import { readsName } from "./arrayMark.ts";
+import { boundNames, callsIn } from "./calls.ts";
 import { type CellBox, columnName, lastCol, lastRow, parseBox } from "./refs.ts";
-
-// Functions whose result fills several cells, and those that take whole ranges into account themselves.
-const spilling = new Set(
-  (
-    "SEQUENCE UNIQUE SORT SORTBY FILTER RANDARRAY TRANSPOSE VSTACK HSTACK TOCOL TOROW WRAPROWS WRAPCOLS TAKE DROP " +
-    "CHOOSECOLS CHOOSEROWS EXPAND TEXTSPLIT MMULT MINVERSE MUNIT FREQUENCY LINEST LOGEST TREND GROWTH MODE.MULT " +
-    "BYROW BYCOL MAP SCAN MAKEARRAY"
-  ).split(" "),
-);
-const arrayAware = new Set(["SUMPRODUCT", "MMULT", "LOOKUP", "AGGREGATE"]);
-
-type Token =
-  | { readonly kind: "open"; readonly name: string }
-  | { readonly kind: "close" | "comma" | "operator" | "range" | "other" };
-
-const lexer =
-  /"(?:[^"]|"")*"|\{[^}]*\}|((?:'(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?(\$?[A-Z]{1,3}\$?\d+:\$?[A-Z]{1,3}\$?\d+|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.])|([\p{L}_][\p{L}\p{N}_.]*)?\(|\)|,|<=|>=|<>|[-+*/^&=<>]|[^\s]/giu;
-
-/**
- * Whether Excel would need this formula marked as an array for it to give what the engine shows. The engine cannot
- * write that mark yet, and without it Excel quietly works out a single cell instead.
- */
-export function needsArrayMark(formula: string): boolean {
-  const tokens = [...formula.matchAll(lexer)].map((match): Token => {
-    const [all, , range, name] = match;
-    if (range) return { kind: "range" };
-    if (all.endsWith("(") && !all.startsWith('"'))
-      return { kind: "open", name: (name ?? "").toUpperCase().replace(/^_XLFN\.(_XLWS\.)?/, "") };
-    if (all === ")") return { kind: "close" };
-    if (all === ",") return { kind: "comma" };
-    return { kind: /^(?:[-+*/^&=<>]|<=|>=|<>)$/.test(all) ? "operator" : "other" };
-  });
-  const [first] = tokens;
-  if (first?.kind === "open" && spilling.has(first.name)) return true;
-  const inside: string[] = [];
-  for (const [index, token] of tokens.entries()) {
-    if (token.kind === "open") inside.push(token.name);
-    else if (token.kind === "close") inside.pop();
-    else if (token.kind === "range") {
-      if (inside.some((name) => arrayAware.has(name))) continue;
-      const around = [tokens[index - 1], tokens[index + 1]];
-      if (inside.length === 0 || around.some((one) => one?.kind === "operator")) return true;
-    }
-  }
-  return false;
-}
 
 /** Results that change without any edit. */
 const timed = /\b(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|CELL|INFO)\s*\(/i;
+/** Results that are another one each time they are worked out. */
+const chance = /\b(?:NOW|RAND|RANDBETWEEN|RANDARRAY)\s*\(/i;
 /** The cells these read are worked out while calculating. ROW(INDIRECT("1:9")) only counts, and reads none. */
 const computed = /\bOFFSET\s*\(|(?<!\bROWS?\s*\(\s*)\bINDIRECT\s*\(/i;
 const reference =
@@ -72,10 +29,14 @@ export interface FormulaUses {
   readonly unknown: boolean;
   /** Its result also depends on the time, chance or the computer. */
   readonly timed: boolean;
+  /** It is another one each time it is worked out. */
+  readonly chance: boolean;
   /** `cells` has more than it takes, as for the row of a table the formula is in. */
   readonly loose: boolean;
   /** What the names in it stand for, where that is more than cells or a number. */
   readonly definitions: readonly string[];
+  /** The engine reads a name in it otherwise than Excel. */
+  readonly misread: boolean;
   /** The engine does not see all it takes, and can work it out before those cells have their new results. */
   readonly late: boolean;
 }
@@ -88,6 +49,19 @@ interface Shift {
 /** What a defined name or a table stands for, as a formula. `part` is what stands in brackets after a table. */
 export type NameLookup = (name: string, part?: string) => string | undefined;
 
+/** A formula's names without those it gives to values of its own. */
+export function namesOutside(bound: ReadonlySet<string>, names: NameLookup): NameLookup {
+  if (bound.size === 0) return names;
+  return (name, part) =>
+    part === undefined && bound.has(name.toLowerCase().replace(/^_xlpm\./, ""))
+      ? undefined
+      : names(name, part);
+}
+
+/** Without the cells in it. P0 looks like one, but there is no row 0, so it is a name. */
+const withoutCells = (formula: string) =>
+  formula.replace(reference, (all, _quoted, _bare, range: string) => (parseBox(range) ? " " : all));
+
 /** What stands in a table's brackets for the values of one column. */
 export const oneColumn = /^[^[\]#@',:]+$/;
 
@@ -99,12 +73,14 @@ const written =
 export function formulaUses(
   formula: string,
   moved: Shift = { rows: 0, columns: 0 },
-  names: NameLookup = () => undefined,
+  given: NameLookup = () => undefined,
   depth = 0,
 ): FormulaUses {
+  const names = namesOutside(boundNames(formula), given);
   const cells: UsedCells[] = [];
   const definitions: string[] = [];
   let loose = false;
+  let misread = false;
   let late = /\bINDIRECT\s*\(/i.test(formula);
   const code = formula
     .replace(written, (all, text?: string) => {
@@ -127,8 +103,8 @@ export function formulaUses(
   }
   let unknown = computed.test(code);
   let changes = timed.test(code);
-  const rest = code
-    .replace(reference, " ")
+  let random = chance.test(code);
+  const rest = withoutCells(code)
     .replace(/[\p{L}_][\p{L}\p{N}_.]*\s*\(/gu, " ")
     .replace(
       /\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#(?:N\/A|GETTING_DATA|[A-Z/0]+[!?])/gi,
@@ -141,14 +117,16 @@ export function formulaUses(
         const stands = depth < 4 ? names(name, part) : undefined;
         if (stands === undefined) return all;
         if (part !== undefined && !oneColumn.test(part)) loose = true;
-        if (stands.replace(reference, "").trim() !== "" && !/^-?\d+(?:\.\d+)?$/.test(stands))
+        if (withoutCells(stands).trim() !== "" && !/^-?\d+(?:\.\d+)?$/.test(stands))
           definitions.push(stands);
         const inside = formulaUses(stands, undefined, names, depth + 1);
         cells.push(...inside.cells);
         definitions.push(...inside.definitions);
         unknown ||= inside.unknown;
         changes ||= inside.timed;
+        random ||= inside.chance;
         loose ||= inside.loose;
+        misread ||= inside.misread || !readsName(stands, names);
         late ||= inside.late;
         return " ";
       },
@@ -169,8 +147,17 @@ export function formulaUses(
       if (!box || box.bottom !== own.box.bottom || box.right !== own.box.right) late = true;
     }
   // Of Sheet1!A1:Sheet1!B9 or A1:INDEX(A:A,9) only the ends are seen.
-  unknown ||= /[\p{L}_[:]/u.test(rest);
-  return { cells, unknown, timed: changes, loose, definitions, late: late || unknown };
+  unknown ||= misread || /[\p{L}_[:]/u.test(rest);
+  return {
+    cells,
+    unknown,
+    timed: changes,
+    chance: random,
+    loose,
+    definitions,
+    misread,
+    late: late || unknown,
+  };
 }
 
 /** The box, made as tall and as wide as the other if it is smaller. */

@@ -25,11 +25,21 @@ export function workbookTables(source: WorkbookPackage): ReadonlyMap<string, Tab
           top: box.top + Number(attributes.get("headerRowCount") ?? 1),
           bottom: box.bottom - Number(attributes.get("totalsRowCount") ?? 0),
         },
-        columns: columns.map((one) => columnKey(one.attributes.get("name") ?? "")),
+        columns: columns.map((one) => headingOf(one.attributes.get("name") ?? "")),
       });
     }
   }
   return tables;
+}
+
+/** What the workbook's own names stand for, without those Excel makes for printing and filters. */
+export function definitionsIn(source: WorkbookPackage): string[] {
+  const workbook = source.text(source.workbookPart);
+  const list = child(workbook, rootElement(workbook), "definedNames");
+  if (!list) return [];
+  return [...children(workbook, list.contentStart, list.contentEnd)].flatMap((one) =>
+    one.attributes.get("name")?.startsWith("_xlnm.") ? [] : [textOf(workbook, one)],
+  );
 }
 
 /** What the names and tables of a workbook stand for, seen from one of its sheets. */
@@ -65,20 +75,28 @@ export interface Table {
   readonly columns: readonly string[];
 }
 
-/** A line break in a heading is written _x000a_ in the list of columns. */
-export const columnKey = (name: string) =>
+/** The list of columns writes a line break as _x000a_. */
+const headingOf = (name: string) =>
   name
-    .replace(/_x000[ad]_/gi, "\n")
-    .replace(/\s+/g, " ")
-    .trim()
+    .replace(/_x([\da-f]{4})_/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)))
     .toLowerCase();
 
+/** Which column of a table a formula means, or -1. Spaces count in a heading, but may also stand around it. */
+function columnAt({ columns }: Table, name: string): number {
+  const exact = columns.indexOf(name.toLowerCase());
+  return exact < 0 ? columns.indexOf(name.trim().toLowerCase()) : exact;
+}
+
+const fixedName = (box: CellBox) => boxName(box).replace(/([A-Z]+)(\d+)/g, "$$$1$$$2");
+
 /** The cells of a table that this stands for, or all of them if it is not simply a column. */
-function partOf({ sheet, box, body, columns }: Table, part: string | undefined) {
-  if (part === undefined || part === "") return `${sheet}!${boxName(body)}`;
+function partOf(table: Table, part: string | undefined) {
+  const { box, body } = table;
+  const cells = (one: CellBox) => `${table.sheet}!${fixedName(one)}`;
+  if (part === undefined || part === "") return cells(body);
   const name = /^(?:@|\[#This Row\]\s*,\s*)\[?([^[\]#@',:]+)\]?$/i.exec(part)?.[1] ?? part;
-  if (!oneColumn.test(name)) return `${sheet}!${boxName(box)}`;
-  const index = columns.indexOf(columnKey(name));
+  if (!oneColumn.test(name)) return cells(box);
+  const index = columnAt(table, name);
   const col = body.left + index;
-  return index < 0 ? undefined : `${sheet}!${boxName({ ...body, left: col, right: col })}`;
+  return index < 0 ? undefined : cells({ ...body, left: col, right: col });
 }

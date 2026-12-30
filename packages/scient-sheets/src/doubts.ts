@@ -10,6 +10,8 @@ export interface ArgumentCells {
   /** Whether it is one range and nothing else, so that places in it can be told. */
   exact(arg: FormulaPart): boolean;
   count(arg: FormulaPart): number;
+  /** The rows and columns of its cells, when all it names more than one cell of have the same. */
+  size(arg: FormulaPart): string | undefined;
   has(arg: FormulaPart, what: "error" | "number as text" | "wildcard"): boolean;
   /** Where in the cells there is an error, counted from the first. `like` gives them another argument's size. */
   errors(arg: FormulaPart, like?: FormulaPart): readonly CellPoint[];
@@ -30,11 +32,24 @@ const unknown = new Set(
 const checked = new Set([
   ...unknown,
   ...(
-    "AVERAGEIF AVERAGEIFS CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
-    "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
-    "RANK.AVG RANK.EQ SEARCH SEARCHB SUMIF SUMIFS VALUE VLOOKUP XLOOKUP XMATCH"
+    "AGGREGATE AVERAGEIF AVERAGEIFS COLUMNS CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LET LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
+    "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
 ]);
+const names = (text: string): ReadonlySet<string> => new Set(text.split(" "));
+/** Their result fills several cells, from the first argument on. */
+const lists = names("FILTER SORT UNIQUE");
+/** Given several cells they work with each. */
+const each = names(
+  "ABS COUNTIF DAY EXACT EXP INT ISBLANK ISERROR ISNUMBER ISTEXT LEFT LEN LN LOG10 LOWER MID MOD MONTH POWER RIGHT " +
+    "ROUND ROUNDDOWN ROUNDUP SIGN SQRT TRIM UPPER WEEKDAY YEAR",
+);
+/** They make one number of any cells. */
+const totals = names(
+  "AVERAGE COUNT COUNTA MAX MEDIAN MIN PRODUCT STDEV STDEV.P STDEV.S SUM SUMPRODUCT VAR VAR.P VAR.S",
+);
+const matching = names("COUNTIF MATCH VLOOKUP");
 /** What these give can hold a wildcard or a comparison that no cell or text shows. */
 const makesText = /\b(?:FORMULATEXT|(?:UNI)?CHAR)\s*\(/i;
 const anyChecked = new RegExp(
@@ -86,12 +101,27 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     );
   };
   switch (name) {
+    case "AGGREGATE":
+      return !args.slice(2, 3).every((one) => ofEach(one, cells));
+    case "COLUMNS":
+    case "ROWS":
+      return (
+        !cells.exact(first) && !(first.calls.length === 1 && lists.has(first.calls[0]?.name ?? ""))
+      );
+    case "LET":
+      return !args.every((one, index) => index % 2 === 0 || oneValue(one, cells));
+    case "SUMPRODUCT":
+      // Excel wants one size of all, the engine repeats the smaller.
+      return (
+        !args.every((one) => ofEach(one, cells)) ||
+        new Set(args.map((one) => cells.size(one))).size > 1
+      );
     case "MATCH":
-      return search(third, "longest");
+      return first.text.includes("{") || search(third, "longest");
     case "VLOOKUP":
-      return search(args[3], "column");
+      return first.text.includes("{") || search(args[3], "column");
     case "HLOOKUP":
-      return search(args[3], "row");
+      return first.text.includes("{") || search(args[3], "row");
     case "LOOKUP":
       // Excel goes on past the end of a shorter list of results.
       return (
@@ -146,6 +176,35 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     default:
       return third === undefined || cells.unsure(first) || criteriaDiffer(first, third, cells);
   }
+}
+
+/** Whether it is worked out with each of its cells, so that it has a value for each. */
+function ofEach(arg: FormulaPart, cells: ArgumentCells): boolean {
+  const left = withoutTotals(arg, cells);
+  return (
+    cells.size(left) !== undefined &&
+    !cells.unsure(left) &&
+    !/[{&]/.test(left.text) &&
+    left.calls.every(({ name }) => each.has(name))
+  );
+}
+
+/** Whether it has one value and not several. */
+function oneValue(arg: FormulaPart, cells: ArgumentCells): boolean {
+  const left = withoutTotals(arg, cells);
+  return cells.count(left) < 2 && !cells.unsure(left) && !left.text.includes("{");
+}
+
+/** An argument with a number in place of the functions in it that make one value of several. */
+function withoutTotals(arg: FormulaPart, cells: ArgumentCells): FormulaPart {
+  let { text } = arg;
+  // The outer ones first: with them go those inside.
+  for (const { name, args, text: call } of callsIn(text).toReversed()) {
+    const asked = name === "COUNTIF" ? args.slice(1) : args.slice(0, 1);
+    if (totals.has(name) || (matching.has(name) && asked.every((one) => oneValue(one, cells))))
+      text = text.replace(call, "0");
+  }
+  return { ...arg, text, calls: callsIn(text) };
 }
 
 /** The engine leaves out an error in the cells worked on, where Excel gives that error. */

@@ -37,6 +37,8 @@ export interface KnownFormula extends FormulaNode {
   readonly plain: boolean;
   /** Whether the file has a result for it. `left`: a save left it to Excel, which did not open the file since. */
   readonly result: "held" | "none" | "left";
+  /** Written as one left to Excel, but by another program. Saving gives it its result, so that it is not mistaken. */
+  readonly alike: boolean;
 }
 
 export interface EngineCopy {
@@ -87,11 +89,20 @@ export function openEngineCopy(
   const timed = new Set<FormulaNode>([...clocks, ...dependents.reached(clocks, () => false)]);
 
   const late = [...nodes.values()].filter((node) => node.uses.late);
+  const chances = [...nodes.values()].filter((node) => node.uses.chance);
+  const random = dependents.reached(chances, () => false, true);
   let workbook = open(plain.size === 0 ? original.slice() : rebuild(source, plain));
   // Results that only follow from another wrong one are right again once that one is kept, so the first tries keep
   // only the formulas wrong by themselves.
   for (let attempt = 0; ; attempt++) {
-    workOutLate(workbook, late, timed);
+    const unsure = new Set(
+      workOutLate(
+        workbook,
+        late.filter((node) => nodes.get(nodeKey(node))?.kept !== true),
+        random,
+        chances.length > 0,
+      ).map(nodeKey),
+    );
     const results = sheets.map((sheet, index) =>
       engineResults(
         workbook,
@@ -100,7 +111,9 @@ export function openEngineCopy(
       ),
     );
     const wrong = [...nodes.values()].filter(
-      (node) => !node.kept && (spansSheets(node.uses) || differs(node, sheets, results, timed)),
+      (node) =>
+        !node.kept &&
+        (unsure.has(node.key) || spansSheets(node.uses) || differs(node, sheets, results, timed)),
     );
     if (wrong.length === 0 || attempt === 3)
       return {
@@ -160,7 +173,8 @@ function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<s
   for (const [sheet, { source: text, results, formulas, firsts }] of sheets.entries())
     for (const formula of formulas) {
       const held = results.get(pointKey(formula.at))?.value !== undefined;
-      const left = recalculated && !held && isLeft(text, formula.cell.element);
+      const alike = !held && isLeft(text, formula.cell.element);
+      const left = recalculated && alike;
       const first = formula.shared === undefined ? undefined : firsts.get(formula.shared);
       const from = formula.text === "" && first ? first : formula;
       const moved = {
@@ -175,6 +189,7 @@ function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<s
         kept: formula.fills === "dataTable",
         plain: formula.fills === "cell",
         result: held ? ("held" as const) : left ? ("left" as const) : ("none" as const),
+        alike: alike && !left,
         uses:
           formula.fills === "dataTable"
             ? tableUses(formula)
@@ -198,8 +213,10 @@ function tableUses({ box, element }: FileFormula): KnownFormula["uses"] {
     cells: [sides, ...inputs].map((used) => ({ sheet: undefined, box: used })),
     unknown: false,
     timed: false,
+    chance: false,
     loose: false,
     definitions: [],
+    misread: false,
     late: false,
   };
 }
@@ -223,41 +240,55 @@ function differs(
 
 /**
  * The engine works these formulas out in the order of their cells, possibly before the cells they use, so everything
- * is worked out again until they stay as they are. Gives those that never do.
+ * is worked out again until they stay as they are. Gives those that do not, and those known to use a `random` result:
+ * these have it from the time before.
  */
 export function workOutLate(
   workbook: WorkbookHandle,
   late: readonly FormulaNode[],
-  timed: ReadonlySet<FormulaNode>,
+  random: ReadonlySet<FormulaNode>,
+  /** Whether any result is random. A formula can use it without saying so, and be the same a few times by chance. */
+  anyRandom: boolean,
 ): readonly FormulaNode[] {
-  if (late.length === 0) return [];
+  const nodes = late.filter((node) => !random.has(node));
+  const unsure = late.filter((node) => random.has(node));
+  if (nodes.length === 0) return unsure;
   const read = () => {
     const results = new Map<FormulaNode, CellValue | undefined>();
-    for (const sheet of new Set(late.map((node) => node.sheet))) {
-      const here = late.filter((node) => node.sheet === sheet);
+    for (const sheet of new Set(nodes.map((node) => node.sheet))) {
+      const here = nodes.filter((node) => node.sheet === sheet);
       const first = ({ box }: FormulaNode) => ({ row: box.top, col: box.left });
       const found = engineResults(workbook, sheet, here.map(first));
       for (const node of here) results.set(node, found.get(pointKey(first(node))));
     }
     return results;
   };
+  const started = performance.now();
+  const still = anyRandom ? 8 : 1;
+  const moved = new Map<FormulaNode, number>();
   let before = read();
-  let moving: readonly FormulaNode[] = late;
-  for (let pass = 0; pass < mostPasses && moving.length > 0; pass++) {
+  let passes = 0;
+  for (let last = 0; passes - last < still;) {
+    const slow = anyRandom || performance.now() - started > mostTime;
+    if (passes >= (slow ? fewestPasses : mostPasses)) break;
     workbook.recalculate();
+    passes++;
     const now = read();
-    moving = late.filter((node) => {
+    for (const node of nodes) {
       const [was, is] = [before.get(node), now.get(node)];
-      return was && is ? !equalResult(was, is) : was !== is;
-    });
-    // What changes by itself never stays the same, and has had its turn after a few times.
-    if (pass > 1) moving = moving.filter((node) => !timed.has(node));
+      if (was && is ? equalResult(was, is) : was === is) continue;
+      moved.set(node, passes);
+      last = passes;
+    }
     before = now;
   }
-  return moving;
+  return [...unsure, ...nodes.filter((node) => (moved.get(node) ?? 0) > passes - still)];
 }
 
-const mostPasses = 12;
+const fewestPasses = 24;
+const mostPasses = 200;
+/** In milliseconds, for a chain of formulas that is too long to wait for in a large file. */
+const mostTime = 3_000;
 const mostRanges = 2_000;
 
 /** What the engine has in these cells now. */

@@ -211,6 +211,9 @@ function compareCells(
     else if (waiting.has(at)) {
       if (same.value !== undefined) report(name, `${at} has a result Scient cannot vouch for`);
     } else if (same.value === undefined && !array) report(name, `${at} lost its result`);
+    // Filled in so that it is not taken for one left to Excel, which is written the same way.
+    else if (cell.formula !== undefined && cell.type === "text" && cell.value === undefined)
+      continue;
     else results.push({ sheet: name, at, uses: array ? array.uses : old.uses(at, cell) });
   }
   for (const [at, cell] of now.cells)

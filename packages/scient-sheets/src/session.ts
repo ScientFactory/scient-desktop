@@ -20,7 +20,9 @@ import {
 } from "./formats.ts";
 import { CellFacts } from "./cellFacts.ts";
 import { canDiffer, differsFromExcel } from "./doubts.ts";
-import { type FormulaUses, formulaUses, needsArrayMark, type NameLookup } from "./formulas.ts";
+import { needsArrayMark, readsName } from "./arrayMark.ts";
+import { boundNames } from "./calls.ts";
+import { type FormulaUses, formulaUses, type NameLookup, namesOutside } from "./formulas.ts";
 import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
@@ -47,7 +49,7 @@ import {
   type OpenWorkbook,
   workOutLate,
 } from "./engineCopy.ts";
-import { type Table, workbookNames, workbookTables } from "./names.ts";
+import { definitionsIn, type Table, workbookNames, workbookTables } from "./names.ts";
 import { child, children, rootElement } from "./xml.ts";
 import { equalResult, pointKey, richCells } from "./results.ts";
 import { placedRows } from "./sheetCells.ts";
@@ -217,6 +219,9 @@ interface Waits {
   /** The engine gets these wrong with what is in the cells now. They are tried again when that changes. */
   readonly doubted: ReadonlySet<string>;
 }
+const namesDiffer = ({ definitions, misread }: FormulaUses) =>
+  misread || definitions.some(canDiffer);
+const noNames: ReadonlySet<string> = new Set();
 const noWaits: Waits = { all: new Map(), stuck: new Set(), doubted: new Set() };
 
 interface Pending {
@@ -340,7 +345,9 @@ export class SheetSession {
     this.workbook = this.engine.workbook;
     this.region = options.region;
     this.year = options.year;
-    this.namesCanDiffer = canDiffer(this.source.text(this.source.workbookPart));
+    this.namesCanDiffer = definitionsIn(this.source).some(
+      (one) => canDiffer(one) || !readsName(one, this.names(0)),
+    );
     const waits = this.waitingInFile();
     const empty = this.emptied(waits.all);
     if (empty.length > 0) this.apply(empty);
@@ -592,7 +599,11 @@ export class SheetSession {
           // Waiting since the file was opened, and nothing was done about it: it stays as it is there.
           if (!this.opened.all.has(formula.key) || follows.has(formula)) waiting.add(cell);
         } else if (formula.kept || (timed.has(formula) && !follows.has(formula))) continue;
-        else if (value && next && (this.opened.all.has(formula.key) || !equalResult(value, next)))
+        else if (
+          next &&
+          (formula.alike ||
+            (value && (this.opened.all.has(formula.key) || !equalResult(value, next))))
+        )
           results.set(cell, next);
       }
       const typed = [...cells].flatMap(([cell, { value, styleOnly }]) =>
@@ -643,11 +654,12 @@ export class SheetSession {
   }
 
   /** The file's formulas that can follow from these cells. One written over no longer takes part. */
-  private reached(starts: readonly SheetBox[]): Set<FormulaNode> {
-    return this.engine.dependents.reached(starts, (node) => {
-      const own = this.written.get(nodeKey(node));
-      return own !== undefined && !own.styleOnly;
-    });
+  private reached(starts: readonly SheetBox[], known = false): Set<FormulaNode> {
+    return this.engine.dependents.reached(starts, (node) => this.replaced(node), known);
+  }
+  private replaced(node: FormulaNode): boolean {
+    const own = this.written.get(nodeKey(node));
+    return own !== undefined && !own.styleOnly;
   }
 
   /** The file has formulas the engine can get wrong, depending on the cells they use. */
@@ -657,16 +669,14 @@ export class SheetSession {
     ));
   }
   private canDiffer(sheet: number, formula: string): boolean {
-    return (
-      canDiffer(formula) ||
-      (this.namesCanDiffer && this.usesOf(sheet, formula).definitions.some(canDiffer))
-    );
+    return canDiffer(formula) || (this.namesCanDiffer && namesDiffer(this.usesOf(sheet, formula)));
   }
-  private usesOf(sheet: number, formula: string): FormulaUses {
-    const key = `${sheet}!${formula}`;
+  /** `bound` are the names of values in the formula this is a part of. */
+  private usesOf(sheet: number, formula: string, bound = noNames): FormulaUses {
+    const key = `${sheet}!${[...bound].join(" ")}!${formula}`;
     const known = this.uses.get(key);
     if (known) return known;
-    const uses = formulaUses(formula, undefined, this.names(sheet));
+    const uses = formulaUses(formula, undefined, namesOutside(bound, this.names(sheet)));
     this.uses.set(key, uses);
     return uses;
   }
@@ -732,37 +742,8 @@ export class SheetSession {
       !writtenCanDiffer()
     )
       return { waits: this.waits, check };
-    const before = new Map(
-      [...cells].map(([cell]) => [cell, this.written.get(`${sheet}!${cell}`)]),
-    );
-    // The change counts as made while looking for what follows from it.
-    for (const [cell, one] of cells) this.written.set(`${sheet}!${cell}`, one);
-    try {
-      const typed: FormulaNode[] = [];
-      for (const [key, { value, styleOnly }] of this.written) {
-        if (value.kind !== "formula" || styleOnly) continue;
-        const [on = "", cell = ""] = key.split("!");
-        const at = parseCell(cell);
-        if (!at) continue;
-        typed.push({
-          sheet: Number(on),
-          box: boxOf(at),
-          uses: this.usesOf(Number(on), value.formula),
-        });
-      }
-      const more = new Dependents(
-        typed,
-        this.source.sheets.map((one) => one.name),
-      );
-      const follow = (starts: readonly SheetBox[]) => {
-        const found = new Set<FormulaNode>();
-        for (let next = starts; next.length > 0;) {
-          const step = [...this.reached(next), ...more.reached(next, () => false)];
-          next = step.filter((node) => !found.has(node));
-          for (const node of step) found.add(node);
-        }
-        return found;
-      };
+    return this.withWritten(sheet, cells, () => {
+      const follow = this.following(this.typedNodes());
       const textOf = (key: string) => {
         const own = this.written.get(key);
         return own?.value.kind === "formula" ? own.value.formula : formulas.get(key)?.text();
@@ -807,11 +788,57 @@ export class SheetSession {
         for (const key of all.keys()) check.delete(key);
         return { waits: { all, stuck, doubted }, check };
       }
+    });
+  }
+
+  /** The change counts as made while looking for what follows from it. */
+  private withWritten<T>(sheet: number, cells: ReadonlyMap<string, Written>, look: () => T): T {
+    const before = [...cells.keys()].map((cell) => {
+      const key = `${sheet}!${cell}`;
+      return [key, this.written.get(key)] as const;
+    });
+    for (const [cell, one] of cells) this.written.set(`${sheet}!${cell}`, one);
+    try {
+      return look();
     } finally {
-      for (const [cell, one] of before)
-        if (one) this.written.set(`${sheet}!${cell}`, one);
-        else this.written.delete(`${sheet}!${cell}`);
+      for (const [key, one] of before)
+        if (one) this.written.set(key, one);
+        else this.written.delete(key);
     }
+  }
+
+  /** The formulas that were typed. */
+  private typedNodes(): FormulaNode[] {
+    return [...this.written].flatMap(([key, { value, styleOnly }]) => {
+      const [sheet = "", cell = ""] = key.split("!");
+      const at = parseCell(cell);
+      return value.kind !== "formula" || styleOnly || !at
+        ? []
+        : [
+            {
+              sheet: Number(sheet),
+              box: boxOf(at),
+              uses: this.usesOf(Number(sheet), value.formula),
+            },
+          ];
+    });
+  }
+
+  /** Finds what follows from some cells, among the file's formulas and those typed. */
+  private following(typed: readonly FormulaNode[], known = false) {
+    const more = new Dependents(
+      typed,
+      this.source.sheets.map((one) => one.name),
+    );
+    return (starts: readonly SheetBox[]) => {
+      const found = new Set<FormulaNode>();
+      for (let next = starts; next.length > 0;) {
+        const step = [...this.reached(next, known), ...more.reached(next, () => false, known)];
+        next = step.filter((node) => !found.has(node));
+        for (const node of step) found.add(node);
+      }
+      return found;
+    };
   }
 
   /** Those of these formulas whose result, as the engine has it now, Excel would not agree with. */
@@ -830,8 +857,9 @@ export class SheetSession {
       const [on = "", cell = ""] = key.split("!");
       const at = parseCell(cell);
       if (!at) continue;
+      const bound = boundNames(formula);
       const cells = facts.of((text) => {
-        const uses = this.usesOf(Number(on), text);
+        const uses = this.usesOf(Number(on), text, bound);
         const boxes = uses.cells.flatMap((used) => {
           const sheet =
             used.sheet === undefined ? Number(on) : sheets.get(used.sheet.toLowerCase());
@@ -840,8 +868,8 @@ export class SheetSession {
         return { boxes, uses };
       });
       const result = facts.value(Number(on), at);
-      const { definitions } = this.usesOf(Number(on), formula);
-      if (differsFromExcel(formula, result, cells) || definitions.some(canDiffer)) found.add(key);
+      if (differsFromExcel(formula, result, cells) || namesDiffer(this.usesOf(Number(on), formula)))
+        found.add(key);
     }
     return found;
   }
@@ -1236,38 +1264,24 @@ export class SheetSession {
     return this.workbook.historyState().undoDepth > undoDepth;
   }
 
-  /** Has the engine work out again what it can work out too early. Gives the formulas that never stay the same. */
-  private workOut(changed?: {
-    readonly sheet: number;
-    readonly cells: ReadonlyMap<string, Written>;
-  }) {
-    this.late ??= [...this.engine.formulas.values()].filter(({ uses, kept }) => uses.late && !kept);
-    const nodes: FormulaNode[] = this.late.filter(({ key }) => {
-      const [on = "", cell = ""] = key.split("!");
-      const own =
-        Number(on) === changed?.sheet && changed.cells.has(cell)
-          ? changed.cells.get(cell)
-          : this.written.get(key);
-      return !own || own.styleOnly === true;
-    });
-    const timed = new Set<FormulaNode>(this.engine.timed);
-    const add = (sheet: number, cell: string, { value, styleOnly }: Written) => {
-      const at = parseCell(cell);
-      if (value.kind !== "formula" || styleOnly || !at) return;
-      const uses = this.usesOf(sheet, value.formula);
-      if (!uses.late) return;
-      const node = { sheet, box: boxOf(at), uses };
-      nodes.push(node);
-      if (uses.timed) timed.add(node);
-    };
-    for (const [key, one] of this.written) {
-      const [on = "", cell = ""] = key.split("!");
-      if (Number(on) !== changed?.sheet || !changed.cells.has(cell)) add(Number(on), cell, one);
-    }
-    for (const [cell, one] of changed?.cells ?? []) add(changed?.sheet ?? 0, cell, one);
-    return workOutLate(this.workbook, nodes, timed).map(nodeKey);
+  /** Has the engine work out again what it can work out too early. Gives the formulas whose result is not sure. */
+  private workOut(): string[] {
+    const { formulas } = this.engine;
+    const file = (this.special ??= [...formulas.values()].filter(
+      ({ uses }) => uses.late || uses.chance,
+    ));
+    const typed = this.typedNodes();
+    const nodes: FormulaNode[] = [
+      ...file.filter((node) => !node.kept && !this.replaced(node)),
+      ...typed.filter(({ uses }) => uses.late || uses.chance),
+    ];
+    const late = nodes.filter(({ uses }) => uses.late);
+    if (late.length === 0) return [];
+    const chances = nodes.filter(({ uses }) => uses.chance);
+    const random = this.following(typed, true)(chances);
+    return workOutLate(this.workbook, late, random, chances.length > 0).map(nodeKey);
   }
-  private late: readonly KnownFormula[] | undefined;
+  private special: readonly KnownFormula[] | undefined;
 
   private remember(change: Omit<Change, "before" | "waited">, waits = this.waits): void {
     const before = new Map<string, Written | undefined>();
@@ -1328,7 +1342,7 @@ export class SheetSession {
     const cells = pending.map((given): Pending => {
       const one = this.withTables(given);
       const { value } = one.reading;
-      if (value.kind === "formula" && needsArrayMark(value.formula)) {
+      if (value.kind === "formula" && needsArrayMark(value.formula, this.names(sheet))) {
         refused.push({
           cell: cellName(one.at),
           reason: "Formulas that work on several cells at once cannot be saved for Excel yet",
@@ -1412,9 +1426,9 @@ export class SheetSession {
     let stepped = this.apply(steps(waits.all));
     // Whether a result can be trusted shows only once it is there. If not, the step is made anew without it.
     for (;;) {
-      const moving = this.workOut({ sheet, cells: changed });
+      const unsure = this.withWritten(sheet, changed, () => this.workOut());
       const more = this.doubtful(check);
-      for (const key of moving) if (!waits.all.has(key)) more.add(key);
+      for (const key of unsure) if (!waits.all.has(key)) more.add(key);
       if (more.size === 0) break;
       const doubts = new Set([...waits.doubted, ...more]);
       ({ waits, check } = this.waitingAfter(sheet, changed, doubts));

@@ -817,6 +817,86 @@ describe("results left to Excel", () => {
   });
 });
 
+/** Without the mark of an array, which cannot be written yet, Excel takes one cell of each of these. */
+describe("a formula that works on several cells at once", () => {
+  const names = [
+    ["Doses", "Data!$A$1:$A$3"],
+    ["Up", "Data!XFD1048576"],
+    ["Listed", "{1;2;3}"],
+    ["Twice", "Data!$A$1:$A$3*2"],
+  ];
+  const numbers = () => {
+    const book = open(
+      makeWorkbook(
+        { Data: "<sheetData/>" },
+        {
+          names: `<definedNames>${names.map(([name, text]) => `<definedName name="${name}">${text}</definedName>`).join("")}</definedNames>`,
+        },
+      ),
+    );
+    for (const [index, row] of ["1 2", "2 4", "3 6"].entries())
+      for (const [column, text] of row.split(" ").entries())
+        book.type(`${column === 0 ? "A" : "B"}${index + 1}`, text);
+    return book;
+  };
+
+  it.each([
+    "=A1:A3*2",
+    "=SUM(A1:A3*2)",
+    "=SUM(Doses*2)",
+    "=SUM(ABS(A1:A3))",
+    "=SUM(IF(A1:A3>1,B1:B3))",
+    "=MAX(LEN(A1:A3))",
+    "=INDEX(A1:B3,0,2)",
+    "=TRANSPOSE(A1:A3)",
+    "=UNIQUE(A1:A3)",
+    "=SUM(TRANSPOSE(A1:A3))",
+    "=SUMPRODUCT(IF(A1:A3>1,1,0))",
+    '=CONCATENATE(A1:A3,"")',
+    "=A1:INDEX(A:A,3)",
+  ])("is refused: %s", (formula) => {
+    expect(reasons(numbers().type("D1", formula))).toEqual([
+      "D1: Formulas that work on several cells at once cannot be saved for Excel yet",
+    ]);
+  });
+
+  it.each([
+    ["=SUM(Doses)", 6],
+    ["=SUM(A1:INDEX(A:A,3))", 6],
+    ["=SUM(A1:A3)*MAX(B1:B3)", 36],
+    ["=SUM({1,2,3}*2)", 12],
+    ["=SUM(SUMIF(A1:A3,{1,2},B1:B3))", 6],
+    ["=SUM(UNIQUE(A1:A3))", 6],
+    ["=SUMPRODUCT(A1:A3,B1:B3)", 28],
+    ["=SUMPRODUCT(--(A1:A3>1),B1:B3)", 10],
+    ["=SUMPRODUCT((A1:A3>1)*(B1:B3<5)*B1:B3)", 4],
+    ["=SUMPRODUCT(1/COUNTIF(A1:A3,A1:A3))", 3],
+    ["=AGGREGATE(14,6,A1:A3/(B1:B3>2),1)", 3],
+    ["=LET(total,SUM(A1:A3),total/2)", 3],
+    ["=ROWS(A1:A3)", 3],
+  ])("is worked out where Excel takes them all: %s", (formula, result) => {
+    const book = numbers();
+    expect(book.type("D1", formula)).toMatchObject({ ok: true, notes: [] });
+    expect(book.value("D1")).toBe(result);
+  });
+
+  it.each([
+    ["sizes that differ", "=SUMPRODUCT(A1:B3,A1:A3)"],
+    ["a single value among several", "=SUMPRODUCT(A1:A3,2)"],
+    ["a list and one value of it", "=LET(x,A1:A3,SUM(x))"],
+    ["one value where cells belong", "=AGGREGATE(14,6,A1,1)"],
+    ["cells that one value has not", "=ROWS(MAX(A1:A3))"],
+    ["a name that moves with the cell", "=Up*2"],
+    ["a name for a list", "=SUM(Listed)"],
+    ["a name for something worked out with each", "=SUM(Twice)"],
+  ])("is left to Excel with %s: %s", (_, formula) => {
+    const book = numbers();
+    const result = book.type("D1", formula);
+    expect(result.ok && result.notes.map((one) => one.kind)).toEqual(["waiting"]);
+    expect(book.value("D1")).toBeNull();
+  });
+});
+
 describe("what is left to Excel, later on", () => {
   // Excel finds "ap*" at the second place.
   const lookup = "=IFERROR(MATCH(A3,A1:A2,0),0)";
@@ -949,17 +1029,17 @@ describe("what is left to Excel, later on", () => {
   const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   /** With the table T in A1:A3, and names. */
-  const named = (cells: Record<string, string>, names = "") => {
+  const named = (cells: Record<string, string>, names = "", headings = ["Age"]) => {
     const made = open(
       makeWorkbook(
         {
-          Data: `<sheetData><row r="1">${textCell("A1", "Age")}</row></sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts>`,
+          Data: `<sheetData><row r="1">${headings.map((one, col) => textCell(`${"AB"[col]}1`, one)).join("")}</row></sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts>`,
         },
         {
           names: `<definedNames>${names}</definedNames>`,
           parts: {
             "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${office}/table" Target="../tables/table1.xml"/></Relationships>`,
-            "xl/tables/table1.xml": `<table xmlns="${main}" id="1" name="T" displayName="T" ref="A1:A3"><autoFilter ref="A1:A3"/><tableColumns count="1"><tableColumn id="1" name="Age"/></tableColumns></table>`,
+            "xl/tables/table1.xml": `<table xmlns="${main}" id="1" name="T" displayName="T" ref="A1:${"AB"[headings.length - 1]}3"><tableColumns count="${headings.length}">${headings.map((one, col) => `<tableColumn id="${col + 1}" name="${one}"/>`).join("")}</tableColumns></table>`,
           },
         },
       ),
@@ -1090,6 +1170,109 @@ describe("what is left to Excel, later on", () => {
     expect(reasons(made.type("C3", "=SUM(T[Weight])"))).toEqual([
       "C3: Excel cannot read a reference to a table here",
     ]);
+  });
+
+  it("tells two headings apart that differ only in their spaces", () => {
+    const cells = { A2: "1", A3: "2", B2: "8", B3: "#N/A", C2: "1", C3: "1" };
+    const made = named(cells, "", ["Dose mg", "Dose  mg"]);
+    made.type("D1", "=SUMIF(C2:C3,1,T[Dose mg])");
+    made.type("D2", "=SUMIF(C2:C3,1,T[Dose  mg])");
+    expect([made.value("D1"), made.value("D2")]).toEqual([3, null]);
+  });
+
+  it("is what a name stands for that looks like a cell", () => {
+    const made = named(
+      { D1: "pear", D2: "apple", A2: "3" },
+      '<definedName name="P0">"ap*"</definedName><definedName name="XFE1">2</definedName>',
+    );
+    made.type("C1", "=IFERROR(MATCH(P0,D1:D2,0),0)");
+    expect(made.value("C1")).toBeNull();
+    made.type("C2", "=XFE1*A2");
+    expect(made.value("C2")).toBe(6);
+  });
+
+  it("is of a value named in the formula, also where a table has that name", () => {
+    const made = named({ A2: "10", D1: "pear", D2: "ap*", D3: "apple" });
+    made.type("C1", "=LET(t,5,t*2)");
+    expect(made.value("C1")).toBe(10);
+    expect(made.saved("C1").xml).toContain("<f>_xlfn.LET(_xlpm.t,5,_xlpm.t*2)</f>");
+    made.session.run({
+      kind: "fill",
+      sheet: 0,
+      from: { top: 0, left: 2, bottom: 0, right: 2 },
+      to: { top: 1, left: 2, bottom: 1, right: 2 },
+    });
+    expect(made.value("C2")).toBe(10);
+    made.type("C3", "=LET(T,D2,MATCH(T,D1:D3,0))");
+    expect(made.value("C3")).toBeNull();
+  });
+
+  it("does not use a random number from the time before", () => {
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${numberCell("A1", 1)}${numberCell("B1", 10)}<c r="C1"><f>SUMIF(A1:A2,1,B1)</f><v>10.5</v></c><c r="D1"><f>INDIRECT("B"&amp;2)</f><v>0.5</v></c>${numberCell("E1", 2)}</row><row r="2">${numberCell("A2", 1)}<c r="B2"><f>RAND()*E1</f><v>0.5</v></c></row></sheetData>`,
+      }),
+    );
+    expect([made.value("C1"), made.value("D1")]).toEqual([10.5, 0.5]);
+    made.type("E1", "3");
+    expect([made.value("C1"), made.value("D1")]).toEqual([null, null]);
+    expect(made.value("B2")).toBeTypeOf("number");
+  });
+
+  it("is there again once nothing random is used", () => {
+    const made = open(makeWorkbook({ Data: "<sheetData/>" }));
+    const cells = { A1: "1", A2: "1", B1: "10", B2: "4", C1: "=SUMIF(A1:A2,1,B1)" };
+    for (const [cell, text] of Object.entries({ ...cells, D1: '=INDIRECT("B"&2)' }))
+      made.type(cell, text);
+    const both = () => [made.value("C1"), made.value("D1")];
+    expect(both()).toEqual([14, 4]);
+    made.type("B2", "=RAND()");
+    expect(both()).toEqual([null, null]);
+    made.type("B2", "5");
+    expect(both()).toEqual([15, 5]);
+    made.session.run({ kind: "undo" });
+    expect(both()).toEqual([null, null]);
+    made.session.run({ kind: "undo" });
+    expect(both()).toEqual([14, 4]);
+  });
+
+  it("follows a long chain of formulas when the file is opened", () => {
+    const rows = Array.from({ length: 39 }, (_, index) => {
+      const formula = `<f>INDIRECT("A"&amp;${index + 2})+1</f>`;
+      return `<row r="${index + 1}"><c r="A${index + 1}">${formula}</c></row>`;
+    });
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData>${rows.join("")}<row r="40">${numberCell("A40", 1)}</row></sheetData>`,
+      }),
+    );
+    expect([made.value("A1"), made.value("A39")]).toEqual([40, 2]);
+    made.type("F1", "1");
+    expect(made.saved("F1").xml).toContain("<v>1</v>");
+  });
+
+  it("is not made up for formulas that use each other", () => {
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1"><c r="C1"><f>INDIRECT("B"&amp;2)</f></c></row><row r="2"><c r="B2"><f>C1+1</f></c></row></sheetData>`,
+      }),
+    );
+    expect([made.value("C1"), made.value("B2")]).toEqual([null, null]);
+    made.type("F1", "1");
+    expect(made.saved("C1").xml).not.toContain("<v>");
+  });
+
+  it("is not taken for one left to Excel when another program wrote none", () => {
+    const made = open(
+      makeWorkbook({
+        Data: `<sheetData><row r="1">${textCell("A1", "pear")}<c r="B1" t="str"><f>UPPER(A1)</f></c><c r="C1"><f>LEN(B1)</f><v>4</v></c></row></sheetData>`,
+      }),
+    );
+    made.type("F1", "1");
+    const next = again(made);
+    expect([next.value("B1"), next.value("C1")]).toEqual(["PEAR", 4]);
+    next.type("A1", "apple");
+    expect([next.value("B1"), next.value("C1")]).toEqual(["APPLE", 5]);
   });
 
   it("is told again when an undo or a redo brings it back", () => {

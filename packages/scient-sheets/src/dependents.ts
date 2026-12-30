@@ -50,7 +50,12 @@ export class Dependents {
     }
   }
 
-  reached(starts: readonly SheetBox[], but: (node: FormulaNode) => boolean): Set<FormulaNode> {
+  /** `known` leaves out the formulas that use cells their text does not name. */
+  reached(
+    starts: readonly SheetBox[],
+    but: (node: FormulaNode) => boolean,
+    known = false,
+  ): Set<FormulaNode> {
     const found = new Set<FormulaNode>();
     const queue = [...starts];
     const done = new Set<Use>();
@@ -59,7 +64,7 @@ export class Dependents {
       found.add(node);
       queue.push(node);
     };
-    if (starts.length > 0) this.unknown.forEach(take);
+    if (starts.length > 0 && !known) this.unknown.forEach(take);
     for (let next = queue.pop(); next; next = queue.pop()) {
       const { box } = next;
       for (const use of this.around(next)) {

@@ -26,6 +26,22 @@ interface Open {
 const token =
   /"(?:[^"]|"")*"|'(?:[^']|'')*'|\{(?:"(?:[^"]|"")*"|[^"}])*\}|\[(?:[^[\]]|\[[^\]]*\])*\]|(?<![\p{L}\p{N}_.$])\d+(?:\.\d*)?(?:E[-+]?\d+)?|([\p{L}_\\][\p{L}\p{N}_.\\]*)\s*\(|[(),]|[-+*/^&=<>%]/giu;
 
+/** The names LET and LAMBDA give to values inside the formula, in small letters. Those of the workbook step back. */
+export function boundNames(formula: string): ReadonlySet<string> {
+  if (!/\b(?:LET|LAMBDA)\s*\(/i.test(formula)) return noNames;
+  return new Set(
+    callsIn(formula).flatMap(({ name, args }) =>
+      name === "LET" || name === "LAMBDA"
+        ? args.slice(0, -1).flatMap(({ text }, index) => {
+            const given = name === "LAMBDA" || index % 2 === 0;
+            return given ? [text.toLowerCase().replace(/^_xlpm\./, "")] : [];
+          })
+        : [],
+    ),
+  );
+}
+const noNames: ReadonlySet<string> = new Set();
+
 /** Every function in a formula, each after those inside it. */
 export function callsIn(formula: string): FormulaCall[] {
   const all: FormulaCall[] = [];
