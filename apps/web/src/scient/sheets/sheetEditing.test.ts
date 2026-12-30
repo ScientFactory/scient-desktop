@@ -1553,6 +1553,53 @@ describe("keeping edits when the file changed", () => {
         expect(disk).toBe(before);
       }
     };
+    it("asks about a file that was put back, though what was typed could not be stored on opening", async () => {
+      const { document, earlier } = await confirmed();
+      const works = outage();
+      await document.save();
+      works();
+      document.typed(enter("B14", "4") as SheetCommand & { kind: "enter" });
+      stops(document);
+      disk = earlier;
+      const Next = await nextDocument();
+      const stored = failing("append", "begin");
+      for (let times = 0; times < 2; times++) {
+        const asked = await open("ask", store, Next);
+        expect(asked.snapshot()).toMatchObject({ changed: true, unsure: true, editable: false });
+        await asked.close();
+      }
+      stored();
+      expect(disk).toBe(earlier);
+    });
+
+    it("still has what was typed when the file was left again before its edits could be read", async () => {
+      fresh();
+      const document = await open();
+      await run(document, enter("C3", "55"));
+      await document["keeping"];
+      document.typed(enter("B14", "42") as SheetCommand & { kind: "enter" });
+      stops(document);
+      disk = new Uint8Array(book({ H20: "a note" }));
+      const Next = await nextDocument();
+      const { promise, reject } = Promise.withResolvers<never>();
+      const claims = [...stores].map((one) => vi.spyOn(one, "claim").mockReturnValue(promise));
+      const left = make("ask", store, Next);
+      const opening = Promise.allSettled([show(left)]);
+      await until(() => expect(claims.some((one) => one.mock.calls.length > 0)).toBe(true));
+      const closing = left.close();
+      reject(new Error("no answer"));
+      await Promise.all([opening, closing]);
+      for (const one of claims) one.mockRestore();
+      const asked = await open("ask", store, Next);
+      expect(asked.snapshot()).toMatchObject({ changed: true });
+      await asked.close();
+      const kept = await open("keep", store, Next);
+      await kept.save();
+      await kept.close();
+      expect(cell("C3")).toContain("<v>55</v>");
+      expect(cell("B14")).toContain("<v>42</v>");
+    });
+
     /** Has the edits as if nothing had happened, however often it is opened. */
     const goesOn = async (value: string) => {
       const before = disk;
@@ -3290,36 +3337,30 @@ describe("steps right after each other", () => {
   /** Scient stops while this is typed, after 7 was entered in A1. Tells what a later window finds. */
   const stopsTyping = async (text: string) => {
     const document = await open();
-    // Among those stored is one that is not an entry, so it has no name.
-    await run(document, { kind: "clear", sheet: 0, box: box("A1:A1") }, enter("A1", "7"));
+    await run(document, enter("A1", "7"));
     await document["keeping"];
     document.typed(enter("C1", text) as SheetCommand & { kind: "enter" });
     document["unlock"]?.();
     vi.stubGlobal("window", newWindow());
   };
 
-  it.each(["with Keep", "in a new window", "in a window of a later build"])(
+  it.each(["with Keep", "in a new window"])(
     "still has what was typed last when the store did not take it on opening: %s",
     async (where) => {
       const rows = (last: number) => sheetOf([[numberCell("A1", 1)], [], [numberCell("A3", last)]]);
       disk = new Uint8Array(makeWorkbook({ Data: rows(3) }));
       await stopsTyping("42");
       const note = `scient:sheet-typing:${JSON.stringify(["local", "/project", `${name}.xlsx`])}`;
-      if (where === "in a window of a later build") {
-        const entries = localStorage.getItem(note) ?? "";
-        localStorage.setItem(note, entries.replace(/,"id":"[^"]*"/g, ""));
-      } else {
-        if (where === "with Keep") disk = new Uint8Array(makeWorkbook({ Data: rows(4) }));
-        const full = () => Promise.reject(new Error("full"));
-        const append = vi.spyOn(sheetDrafts, "append").mockImplementation(full);
-        const begin = vi.spyOn(sheetDrafts, "begin").mockImplementation(full);
-        const first = await open();
-        expect(first.snapshot()).toMatchObject({ unkept: true });
-        append.mockRestore();
-        begin.mockRestore();
-        if (where === "with Keep") await first.close();
-        else first["unlock"]?.();
-      }
+      if (where === "with Keep") disk = new Uint8Array(makeWorkbook({ Data: rows(4) }));
+      const full = () => Promise.reject(new Error("full"));
+      const append = vi.spyOn(sheetDrafts, "append").mockImplementation(full);
+      const begin = vi.spyOn(sheetDrafts, "begin").mockImplementation(full);
+      const first = await open();
+      expect(first.snapshot()).toMatchObject({ unkept: true });
+      append.mockRestore();
+      begin.mockRestore();
+      if (where === "with Keep") await first.close();
+      else first["unlock"]?.();
       let last = make("keep");
       if (where === "in a new window") {
         // Only what is on the disk is left of the window before.
@@ -3373,19 +3414,25 @@ describe("steps right after each other", () => {
   it("never takes the beginning of a number for it when the rest could not be written down", async () => {
     disk = new Uint8Array(limited());
     const document = await open();
+    // Entered, but the store is slow. This is written down already, and stays.
+    vi.spyOn(sheetDrafts, "begin").mockReturnValueOnce(new Promise(() => {}));
+    await run(document, enter("B1", "77"));
     const typed = (text: string) =>
       document.typed(enter("C1", text) as SheetCommand & { kind: "enter" });
     typed("4");
-    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new DOMException("full", "QuotaExceededError");
+    const { setItem } = localStorage;
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation((item, value) => {
+      if (value.includes('"42"')) throw new DOMException("full", "QuotaExceededError");
+      setItem(item, value);
     });
     typed("42");
     full.mockRestore();
     document["unlock"]?.();
     vi.stubGlobal("window", newWindow());
     const again = await open();
-    expect(again.snapshot()).toMatchObject({ dirty: false, message: undefined });
+    await again.save();
     await again.close();
+    expect(values(1).slice(0, 3)).toEqual(["1", "77", ""]);
   });
 
   it.each(["answered", "lost"])(

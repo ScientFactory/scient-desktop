@@ -8,8 +8,8 @@ export interface TypingNote {
   readonly by: string;
   /** The version of the file it was typed in. */
   readonly revision: string;
-  /** Each with its name, if it was given one. If there is a stored edit of that name, it was stored. */
-  readonly entries: readonly (Entry & { readonly id?: string })[];
+  /** Each with its name. If there is a stored edit of that name, it was stored. */
+  readonly entries: readonly (Entry & { readonly id: string })[];
 }
 
 const itemOf = (key: string) => `scient:sheet-typing:${key}`;
@@ -23,11 +23,18 @@ export const typingNotes = {
       return undefined;
     }
   },
+  /**
+   * Without room for all of it, the last goes first: that is only in its cell until it is entered. The note before this
+   * one never stays, or 4 would be taken for 42.
+   */
   write(key: string, note: TypingNote | undefined) {
-    try {
-      if (note) return localStorage.setItem(itemOf(key), JSON.stringify(note));
-    } catch {
-      // Then it is only in its cell until it is entered. The note before it goes, or 4 would be taken for 42.
+    for (let count = note?.entries.length ?? 0; note && count > 0; count--) {
+      try {
+        const entries = note.entries.slice(0, count);
+        return localStorage.setItem(itemOf(key), JSON.stringify({ ...note, entries }));
+      } catch {
+        // Tried again with less.
+      }
     }
     try {
       localStorage.removeItem(itemOf(key));

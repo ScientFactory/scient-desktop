@@ -58,6 +58,7 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
   const currencyAfter = /^([+\-\u2212]?\d.*?)(\s?)([$€£¥₪])$/.exec(typed);
   if (currency || currencyAfter) {
     const amount = currency ? `${currency[1]}${currency[3]}` : (currencyAfter?.[1] ?? "");
+    if (/[%$€£¥₪]/.test(amount)) return undefined;
     const read = readNumber(amount, { ...context, format: general, identifiers: false });
     const [first] = read?.choices ?? [];
     if (!read || read.stay || first?.value.kind !== "number") return undefined;
@@ -154,8 +155,8 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     if (known === "mixed")
       return { stay: true, choices: distinct({ regional, other }, typed, context) };
     const parsed = parseNumber(typed, known, {
-      groups: known === region.decimal ? region.groups : [known === "." ? "," : "."],
-      groupSize: 3,
+      groups: known === region.decimal ? region.groups : [region.decimal],
+      groupSize: known === region.decimal ? region.groupSize : 3,
     });
     // The column's own data settled which sign is the decimal one, so there is nothing to ask.
     return parsed

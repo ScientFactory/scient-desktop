@@ -197,6 +197,11 @@ describe("numbers", () => {
     expect(typed(input.replace(".", ","), { region: germany }).others).toEqual([]);
   });
 
+  it("a sum of money in percents is neither", () => {
+    for (const input of ["$12%", "5€%", "$5€"])
+      expect(typed(input).value).toEqual({ kind: "text", value: input });
+  });
+
   it("no thousands start with a zero", () => {
     const read = (input: string) => typed(input, { region: germany });
     expect(read("0.123")).toMatchObject({ as: "text", others: [{ value: { value: 0.123 } }] });
@@ -348,6 +353,22 @@ describe("a pasted column is read as a whole", () => {
     }
     expect(stored(column(["1,234e-3", "5,678"]))).toEqual([0.001234, 5.678]);
     expect(stored(column(["1.234e-3", "2,5"], germany))).toEqual(["1.234e-3", "2,5"]);
+  });
+
+  it("thousands that are certain settle the others too, or contradict them", () => {
+    expect(stored(column(["1.234.567", "5.678"], germany))).toEqual([1234567, 5678]);
+    expect(stored(column(["1.234.567", "5.678"]))).toEqual([1234567, 5678]);
+    for (const [region, sign] of [
+      [germany, "."],
+      [us, ","],
+    ] as const) {
+      const values = ["1.234e-3 €", "1.234.567 €", "5.678 €"].map((one) =>
+        one.replaceAll(".", sign),
+      );
+      expect(stored(column(values, region))).toEqual(values);
+    }
+    const india = regionFromLocale("en-IN");
+    expect(stored(column(["12,34,567.89", "1,234"], india))).toEqual([1234567.89, 1234]);
   });
 
   it("both decimal signs in one column stay text", () => {

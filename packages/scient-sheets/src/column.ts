@@ -97,7 +97,7 @@ export function blockEvidence(
   };
 }
 
-/** The decimal sign a number certainly uses; nothing for 1,234 or 1.234, which may be thousands. */
+/** The decimal sign that goes with how a number is written; nothing for 1,234 or 1.234, which may be thousands. */
 function decimalSign(value: string, region: Region): Decimal | undefined {
   const number = value.replace(/^[+\-\u2212]?[$€£¥₪]?\s?/, "").replace(/\s?[%$€£¥₪]$/, "");
   const groups = [
@@ -113,14 +113,12 @@ function decimalSign(value: string, region: Region): Decimal | undefined {
     groups: [".", ...groups],
     groupSize: region.groupSize,
   });
-  const isPoint = asPoint !== undefined && /\./.test(number);
-  const isComma = asComma !== undefined && /,/.test(number);
-  // An exponent goes with one decimal sign, not with thousands: 1.234e-3.
-  if (/e/i.test(number) && isPoint !== isComma) return isPoint ? "." : ",";
-  // Two readings that both work, as in 1.234, settle nothing. 0.123 cannot be thousands.
-  if (isPoint && !asComma) return ".";
-  if (isComma && !asPoint) return ",";
-  // 1,234,567 can only be thousands, which leaves the point for decimals.
+  if (!/[.,]/.test(number)) return undefined;
+  // One way to read it settles it, also when its signs only part thousands: 1.234.567 leaves the comma for decimals.
+  if (asPoint && !asComma) return ".";
+  if (asComma && !asPoint) return ",";
+  // 1.234 can be read both ways and settles nothing. With an exponent its sign is the decimal one.
+  if (asPoint && asComma && /e/i.test(number)) return number.includes(".") ? "." : ",";
   return undefined;
 }
 

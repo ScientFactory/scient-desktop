@@ -543,6 +543,7 @@ export class SheetDocument {
     const held = (unstored.get(this.key) ?? []).some(({ draft, before }) =>
       namesOf(draft.state, before).includes(by),
     );
+    let rescued: SheetDraft | undefined;
     if (typed && (held || stored?.draft?.state.by === by)) {
       this.recovered = typed;
       typed = undefined;
@@ -550,7 +551,10 @@ export class SheetDocument {
         const { draft, all } = await this.withTyped(stored.draft, this.recovered);
         stored = { ...stored, draft };
         if (all) this.stored();
-        else if (!held) this.put({ owner: this.owner, before: [], draft });
+        else if (!held) {
+          rescued = draft;
+          this.put({ owner: this.owner, before: [], draft });
+        }
       }
     }
     let resolve = this.decided ? "ask" : this.resolve;
@@ -581,7 +585,7 @@ export class SheetDocument {
           await this.drop();
         } else if (!stored) this.update({ message: { kind: "unread" } });
         else savedNotes.clear(this.key);
-        if (typed) this.takeTyped(typed, revision);
+        if (typed) this.takeTyped(typed, revision, stored !== undefined);
         return;
       }
       if (left) this.put({ owner: this.owner, before: left.before, draft: last }, left);
@@ -595,7 +599,9 @@ export class SheetDocument {
       const { rests } = found.state;
       const from = stored?.from;
       const ended = from !== undefined && (rests === from || here.has(from));
-      const state = arrived(found.state, revision, !left && !ended);
+      // Held only because its last entry could not be stored, it is still one that this window has not seen.
+      const live = left !== undefined && left.draft !== rescued;
+      const state = arrived(found.state, revision, !live && !ended);
       // A save without an answer may have reached the file, and that be put back since. One under way will still tell.
       const open = unresolved(found.state.sends, state.saved) && !this.underWay;
       const doubt = state.changed ?? (open ? "unsure" : undefined);
@@ -636,7 +642,7 @@ export class SheetDocument {
     const commands = [...draft.commands];
     let all = true;
     for (const entry of entries) {
-      if (entry.id !== undefined && stored.has(entry.id)) continue;
+      if (stored.has(entry.id)) continue;
       const index = commands.push(entry) - 1;
       all &&= await sheetDrafts.append(this.key, this.owner, index, entry).catch(() => false);
     }
@@ -649,14 +655,16 @@ export class SheetDocument {
     this.recovered = undefined;
     this.noteTyping();
   }
-  /** Goes on with what was typed when there were no other edits, unless the file is another now. */
-  private takeTyped(note: TypingNote, now: string) {
+  /**
+   * Goes on with what was typed when there were no other edits, unless the file is another now. If the store could not
+   * be `read`, there may be others, and the note stays for once it can.
+   */
+  private takeTyped(note: TypingNote, now: string, read: boolean) {
     const { entries, revision } = note;
     const [first] = entries;
-    if (revision === now) {
-      this.recovered = note;
-      this.commands = [...entries];
-    } else if (first) {
+    if (revision === now || !read) this.recovered = note;
+    if (revision === now) this.commands = [...entries];
+    else if (first && read) {
       const cell = `${cellName(first.at)} ${first.text}`;
       const reason = "The file changed since it was typed";
       this.update({ message: { kind: "refused", cell, reason, more: entries.length - 1 } });
@@ -718,7 +726,11 @@ export class SheetDocument {
     if (live) {
       const kept = await this.begin(found).catch(() => false);
       if (kept) this.forget();
-      else this.update({ message: { kind: "unkept" }, unkept: true });
+      else {
+        // Opened again, it has to ask the same.
+        this.put({ owner: this.owner, before: this.before, draft: found });
+        this.update({ message: { kind: "unkept" }, unkept: true });
+      }
     } else await sheetDrafts.update(this.key, this.owner, state).catch(() => false);
     this.before = names;
     this.update({ changed: true, unsure: changed === "unsure" });
