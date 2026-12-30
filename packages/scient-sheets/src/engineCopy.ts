@@ -457,5 +457,7 @@ export function rebuild(
           ? [bytes, { level: 0 }]
           : bytes;
   }
-  return zipSync(files, passing ? { level: 0 } : {});
+  // The time of Excel's own files, so that the same content is always the same file.
+  const mtime = "1980-01-01T00:00:00";
+  return zipSync(files, passing ? { mtime, level: 0 } : { mtime });
 }
