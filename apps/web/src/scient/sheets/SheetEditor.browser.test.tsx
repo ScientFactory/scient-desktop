@@ -191,6 +191,19 @@ it("puts the cells that are pointed at in a formula, where they can stand", asyn
   expect(grid.active()).toEqual({ row: 8, col: 3 });
 });
 
+it("marks a formula whose result only Excel can work out, until it has one", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const b5 = () => root.querySelector('[role="gridcell"][aria-label="B5"]')?.textContent;
+  root.focus();
+  grid.select({ row: 4, col: 1 });
+  await userEvent.keyboard("=SUM(INDIRECT(D1)*2){Enter}");
+  await until(() => expect(b5()).toBe("?"));
+  grid.select({ row: 4, col: 1 });
+  await userEvent.keyboard("{Delete}");
+  await until(() => expect(b5()).toBe(""));
+});
+
 it("points at cells of another sheet, and goes back to enter the formula", async () => {
   await using sheet = await openSheet();
   const { root, grid, panel } = sheet;

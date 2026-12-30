@@ -20126,6 +20126,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Eliminar fila", "other": ["Eliminar ", ["rows"], " filas"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Eliminar columna", "other": ["Eliminar ", ["columns"], " columnas"] }]],
   "a7d42302b242090e": ["Barra de fórmulas, celda ", ["cell"]],
+  "e622474244095d91": "Muestra valores anteriores, no los de sus celdas",
+  "0d937b701f23bfa1": "No se dibuja correctamente mientras una celda de su rango esté vacía o contenga texto",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

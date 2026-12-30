@@ -19605,6 +19605,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Delete row", "other": ["Delete ", ["rows"], " rows"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Delete column", "other": ["Delete ", ["columns"], " columns"] }]],
   "a7d42302b242090e": ["Formula bar, cell ", ["cell"]],
+  "e622474244095d91": "Shows older values, not those of its cells",
+  "0d937b701f23bfa1": "Not drawn correctly while a cell of its range is empty or holds text",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

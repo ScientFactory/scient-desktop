@@ -20,6 +20,7 @@ import {
   textFormat,
 } from "./formats.ts";
 import { CellFacts } from "./cellFacts.ts";
+import { chartsIn } from "./charts.ts";
 import { canDiffer, differsFromExcel } from "./doubts.ts";
 import { needsArrayMark, readsName } from "./arrayMark.ts";
 import { boundNames, tightCalls } from "./calls.ts";
@@ -431,6 +432,11 @@ export class SheetSession {
     return new Set([...this.waiting.keys(), ...kept.map((one) => one.key)]);
   }
 
+  /** The charts on each sheet, as the file has them. */
+  get charts(): ReturnType<typeof chartsIn> {
+    return (this.drawn ??= chartsIn(this.source));
+  }
+
   /** The file this session writes its edits into. */
   get base(): Uint8Array {
     return this.original;
@@ -626,13 +632,20 @@ export class SheetSession {
     return { rows };
   }
 
-  /** The cells whose results are left to Excel. */
-  private withoutResult(sheet: number): CellBox[] {
-    return [...this.waiting.keys()].flatMap((key) => {
-      const [on, cell = ""] = key.split("!");
-      const box = this.engine.formulas.get(key)?.box ?? parseBox(cell);
-      return Number(on) === sheet && box ? [box] : [];
-    });
+  /** The cells whose results are left to Excel. The engine has them empty. */
+  withoutResult(sheet: number): readonly CellBox[] {
+    if (this.missing?.of !== this.waiting) {
+      const boxes = new Map<number, CellBox[]>();
+      for (const key of this.waiting.keys()) {
+        const [on, cell = ""] = key.split("!");
+        const box = this.engine.formulas.get(key)?.box ?? parseBox(cell);
+        const known = boxes.get(Number(on));
+        if (box && known) known.push(box);
+        else if (box) boxes.set(Number(on), [box]);
+      }
+      this.missing = { of: this.waiting, boxes };
+    }
+    return this.missing.boxes.get(sheet) ?? [];
   }
 
   contents(sheet: number): SheetContents {
@@ -838,6 +851,10 @@ export class SheetSession {
   /** By sheet and text, for what is typed or looked at. */
   private readonly uses = new Map<string, FormulaUses>();
   private fileCanDiffer: boolean | undefined;
+  private drawn: ReturnType<typeof chartsIn> | undefined;
+  private missing:
+    | { readonly of: Waiting; readonly boxes: ReadonlyMap<number, readonly CellBox[]> }
+    | undefined;
 
   /** The formulas without a result in the file whose result, as the engine works it out, cannot be trusted. */
   private waitingInFile(): Waits {

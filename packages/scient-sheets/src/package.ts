@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { child, children, rootElement } from "./xml.ts";
 
 export interface Link {
+  readonly id: string;
   readonly target: string;
   readonly type: string;
 }
@@ -71,7 +72,9 @@ function relationships(source: string, folder: string): Map<string, Link> {
   for (const { attributes } of children(source, root.contentStart, root.contentEnd)) {
     const target = attributes.get("Target") ?? "";
     if (attributes.get("TargetMode") === "External") continue;
-    links.set(attributes.get("Id") ?? "", {
+    const id = attributes.get("Id") ?? "";
+    links.set(id, {
+      id,
       target: target.startsWith("/") ? target.slice(1) : resolve(`${folder}${target}`),
       type: attributes.get("Type") ?? "",
     });

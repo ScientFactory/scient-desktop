@@ -20085,6 +20085,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Excluir linha", "other": ["Excluir ", ["rows"], " linhas"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Excluir coluna", "other": ["Excluir ", ["columns"], " colunas"] }]],
   "a7d42302b242090e": ["Barra de fórmulas, célula ", ["cell"]],
+  "e622474244095d91": "Mostra valores antigos, não os das suas células",
+  "0d937b701f23bfa1": "Não é desenhado corretamente enquanto uma célula do intervalo estiver vazia ou contiver texto",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],
