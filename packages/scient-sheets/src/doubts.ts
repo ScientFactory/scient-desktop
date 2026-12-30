@@ -1,6 +1,7 @@
-import { isLine } from "./arrayMark.ts";
+import { isLine, takesCells } from "./arrayMark.ts";
 import { callsIn, type FormulaCall, type FormulaPart } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
+import { isLost } from "./formulas.ts";
 import type { CellPoint } from "./refs.ts";
 import { excelWouldConvert } from "./reading.ts";
 
@@ -35,7 +36,7 @@ const unknown = new Set(
 const checked = new Set([
   ...unknown,
   ...(
-    "AGGREGATE AVERAGEIF AVERAGEIFS COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "AGGREGATE AVERAGEIF AVERAGEIFS CELL COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
     "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LET LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
     "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT TEXTJOIN VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
@@ -86,6 +87,7 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
   if (unknown.has(name)) return true;
   const [first, second, third] = args;
   if (!first || !checked.has(name)) return false;
+  if (args.some((one, index) => isLost(one.text) && failsWithout(name, index + 1))) return false;
   const wild = () =>
     stringsIn(first.text).some((text) => /[*?~]/.test(text)) ||
     makesText.test(first.text) ||
@@ -108,6 +110,9 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
   switch (name) {
     case "AGGREGATE":
       return !args.slice(2, 3).every((one) => ofEach(one, cells));
+    // It knows only some of what this can tell.
+    case "CELL":
+      return result.kind === "error";
     case "COLUMNS":
     case "ROWS":
       return (
@@ -198,6 +203,10 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       return third === undefined || cells.unsure(first) || criteriaDiffer(first, third, cells);
   }
 }
+
+/** Whether both give an error once the cells in this argument were deleted, whatever is in the others. */
+const failsWithout = (name: string, place: number): boolean =>
+  /IFS?$/.test(name) ? takesCells(name, place) : !/^(?:AGGREGATE|LET)$/.test(name) && place < 4;
 
 /** Whether it is worked out with each of its cells, so that it has a value for each. */
 function ofEach(arg: FormulaPart, cells: ArgumentCells): boolean {

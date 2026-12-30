@@ -24,6 +24,7 @@ import { canDiffer, differsFromExcel } from "./doubts.ts";
 import { needsArrayMark, readsName } from "./arrayMark.ts";
 import { boundNames, tightCalls } from "./calls.ts";
 import { type FormulaUses, formulaUses, type NameLookup, namesOutside } from "./formulas.ts";
+import type { LineChange } from "./lines.ts";
 import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
@@ -161,8 +162,13 @@ export type SheetCommand =
       /** Characters for a column, points for a row, as Excel counts them. Without it the step changes nothing. */
       readonly size?: number;
     }
+  | LineChange
   | { readonly kind: "undo" }
   | { readonly kind: "redo" };
+
+/** What a workbook can do with the cells where they are. */
+export type CellCommand = Exclude<SheetCommand, LineChange>;
+export type SizeCommand = Extract<SheetCommand, { readonly kind: "size" }>;
 
 /** One way to read some cells, whatever each of them says. */
 export type Way = Pick<ReadingChoice, "as" | "way">;
@@ -332,8 +338,8 @@ export class SheetSession {
   private readonly rules = new Map<number, readonly CellRule[]>();
   private readonly locks = new Map<number, SheetLocks>();
   private readonly rich = new Map<number, ReadonlySet<string>>();
-  private readonly original: Uint8Array;
-  private readonly source: WorkbookPackage;
+  private original: Uint8Array;
+  private source: WorkbookPackage;
 
   private readonly engine: EngineCopy;
   private readonly tables: ReadonlyMap<string, Table>;
@@ -356,7 +362,14 @@ export class SheetSession {
   constructor(
     open: OpenWorkbook,
     original: Uint8Array,
-    options: { readonly region: Region; readonly year?: number },
+    options: {
+      readonly region: Region;
+      readonly year?: number;
+      /** Formulas the file has no result for because their cells were moved. It gets them at once. */
+      readonly stale?: ReadonlySet<string>;
+      /** Widths and heights that are only on the screen. */
+      readonly sizes?: readonly SizeCommand[];
+    },
   ) {
     this.original = original;
     this.source = openPackage(original);
@@ -376,9 +389,54 @@ export class SheetSession {
     if (empty.length > 0) this.apply(empty);
     this.waits = this.opened = waits;
     if (empty.length > 0) this.workOut();
+    if (options.stale && options.stale.size > 0) this.settle(options.stale);
+    for (const one of options.sizes ?? []) this.applySize(one);
   }
 
-  run(command: SheetCommand): SheetResult {
+  /** Puts the results of these formulas in the file, so that it is whole before anything is edited. */
+  private settle(stale: ReadonlySet<string>): void {
+    const sheets = new Map<number, SheetChanges>();
+    const fresh = new Set<string>();
+    for (const [sheet, cells] of this.engine.filled.entries()) {
+      const missing = [...cells].filter(([, { formula }]) => stale.has(formula.key));
+      const now = engineResults(
+        this.workbook,
+        sheet,
+        missing.map(([, { at }]) => at),
+      );
+      const results = new Map<string, CellValue>();
+      const waiting = new Set<string>();
+      for (const [key, { at, formula }] of missing) {
+        const result = now.get(key);
+        if (this.waiting.has(formula.key)) waiting.add(cellName(at));
+        else if (result) results.set(cellName(at), result);
+        fresh.add(`${this.source.sheets[sheet]?.name ?? ""}!${cellName(at)}`);
+      }
+      if (missing.length > 0)
+        sheets.set(sheet, { written: new Map(), formulas: new Map(), results, waiting });
+    }
+    const bytes = writeCells(this.source, this.workbook, sheets, undefined);
+    const waiting = new Map([...sheets].map(([sheet, one]) => [sheet, one.waiting]));
+    const [problem] = checkSaved(this.original, bytes, new Map(), waiting, fresh);
+    if (problem) throw new Error(`${problem.part}: ${problem.what}`);
+    this.original = bytes;
+    this.source = openPackage(bytes);
+  }
+
+  /** The formulas whose results only Excel can work out, as `nodeKey` names them. */
+  get excels(): ReadonlySet<string> {
+    const kept = this.engine.anyKept
+      ? [...this.engine.formulas.values()].filter((one) => one.kept && !this.replaced(one))
+      : [];
+    return new Set([...this.waiting.keys(), ...kept.map((one) => one.key)]);
+  }
+
+  /** The file this session writes its edits into. */
+  get base(): Uint8Array {
+    return this.original;
+  }
+
+  run(command: CellCommand): SheetResult {
     if ("sheet" in command && this.locksOf(command.sheet)?.worksheet !== true)
       return refusal([{ cell: "", reason: "This sheet has no cells" }]);
     switch (command.kind) {
@@ -1339,14 +1397,18 @@ export class SheetSession {
     return this.write(sheet, around(cells.map((one) => one.at)), pending, new Map());
   }
 
-  private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
-    const stepped =
-      size !== undefined &&
-      this.apply([
-        axis === "column"
-          ? { type: "setColWidth", sheet, col: index, width: size }
-          : { type: "setRowHeight", sheet, row: index, height: size },
-      ]);
+  private applySize({ sheet, axis, index, size }: SizeCommand): boolean {
+    if (size === undefined) return false;
+    return this.apply([
+      axis === "column"
+        ? { type: "setColWidth", sheet, col: index, width: size }
+        : { type: "setRowHeight", sheet, row: index, height: size },
+    ]);
+  }
+
+  private resize(command: SizeCommand) {
+    const { sheet, axis, index } = command;
+    const stepped = this.applySize(command);
     const at = axis === "column" ? { row: 0, col: index } : { row: index, col: 0 };
     // A step of the engine's own history, so it has to be one here as well.
     this.remember({ sheet, box: boxOf(at), after: new Map(), readings: new Map(), stepped });
@@ -1963,7 +2025,7 @@ function outside(at: CellPoint): SheetResult {
   return refusal([{ cell: cellName(at), reason: "The sheet ends before the data does" }]);
 }
 
-function refusal(refused: readonly Refusal[]): SheetResult {
+export function refusal(refused: readonly Refusal[]): SheetResult {
   return { ok: false, refused: refused.slice(0, 20), count: refused.length };
 }
 

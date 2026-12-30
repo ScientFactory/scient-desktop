@@ -41,7 +41,7 @@ export interface FormulaUses {
   readonly late: boolean;
 }
 
-interface Shift {
+export interface Shift {
   readonly rows: number;
   readonly columns: number;
 }
@@ -61,6 +61,10 @@ export function namesOutside(bound: ReadonlySet<string>, names: NameLookup): Nam
 /** Without the cells in it. P0 looks like one, but there is no row 0, so it is a name. */
 const withoutCells = (formula: string) =>
   formula.replace(reference, (all, _quoted, _bare, range: string) => (parseBox(range) ? " " : all));
+
+/** What is left of cells that were deleted, as in Sheet1!#REF!. */
+const lostCells = /(?:(?:'(?:[^']|'')*'|[\p{L}\p{N}_.]+)!)?#REF!/giu;
+export const isLost = (text: string) => text !== "" && text.replace(lostCells, "") === "";
 
 /** What stands in a table's brackets for the values of one column. */
 export const oneColumn = /^[^[\]#@',:]+$/;
@@ -104,7 +108,7 @@ export function formulaUses(
   let unknown = computed.test(code);
   let changes = timed.test(code);
   let random = chance.test(code);
-  const rest = withoutCells(code)
+  const rest = withoutCells(code.replace(lostCells, " "))
     .replace(/[\p{L}_][\p{L}\p{N}_.]*\s*\(/gu, " ")
     .replace(
       /\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#(?:N\/A|GETTING_DATA|[A-Z/0]+[!?])/gi,
@@ -135,6 +139,7 @@ export function formulaUses(
     for (const { name, args } of callsIn(formula)) {
       const [compared, , worked] = args;
       if (!/^(?:SUMIF|AVERAGEIF)$/.test(name) || !compared || !worked) continue;
+      if ([compared, worked].some(({ text }) => isLost(text))) continue;
       const [like, own] = [compared, worked].map(({ text, calls, operator }) => {
         const uses = formulaUses(text, moved, names, depth + 1);
         const plain = !operator && !uses.unknown && calls.every((one) => one.name === "INDIRECT");
@@ -173,23 +178,8 @@ function atLeast({ top, left, bottom, right }: CellBox, like: CellBox): CellBox 
 export const spansSheets = ({ cells }: FormulaUses): boolean =>
   cells.some(({ last }) => last !== undefined);
 
-/** A shared formula's text as it reads in another of its cells. */
-export function shiftFormula(formula: string, moved: Shift): string {
-  return formula
-    .split(/("(?:[^"]|"")*")/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(
-            reference,
-            (all: string, _quoted: unknown, _bare: unknown, range: string) =>
-              all.slice(0, all.length - range.length) + shiftRange(range, moved),
-          ),
-    )
-    .join("");
-}
-
-function shiftRange(range: string, { rows, columns }: Shift): string {
+/** The range that far away, going on at the other end of the sheet as Excel does. */
+export function shiftRange(range: string, { rows, columns }: Shift): string {
   if (rows === 0 && columns === 0) return range;
   return range
     .split(":")
@@ -201,11 +191,16 @@ function shiftRange(range: string, { rows, columns }: Shift): string {
           const rowFixed = fixedRow !== "" || (column === "" && fixedColumn !== "");
           const col = column === "" ? undefined : parseBox(`${column}1:${column}1`)?.left;
           const movedColumn =
-            col === undefined || fixedColumn !== "" ? column : columnName(col + columns);
-          const movedRow = row === "" || rowFixed ? row : String(Number(row) + rows);
+            col === undefined || fixedColumn !== ""
+              ? column
+              : columnName(around(col + columns, lastCol));
+          const movedRow =
+            row === "" || rowFixed ? row : String(around(Number(row) - 1 + rows, lastRow) + 1);
           return `${fixedColumn}${movedColumn}${fixedRow}${movedRow}`;
         },
       ),
     )
     .join(":");
 }
+
+const around = (line: number, last: number) => (line + last + 1) % (last + 1);

@@ -225,7 +225,7 @@ it("points at cells of another sheet, and goes back to enter the formula", async
   await userEvent.keyboard("{Enter}");
   await shows("0");
   await until(() => expect(b5()).toBe("109"));
-  expect(typing()).toEqual([]);
+  await until(() => expect(typing()).toEqual([]));
   // After a click on a tab the keys go to the cells. Arrow keys on the tabs stay there.
   await userEvent.click(tab("Mia's mice"));
   await shows("1");
@@ -290,7 +290,7 @@ it("keeps what is typed right after a formula out of the sheet it took cells fro
   bar().setSelectionRange(1, bar().value.length);
   tab("Mia's mice").click();
   await shows("1");
-  expect(cell("B1")).toBe("8");
+  await until(() => expect(cell("B1")).toBe("8"));
   press(["ArrowRight"]);
   await until(() => expect(bar().value).toMatch(/^='Mia''s mice'![A-C]1$/));
 });
@@ -448,6 +448,49 @@ it("goes on where it was left once another file was shown", async () => {
   await screen.getByRole("button", { name: "Undo" }).click();
   await until(() => expect(editing!.snapshot()).toMatchObject({ dirty: false, canRedo: true }));
   URL.revokeObjectURL(src);
+});
+
+it("adds rows from a heading's menu, takes what is typed meanwhile, and undoes it", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const item = (name: string) =>
+    until(() => {
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      const found = items.find((one) => one.textContent === name);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+  const heading = (row: number) => {
+    const { left, top } = root.getBoundingClientRect();
+    const { top: y, height } = grid.rect({ top: row, left: 0, bottom: row, right: 0 })!;
+    return { clientX: left + 10, clientY: top + y + height / 2, bubbles: true, cancelable: true };
+  };
+  const press = (row: number, shiftKey = false) => {
+    const init = { ...heading(row), shiftKey, pointerId: 1 };
+    root.dispatchEvent(new PointerEvent("pointerdown", init));
+    root.dispatchEvent(new PointerEvent("pointerup", init));
+  };
+  const menu = (row: number) =>
+    root.dispatchEvent(new MouseEvent("contextmenu", { ...heading(row), button: 2 }));
+
+  press(2);
+  expect(grid.active()).toEqual({ row: 2, col: 0 });
+  press(3, true);
+  menu(3);
+  (await item("Insert 2 rows below")).click();
+  await userEvent.keyboard("nex{Backspace}w{Tab}5{Enter}{ArrowRight}late{Enter}");
+  await until(() => expect(cell("A5")?.textContent).toBe("new"));
+  await until(() => expect(cell("B5")?.textContent).toBe("5"));
+  await until(() => expect(cell("B6")?.textContent).toBe("late"));
+  expect(cell("A4")?.textContent).toBe("401");
+  expect(cell("A7")?.textContent).toBe("501");
+
+  menu(6);
+  (await item("Delete row")).click();
+  await until(() => expect(cell("A7")?.textContent).toBe("601"));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await until(() => expect(cell("A7")?.textContent).toBe("501"));
 });
 
 it("types in the first cell of a row whose heading was clicked, not in the sheet's last", async () => {

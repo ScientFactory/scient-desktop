@@ -1,3 +1,4 @@
+export * from "./book.ts";
 export * from "./carry.ts";
 export * from "./choices.ts";
 export * from "./column.ts";
@@ -15,3 +16,4 @@ export * from "./saveCheck.ts";
 export * from "./session.ts";
 export * from "./taken.ts";
 export type { OpenWorkbook } from "./engineCopy.ts";
+export type { LineChange } from "./lines.ts";
