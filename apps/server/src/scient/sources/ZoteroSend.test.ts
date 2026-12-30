@@ -726,19 +726,6 @@ describe("Send to Zotero", () => {
       expect(org.items.get(itemKey)?.data).toEqual(sent.data);
     });
 
-    it("leaves a citation key corrected on zotero.org alone", async () => {
-      const { root, sourceId, org, send, itemKey } = await readFromZotero10(3);
-      const extra = org.items
-        .get(itemKey)!
-        .data.extra!.replace(/^Citation Key: .*$/mu, "Citation Key: Corrected2026");
-      expect(extra).toContain("Corrected2026");
-      org.editInZotero(itemKey, { extra });
-      await editHere(root, sourceId, { title: "Edited in Scient" });
-
-      expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
-      expect(org.items.get(itemKey)?.data.extra).toBe(extra);
-    });
-
     it("does not send over an edit in Zotero that clashes with one here and is not synced yet", async () => {
       const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
       const before = org.items.get(itemKey)!;
@@ -1133,18 +1120,25 @@ describe("Send to Zotero", () => {
       });
     });
 
-    it("sees a change that only moves a line of Extra", async () => {
+    it.each([
+      {
+        change: "corrects the citation key",
+        from: /^Citation Key: .*$/mu,
+        to: "Citation Key: New",
+      },
+      { change: "only joins two lines", from: "with\nOriginal", to: "with Original" },
+    ])("leaves Extra alone when zotero.org $change", async ({ from, to }) => {
       const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
-      const extra = org.items.get(itemKey)!.data.extra!;
-      const dated = { dateModified: "2030-01-01T00:00:00Z" };
-      org.editInZotero(itemKey, { extra: `${extra}\nRead with\nOriginal Date: 1842`, ...dated });
+      const extra = `${org.items.get(itemKey)!.data.extra!}\nRead with\nOriginal Date: 1842`;
+      org.editInZotero(itemKey, { extra, dateModified: "2030-01-01T00:00:00Z" });
       await refresh(4);
-      const joined = `${extra}\nRead with Original Date: 1842`;
-      org.editInZotero(itemKey, { extra: joined });
+      const changed = extra.replace(from, to);
+      expect(changed).not.toBe(extra);
+      org.editInZotero(itemKey, { extra: changed });
       await editHere(root, sourceId, { title: "Edited in Scient" });
 
       expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
-      expect(org.items.get(itemKey)?.data.extra).toBe(joined);
+      expect(org.items.get(itemKey)?.data.extra).toBe(changed);
     });
 
     it("still sends to My Library after the source was sent to a group", async () => {
