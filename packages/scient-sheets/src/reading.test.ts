@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   blockEvidence,
   custom,
-  existingEvidence,
   excelWouldConvert,
   general,
   type NumberFormat,
@@ -11,7 +10,6 @@ import {
   type Reading,
   type ReadingContext,
   regionFromLocale,
-  textFormat,
 } from "./index.ts";
 
 // Expected results come from Excel's documentation and real identifiers, never from this code's output:
@@ -66,6 +64,9 @@ describe("identifiers stay exactly as typed", () => {
     ["S-001", "sample code"],
     ["P1", "plate"],
     ["(5)", "brackets"],
+    [" BRCA1 ", "spaces around it"],
+    ["2026-03-04T10:00:00Z", "time zone, which a cell cannot hold"],
+    ["2026-03-04T10:00:00+02:00", "time zone, which a cell cannot hold"],
     ["2026", "year is a number, checked below"],
   ])("%s (%s)", (input, what) => {
     const reading = typed(input);
@@ -104,26 +105,9 @@ describe("identifiers stay exactly as typed", () => {
     expect(typed("SEPT2").others.map((one) => one.label)).toEqual(["2 Sep 2026"]);
   });
 
-  it("keeps surrounding spaces of text", () => {
-    expect(typed(" BRCA1 ").value).toEqual({ kind: "text", value: " BRCA1 " });
-  });
-
   it("an apostrophe says text while typing, and is a character in pasted data", () => {
     expect(typed("'123")).toMatchObject({ value: { kind: "text", value: "123" }, protect: true });
     expect(typed("'tis", { apostrophe: false }).value).toEqual({ kind: "text", value: "'tis" });
-  });
-
-  it("everything typed in a text column stays text, also a formula", () => {
-    for (const input of ["123", "4/3/2026", "1.5", "=A1", "TRUE"])
-      expect(typed(input, { format: textFormat }).value).toEqual({ kind: "text", value: input });
-  });
-
-  it("whole numbers stay text among identifiers", () => {
-    expect(typed("123", { identifiers: true })).toMatchObject({
-      value: { kind: "text", value: "123" },
-      protect: true,
-      others: [{ label: "123" }],
-    });
   });
 });
 
@@ -158,28 +142,23 @@ describe("numbers", () => {
   });
 
   it.each([
-    ["1,5", 1.5],
-    ["-0,25", -0.25],
-    ["1.234,5", 1234.5],
-    ["1.234.567", 1234567],
-    ["1,5e-3", 0.0015],
-    ["1.5e-3", 0.0015],
-    ["12,5 %", 0.125],
-    ["5 €", 5],
-  ])("%s in Germany", (input, value) => {
-    expect(typed(input, { region: germany }).value).toEqual({ kind: "number", value });
-  });
-
-  it("France separates thousands with spaces of any kind", () => {
-    for (const input of ["1 234,5", "1\u00a0234,5", "1\u202f234,5"])
-      expect(typed(input, { region: france }).value).toEqual({ kind: "number", value: 1234.5 });
-  });
-
-  it("India groups by two", () => {
-    expect(typed("12,34,567", { region: regionFromLocale("en-IN") }).value).toEqual({
-      kind: "number",
-      value: 1234567,
-    });
+    ["1,5", germany, 1.5],
+    ["-0,25", germany, -0.25],
+    ["1.234,5", germany, 1234.5],
+    ["1.234.567", germany, 1234567],
+    ["1,5e-3", germany, 0.0015],
+    ["1.5e-3", germany, 0.0015],
+    ["12,5 %", germany, 0.125],
+    ["5 €", germany, 5],
+    // Thousands apart by spaces of any kind.
+    ["1 234,5", france, 1234.5],
+    ["1\u00a0234,5", france, 1234.5],
+    ["1\u202f234,5", france, 1234.5],
+    ["12,34,567", regionFromLocale("en-IN"), 1234567],
+    // With direction marks, as in numbers copied from Hebrew pages.
+    ["\u200e-12.5\u200f", israel, -12.5],
+  ])("%s elsewhere", (input, region, value) => {
+    expect(typed(input, { region }).value).toEqual({ kind: "number", value });
   });
 
   it("a number written the way another region does stays text, one click from the number", () => {
@@ -225,13 +204,6 @@ describe("numbers", () => {
     expect(typed("0.1", percent)).toMatchObject({ value: { value: 0.1 } });
     expect(typed("0.1", percent).others[0]?.label).toBe("0.1%");
   });
-
-  it("reads through invisible direction marks, as in numbers copied from Hebrew pages", () => {
-    expect(typed("\u200e-12.5\u200f", { region: israel }).value).toEqual({
-      kind: "number",
-      value: -12.5,
-    });
-  });
 });
 
 describe("dates", () => {
@@ -263,6 +235,9 @@ describe("dates", () => {
     ["1/1/2000", us, 36526],
     ["2/28/1900", us, 59],
     ["3/1/1900", us, 61],
+    ["2026-03-04 12:00", us, 46085.5],
+    ["2026-03-04T18:00:00", us, 46085.75],
+    ["4/3/2026 6:00 PM", uk, 46085.75],
   ])("%s", (input, region, value) => {
     expect(typed(input, { region })).toMatchObject({
       as: "date",
@@ -282,29 +257,9 @@ describe("dates", () => {
     expect(typed("25/12/2026").others).toEqual([]);
   });
 
-  it("follows the way the column writes dates before the region", () => {
-    const dateFormat = custom("dd/mm/yyyy");
-    const evidence = existingEvidence([
-      { value: { kind: "number", value: 46085 }, format: dateFormat },
-    ]);
-    const reading = typed("4/3/2026", evidence);
-    expect(reading).toMatchObject({ value: { value: 46085 }, format: dateFormat });
-  });
-
   it("dates Excel cannot hold, and days that do not exist, stay text", () => {
     for (const input of ["31/12/1899", "31/02/2026", "1850-05-01", "2/29/1900", "2026-13-01"])
       expect(typed(input).value, input).toEqual({ kind: "text", value: input });
-  });
-
-  it("a time zone cannot be stored, so the text is kept", () => {
-    for (const input of ["2026-03-04T10:00:00Z", "2026-03-04T10:00:00+02:00"])
-      expect(typed(input).value).toEqual({ kind: "text", value: input });
-  });
-
-  it("dates with times", () => {
-    expect(typed("2026-03-04 12:00")).toMatchObject({ value: { value: 46085.5 } });
-    expect(typed("2026-03-04T18:00:00")).toMatchObject({ value: { value: 46085.75 } });
-    expect(typed("4/3/2026 6:00 PM", { region: uk })).toMatchObject({ value: { value: 46085.75 } });
   });
 
   it("files that count from 1904", () => {

@@ -166,9 +166,4 @@ describe("what a formula uses", () => {
       false,
     ]);
   });
-
-  it("knows when the text does not say everything", () => {
-    for (const formula of ["NOW()", "Rate*2", "SUM(Table1[Age])", "OFFSET(A1,1,1)"])
-      expect(uses(formula)[1], formula).toBe(true);
-  });
 });

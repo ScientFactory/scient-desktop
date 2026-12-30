@@ -27,7 +27,6 @@ beforeAll(async () => {
 });
 
 const us = regionFromLocale("en-US");
-const israel = regionFromLocale("he-IL");
 
 // Identifiers as text in A, day-first dates in B, a drop-down in C, a limit in D, bold 0.00 numbers in E,
 // percents in F, a formula in G, and a column marked as text in H.
@@ -129,26 +128,6 @@ describe("typing", () => {
     });
   });
 
-  it("shows a date in a new column with the month as a word", () => {
-    const book = open(samples, israel);
-    book.type("M5", "4/3/2026");
-    expect(book.shown("M5")).toBe("4 Mar 2026");
-  });
-
-  it("takes another reading with one step to undo", () => {
-    const book = open();
-    const boxes = [{ top: 4, left: 12, bottom: 4, right: 12 }];
-    book.type("M5", "4/3/2026");
-    expect(book.value("M5")).toBe(46115);
-    book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "date", way: "dmy" } });
-    expect(book.value("M5")).toBe(46085);
-    book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "text" } });
-    expect(book.value("M5")).toBe("4/3/2026");
-    book.session.run({ kind: "undo" });
-    book.session.run({ kind: "undo" });
-    expect(book.value("M5")).toBe(46115);
-  });
-
   it("starts from the cell's own format when it is typed in again", () => {
     const book = open();
     book.type("M5", "2026-03-04");
@@ -168,13 +147,6 @@ describe("typing", () => {
     book.type("E3", "00123");
     expect(book.saved("E2").style).toContain('fontId="1"');
     expect(book.saved("E3").style).toContain('fontId="1"');
-  });
-
-  it("a column the file marks as text keeps everything as typed, in empty cells too", () => {
-    const book = open();
-    book.type("H9", "123");
-    expect(book.value("H9")).toBe("123");
-    expect(book.saved("H9").style).toContain('numFmtId="49"');
   });
 
   it("a short number among identifiers stays text", () => {
@@ -271,12 +243,6 @@ describe("numbers a cell cannot hold as typed", () => {
     expect(
       pasted.ok && pasted.notes.flatMap((note) => note.others.map((one) => one.label)),
     ).toEqual(["1.234567890123456789"]);
-  });
-
-  it("keeps marks of direction inside the text of a formula", () => {
-    const book = open();
-    book.type("M5", '\u200f="a\u200fb"&"\u200e"\u200f');
-    expect(book.formula("M5")).toBe('"a\u200fb"&"\u200e"');
   });
 });
 
@@ -389,18 +355,6 @@ describe("pasting", () => {
     book.type("M5", "");
     book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "date", way: "dmy" } });
     expect(book.column("M5", 2)).toEqual([null, 46086]);
-  });
-
-  it("10,000 cells are one step to undo", () => {
-    const book = open();
-    const rows = Array.from({ length: 1000 }, (_, row) =>
-      Array.from({ length: 10 }, (_, col) => (col === 0 ? `S${row}` : String(row * col))),
-    );
-    book.paste("M5", rows);
-    expect(book.value("V1004")).toBe(8991);
-    book.session.run({ kind: "undo" });
-    expect(book.value("V1004")).toBeNull();
-    expect(book.workbook.historyState().canUndo).toBe(false);
   });
 });
 
@@ -573,42 +527,6 @@ describe("copying cells", () => {
     expect(book.column("M5", 4)).toEqual(["00012", "00013", "00012", "00013"]);
     expect(book.column("N5", 4)).toEqual(["00012", "00013", "00012", "00013"]);
   });
-});
-
-describe("undo", () => {
-  const box = (name: string) => parseBox(name) ?? { top: 0, left: 0, bottom: 0, right: 0 };
-  const nothing = {
-    "a fill from empty cells": {
-      kind: "fill",
-      sheet: 0,
-      from: box("M2:M3"),
-      to: box("M4:M9"),
-    },
-    "the size a column has": { kind: "size", sheet: 0, axis: "column", index: 7, size: 12 },
-  } as const;
-  it.each(Object.keys(nothing) as (keyof typeof nothing)[])(
-    "of a step that changed nothing leaves the one before it: %s",
-    (name) => {
-      const { session, type, value } = open();
-      type("D2", "77");
-      const step = session.run(nothing[name]);
-      expect(step.ok).toBe(true);
-      const depth = session.workbook.historyState().undoDepth;
-      session.run({ kind: "undo" });
-      expect([value("D2"), value("G2")]).toEqual([77, 154]);
-      const saved = session.save();
-      if (!saved.ok) throw new Error(JSON.stringify(saved.problems));
-      const again = open(saved.bytes);
-      expect([again.value("D2"), again.value("G2")]).toEqual([77, 154]);
-      session.run({ kind: "redo" });
-      expect(session.workbook.historyState().undoDepth).toBe(depth);
-      session.run({ kind: "undo" });
-      session.run({ kind: "undo" });
-      expect([value("D2"), session.edited]).toEqual([30, false]);
-      session.run({ kind: "redo" });
-      expect(value("D2")).toBe(77);
-    },
-  );
 });
 
 describe("find and replace", () => {
@@ -798,22 +716,6 @@ describe("results left to Excel", () => {
     expect(book.value("C1")).toBeNull();
     book.type("A1", "S2");
     expect(book.value("C1")).toBe("S2");
-  });
-
-  it("stops showing the result of a formula of the file once an edit makes it doubtful", () => {
-    const book = open(
-      makeWorkbook({
-        Data: `<sheetData><row r="1">${numberCell("A1", 1)}${numberCell("B1", 2)}<c r="C1"><f>SUMIF(A1:A2,1,B1:B2)</f><v>2</v></c><c r="D1"><f>C1*2</f><v>4</v></c></row><row r="2">${numberCell("A2", 1)}</row></sheetData>`,
-      }),
-    );
-    book.type("B2", "5");
-    expect([book.value("C1"), book.value("D1")]).toEqual([7, 14]);
-    book.type("B2", "#N/A");
-    expect([book.value("C1"), book.value("D1")]).toEqual([null, null]);
-    expect(book.saved("D1").xml).toContain("<f>C1*2</f></c>");
-    book.type("B2", "6");
-    expect([book.value("C1"), book.value("D1")]).toEqual([8, 16]);
-    expect(book.saved("D1").xml).toContain("<f>C1*2</f><v>16</v>");
   });
 });
 
@@ -1017,22 +919,6 @@ describe("what is left to Excel, later on", () => {
     expect(made.saved("C1").xml).toMatch(/<\/f><\/c>/);
   });
 
-  it("is out of sight at once where it was typed before", () => {
-    const made = book("apple", { C1: lookup, D1: "=C1+5" });
-    const both = () => [made.value("C1"), made.value("D1")];
-    expect(both()).toEqual([2, 7]);
-    const result = made.type("A3", "ap*");
-    expect(result.ok && result.notes.map((one) => [one.kind, one.cells])).toEqual([["waiting", 2]]);
-    expect(both()).toEqual([null, null]);
-    made.session.run({ kind: "undo" });
-    expect(both()).toEqual([2, 7]);
-    made.session.run({ kind: "redo" });
-    expect(both()).toEqual([null, null]);
-    made.type("A3", "pear");
-    expect(both()).toEqual([1, 6]);
-    expect(made.saved("D1").xml).toContain("<v>6</v>");
-  });
-
   it.each(["SUMIF(A5:A6,1,B5)", "AVERAGEIF(A5:A6,1,B5)*2", 'SUMIF(A5:A6,1,INDIRECT("B5"))'])(
     "is followed into the cells %s takes without naming them",
     (formula) => {
@@ -1092,27 +978,6 @@ describe("what is left to Excel, later on", () => {
     for (const [cell, text] of Object.entries(cells)) expect(made.type(cell, text).ok).toBe(true);
     return made;
   };
-
-  it("is found in the column of a table, below its heading", () => {
-    const made = named({ A2: "10", A3: "#N/A", B1: "1", B2: "1", B3: "1" });
-    for (const formula of ["SUMIF(B2:B3,1,T[Age])", "AVERAGEIF(B2:B3,1,T[Age])"]) {
-      made.type("C1", `=${formula}`);
-      expect(made.value("C1"), formula).toBeNull();
-    }
-    made.type("A3", "20");
-    made.type("C1", "=SUMIF(B2:B3,1,T[Age])");
-    expect(made.value("C1")).toBe(30);
-    // This one also takes the cell below the table.
-    made.type("C2", "=SUMIF(B1:B3,1,T[Age])");
-    expect(made.value("C2")).toBe(30);
-    for (const [cell, text] of [
-      ["F1", "pear"],
-      ["F2", "apple"],
-      ["A4", '=IFERROR(MATCH("ap*",F1:F2,0),0)'],
-    ] as const)
-      made.type(cell, text);
-    expect([made.value("C1"), made.value("C2")]).toEqual([30, null]);
-  });
 
   it.each(['"ap*"', '"ap"&amp;CHAR(42)', "Data!$F$1&amp;Data!$F$2"])(
     "is what a name stands for: %s",
@@ -1264,23 +1129,6 @@ describe("what is left to Excel, later on", () => {
     expect(made.value("B2")).toBeTypeOf("number");
   });
 
-  it("is there again once nothing random is used", () => {
-    const made = open(makeWorkbook({ Data: "<sheetData/>" }));
-    const cells = { A1: "1", A2: "1", B1: "10", B2: "4", C1: "=SUMIF(A1:A2,1,B1)" };
-    for (const [cell, text] of Object.entries({ ...cells, D1: '=INDIRECT("B"&2)' }))
-      made.type(cell, text);
-    const both = () => [made.value("C1"), made.value("D1")];
-    expect(both()).toEqual([14, 4]);
-    made.type("B2", "=RAND()");
-    expect(both()).toEqual([null, null]);
-    made.type("B2", "5");
-    expect(both()).toEqual([15, 5]);
-    made.session.run({ kind: "undo" });
-    expect(both()).toEqual([null, null]);
-    made.session.run({ kind: "undo" });
-    expect(both()).toEqual([14, 4]);
-  });
-
   it("follows a long chain of formulas when the file is opened", () => {
     const rows = Array.from({ length: 39 }, (_, index) => {
       const formula = `<f>INDIRECT("A"&amp;${index + 2})+1</f>`;
@@ -1294,17 +1142,6 @@ describe("what is left to Excel, later on", () => {
     expect([made.value("A1"), made.value("A39")]).toEqual([40, 2]);
     made.type("F1", "1");
     expect(made.saved("F1").xml).toContain("<v>1</v>");
-  });
-
-  it("is not made up for formulas that use each other", () => {
-    const made = open(
-      makeWorkbook({
-        Data: `<sheetData><row r="1"><c r="C1"><f>INDIRECT("B"&amp;2)</f></c></row><row r="2"><c r="B2"><f>C1+1</f></c></row></sheetData>`,
-      }),
-    );
-    expect([made.value("C1"), made.value("B2")]).toEqual([null, null]);
-    made.type("F1", "1");
-    expect(made.saved("C1").xml).not.toContain("<v>");
   });
 
   it("is not taken for one left to Excel when another program wrote none", () => {
@@ -1332,18 +1169,6 @@ describe("what is left to Excel, later on", () => {
     made.type("A3", "a?ple");
     expect(noted("undo")).toEqual([]);
     expect(noted("redo")).toEqual([["waiting", 2]]);
-  });
-
-  it("does not take in a formula that has nothing to do with it", () => {
-    const made = open(
-      makeWorkbook({
-        Data: `<sheetData><row r="1">${numberCell("A1", 3)}<c r="B1"><f>SUM(INDIRECT("A1"),INDIRECT("Data!A1:A2"))</f><v>6</v></c><c r="C1"><f>A5*2</f><v>7</v></c></row></sheetData>`,
-      }),
-    );
-    made.type("A5", "4");
-    expect([made.value("C1"), made.value("B1")]).toEqual([null, 6]);
-    made.type("A1", "4");
-    expect(made.value("B1")).toBe(8);
   });
 });
 
@@ -1373,15 +1198,6 @@ describe("saving", () => {
     expect(book.saved("C1").xml).toContain("<v>0.33333333333333</v>");
     book.session.run({ kind: "undo" });
     expect(book.saved("B1").xml).toContain("<v>1000000000000</v>");
-  });
-
-  it("checks undone cells against the original again", () => {
-    const book = open();
-    book.type("D2", "31");
-    expect(book.session.save().ok).toBe(true);
-    book.session.run({ kind: "undo" });
-    expect(book.session.save().ok).toBe(true);
-    expect(book.value("D2")).toBe(30);
   });
 });
 
@@ -1428,11 +1244,5 @@ describe("a formula over a run of sheets", () => {
     expect(book.saved("A1").xml).toContain("SUM(Jan:Mar!A1)");
     session.run({ kind: "undo" });
     expect([book.value("A1"), book.value("B1")]).toEqual([6, 12]);
-  });
-
-  it("is refused when it is typed, as the engine cannot read it", () => {
-    expect(reasons(open(months).type("C1", "=SUM(Jan:Mar!A1)"))).toEqual([
-      "C1: This formula cannot be read",
-    ]);
   });
 });

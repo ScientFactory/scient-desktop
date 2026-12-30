@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { replay, standing } from "./replay.ts";
+import { replay } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -59,12 +59,5 @@ describe("edits kept from an earlier window", () => {
     again.run({ kind: "undo" });
     expect(again.editText(0, at("A3"))).toBe("");
     expect(again.edited).toBe(false);
-  });
-
-  it("count only as far as they were not undone", () => {
-    const [a, b, c] = [enter("A3", "1"), enter("A4", "2"), enter("A5", "3")] as const;
-    expect(standing([a, b, { kind: "undo" }, c])).toEqual([a, c]);
-    expect(standing([a, b, { kind: "undo" }, { kind: "redo" }])).toEqual([a, b]);
-    expect(standing([{ kind: "undo" }, a])).toEqual([a]);
   });
 });

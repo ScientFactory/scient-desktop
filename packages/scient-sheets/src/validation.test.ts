@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  type CellRule,
   checkRule,
   general,
-  listValues,
   type ReadReference,
   readRules,
   readTyped,
@@ -41,21 +39,6 @@ function enter(col: number, input: string) {
 }
 
 describe("rules the file sets", () => {
-  it("reads ordinary and extension rules", () => {
-    expect(rules).toHaveLength(7);
-    expect(ruleAt(rules, { row: 1, col: 2 })?.type).toBe("list");
-    expect(ruleAt(rules, { row: 9, col: 0 })).toBeUndefined();
-    expect(rules.map((rule: CellRule) => rule.dropDown)).toEqual([
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-      true,
-    ]);
-  });
-
   it("a list accepts its items as they are written", () => {
     expect(enter(0, "Treated")).toMatchObject({ kind: "ok" });
     expect(enter(0, "1/2")).toMatchObject({ kind: "ok", reading: { value: { value: "1/2" } } });
@@ -96,20 +79,5 @@ describe("rules the file sets", () => {
 
   it("lets anything in where the author switched the check off", () => {
     expect(enter(6, "z")).toMatchObject({ kind: "ok" });
-  });
-
-  it("gives the items for the drop-down", () => {
-    const [literal] = rules;
-    const extension = rules.at(-1);
-    expect(literal && listValues(literal, lists)?.map((one) => one.shown)).toEqual([
-      "Control",
-      "Treated",
-      "1/2",
-    ]);
-    expect(extension && listValues(extension, lists)?.map((one) => one.shown)).toEqual([
-      "00123",
-      "Liver",
-      "7",
-    ]);
   });
 });

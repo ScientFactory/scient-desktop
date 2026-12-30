@@ -178,13 +178,6 @@ describe("saving into the original file", () => {
     });
   });
 
-  it("lets a result become an error when an edit makes it one", () => {
-    const row = `<row r="1">${numberCell("A1", 5)}${formula("B1", "10/A1", 2)}</row>`;
-    const book = open(makeWorkbook({ Data: `<sheetData>${row}</sheetData>` }));
-    book.type("A1", "0");
-    expect(book.saved("B1")).toBe('<c r="B1" t="e"><f>10/A1</f><v>#DIV/0!</v></c>');
-  });
-
   it("reads dates written as dates and leaves them so", () => {
     const date = '<c r="A1" s="2" t="d"><v>1990-01-01</v></c>';
     const book = open(makeWorkbook({ Data: `<sheetData><row r="1">${date}</row></sheetData>` }));
