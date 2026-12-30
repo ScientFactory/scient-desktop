@@ -2529,11 +2529,15 @@ on Scient's provider onboarding popup. Keep the default in the shared settings s
 Scient retains explicitly expandable Settings section navigation. Upstream's
 flat navigation remains the base; `useScientSettingsNavigation` under
 `apps/web/src/scient/settings` owns subsection definitions, expansion state,
-visibility observation, and section jumps. Preserve its single rendering slot in
-`SettingsSidebarNav`, rather than restoring those mechanics throughout the host
-component. The Settings route retains `data-settings-page-layout` as the observer's
-root. Page changes do not automatically open a submenu. Settings search,
-page routing, and shared sidebar primitives remain upstream-owned.
+visibility observation, and section jumps. It also decides which pages show: Voice only
+in the desktop app, Accounts only where the server has it, and Secrets only where Accounts
+does not hold it. `settingsNavigationIcons.tsx` there holds the icons of Scient's own pages.
+`SettingsSidebarNav` only mounts them: the icon spread, the page and search filters, the
+Accounts waiting mark and the outline slot. Preserve those mounts rather than restoring the
+mechanics throughout the host component. The Settings route retains
+`data-settings-page-layout` as the observer's root. Page changes do not automatically
+open a submenu. Settings search, page routing, and shared sidebar primitives remain
+upstream-owned.
 
 Scient retains native Codex browser/device sign-in and its existing managed-runtime
 lifecycle. Upstream `setupMode: managed` means ChatGPT subscription sharing; it
