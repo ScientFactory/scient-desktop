@@ -223,6 +223,29 @@ it("counts a save once the file has it, and says why another did not get there",
   expect(JSON.stringify(events)).not.toContain("SECRET");
 });
 
+it("counts a save once that ends after the file was opened again", async () => {
+  const { office, open } = view();
+  const first = await open();
+  await first.run(enter("5"));
+  const sent = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  save.mockImplementationOnce(async (input) => {
+    sent.resolve();
+    await answer.promise;
+    return store(input);
+  });
+  const saving = first.save();
+  await sent.promise;
+  const closed = first.close();
+  const second = await open();
+  answer.resolve();
+  await Promise.all([saving, closed]);
+  await vi.waitFor(() => expect(second.snapshot().dirty).toBe(false));
+  await second.close();
+  office.close();
+  expect(received("office.session.ended")).toMatchObject([{ saveOk: 1, saveProblems: 0 }]);
+});
+
 it("tells a change from elsewhere, and whether the edits got into the changed file", async () => {
   const { office, analytics, open } = view();
   let document = await open();

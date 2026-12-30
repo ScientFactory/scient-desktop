@@ -1856,7 +1856,8 @@ export class SheetDocument {
     if (sent) {
       // A save that arrived, though its answer did not, or not yet.
       if (this.attempt?.revision === revision) this.attempt = undefined;
-      this.analytics?.saved();
+      // The document that sent it has told of it already.
+      if (!told) this.analytics?.saved();
       void this.landed(revision, sent.count).then(() => this.update({ dirty: this.unsaved }));
       return false;
     }
