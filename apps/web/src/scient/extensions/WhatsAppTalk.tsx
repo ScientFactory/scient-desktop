@@ -59,8 +59,13 @@ import { whatsAppTalk } from "./whatsAppTalkState";
 const partialAnswers: ReadonlySet<TalkAction> = new Set(["groups", "test", "people"]);
 
 /** What the owner needs to know before @scient answers in chats shared with others. */
-function AnswersWhereYouAsk() {
-  return (
+function AnswersWhereYouAsk({ direct }: { readonly direct: boolean }) {
+  return direct ? (
+    <T>
+      Scient answers from its own number where it's a member, and from yours elsewhere. Reply or
+      follow up within 3 minutes to continue.
+    </T>
+  ) : (
     <T>
       Type <code>@scient</code> anywhere in your message. Scient answers there from your number.
       Reply directly or follow up within 3 minutes. Only you can ask, unless you let others.
@@ -242,7 +247,11 @@ function TalkSetup({
               </p>
               <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
                 <CardRow>
-                  <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
+                  {direct ? (
+                    <MessageCircleIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
+                  )}
                   <div>
                     <p className="text-sm font-medium">
                       {direct ? <T>Your chat with Scient</T> : <T>New Scient group</T>}
@@ -293,7 +302,7 @@ function TalkSetup({
                       <T>@scient anywhere</T>
                     </p>
                     <p className={hint}>
-                      <AnswersWhereYouAsk />
+                      <AnswersWhereYouAsk direct={direct} />
                     </p>
                   </div>
                   <Switch
@@ -528,7 +537,7 @@ function TalkSetup({
                         <T>@scient anywhere</T>
                       </p>
                       <p className={hint}>
-                        <AnswersWhereYouAsk />
+                        <AnswersWhereYouAsk direct={direct} />
                       </p>
                     </div>
                     <Switch
@@ -1076,7 +1085,7 @@ export function WhatsAppTalkSection({
                           <T>Other chats</T>
                         </h3>
                         <p>
-                          <AnswersWhereYouAsk />
+                          <AnswersWhereYouAsk direct={direct} />
                         </p>
                         <h3 className="mt-2 font-medium text-foreground">
                           <T>Conversations and updates</T>
