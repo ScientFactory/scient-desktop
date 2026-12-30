@@ -3,6 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
+import {
+  SHARED_BUILD_CONFIG,
+  SHARED_GATE_SCRIPTS,
+  SHARED_TOOLCHAIN_CONFIG,
+} from "./ci-gate-inputs.mjs";
 import { testGatePasses } from "./compute-ci-gate.mjs";
 import {
   lockfileAffectsImporters,
@@ -178,6 +183,9 @@ export function windowsPackagingTier(paths, context = null) {
 
 export function needsWindowsPackaging(paths, context = null) {
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
+    ...SHARED_BUILD_CONFIG,
+    ...SHARED_TOOLCHAIN_CONFIG,
     ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
     ".github/workflows/windows-packaging.yml",
@@ -187,20 +195,10 @@ export function needsWindowsPackaging(paths, context = null) {
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     ".github/scripts/wait-for-job.sh",
-    ".npmrc",
-    ".pnpmfile.cjs",
-    ".node-version",
-    ".nvmrc",
     "t3.json",
-    "tsconfig.base.json",
-    "pnpm-workspace.yaml",
-    "vite.config.ts",
-    "vite.package.config.ts",
     // Packaging fails when a staged package has no notice.
     "third-party-licenses.config.json",
-    "infra/task-cache/src/remoteCache.ts",
   ]);
   const prefixes = [
     ...WINDOWS_SCRIPT_PREFIXES,
@@ -315,26 +313,19 @@ function remoteServerWorkspaceDirs(rev, cwd) {
 }
 
 const REMOTE_SERVER_INPUTS = new Set([
+  ...SHARED_GATE_SCRIPTS,
+  ...SHARED_BUILD_CONFIG,
+  ...SHARED_TOOLCHAIN_CONFIG,
   ".github/actions/setup-ci-deps/action.yml",
   ".github/workflows/ci.yml",
   ".github/workflows/remote-server-packaging.yml",
   ".github/workflows/release.yml",
   ".github/scripts/windows-packaging-ci-gate.mjs",
   ".github/scripts/windows-packaging-ci-gate.test.mjs",
-  ".github/scripts/lockfile-impact.mjs",
-  ".npmrc",
-  ".pnpmfile.cjs",
-  ".node-version",
-  ".nvmrc",
   "t3.json",
-  "tsconfig.base.json",
-  "pnpm-workspace.yaml",
-  "vite.config.ts",
-  "vite.package.config.ts",
   // vite.config.ts imports the lint allowlists.
   "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
   "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
-  "infra/task-cache/src/remoteCache.ts",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/package.json",
   // .pnpmfile.cjs reads apps/mobile/package.json during filtered pnpm install.
@@ -412,6 +403,9 @@ export function needsRemoteServerPackaging(paths, context = null) {
 /** Linux assembly/native/probe changes need an AppImage; ordinary renderer edits do not. */
 export function needsLinuxPackaging(paths, context = null) {
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
+    ...SHARED_BUILD_CONFIG,
+    ...SHARED_TOOLCHAIN_CONFIG,
     ".github/scripts/linux-packaging-probe.test.mjs",
     ".github/actions/setup-ci-deps/action.yml",
     ".github/workflows/ci.yml",
@@ -419,21 +413,11 @@ export function needsLinuxPackaging(paths, context = null) {
     ".github/workflows/release.yml",
     ".github/scripts/windows-packaging-ci-gate.mjs",
     ".github/scripts/windows-packaging-ci-gate.test.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     "apps/server/src/config.ts",
     "apps/server/src/overleaf-packaging-probe.ts",
     // Read by the license list generator, which the desktop builder imports.
     "apps/server/src/device/deviceToolVersions.json",
-    "pnpm-workspace.yaml",
-    ".npmrc",
-    ".pnpmfile.cjs",
-    ".node-version",
-    ".nvmrc",
-    "vite.config.ts",
-    "vite.package.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
     "t3.json",
-    "tsconfig.base.json",
   ]);
   const prefixes = [
     ".github/actions/setup-apt-mirrors/",

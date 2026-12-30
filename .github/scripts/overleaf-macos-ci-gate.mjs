@@ -3,6 +3,11 @@
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { readChangedPaths } from "./ci-comparison-base.cjs";
+import {
+  SHARED_BUILD_CONFIG,
+  SHARED_GATE_SCRIPTS,
+  SHARED_TOOLCHAIN_CONFIG,
+} from "./ci-gate-inputs.mjs";
 import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 // What only macOS can show: the job's platform files (overleaf-platform-tests.cjs), the code they
@@ -10,11 +15,13 @@ import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-im
 // toolchain. The same files also run on Linux and Windows in required lanes, through their full
 // server import graph, so a change that breaks them on every platform still fails there.
 const EXACT = new Set([
+  ...SHARED_GATE_SCRIPTS,
+  ...SHARED_BUILD_CONFIG,
+  ...SHARED_TOOLCHAIN_CONFIG,
   ".github/workflows/ci.yml",
   ".github/scripts/overleaf-platform-tests.cjs",
   ".github/scripts/overleaf-macos-ci-gate.mjs",
   ".github/scripts/overleaf-macos-ci-gate.test.mjs",
-  ".github/scripts/lockfile-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/scripts/electron-smoke-harness.mjs",
   "apps/desktop/scripts/google-sign-in-smoke.mjs",
@@ -32,15 +39,6 @@ const EXACT = new Set([
   "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
   "packages/provider-core/src/server/pathExpansion.ts",
   "scripts/stage-file-exchange.ts",
-  "pnpm-workspace.yaml",
-  ".npmrc",
-  ".pnpmfile.cjs",
-  ".node-version",
-  ".nvmrc",
-  "vite.config.ts",
-  "vite.package.config.ts",
-  "infra/task-cache/src/remoteCache.ts",
-  "tsconfig.base.json",
 ]);
 const PREFIXES = [
   "apps/server/src/scient/overleaf/",

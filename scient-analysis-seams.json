@@ -267,8 +267,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "scientific-computing",
-      "purpose": "Mount Scientific Computing in inherited settings navigation."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Scientific Computing among them, into inherited settings navigation."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",
@@ -422,6 +422,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/scientific-computing",
+      "purpose": "Give the Scientific Computing page its Settings navigation icon."
+    },
     {
       "path": "apps/server/src/telemetry/OperationAnalytics.ts",
       "anchor": "readonly capture?: ComputeCaptureSummary",

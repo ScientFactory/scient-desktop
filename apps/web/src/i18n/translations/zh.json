@@ -19837,6 +19837,7 @@
   "3c8a9bd88338b8f9": ["Zotero 中：", ["value"]],
   "0729a780f42029b3": "此处和 Zotero 中都已更改。已保留你的版本。",
   "58845e5de4ecea15": "使用 Zotero 的",
+  "0409e271173453ca": "使用 Zotero 中的副本",
   "cf57a2aa2c1c3afb": [["count", "plural", { "other": ["另有 ", ["shown"], " 条文献未更改。"] }]],
   "9e2ddab3840b5ff3": [["count", "plural", { "other": ["另有 ", ["shown"], " 条文献未添加。"] }]],
   "5fa3e903453b9979": [["count", "plural", { "other": [["shown"], " 条文献没有收到响应，因此不确定它们是否已更改。"] }]],

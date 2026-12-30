@@ -13,6 +13,7 @@ on:
     paths:
       - ".github/actions/drop-checkout-credentials/**"
       - ".github/scripts/ci-comparison-base.cjs"
+      - ".github/scripts/ci-gate-inputs.mjs"
       - ".github/scripts/document-lab-ci-gate.mjs"
       - ".github/scripts/document-lab-ci-gate.test.mjs"
       - ".github/scripts/lockfile-impact.mjs"

@@ -393,6 +393,32 @@ describe("Zotero refresh", () => {
     expect(after?.externalReferences[0]?.itemVersion).toBe(4);
   });
 
+  it("keeps refreshing after Zotero 10 starts counting versions afresh", async () => {
+    const synced = zoteroItem("ABCD2345", { ...original.data, version: 900 });
+    const { root, library, record } = await importedFromZotero(synced);
+    const refreshFrom = async (serverId: string, version: number, title: string) => {
+      library.items.set("ABCD2345", {
+        item: zoteroItem("ABCD2345", { ...original.data, version, title }),
+        children: [],
+      });
+      const result = await refreshZoteroSources({
+        root,
+        actor: "user",
+        zotero: fakeZoteroAccess(fakeZoteroTransport({ ...library, serverId })),
+      });
+      return result.items[0]?.outcome;
+    };
+
+    expect(await refreshFrom("databaseA", 5, "Retitled in Zotero 10")).toBe("updated");
+    // Another computer's Zotero counts from its own start too.
+    expect(await refreshFrom("databaseB", 2, "Retitled elsewhere")).toBe("updated");
+    // Within one database a version never goes back, so this read is an old one.
+    expect(await refreshFrom("databaseB", 1, "An old read")).toBe("stale");
+    const after = await readScientSourceRecord(root, record.sourceId);
+    expect(after?.title).toBe("Retitled elsewhere");
+    expect(after?.externalReferences[0]).toMatchObject({ itemVersion: 2 });
+  });
+
   it("says a source changed here during its refresh is stale, and keeps its base", async () => {
     const { root, library, record } = await importedFromZotero(original);
     const pdfPath = NodePath.join(root, "new.pdf");
@@ -941,9 +967,15 @@ describe("Zotero refresh", () => {
       toRevision: firstRevision,
       actor: "user",
     });
-    expect(reverted.outcome).toBe("reverted");
-    expect(reverted.record.externalReferences[0]).toMatchObject({ libraryId: "475425" });
-    expect(reverted.record.origin?.operationId).toBe(second?.origin?.operationId);
+    expect(reverted.outcome).toBe("unchanged");
+    expect(reverted.record.externalReferences).toEqual(second!.externalReferences);
+    // An earlier Scient brought the prior owner's link back with the revision.
+    await commitScientSourceZoteroSync({
+      root,
+      sourceId: first.sourceId,
+      replacing: null,
+      externalReferences: () => first.externalReferences,
+    });
     library.items.set("ABCD2345", {
       item: zoteroItem("ABCD2345", { ...original.data, version: 4 }),
       children: [

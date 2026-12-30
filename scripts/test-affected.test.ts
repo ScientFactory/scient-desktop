@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "@effect/vitest";
 
-import { planAffectedTests, scopedGitInputs, type WorkspacePackage } from "./test-affected.ts";
+import {
+  planAffectedTests,
+  scopedGitInputs,
+  selectNodeTests,
+  type WorkspacePackage,
+} from "./test-affected.ts";
 
 const require = NodeModule.createRequire(import.meta.url);
 const { readWorkspace } = require("../.github/scripts/ci-changes.cjs") as {
@@ -96,6 +101,17 @@ describe("test:affected planning", () => {
       expect(plan.full, file).toBe(true);
       expect(plan.packages.length, file).toBe(allTestableCount);
       expect(plan.nodeTests.length, file).toBeGreaterThan(10);
+    }
+  });
+
+  it("runs every gate's Node tests for a script the gates share", () => {
+    const gateTests = selectNodeTests([".github/workflows/ci.yml"], root).filter((file) =>
+      file.endsWith("-ci-gate.test.mjs"),
+    );
+    expect(gateTests.length).toBeGreaterThan(4);
+    for (const file of ["ci-gate-inputs.mjs", "lockfile-impact.mjs"]) {
+      const selected = selectNodeTests([`.github/scripts/${file}`], root);
+      expect(selected, file).toEqual(expect.arrayContaining(gateTests));
     }
   });
 });
