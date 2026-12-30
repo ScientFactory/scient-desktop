@@ -1411,6 +1411,8 @@ export const ScientSourceZoteroRefreshItem = Schema.Struct({
   message: NullableText,
   /** Highlights it could not bring: `highlights` named `unplaced`, `no-file` or `too-long`. */
   notBrought: Schema.optionalKey(Schema.Array(ScientSourceNotBrought)),
+  /** Stale because Zotero's copy looks older than the one last read; asking again may take it. */
+  olderCopy: Schema.optionalKey(Schema.Boolean),
 });
 export type ScientSourceZoteroRefreshItem = typeof ScientSourceZoteroRefreshItem.Type;
 

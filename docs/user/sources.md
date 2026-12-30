@@ -658,9 +658,10 @@ each new PDF. A source you edit here while it is being refreshed is listed as
 changed during the refresh: refresh again. An agent's refresh reads the whole
 Library or project in one go, whatever its size. If Zotero cannot be read (for example it is
 not open), the dialog says what to do; **Check again** then refreshes without
-leaving it. If Zotero on this computer has not yet synced what you sent to
-zotero.org, the dialog says so and keeps what is here: sync Zotero, then
-refresh. A refresh does not file sources again: a reference you moved
+leaving it. If Zotero's copy looks older than what Scient last read, for example
+because Zotero has not synced what you sent yet, the dialog says so and keeps
+what is here: sync Zotero, then refresh. If it is the right copy after all,
+choose **Use Zotero's copy**. A refresh does not file sources again: a reference you moved
 between collections in Zotero stays in its collections here.
 
 Scient checks the Zotero account or group identity, not only an item's key.
@@ -681,6 +682,7 @@ program's version); a detail that kind of item has no field for goes to
 Zotero's **Extra**, where Zotero reads it. If the item was changed in Zotero after Scient last read it, nothing is
 overwritten: refresh from Zotero first, then send again. A source brought from
 Zotero by an earlier version of Scient needs one refresh before its first send.
+If a refresh listed a detail changed on both sides, choose which to keep first.
 A change someone makes
 in Zotero while you send is kept the same way, for the next refresh to bring,
 and so is a note changed in Zotero, since a send never changes notes there.

@@ -648,6 +648,7 @@ describe("Send to Zotero", () => {
         version: number,
         item = org.items.get(itemKey)!,
         serverId = "databaseA",
+        olderCopy = false,
       ) => {
         const local = fakeZoteroTransport({
           items: new Map([
@@ -660,6 +661,8 @@ describe("Send to Zotero", () => {
         });
         const result = await refreshZoteroSources({
           root,
+          sourceIds: [sourceId],
+          choices: { olderCopy },
           actor: "user",
           zotero: {
             ...org.zotero,
@@ -901,10 +904,55 @@ describe("Send to Zotero", () => {
       const { dateModified } = org.items.get(itemKey)!.data;
       org.editInZotero(itemKey, { tags: [{ tag: "renamed" }], dateModified: dateModified! });
 
-      expect(await refresh(7, undefined, "databaseB")).toMatchObject({ outcome: "updated" });
+      expect(await refresh(7)).toMatchObject({ outcome: "updated" });
       expect((await readScientSourceRecord(root, sourceId))?.tags).toEqual(["renamed"]);
       await editHere(root, sourceId, { title: "Edited in Scient" });
       expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+    });
+
+    it.each([
+      { clock: "a slower clock", dateModified: "2020-01-01T00:00:00Z" },
+      { clock: "no new date", dateModified: undefined },
+    ])("lets a person take a synced change made with $clock", async ({ dateModified }) => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const before = org.items.get(itemKey)!.data;
+      org.editInZotero(itemKey, {
+        title: "Changed elsewhere",
+        dateModified: dateModified ?? before.dateModified!,
+      });
+      const title = async () => (await readScientSourceRecord(root, sourceId))?.title;
+
+      const asked = await refresh(7, undefined, "databaseB");
+      expect(asked).toMatchObject({ outcome: "stale", olderCopy: true });
+      expect(await title()).toBe(before.title);
+      expect(await refresh(7, undefined, "databaseB", true)).toMatchObject({ outcome: "updated" });
+      expect(await title()).toBe("Changed elsewhere");
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+    });
+
+    it("does not send over a clash until the person settles it", async () => {
+      const setUp = await readFromZotero10(3);
+      const { root, sourceId, org, send, refresh, itemKey } = setUp;
+      await editHere(root, sourceId, { title: "Edited in Scient" });
+      org.editInZotero(itemKey, { title: "Edited there", dateModified: "2030-01-01T00:00:00Z" });
+      expect((await refresh(4))?.conflicts).toHaveLength(1);
+
+      const held = (await send()).items[0];
+      expect(held).toMatchObject({ outcome: "changed-in-zotero" });
+      expect(held?.message).toContain("choose what to keep");
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited there");
+
+      await refreshZoteroSources({
+        root,
+        sourceIds: [sourceId],
+        connection: "web",
+        choices: { keepLocal: new Set(["title"]) },
+        actor: "user",
+        zotero: org.zotero,
+      });
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+      expect(org.items.get(itemKey)?.data.title).toBe("Edited in Scient");
     });
 
     it("refuses an old answer from a Zotero after reading zotero.org", async () => {
@@ -982,6 +1030,28 @@ describe("Send to Zotero", () => {
       expect((await readScientSourceRecord(root, sourceId))?.title).toBe("Newer");
       expect((await send()).items[0]).toMatchObject({ outcome: "changed-in-zotero" });
       expect(await refresh(4, newer)).toMatchObject({ outcome: "unchanged" });
+    });
+
+    it("leaves the tags and Extra lines not changed here as Zotero holds them", async () => {
+      const { root, sourceId, org, send, refresh, itemKey } = await readFromZotero10(3);
+      const extra = org.items.get(itemKey)!.data.extra!;
+      org.editInZotero(itemKey, {
+        extra: `${extra}\nRead this`,
+        tags: [{ tag: "a b", type: 1 }, { tag: "a\u00a0b" }],
+        dateModified: "2030-01-01T00:00:00Z",
+      });
+      await refresh(4);
+      const spaced = `${extra}\nRead  this`;
+      org.editInZotero(itemKey, { extra: spaced });
+      expect((await send()).items[0]).toMatchObject({ outcome: "unchanged" });
+
+      await editHere(root, sourceId, { title: "Edited in Scient", tags: ["a b"] });
+      expect((await send()).items[0]).toMatchObject({ outcome: "updated" });
+      expect(org.items.get(itemKey)?.data).toMatchObject({
+        title: "Edited in Scient",
+        extra: spaced,
+        tags: [{ tag: "a b", type: 1 }],
+      });
     });
 
     it("sees a change that only moves a line of Extra", async () => {

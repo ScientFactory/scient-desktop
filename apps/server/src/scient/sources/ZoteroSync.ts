@@ -392,26 +392,23 @@ async function zoteroPdfsHere(input: {
 }
 
 /**
- * Whether this Zotero database has yet to sync what Scient last read of the item from another:
- * it is at a version Scient read there before, or changed the item earlier. Some changes, such
- * as a renamed tag, leave Zotero's date as it was, so an equal date is not a sign of it.
+ * Whether this Zotero database's copy looks older than what Scient last read from another. Some
+ * changes (a renamed tag) keep Zotero's date, and computers' clocks differ: a person may take it.
  */
-function awaitsSync(
+function looksOlder(
   base: ScientSourceZoteroSync | null,
   lastRead: ScientSourceExternalReference,
   current: ScientSourceExternalReference,
   modifiedAt: string | null,
 ): boolean {
   if (!base || base.zoteroServerId === current.zoteroServerId) return false;
-  const versionRead = base.versionsRead?.[zoteroDatabase(current)] ?? -1;
-  if (current.itemVersion < versionRead) return true;
+  const versionRead = base.versionsRead?.[zoteroDatabase(current)];
+  if (versionRead !== undefined && current.itemVersion < versionRead) return true;
   if (lastRead.zoteroDigest === current.zoteroDigest) return false;
-  return (
-    current.itemVersion === versionRead ||
-    (base.itemModifiedAt !== undefined &&
-      modifiedAt !== null &&
-      Date.parse(modifiedAt) < Date.parse(base.itemModifiedAt))
-  );
+  if (current.itemVersion === versionRead) return true;
+  if (base.itemModifiedAt === undefined || modifiedAt === null) return false;
+  const later = Date.parse(modifiedAt) - Date.parse(base.itemModifiedAt);
+  return versionRead === undefined ? later <= 0 : later < 0;
 }
 
 async function refreshOne(input: {
@@ -483,12 +480,16 @@ async function refreshOne(input: {
       ? savedBase
       : null;
   // Zotero that has not synced what a Send wrote still has the older values: not a change.
-  if (awaitsSync(base, reference, currentReference!, material.modifiedAt)) {
+  if (
+    !input.choices.olderCopy &&
+    looksOlder(base, reference, currentReference!, material.modifiedAt)
+  ) {
     return {
       ...summary,
       ...empty,
       outcome: "stale",
-      message: "Zotero does not have this source's latest version yet. Sync Zotero, then refresh.",
+      message: "Zotero's copy looks older than what Scient last read. Sync Zotero, then refresh.",
+      olderCopy: true,
     };
   }
   const annotationLibraryId = base?.annotationLibraryId ?? base?.libraryId ?? reference.libraryId;
@@ -877,7 +878,7 @@ export async function refreshZoteroSources(input: {
                   )
                 : undefined,
             actor: input.actor,
-            choices: input.choices ?? {},
+            choices: { ...input.choices, olderCopy: named !== null && !!input.choices?.olderCopy },
             ...(checked ? { libraryVersion: checked.libraryVersion } : {}),
           }),
         );
@@ -921,7 +922,10 @@ const NOT_READ_YET =
   "Refresh this source from Zotero once, so Scient knows what Zotero holds. Then send again.";
 
 const NOT_SYNCED_TO_ZOTERO_ORG =
-  "zotero.org does not have the change Scient read from Zotero yet. Sync Zotero, then send again.";
+  "zotero.org does not have what Scient last read from Zotero. Sync Zotero, refresh this source, then send again.";
+
+const CHANGED_ON_BOTH_SIDES =
+  "This source changed both here and in Zotero. Refresh from Zotero, choose what to keep, then send again.";
 
 async function readTransportItem(
   transport: ZoteroTransport,
@@ -1255,8 +1259,8 @@ async function sendOne(input: {
       sameZoteroLibrary(base.libraryId, libraryId, verifiedLocalOwner)
         ? base
         : null;
-    const { candidate, modifiedAt } = zoteroItemMaterial(current, []);
-    const held = zoteroReference(candidate)!;
+    const material = zoteroItemMaterial(current, []);
+    const held = zoteroReference(material.candidate)!;
     const patch = zoteroPatchFor({ record, current });
     const nothingToSend = Object.keys(patch).length === 0;
     const leftAlone = (message: string): ScientSourceZoteroSendItem => ({
@@ -1268,7 +1272,7 @@ async function sendOne(input: {
     if (reference.zoteroDigest !== undefined) {
       if (reference.zoteroDigest !== held.zoteroDigest) {
         return leftAlone(
-          awaitsSync(ownBase, reference, held, modifiedAt)
+          looksOlder(ownBase, reference, held, material.modifiedAt)
             ? NOT_SYNCED_TO_ZOTERO_ORG
             : CHANGED_IN_ZOTERO,
         );
@@ -1291,6 +1295,14 @@ async function sendOne(input: {
         });
       }
       return { ...summary, outcome: "unchanged", itemKey: current.key, message: null };
+    }
+    // A clash that a refresh reported stays in the base until the person settles it.
+    if (
+      ownBase &&
+      planZoteroRefresh({ record, base: ownBase, zotero: material, choices: {} }).conflicts.length >
+        0
+    ) {
+      return leftAlone(CHANGED_ON_BOTH_SIDES);
     }
     // A refresh meanwhile may have read a change that this patch would undo.
     const now = await readScientSourceRecord(input.root, record.sourceId);

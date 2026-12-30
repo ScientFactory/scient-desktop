@@ -361,6 +361,7 @@ export const refreshZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zotero
     readonly connection?: ZoteroConnection;
     readonly useZotero?: ReadonlyArray<ScientSourceZoteroRefreshField>;
     readonly keepLocal?: ReadonlyArray<ScientSourceZoteroRefreshField>;
+    readonly olderCopy?: boolean;
   }) {
     const { store, root, zotero } = yield* agentZotero("write");
     const sourceIds = yield* librarySourceIds(store, input.sourceIds);
@@ -374,6 +375,7 @@ export const refreshZoteroForInvocation = Effect.fn("ScientSourcesToolkit.zotero
         choices: {
           useZotero: new Set(input.useZotero ?? []),
           keepLocal: new Set(input.keepLocal ?? []),
+          olderCopy: input.olderCopy === true,
         },
         actor: "agent",
         zotero,
