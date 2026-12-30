@@ -1,18 +1,23 @@
 import { boxName, type CellBox, cellName, columnName } from "./refs.ts";
-import type { Refusal, SheetCommand, SheetSession } from "./session.ts";
+import type { Refusal, SheetCommand, SheetResult, SheetSession } from "./session.ts";
+import { copyable, copyAgain, type Cut, TakenCells } from "./taken.ts";
 
-/** A command with what became of it. */
+/** A command with what became of it, or else with all that the workbook was told with it. */
 export type KeptCommand = SheetCommand & {
   /** What it came to in the cells it wrote, so that carrying it out again can be held against that. */
   readonly outcome?: string;
   /** It was refused with nobody there to be told. It is no step, so an undo after it is about the one before. */
   readonly refused?: Refusal;
+  /** It pastes the cells as they were after so many of the commands. */
+  readonly pastes?: { readonly after: number; readonly cut: Cut };
+  /** It is only meant if the edit just before it is accepted. */
+  readonly afterEntry?: boolean;
 };
-/**
- * The outcome of a command that got no answer. What it would have done is not known, so it is not done again. An undo
- * or redo with it was only meant if the edit just before it was accepted.
- */
-export const unknownOutcome = "";
+/** The outcome of a new size that is not known. It is only for the screen, but it was a step. */
+export const unknownSize = "";
+/** Whether it takes carrying it out to know what it comes to. */
+const unanswered = ({ kind, outcome, refused }: KeptCommand) =>
+  outcome === undefined && !refused && kind !== "undo" && kind !== "redo" && kind !== "size";
 
 export interface Replayed {
   /** The commands that were carried out, in order, with what they came to. */
@@ -24,7 +29,8 @@ export interface Replayed {
 
 /**
  * Carries out commands again. One that is refused now, or comes to something else than it did, is left out with its
- * undo. The first `saved` are in the file already, so one of those has to be known to be the same.
+ * undo. One that got no answer is carried out as it would have been then: the same commands in the same order come to
+ * the same. The first `saved` are in the file already, so one of those has to be known to be the same.
  */
 export function replay(
   session: SheetSession,
@@ -37,63 +43,73 @@ export function replay(
   // Whether each step is one here too. Only then it can be undone here.
   const done: boolean[] = [];
   let undone: boolean[] = [];
-  // Whether the last edit was accepted, or it is not known.
   let accepted = true;
-  for (const [index, command] of commands.entries()) {
-    if (command.refused) {
+  const pasting = commands.filter((command) => command.pastes);
+  const taken = new Map<KeptCommand, TakenCells>();
+  const run = (command: SheetCommand) => {
+    const result = session.run(command);
+    for (const cells of taken.values()) cells.edited(result);
+    return result;
+  };
+  for (const [index, kept] of commands.entries()) {
+    for (const one of pasting)
+      if (one.pastes?.after === index && one.kind === "copy") {
+        const box = copyable(session, one.from.sheet, one.from.box, one.pastes.cut);
+        if (box) taken.set(one, new TakenCells(session, one.from.sheet, box));
+      }
+    const { outcome, refused: never, pastes, afterEntry, ...asked } = kept;
+    if (never || (afterEntry && !accepted)) {
       left.push(index);
-      refused.push(refusalOf(command, command.refused));
+      if (never) refused.push(refusalOf(asked, never));
+      accepted = false;
       continue;
     }
-    if (command.kind === "undo" || command.kind === "redo") {
-      if (!accepted && command.outcome === unknownOutcome) {
-        left.push(index);
-        continue;
-      }
-      const [from, to] = command.kind === "undo" ? [done, undone] : [undone, done];
+    if (asked.kind === "undo" || asked.kind === "redo") {
+      const [from, to] = asked.kind === "undo" ? [done, undone] : [undone, done];
       const here = from.pop();
       if (here !== undefined) to.push(here);
       if (here) {
-        session.run(command);
-        ran.push(command);
+        run(asked);
+        ran.push(asked);
       } else left.push(index);
+      accepted = true;
       continue;
     }
-    const { outcome } = command;
-    if (outcome === unknownOutcome) {
+    if (asked.kind === "size" && outcome === unknownSize) {
       left.push(index);
-      if (command.kind !== "size") refused.push({ cell: placeOf(command), reason: unfinished });
       done.push(false);
       undone = [];
       continue;
     }
     const { steps } = session;
-    const result = session.run(command);
+    const command = pastes && asked.kind === "copy" ? taken.get(kept)?.pasted(asked) : asked;
+    const result: SheetResult = command
+      ? run(command)
+      : { ok: false, refused: [copyAgain], count: 1 };
     let here = session.steps > steps;
     if (!result.ok) {
       // One cell that is refused leaves out all that came with it.
-      refused.push(refusalOf(command, result.refused[0]));
-    } else if (command.kind !== "size") {
+      refused.push(refusalOf(asked, result.refused[0]));
+    } else if (command && command.kind !== "size") {
       const now = here ? session.outcome : undefined;
       const same = outcome === undefined ? index >= saved : outcome === now;
       if (same && now !== undefined) ran.push({ ...command, outcome: now });
       if (!same) {
         if (here) session.takeBack();
         here = false;
-        refused.push({ cell: placeOf(command), reason: "It would not be the same edit now" });
+        refused.push({ cell: placeOf(asked), reason: "It would not be the same edit now" });
       }
-    } else if (here) ran.push(command);
+    } else if (here) ran.push(asked);
     if (!here) left.push(index);
-    accepted = result.ok;
-    // It never was a step if it got no answer then and comes to nothing now.
-    if (!here && outcome === undefined && index >= saved && command.kind !== "size") continue;
+    if (asked.kind !== "size") accepted = result.ok;
+    // Coming to nothing, it was no step then either.
+    if (!here && index >= saved && unanswered(kept)) continue;
     done.push(here);
     undone = [];
   }
   return { ran, left, refused };
 }
 
-const unfinished = "This was not finished when the workbook was closed";
 function refusalOf(command: SheetCommand, first: Refusal | undefined): Refusal {
   const cell = placeOf(command);
   const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
@@ -174,8 +190,12 @@ export function standing(commands: readonly KeptCommand[]): SheetCommand[] {
   return done;
 }
 
-/** Whether the commands after the first `saved` leave the workbook other than those did. Sizes are not saved. */
+/**
+ * Whether the commands after the first `saved` leave the workbook other than those did, or may do so. Sizes are not
+ * saved.
+ */
 export function unsavedAfter(commands: readonly KeptCommand[], saved: number): boolean {
+  if (commands.slice(saved).some(unanswered)) return true;
   const inForce = (list: readonly KeptCommand[]) =>
     standing(list).filter((command) => command.kind !== "size");
   const [now, before] = [inForce(commands), inForce(commands.slice(0, saved))];

@@ -75,13 +75,17 @@ export function carry(
     });
     return { ok: false, refused: [], cells: [...new Set(cells)], changed: [] };
   }
-  const { refused } = replay(after, commands);
+  const { refused, left } = replay(after, commands);
+  const missing = new Set(left);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
 
   const compare = new Comparison(before, now);
-  const marks = columnsMarked(commands, saved);
+  const marks = columnsMarked(
+    commands.filter((_, index) => !missing.has(index)),
+    saved,
+  );
   const lost: string[] = [];
   const causes = new Set<string>();
   const clashes: string[] = [];

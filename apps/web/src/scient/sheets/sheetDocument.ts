@@ -4,6 +4,7 @@ import {
   type CellBox,
   type CellPoint,
   cellName,
+  copyAgain,
   type Refusal,
   type SaveProblem,
   type SetValue,
@@ -12,7 +13,7 @@ import {
   type SheetNote,
   type SheetResult,
   standing,
-  unknownOutcome,
+  unknownSize,
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
@@ -52,19 +53,7 @@ export interface CopiedCells {
     | { readonly rows: readonly (readonly SetValue[])[] };
   readonly cut: Cut;
 }
-const copyAgain: Refusal = { cell: "", reason: "Copy these cells again" };
 export const stillCopying: Refusal = { cell: "", reason: "Still copying. Paste again" };
-
-/** The commands that say themselves all that they enter, and the steps. */
-const standsAlone: ReadonlySet<SheetCommand["kind"]> = new Set([
-  "enter",
-  "paste",
-  "set",
-  "put",
-  "clear",
-  "undo",
-  "redo",
-]);
 
 /** What else the worker has to know of an edit. */
 type EditHow = Omit<SheetMethods["edit"]["input"], "command">;
@@ -358,6 +347,8 @@ export class SheetDocument {
     this.leaving = new AbortController();
     // The view this one replaces may still be putting its edits away.
     await closing.get(this.key);
+    this.turnsKept = [];
+    this.accepted = true;
     signal.throwIfAborted();
     const free = await this.lock(signal);
     signal.throwIfAborted();
@@ -612,7 +603,9 @@ export class SheetDocument {
     const has = new Set(
       draft.commands
         .slice(count)
-        .map(({ outcome: _, refused: _refused, ...one }) => JSON.stringify(one)),
+        .map(({ outcome: _, refused: _refused, afterEntry: _after, ...one }) =>
+          JSON.stringify(one),
+        ),
     );
     const commands = [...draft.commands];
     for (const entry of entries)
@@ -731,17 +724,13 @@ export class SheetDocument {
     });
   }
 
-  /** Whether the workbook is other than the file. Edits that were all undone again leave it the same. */
+  /**
+   * Whether the workbook is other than the file, or there is an edit to be told of. Edits that were all undone again
+   * leave it the same.
+   */
   private get unsaved(): boolean {
-    return unsavedAfter(this.commands, this.draft.saved);
-  }
-
-  /** Whether it takes carrying them out again to know what these edits come to, or there is one to be told of. */
-  private get unsettled(): boolean {
-    const plain = new Set(["undo", "redo", "size"]);
-    return this.commands
-      .slice(this.draft.saved)
-      .some(({ kind, outcome, refused }) => refused || (!outcome && !plain.has(kind)));
+    const { commands, draft } = this;
+    return commands.some((command) => command.refused) || unsavedAfter(commands, draft.saved);
   }
 
   /** Enters what is being typed. False when it was refused, and is still in its cell. */
@@ -790,7 +779,7 @@ export class SheetDocument {
 
   /** Sent to the worker in the same moment, which carries out everything in the order it was asked for. */
   run(command: SheetCommand, how: EditHow = {}): Promise<SheetResult | undefined> {
-    const run = this.runNow(command, how);
+    const run = this.runNow(command, how, ++this.turns);
     this.running.add(run);
     if (command.kind === "enter") {
       this.entering.add(command);
@@ -806,8 +795,19 @@ export class SheetDocument {
     return run.finally(() => this.running.delete(run));
   }
 
-  private async runNow(command: SheetCommand, how: EditHow): Promise<SheetResult | undefined> {
+  /** Counts what was asked for, and tells of the commands kept since opening which of that they were. */
+  private turns = 0;
+  private turnsKept: number[] = [];
+  /** Whether the last edit was accepted. Undefined while that is not known. */
+  private accepted: boolean | undefined = true;
+
+  private async runNow(
+    command: SheetCommand,
+    how: EditHow,
+    turn: number,
+  ): Promise<SheetResult | undefined> {
     if (!this.state.editable) return undefined;
+    const { copied } = this;
     // An edit still under way can make the first step to undo.
     const known = this.running.size === 0;
     if (known && command.kind === "undo" && !this.state.canUndo) return undefined;
@@ -822,20 +822,31 @@ export class SheetDocument {
         return { ok: false, refused: [{ cell: "", reason: failure ?? "" }], count: 1 };
       // The file was left with something still being typed: it is there when the file is opened again.
       await Promise.allSettled(before);
-      // What it takes from other cells can be something else now, for an edit before it may not be there.
-      const known = standsAlone.has(command.kind) && !how.afterEntry;
-      this.keep(known ? command : { ...command, outcome: unknownOutcome });
+      if (how.afterEntry && this.accepted === false) return undefined;
+      const afterEntry = how.afterEntry && this.accepted === undefined ? true : undefined;
+      const later = this.turnsKept.filter((one) => one > (copied?.turn ?? 0)).length;
+      const after = this.commands.length - later;
+      this.keep(
+        {
+          ...command,
+          ...(afterEntry && { afterEntry }),
+          ...(how.pastes !== undefined && copied && { pastes: { after, cut: copied.cut } }),
+        },
+        turn,
+      );
+      this.accepted = undefined;
       return undefined;
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
+    this.accepted = result.ok;
     if (!result.ok) {
       // Nobody is there to be told, until the file is opened again.
       const [refused] = result.refused;
-      if (this.closed && refused) this.keep({ ...command, refused });
+      if (this.closed && refused) this.keep({ ...command, refused }, turn);
       return result;
     }
     const done = reply.command;
-    if (result.box) this.keep(outcome === undefined ? done : { ...done, outcome });
+    if (result.box) this.keep(outcome === undefined ? done : { ...done, outcome }, turn);
     if (this.closed) return result;
     this.update({
       canUndo,
@@ -868,7 +879,7 @@ export class SheetDocument {
   resize(to: SheetMethods["resize"]["input"]): Promise<SheetMethods["resize"]["output"]> {
     if (!this.engine) return Promise.reject(new Error("The workbook is closed"));
     const sized = this.engine.call("resize", to);
-    const run = this.sizing(to, sized);
+    const run = this.sizing(to, sized, ++this.turns);
     this.running.add(run);
     void run.finally(() => this.running.delete(run));
     return sized;
@@ -876,15 +887,16 @@ export class SheetDocument {
   private async sizing(
     { sheet, axis, index }: SheetMethods["resize"]["input"],
     sized: Promise<SheetMethods["resize"]["output"]>,
+    turn: number,
   ): Promise<void> {
     if (!this.state.editable) return;
     const before = [...this.running];
     const reply = await sized.catch(() => undefined);
-    if (reply?.command) this.keep(reply.command);
+    if (reply?.command) this.keep(reply.command, turn);
     // An undo that was asked for after it is its own.
     else if (!reply && this.closed) {
       await Promise.allSettled(before);
-      this.keep({ kind: "size", sheet, axis, index, size: 0, outcome: unknownOutcome });
+      this.keep({ kind: "size", sheet, axis, index, size: 0, outcome: unknownSize }, turn);
     }
     if (!this.closed && reply?.command) this.update({ canUndo: true, canRedo: false });
   }
@@ -900,7 +912,14 @@ export class SheetDocument {
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. The worker has the cells. */
   private copied:
-    | { readonly mark: string; readonly sheet: number; readonly box: CellBox; readonly cut: Cut }
+    | {
+        readonly mark: string;
+        readonly sheet: number;
+        readonly box: CellBox;
+        readonly cut: Cut;
+        /** The last that was asked for before it. */
+        readonly turn: number;
+      }
     | undefined;
   private reading: Promise<unknown> | undefined;
   /**
@@ -915,7 +934,7 @@ export class SheetDocument {
     read: () => Promise<string | undefined>,
   ): { readonly mark: string; readonly whole: Promise<Clip> } {
     const mark = this.newId();
-    this.copied = { mark, sheet, box, cut };
+    this.copied = { mark, sheet, box, cut, turn: this.turns };
     const taken = this.engine?.call("take", { mark, sheet, box, cut }).catch(() => undefined);
     const whole = Promise.all([read(), taken]).then(([text, values]) => {
       if (text === undefined) throw new Error("No cells");
@@ -977,8 +996,9 @@ export class SheetDocument {
     }
   }
 
-  private keep(command: KeptCommand) {
+  private keep(command: KeptCommand, turn: number) {
     const index = this.commands.push(command) - 1;
+    this.turnsKept.push(turn);
     this.taken = false;
     if ((command.kind === "undo" || command.kind === "redo") && !this.unsaved)
       this.undone = this.commands.length;
@@ -1513,7 +1533,7 @@ export class SheetDocument {
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
     // With a save still unanswered, the file may have what was undone since.
-    if (!this.unsaved && !this.unsettled && !this.attempt && !this.draft.sends?.length) {
+    if (!this.unsaved && !this.attempt && !this.draft.sends?.length) {
       this.kept = false;
       return this.drop();
     }

@@ -67,7 +67,7 @@ async function open(resolve: Resolve = "ask") {
       if (method === "open") return { editable: true, layout: { info: {} } };
       if (method === "left") return { sheet: 0, notes: [] };
       if (method === "edit")
-        return { command: input.command, result: enter(input.command.text), ...can };
+        return { command: input.command, result: enter(input.command.text), outcome: "a", ...can };
       if (method === "save") {
         const base = new Uint8Array(original)[0] ?? 0;
         return { ok: true, bytes: new Uint8Array([base, ...cells]) };

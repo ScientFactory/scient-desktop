@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { type KeptCommand, placeOf, replay, unknownOutcome, unsavedAfter } from "./replay.ts";
+import { type KeptCommand, placeOf, replay, unknownSize, unsavedAfter } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -101,40 +101,34 @@ describe("edits kept from an earlier window", () => {
     expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
   });
 
-  it("are no step when they were refused, and are one with an undo when nothing is known of them", () => {
+  it("are a step for an undo only if they were one then", () => {
     const [seven] = recorded([enter("B3", "7")]);
-    const late = enter("B4", "8");
-    const none: KeptCommand = { ...late, refused: { cell: "B4", reason: "Too much" } };
-    const lost: KeptCommand = { ...late, outcome: unknownOutcome };
-    for (const [commands, text, reason] of [
-      [[seven!, none, undo], "", "Too much"],
-      [[seven!, undo, none, redo], "7", "Too much"],
-      [[seven!, lost, undo], "7", expect.stringContaining("not finished")],
-    ] as const) {
-      const session = open(book(30));
-      const { left, refused } = replay(session, commands);
-      expect(refused).toEqual([{ cell: "B4", reason }]);
-      expect(left).toContain(commands.findIndex((one) => one === none || one === lost));
-      expect(texts(session, "B3", "B4")).toEqual([text, ""]);
-      expect(unsavedAfter(commands, 0)).toBe(text === "7");
-    }
-  });
-
-  it("with no answer are a step only if they come to something", () => {
-    const [seven] = recorded([enter("B3", "7")]);
+    const none: KeptCommand = {
+      ...enter("B4", "8"),
+      refused: { cell: "B4", reason: "Too much" },
+    };
     const nothing: SheetCommand = { kind: "clear", sheet: 0, box: parseBox("B4:B4")! };
-    const pressed: KeptCommand = { ...undo, outcome: unknownOutcome };
-    for (const [late, step, text] of [
-      [nothing, undo, ""],
-      [enter("B4", "999"), undo, ""],
-      // Pressed while B4 was still being typed in, which was refused.
-      [enter("B4", "999"), pressed, "7"],
-      [enter("B4", "9"), pressed, "7"],
+    const wide = { kind: "size", sheet: 0, axis: "column", index: 0, size: 0 } as const;
+    const pressed: KeptCommand = { ...undo, afterEntry: true };
+    for (const [commands, text, told] of [
+      [[none, undo], "", ["B4"]],
+      [[undo, none, redo], "7", ["B4"]],
+      // Those that got no answer.
+      [[nothing, undo], "", []],
+      [[enter("B4", "999"), undo], "", ["B4"]],
+      [[{ ...wide, outcome: unknownSize }, undo], "7", []],
+      // Pressed while B4 was still being typed in.
+      [[enter("B4", "999"), pressed], "7", ["B4"]],
+      [[none, pressed], "7", ["B4"]],
+      [[enter("B4", "9"), pressed], "7", []],
     ] as const) {
       const session = open(book(30));
-      replay(session, [seven!, late, step]);
+      const { refused } = replay(session, [seven!, ...commands]);
+      expect(refused.map(({ cell }) => cell)).toEqual(told);
       expect(texts(session, "B3", "B4")).toEqual([text, ""]);
     }
+    expect(unsavedAfter([seven!, none, undo], 0)).toBe(false);
+    expect(unsavedAfter([seven!, nothing, undo], 1)).toBe(true);
   });
 
   it("are named by the cells they go to", () => {

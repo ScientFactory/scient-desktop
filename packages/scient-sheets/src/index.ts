@@ -12,4 +12,5 @@ export * from "./validation.ts";
 export * from "./replay.ts";
 export * from "./saveCheck.ts";
 export * from "./session.ts";
+export * from "./taken.ts";
 export type { OpenWorkbook } from "./engineCopy.ts";

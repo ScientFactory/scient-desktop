@@ -3038,23 +3038,92 @@ describe("steps right after each other", () => {
     return { document, stops };
   };
 
-  it("does not guess what the worker had not answered when it failed while the file was left", async () => {
+  it("does the same again when the worker failed without an answer while the file was left", async () => {
+    const outcomes = [];
+    for (const fails of [false, true]) {
+      name++;
+      disk = new Uint8Array(
+        makeWorkbook({
+          Data: `${sheetOf([
+            [numberCell("A1", 1), numberCell("B1", 102), textCell("D1", "x", 1)],
+            [numberCell("A2", 201)],
+          ])}<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="E1"><formula1>50</formula1></dataValidation></dataValidations>`,
+        }),
+      );
+      const { document, stops } = await failing();
+      const column = { ...box("A1:A1"), bottom: 1_048_575 };
+      const fill = (from: string, to: string): SheetCommand => {
+        return { kind: "fill", sheet: 0, from: box(from), to: box(to), how: "copy" };
+      };
+      await run(document, enter("A1", "7"));
+      if (fails) stops();
+      const asked: Promise<unknown>[] = [document.run(enter("A3", "301"))];
+      const { mark } = document.copying(0, column, { rows: true, columns: false }, async () => "");
+      asked.push(document.run(enter("A1", "8")), document.run(enter("A4", "401")));
+      asked.push(paste(document, coming(mark), "B1:B1"), document.run(fill("B3:B3", "B4:B4")));
+      // It comes to nothing, so the undo is about the fill.
+      asked.push(document.run({ kind: "clear", sheet: 0, box: box("C4:C4") }), document.run(undo));
+      asked.push(document.resize(wide), document.run(undo));
+      // The column is text once the fill is there.
+      asked.push(document.run(fill("D1:D1", "D2:D3")), document.run(enter("D4", "=1+1")));
+      const stop = document.onEnterTyping(
+        async () => (await document.run(enter("E1", "99")))?.ok ?? false,
+      );
+      asked.push(document.press(undo));
+      stop();
+      const { message } = await left(document, asked);
+      outcomes.push([message, [1, 2, 3, 4].map(values), cell("D4")]);
+    }
+    expect(outcomes[1]).toEqual(outcomes[0]);
+    expect(outcomes[1]).toMatchObject([
+      { kind: "refused", cell: "E1", more: 0 },
+      [
+        ["8", "7", "", "", ""],
+        ["201", "201", "", "", ""],
+        ["301", "301", "", "", ""],
+        ["401", "", "", "", ""],
+      ],
+      expect.stringContaining("=1+1"),
+    ]);
+  });
+
+  it("does not undo another step when the entry before the undo was refused and the worker failed then", async () => {
     disk = new Uint8Array(limited());
     const { document, stops } = await failing();
-    const { mark } = copy(document, "A1:A1");
     await run(document, enter("A1", "7"));
-    stops();
-    const asked = [paste(document, coming(mark), "C1:C1"), document.run(undo)];
-    asked.push(document.run(enter("B1", "9")));
-    const all: Promise<unknown>[] = [...asked, document.resize(wide), document.run(undo)];
-    // It would take what was there before the paste.
-    const from = box("C1:C1");
-    all.push(paste(document, coming(mark), "C1:C1"));
-    all.push(document.run({ kind: "fill", sheet: 0, from, to: box("A1:A1"), how: "copy" }));
-    expect(await left(document, all)).toMatchObject({
-      message: { kind: "refused", cell: "C1" },
-      row: ["7", "9", ""],
+    const stop = document.onEnterTyping(async () => {
+      const entered = document.run(enter("E1", "99"));
+      stops();
+      return (await entered)?.ok ?? false;
     });
+    const pressed = document.press(undo);
+    stop();
+    const { message, row } = await left(document, [pressed]);
+    expect(message).toMatchObject({ kind: "refused", cell: "E1" });
+    expect(row).toEqual(["7", "102", ""]);
+  });
+
+  it("does not mark a column in a changed file when an undo that was never answered took the mark back", async () => {
+    disk = new Uint8Array(limited());
+    const { document, stops } = await failing();
+    await run(document, enter("A1", "7"), { kind: "markText", sheet: 0, col: 1 });
+    stops();
+    const asked = [
+      document.run({ kind: "clear", sheet: 0, box: box("C4:C4") }),
+      document.run(undo),
+    ];
+    const closing = document.close();
+    await Promise.allSettled([...asked, closing]);
+    disk = new Uint8Array(
+      makeWorkbook({
+        Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 102)], [numberCell("A9", 5)]]),
+      }),
+    );
+    const again = await open("keep");
+    await again.save();
+    await again.close();
+    expect(values(1).slice(0, 2)).toEqual(["7", "102"]);
+    expect(format("B1")).toBe("0");
   });
 
   it.each(["refused", "never answered"])(
@@ -3078,7 +3147,8 @@ describe("steps right after each other", () => {
       asked.push(document.run(undo));
       await Promise.all([...asked, document.close()]);
       const again = await open();
-      expect(again.snapshot()).toMatchObject({ message: { kind: "refused" } });
+      const { message } = again.snapshot();
+      expect(message).toEqual(refused ? expect.objectContaining({ cell: "E1" }) : undefined);
       release();
       await saving;
       await until(() => expect(again.snapshot().dirty).toBe(true));
