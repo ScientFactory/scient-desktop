@@ -439,7 +439,30 @@ function SpreadsheetGrid(props: {
     const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
     // SCIENT-FORK: a quote's cells (initialSelection) win over the cell they start at.
     let selection = initialSelection ?? at(initialCell ?? { row: 0, col: 0 });
-    const range = () => coverMerges(normalizeRange(selection), layout.merges);
+    // SCIENT-FORK:START — a whole row or column stays that, whatever merged cells reach into it, as in Excel.
+    const range = () => {
+      const { row, col } = selection.focus;
+      const { anchor } = selection;
+      const whole =
+        (anchor.col === lastCell.col && col === 0) || (anchor.row === lastCell.row && row === 0);
+      const plain = normalizeRange(selection);
+      return whole ? plain : coverMerges(plain, layout.merges);
+    };
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — the grid holds whole rows and columns from their far end. The active cell is the first in view.
+    const first = (spans: SheetLayout["hidden"]["rows"]) => (hiddenSpan(0, spans)?.end ?? -1) + 1;
+    const origin = (): CellAddr => {
+      const { anchor, focus } = selection;
+      return {
+        row:
+          anchor.row === lastCell.row && focus.row === 0 ? first(layout.hidden.rows) : anchor.row,
+        col:
+          anchor.col === lastCell.col && focus.col === 0
+            ? first(layout.hidden.columns)
+            : anchor.col,
+      };
+    };
+    // SCIENT-FORK:END
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
@@ -608,7 +631,7 @@ function SpreadsheetGrid(props: {
         });
       if (!grid) return;
       for (const tell of painting) tell(); // SCIENT-FORK
-      const anchor = selection.anchor;
+      const anchor = origin(); // SCIENT-FORK
       paintSelection(context, {
         grid,
         ratio,
@@ -1099,7 +1122,7 @@ function SpreadsheetGrid(props: {
         sheet,
         root,
         headers,
-        active: () => selection.anchor,
+        active: origin,
         range,
         used: () => used,
         rect: (cells) => {
@@ -1122,12 +1145,13 @@ function SpreadsheetGrid(props: {
           reveal();
         },
         step: (down, across) => {
+          const active = origin();
           const from = coverMerges(
             {
-              top: selection.anchor.row,
-              left: selection.anchor.col,
-              bottom: selection.anchor.row,
-              right: selection.anchor.col,
+              top: active.row,
+              left: active.col,
+              bottom: active.row,
+              right: active.col,
             },
             layout.merges,
           );
@@ -1146,8 +1170,8 @@ function SpreadsheetGrid(props: {
               ? Math.max(0, Math.min(last, by > 0 ? span.end + 1 : span.start - 1))
               : cell;
           };
-          const row = past(selection.anchor.row, down, from.top, from.bottom, lastCell.row);
-          const col = past(selection.anchor.col, across, from.left, from.right, lastCell.col);
+          const row = past(active.row, down, from.top, from.bottom, lastCell.row);
+          const col = past(active.col, across, from.left, from.right, lastCell.col);
           select(
             at({
               row: skip(row, down, layout.hidden.rows, lastCell.row),
