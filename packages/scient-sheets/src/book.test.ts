@@ -7,7 +7,15 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { strFromU8, unzipSync } from "fflate";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { carry, type LineChange, parseCell, regionFromLocale, replay, SheetBook } from "./index.ts";
+import {
+  carry,
+  type LineChange,
+  parseBox,
+  parseCell,
+  regionFromLocale,
+  replay,
+  SheetBook,
+} from "./index.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -174,6 +182,39 @@ describe("adding and deleting rows and columns", () => {
     const refused = [{ cell: "Doses", reason }];
     expect(book.run(asked)).toMatchObject({ ok: false, refused });
     expect(book.canUndo).toBe(false);
+    const outcome = book.save();
+    expect(outcome.ok && outcome.bytes).toEqual(original);
+  });
+
+  it("moves cut cells with all that points at them, also to another sheet", () => {
+    const original = study();
+    const book = open(original);
+    const move = (box: string, sheet: number, to: string) =>
+      book.run({ kind: "move", sheet: 0, box: parseBox(box)!, to: { sheet, at: at(to) } });
+    // The list a validation reads, the end of a total, and merged cells.
+    expect(move("B4:B5", 0, "B5")).toMatchObject({ ok: true, box: parseBox("B5:B6") });
+    expect(["B4", "B7", "C4", "C5"].map((cell) => text(book, cell))).toEqual([
+      "",
+      "=SUM(B2:B6)",
+      "=B5*2",
+      "=B6*2",
+    ]);
+    expect(text(book, "A1", 1)).toBe("=SUM(Doses!B2:B6)");
+    expect(move("A7:C10", 1, "D3")).toMatchObject({ ok: true, sheet: 1 });
+    expect(text(book, "E3", 1)).toBe("=SUM(Doses!B2:B6)");
+    const part = saved(book);
+    expect(part("xl/worksheets/sheet1.xml")).not.toContain("mergeCell");
+    expect(part("xl/worksheets/sheet1.xml")).toContain("B2&gt;Summary!$E$3");
+    expect(part("xl/worksheets/sheet2.xml")).toContain(
+      '<mergeCells count="1"><mergeCell ref="D5:F6"/></mergeCells>',
+    );
+    expect(part("xl/worksheets/sheet2.xml")).toContain("<f>SUM(Doses!B2:B6)</f><v>140</v>");
+    expect(move("A1:A2", 0, "E1")).toMatchObject({
+      refused: [
+        { cell: "Doses", reason: "A table would lose its headings or go to another sheet" },
+      ],
+    });
+    for (let step = 0; step < 2; step++) book.run({ kind: "undo" });
     const outcome = book.save();
     expect(outcome.ok && outcome.bytes).toEqual(original);
   });

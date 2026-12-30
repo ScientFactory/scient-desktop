@@ -4,6 +4,7 @@ import {
   type CellBox,
   type CellPoint,
   cellName,
+  changesFile,
   copyAgain,
   lastCol,
   lastRow,
@@ -11,7 +12,7 @@ import {
   type SaveProblem,
   type SetValue,
   type KeptCommand,
-  type LineChange,
+  type FileChange,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -118,8 +119,10 @@ export interface SheetState {
   /** Whether a cell holds typing that is not entered yet. */
   readonly typing: boolean;
   readonly saving: boolean;
-  /** Rows or columns are being added or deleted, or that is undone. A large workbook takes a while. */
-  readonly moving: LineChange | { readonly kind: "undo" | "redo" } | undefined;
+  /** Rows, columns or cells go elsewhere, or that is undone. A large workbook takes a while. */
+  readonly moving: FileChange | { readonly kind: "undo" | "redo" } | undefined;
+  /** The cells that were cut, until they are pasted or something else is done. */
+  readonly cutting: { readonly sheet: number; readonly box: CellBox } | undefined;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   /** The file changed outside this window, and there are edits it does not have. */
@@ -145,6 +148,7 @@ const opening: SheetState = {
   typing: false,
   saving: false,
   moving: undefined,
+  cutting: undefined,
   canUndo: false,
   canRedo: false,
   changed: false,
@@ -942,9 +946,9 @@ export class SheetDocument {
   }
 
   private movesLines(command: SheetCommand): command is NonNullable<SheetState["moving"]> {
-    if (command.kind === "insert" || command.kind === "remove") return true;
+    if (changesFile(command)) return true;
     if (command.kind !== "undo" && command.kind !== "redo") return false;
-    return this.commands.some(({ kind }) => kind === "insert" || kind === "remove");
+    return this.commands.some(changesFile);
   }
   /** Until the lines are where they go, what is typed is held for the cells as they are then. */
   private async movingLines(
@@ -1006,6 +1010,7 @@ export class SheetDocument {
   ): Promise<SheetResult | undefined> {
     const parting = this.parting && command.kind === "enter";
     if (!this.state.editable && !parting) return Promise.resolve(undefined);
+    this.uncut();
     // The same can be entered twice in a row, so each entry is known by a name.
     const id = command.kind === "enter" ? this.newId() : undefined;
     const run = this.runNow(command, how, ++this.turns, id);
@@ -1160,6 +1165,7 @@ export class SheetDocument {
         readonly turn: number;
       }
     | undefined;
+  private spent: string | undefined;
   private reading: Promise<unknown> | undefined;
   /**
    * Gives the mark that this workbook knows the cells by, and all that goes on the clipboard. For other workbooks the
@@ -1176,6 +1182,7 @@ export class SheetDocument {
       return { mark: "", whole: Promise.reject(new Error("The workbook is not open")) };
     const mark = this.newId();
     this.copied = { mark, sheet, box, cut, turn: this.turns };
+    this.uncut();
     const taken = this.engine.call("take", { mark, sheet, box, cut }).catch(() => undefined);
     const whole = Promise.all([read(), taken]).then(([text, values]) => {
       if (text === undefined) throw new Error("No cells");
@@ -1188,6 +1195,15 @@ export class SheetDocument {
       });
     this.reading = reading;
     return { mark: JSON.stringify({ mark, cut }), whole };
+  }
+
+  /** The cells just copied go where they are pasted, unless something else is done first. */
+  cutCopied() {
+    const { copied } = this;
+    if (copied) this.update({ cutting: { sheet: copied.sheet, box: copied.box } });
+  }
+  uncut() {
+    if (this.state.cutting) this.update({ cutting: undefined });
   }
 
   /** Pastes what is on the clipboard. Cells of this workbook do not have to be read for it first. */
@@ -1205,11 +1221,21 @@ export class SheetDocument {
     const { copied } = this;
     if (copied && copied.mark === known?.mark) {
       const { sheet, box, cut } = copied;
-      return this.run(command(text, { cells: { from: { sheet, box } }, cut }), {
-        pastes: copied.mark,
-      });
+      const asked = command(text, { cells: { from: { sheet, box } }, cut });
+      if (this.state.cutting && asked.kind === "copy") {
+        const { sheet: there, to } = asked;
+        const at = { row: to.top, col: to.left };
+        const move = { kind: "move", sheet, box, to: { sheet: there, at } } as const;
+        const last = { row: at.row + box.bottom - box.top, col: at.col + box.right - box.left };
+        // They are not where they were copied any more, and are pasted once.
+        this.copied = undefined;
+        this.spent = known.mark;
+        return this.run(move, {}, { anchor: at, focus: last });
+      }
+      return this.run(asked, { pastes: copied.mark });
     }
     if (clip.coming) return refuse(stillCopying);
+    if (known && known.mark === this.spent) return refuse(copyAgain);
     // The text of marked cells is never taken in their place, for it is rounded.
     if (known && "rows" in known)
       return this.run(command(text, { cells: { rows: known.rows }, cut: known.cut }));
@@ -1796,7 +1822,7 @@ export class SheetDocument {
     const release = this.unlock;
     this.unlock = undefined;
     // The cells close with this. What is still being typed is kept in the same moment, before the file is let go.
-    this.update({});
+    this.update({ cutting: undefined });
     if (this.aside) void this.enterLeft(this.aside.entry);
     this.aside = undefined;
     await new Promise((resolve) => setTimeout(resolve));

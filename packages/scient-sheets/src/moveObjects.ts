@@ -1,6 +1,15 @@
 import { CannotMove, isDeleted, type LineChange, movedBox, movedLine, spanOf } from "./lines.ts";
 import { movedPoint } from "./moveCells.ts";
-import { boxName, type CellBox, cellName, lastCol, lastRow, parseBox, parseCell } from "./refs.ts";
+import {
+  boxName,
+  type CellBox,
+  type CellPoint,
+  cellName,
+  lastCol,
+  lastRow,
+  parseBox,
+  parseCell,
+} from "./refs.ts";
 import { remade, rewritten, type Visit } from "./rewrite.ts";
 import { child, children, rootElement, textOf, type XmlElement } from "./xml.ts";
 
@@ -58,7 +67,10 @@ export function movedAnchor(source: string, element: XmlElement, change: LineCha
 }
 
 /** The boxes notes are shown in. This part is written by Office alone, and older than XML's rules for it. */
-export function movedNotes(source: string, change: LineChange): string {
+export function movedNotes(
+  source: string,
+  goes: (cell: CellPoint) => CellPoint | undefined,
+): string {
   return rewrittenPart(source, (shape) => {
     if (shape.name !== "shape") return undefined;
     const data = child(source, shape, "ClientData");
@@ -70,7 +82,7 @@ export function movedNotes(source: string, change: LineChange): string {
       return Number(one ? textOf(source, one) : 0);
     };
     const before = { row: number("Row"), col: number("Column") };
-    const to = movedPoint(change, before);
+    const to = goes(before);
     if (!to) return "";
     const by = { row: to.row - before.row, col: to.col - before.col };
     return rewritten(source, shape, (one) => {

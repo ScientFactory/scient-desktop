@@ -31,6 +31,8 @@ export interface SheetGridHandle {
   ): { readonly axis: "row" | "column"; readonly at: number } | undefined;
   /** Offers Ask in chat for the selected cells. Undefined where there is no chat to ask in. */
   asking(): ((left: number | null) => void) | undefined;
+  /** Copies the selected cells. False when there are too many. */
+  copy(): boolean;
   select(next: CellAddr | Selection): void;
   /** Moves one cell on, past a merged cell and hidden ones. */
   step(down: number, across: number): void;

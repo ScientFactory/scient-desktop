@@ -348,15 +348,34 @@ it("keeps keys for formatting and finding from the rest of the app", async () =>
   expect(owned).toEqual(["b", "i", "u", "f"]);
 });
 
-it("says why nothing was cut", async () => {
+it("moves cut cells where they are pasted, and formulas follow them", async () => {
+  using _ = ownClipboard();
   await using sheet = await openSheet();
   const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const cut = () => root.querySelector<HTMLElement>("[data-cut-cells]")?.style.visibility;
   root.focus();
+  grid.select({ row: 2, col: 3 });
+  await userEvent.keyboard("=B3*2{Enter}");
+  await until(() => expect(cell("D3")?.textContent).toBe("604"));
   grid.select({ row: 2, col: 1 });
   await userEvent.keyboard("{ControlOrMeta>}x{/ControlOrMeta}");
-  await until(() =>
-    expect(root.querySelector('[role="status"]')?.textContent).toContain("cannot be cut yet"),
-  );
+  await until(() => expect(cut()).toBe("visible"));
+  expect(cell("B3")?.textContent).toBe("302");
+  grid.select({ row: 5, col: 4 });
+  // What is typed right after it is for the cells as they are then.
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}7{Enter}");
+  await until(() => expect(cell("D3")?.textContent).toBe("14"));
+  expect([cell("B3")?.textContent, cut()]).toEqual(["", "hidden"]);
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await until(() => expect(cell("D3")?.textContent).toBe("604"));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await until(() => expect(cell("B3")?.textContent).toBe("302"));
+  expect(cell("D3")?.textContent).toBe("604");
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
+  await until(() => expect(root.textContent).toContain("Copy these cells again"));
+  await userEvent.keyboard("{ControlOrMeta>}x{/ControlOrMeta}{Escape}");
+  await until(() => expect(cut()).toBe("hidden"));
 });
 
 it("takes what was being typed, and no more, while a stopped workbook opens again", async () => {

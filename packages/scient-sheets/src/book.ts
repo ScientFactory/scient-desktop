@@ -1,8 +1,10 @@
 import type { OpenWorkbook } from "./engineCopy.ts";
 import { CannotMove, isDeleted, type LineChange, movedLine, type Obstacle } from "./lines.ts";
+import { contains, type FileChange, shifted } from "./blocks.ts";
+import { moveBlock } from "./moveBlock.ts";
 import { fits, moveLines } from "./moveLines.ts";
 import { openPackage } from "./package.ts";
-import { type CellBox, columnName, lastCol, lastRow } from "./refs.ts";
+import { boxName, type CellBox, cellName, columnName, lastCol, lastRow } from "./refs.ts";
 import type { Region } from "./region.ts";
 import {
   type CellCommand,
@@ -14,12 +16,12 @@ import {
   type SizeCommand,
 } from "./session.ts";
 
-/** The edits between two times that rows or columns were added or deleted. */
+/** The edits between two such changes. */
 interface Stretch {
   /** The file as it was at the start of it. */
   readonly base: Uint8Array;
   /** What it started with. Undefined for the first one, which starts with the file that was opened. */
-  readonly change: LineChange | undefined;
+  readonly change: FileChange | undefined;
   readonly sizes: readonly SizeCommand[];
   /** Its steps, with those that were undone. */
   readonly commands: CellCommand[];
@@ -28,8 +30,8 @@ interface Stretch {
 }
 
 /**
- * A workbook open for editing. Adding and deleting rows and columns writes a new file and opens that in place of the
- * one before, so `session` and `workbook` are others after it.
+ * A workbook open for editing. Adding and deleting rows and columns and moving cells write a new file and open that in
+ * place of the one before, so `session` and `workbook` are others after it.
  */
 export class SheetBook {
   private readonly open: OpenWorkbook;
@@ -66,15 +68,16 @@ export class SheetBook {
     switch (command.kind) {
       case "insert":
       case "remove":
+      case "move":
         return this.change(command);
       case "undo":
         if (now.canUndo) stretch.done--;
-        else if (stretch.change) return this.goTo(this.index - 1, stretch.change);
+        else if (stretch.change) return this.goTo(this.index - 1, backTo(stretch.change));
         return now.run(command);
       case "redo": {
         const next = this.stretches[this.index + 1];
         if (now.canRedo) stretch.done++;
-        else if (next?.change) return this.goTo(this.index + 1, next.change);
+        else if (next?.change) return this.goTo(this.index + 1, placeOf(next.change));
         return now.run(command);
       }
       default: {
@@ -96,17 +99,29 @@ export class SheetBook {
     this.stretch.commands.length = this.stretch.done;
   }
 
-  private change(change: LineChange): SheetResult {
+  private change(change: FileChange): SheetResult {
     const { now } = this;
     const sheet = now.sheets[change.sheet]?.name ?? "";
     const refuse = (reason: string, cell = sheet) => refusal([{ cell, reason }]);
-    if (!fits(change)) return refuse("The sheet has no such rows or columns");
+    const place = placeOf(change);
+    if (change.kind === "move") {
+      const whole = { top: 0, left: 0, bottom: lastRow, right: lastCol };
+      if (!now.sheets[place.sheet] || !contains(whole, place.box))
+        return refuse("The sheet has no room for these cells there");
+      const { row, col } = change.to.at;
+      if (place.sheet === change.sheet && row === change.box.top && col === change.box.left)
+        return { ok: true, sheet: change.sheet, box: undefined, notes: [] };
+    } else if (!fits(change)) return refuse("The sheet has no such rows or columns");
     const saved = now.save();
     if (!saved.ok) return refuse(saved.problems[0]?.what ?? "The workbook cannot be written");
-    const sizes = movedSizes(this.sizes, change);
+    const sizes = change.kind === "move" ? this.sizes : movedSizes(this.sizes, change);
     let next: SheetSession;
     try {
-      const { bytes, stale } = moveLines(openPackage(saved.bytes), change, now.excels);
+      const file = openPackage(saved.bytes);
+      const { bytes, stale } =
+        change.kind === "move"
+          ? moveBlock(file, change, now.excels)
+          : moveLines(file, change, now.excels);
       next = new SheetSession(this.open, bytes, { ...this.options, stale, sizes });
     } catch (error) {
       if (!(error instanceof CannotMove)) throw error;
@@ -119,7 +134,7 @@ export class SheetBook {
     const before = now.left.notes[0]?.cells ?? 0;
     this.show(next);
     const notes = next.left.notes.filter(({ cells }) => cells > before);
-    return { ok: true, sheet: change.sheet, box: linesOf(change), notes };
+    return { ok: true, ...place, notes };
   }
 
   /** The sizes that are only on the screen now. */
@@ -129,7 +144,7 @@ export class SheetBook {
   }
 
   /** Opens another stretch where it was left: with its steps done, or all of them undone. */
-  private goTo(index: number, change: LineChange): SheetResult {
+  private goTo(index: number, place: Place): SheetResult {
     const stretch = this.stretches[index];
     if (!stretch) throw new Error("There is no such step");
     const { base, sizes, commands, done } = stretch;
@@ -147,7 +162,7 @@ export class SheetBook {
     }
     this.index = index;
     this.show(next);
-    return { ok: true, sheet: change.sheet, box: linesOf(change), notes: [] };
+    return { ok: true, ...place, notes: [] };
   }
 
   private show(next: SheetSession): void {
@@ -167,6 +182,10 @@ export class SheetBook {
   get outcome(): string {
     const { change } = this.stretch;
     if (this.now.steps > 0 || !change) return this.now.outcome;
+    if (change.kind === "move") {
+      const { sheet, box, to } = change;
+      return ["move", sheet, boxName(box), to.sheet, cellName(to.at)].join(" ");
+    }
     const { kind, sheet, axis, at, count } = change;
     return [kind, sheet, axis, at, count].join(" ");
   }
@@ -210,6 +229,21 @@ function linesOf({ axis, at, count }: LineChange): CellBox {
     : { top: 0, left: at, bottom: lastRow, right: last };
 }
 
+interface Place {
+  readonly sheet: number;
+  readonly box: CellBox;
+}
+/** The cells a change puts somewhere, or takes away. */
+function placeOf(change: FileChange): Place {
+  if (change.kind !== "move") return { sheet: change.sheet, box: linesOf(change) };
+  const { box, to } = change;
+  const by = { rows: to.at.row - box.top, columns: to.at.col - box.left };
+  return { sheet: to.sheet, box: shifted(box, by) };
+}
+/** The cells to look at once it is undone. */
+const backTo = (change: FileChange): Place =>
+  change.kind === "move" ? { sheet: change.sheet, box: change.box } : placeOf(change);
+
 function movedSizes(sizes: readonly SizeCommand[], change: LineChange): SizeCommand[] {
   return sizes.flatMap((one) => {
     if (one.sheet !== change.sheet || one.axis !== change.axis) return [one];
@@ -230,15 +264,21 @@ const reasons: Readonly<Record<Obstacle, string>> = {
   controls: "The sheet has buttons or other controls",
   end: "Cells at the end of the sheet would be lost",
   filter: "The sheet is filtered by headings that would go",
+  link: "A link here cannot be moved to another sheet",
+  merged: "Merged cells would be parted",
   name: "A name in the workbook uses these cells in a way that cannot be moved",
+  note: "Notes cannot be moved to another sheet",
   picture: "A picture or chart lies on these cells alone",
   pivotTable: "A pivot table uses this sheet",
   protected: "The file protects this sheet",
   queryTable: "A table here is filled from another source",
+  range: "A formula takes a range between two cells that would be parted",
   rule: "A conditional format or validation rule here cannot be moved",
   scenarios: "The sheet has what-if scenarios",
+  table: "A table would lose its headings or go to another sheet",
   tableColumn: "A formula uses a table column that would go",
   tableRows: "A table would lose its headings, its totals or all its rows",
+  tableRow: "A formula here takes values from its own row of a table",
   tracked: "The workbook keeps track of changes",
   unknown: "The sheet has something Scient cannot move",
   views: "The sheet has custom views",

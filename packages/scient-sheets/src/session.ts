@@ -24,7 +24,7 @@ import { canDiffer, differsFromExcel } from "./doubts.ts";
 import { needsArrayMark, readsName } from "./arrayMark.ts";
 import { boundNames, tightCalls } from "./calls.ts";
 import { type FormulaUses, formulaUses, type NameLookup, namesOutside } from "./formulas.ts";
-import type { LineChange } from "./lines.ts";
+import type { FileChange } from "./blocks.ts";
 import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
@@ -162,12 +162,12 @@ export type SheetCommand =
       /** Characters for a column, points for a row, as Excel counts them. Without it the step changes nothing. */
       readonly size?: number;
     }
-  | LineChange
+  | FileChange
   | { readonly kind: "undo" }
   | { readonly kind: "redo" };
 
 /** What a workbook can do with the cells where they are. */
-export type CellCommand = Exclude<SheetCommand, LineChange>;
+export type CellCommand = Exclude<SheetCommand, FileChange>;
 export type SizeCommand = Extract<SheetCommand, { readonly kind: "size" }>;
 
 /** One way to read some cells, whatever each of them says. */

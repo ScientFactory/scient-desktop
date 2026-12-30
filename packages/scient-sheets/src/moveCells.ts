@@ -1,7 +1,6 @@
-import type { FileFormula, FileSheet } from "./results.ts";
+import type { FileSheet } from "./results.ts";
 import {
   CannotMove,
-  type FormulaPlace,
   isDeleted,
   type LineChange,
   movedBox,
@@ -32,7 +31,33 @@ export interface MovedCell extends MovedFormula {
   readonly at: CellPoint;
 }
 
-export type MoveText = (text: string, place: FormulaPlace) => MovedFormula;
+/** Where the cells of a sheet go. */
+export interface CellMoves {
+  /** Nothing for a cell that is deleted or overwritten. */
+  readonly at: (cell: CellPoint) => CellPoint | undefined;
+  readonly box: (box: CellBox) => CellBox | undefined;
+  /** Whether cells that one formula fills are parted or changed. */
+  readonly parts: (box: CellBox) => boolean;
+  /** Whether what lies here can be moved at all along with a what-if table. */
+  readonly near: (box: CellBox) => boolean;
+  /** It does not stay with the others that share its formula. */
+  readonly apart: (cell: CellPoint) => boolean;
+}
+
+export const stays: CellMoves = {
+  at: (cell) => cell,
+  box: (box) => box,
+  parts: () => false,
+  near: () => false,
+  apart: () => false,
+};
+export const lineMoves = (change: LineChange): CellMoves => ({
+  at: (cell) => movedPoint(change, cell),
+  box: (box) => movedBox(change, box),
+  parts: (box) => cuts(change, box),
+  near: () => true,
+  apart: () => false,
+});
 
 /** Where a cell goes, or nothing when it is deleted or falls off the sheet. */
 export function movedPoint(change: LineChange, at: CellPoint): CellPoint | undefined {
@@ -46,19 +71,18 @@ export function movedPoint(change: LineChange, at: CellPoint): CellPoint | undef
 /** The new text of each formula on a sheet, by where its element starts. */
 export function movedFormulas(
   { source, formulas, firsts }: FileSheet,
-  change: LineChange,
-  place: FormulaPlace,
-  move: MoveText,
+  moves: CellMoves,
+  move: (text: string, at: CellPoint) => MovedFormula,
 ): { readonly texts: ReadonlyMap<number, string>; readonly cells: readonly MovedCell[] } {
   const texts = new Map<number, string>();
   const cells: MovedCell[] = [];
   /** The cell that holds the text of a shared formula from now on. */
   const leaders = new Map<string, { at: CellPoint; text: string }>();
-  const staying = (one: FileFormula) => (place.own ? movedPoint(change, one.at) : one.at);
   const kept = formulas.flatMap((one) => {
-    const at = staying(one);
-    if (place.own && one.fills === "dataTable") throw new CannotMove("whatIf", cellName(one.at));
-    if (place.own && one.fills === "array" && cuts(change, one.box))
+    const at = moves.at(one.at);
+    if (one.fills === "dataTable" && moves.near(one.box))
+      throw new CannotMove("whatIf", cellName(one.at));
+    if (one.fills === "array" && moves.parts(one.box))
       throw new CannotMove("arrayFormula", boxName(one.box));
     if (!at || one.fills === "dataTable") return [];
     const first = one.shared === undefined ? undefined : firsts.get(one.shared);
@@ -67,38 +91,34 @@ export function movedFormulas(
       rows: one.at.row - from.at.row,
       columns: one.at.col - from.at.col,
     });
-    const box = place.own ? movedBox(change, one.box) : one.box;
+    const box = moves.box(one.box);
     if (!box) return [];
-    const moved = move(text, place);
+    const moved = move(text, one.at);
     cells.push({ ...moved, before: { at: one.at, text, box: one.box }, at });
-    return [{ one, at, box, text: moved.text, leads: first === one }];
+    const shared = moves.apart(one.at) ? undefined : one.shared;
+    return [{ one, at, box, shared, text: moved.text, leads: first === one }];
   });
-  for (const { one, at, text, leads } of kept)
-    if (one.shared !== undefined && (leads || !leaders.has(one.shared)))
-      leaders.set(one.shared, { at, text });
-  for (const { one, at, box, text } of kept) {
-    const { element, shared } = one;
+  for (const { shared, at, text, leads } of kept)
+    if (shared !== undefined && (leads || !leaders.has(shared))) leaders.set(shared, { at, text });
+  const alone = { t: undefined, si: undefined, ref: undefined };
+  for (const { one, at, box, shared, text } of kept) {
+    const { element } = one;
     let next: string;
     const leader = shared === undefined ? undefined : leaders.get(shared);
     if (shared !== undefined && leader) {
       if (leader.at === at) {
         const all = parseBox(firsts.get(shared)?.element.attributes.get("ref") ?? "");
-        const ref = all && (place.own ? movedBox(change, all) : all);
+        const ref = all && moves.box(all);
         next = remade(source, element, { ref: boxName(ref ?? box) }, encodeXml(text));
       } else {
         const by = { rows: at.row - leader.at.row, columns: at.col - leader.at.col };
         if (shiftFormula(leader.text, by) === text) {
           if (one.text === "") continue;
           next = remade(source, element, {}, encodeXml(text));
-        } else
-          next = remade(
-            source,
-            element,
-            { t: undefined, si: undefined, ref: undefined },
-            encodeXml(text),
-          );
+        } else next = remade(source, element, alone, encodeXml(text));
       }
-    } else {
+    } else if (one.shared !== undefined) next = remade(source, element, alone, encodeXml(text));
+    else {
       const ref = one.fills === "array" ? { ref: boxName(box) } : {};
       next = remade(source, element, ref, encodeXml(text));
       if (text === one.text && boxName(box) === boxName(one.box)) continue;
@@ -130,6 +150,33 @@ export function checkEnd(source: string, change: LineChange): void {
     for (const cell of cells) if (!movedPoint(change, cell.at)) notLost(cell);
 }
 
+/** A cell as it is written in another place, with the new text of its formula. */
+export function movedCell(
+  source: string,
+  { element }: PlacedCell,
+  to: CellPoint,
+  formulas: ReadonlyMap<number, string>,
+): string {
+  const tag = source.slice(element.start, element.contentStart);
+  const name = cellName(to);
+  const next = element.attributes.get("r") === name ? tag : retagged(tag, { r: name });
+  if (element.contentStart === element.end) return next;
+  const inside = source.slice(element.contentStart, element.end);
+  if (formulas.size === 0 || !inside.includes("<")) return next + inside;
+  const start = source.indexOf("<", element.contentStart);
+  for (let place = start; place >= 0 && place < element.contentEnd;) {
+    const text = formulas.get(place);
+    if (text !== undefined) {
+      const end = endOf(source, place);
+      return (
+        next + source.slice(element.contentStart, place) + text + source.slice(end, element.end)
+      );
+    }
+    place = source.indexOf("<", place + 1);
+  }
+  return next + inside;
+}
+
 /** The rows of the sheet the lines are added to or deleted from. */
 export function movedRows(
   source: string,
@@ -143,28 +190,7 @@ export function movedRows(
   const prefix = /^<((?:[^\s/>:]+:)?)/.exec(source.slice(data.start, data.start + 100))?.[1] ?? "";
   const { axis, at, count, kind } = change;
   const byRow = axis === "row";
-  const cellText = (cell: PlacedCell, to: CellPoint) => {
-    const { element } = cell;
-    const tag = source.slice(element.start, element.contentStart);
-    const name = cellName(to);
-    const next = element.attributes.get("r") === name ? tag : retagged(tag, { r: name });
-    if (element.contentStart === element.end) return next;
-    return next + withFormula(element);
-  };
-  const withFormula = (element: XmlElement) => {
-    const inside = source.slice(element.contentStart, element.end);
-    if (formulas.size === 0 || !inside.includes("<")) return inside;
-    const start = source.indexOf("<", element.contentStart);
-    for (let place = start; place >= 0 && place < element.contentEnd;) {
-      const text = formulas.get(place);
-      if (text !== undefined) {
-        const end = endOf(source, place);
-        return source.slice(element.contentStart, place) + text + source.slice(end, element.end);
-      }
-      place = source.indexOf("<", place + 1);
-    }
-    return inside;
-  };
+  const cellText = (cell: PlacedCell, to: CellPoint) => movedCell(source, cell, to, formulas);
   /** Without a style of its own, a cell only matters where its row or column has one. */
   const styled = /<(?:\w+:)?(?:row\s[^>]*\bcustomFormat|col\s[^>]*\bstyle)\s*=/.test(source);
   const newCell = (to: CellPoint, like: PlacedCell | undefined) => {
@@ -259,7 +285,7 @@ export function movedRows(
   return remade(source, data, {}, pieces.join(""));
 }
 
-function filled(tag: string, content: string, prefix: string): string {
+export function filled(tag: string, content: string, prefix: string): string {
   const open = tag.replace(/\s*\/?>$/, "");
   return content === "" ? `${open}/>` : `${open}>${content}</${prefix}row>`;
 }
