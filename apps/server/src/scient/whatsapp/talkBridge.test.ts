@@ -34,23 +34,29 @@ import {
   type PaperProgress,
   type SelfJob,
   type SignInInvitation,
+  upgradeTalkState,
 } from "./talkBridge.ts";
+import { memoryKey, threadMemoryKey } from "./talkMemory.ts";
 import {
   describeRequest,
   readRequestAnswer,
   type TalkRequest,
   type TalkRequestAnswer,
 } from "./talkRequests.ts";
-import { answerFor, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
+import { answerFor, type TalkThreads } from "./talkThreads.ts";
 import type { TalkMessage, TalkSendGuard, WhatsAppTalkTransport } from "./talkTransport.ts";
 import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const isState = Schema.is(TalkState);
 const decodeState = Schema.decodeUnknownSync(TalkState);
+const encodeState = Schema.encodeSync(TalkState);
 const encodeFile = Schema.encodeSync(Schema.fromJsonString(TalkState));
 const decodeFile = Schema.decodeUnknownSync(Schema.fromJsonString(TalkState));
 const self = "123@s.whatsapp.net";
 const group = "123@g.us";
+const family = "321@g.us";
+const dm = "456@s.whatsapp.net";
+const dana = "15555550100@s.whatsapp.net";
 const shell = (id: string, fields: Partial<OrchestrationV2ThreadShell> = {}) =>
   ({
     id: ThreadId.make(id),
@@ -143,6 +149,8 @@ const fixture = Effect.gen(function* () {
     /** Stored messages other people sent, for the conversation before a tag. */
     conversation: [] as WhatsAppMessage[],
     created: 0,
+    /** Whose agent and permissions each new thread copied. */
+    creates: [] as string[],
     groups: 0,
     stops: 0,
     /** What the thread waits on, and the answers passed to it. */
@@ -179,7 +187,11 @@ const fixture = Effect.gen(function* () {
     workspace: () => Effect.succeed("/test"),
     shareText: () => Effect.succeed("Shared reply"),
     setup: Effect.succeed({ projects: [], agents: [] }),
-    search: () => Effect.succeed({ threads: [], more: false }),
+    search: (_project, query) =>
+      Effect.map(threads.list(["a", "b"].map((id) => ThreadId.make(id))), (rows) => ({
+        threads: rows.filter((row) => row.title.includes(query)),
+        more: false,
+      })),
     assistant: (choice, key, dedicated) =>
       Effect.gen(function* () {
         if (dedicated) yield* dedicated;
@@ -194,24 +206,19 @@ const fixture = Effect.gen(function* () {
           projectId: ProjectId.make("project-" + id),
           id: ThreadId.make(id),
           title: id,
-          review: reviewOf(lookup(id)),
           project: "Project " + id,
           agent: "a",
           permissions: lookup(id).runtimeMode,
         })),
       ),
     select,
-    current: (target) =>
-      select(target.threadId).pipe(
-        Effect.filterOrFail(
-          (s) => matches(target, s),
-          () => new WhatsAppError({ message: "changed" }),
-        ),
-      ),
-    create: (target, key) => {
-      if (data.home) assistants.set(key, shell(key, { projectId: target.projectId }));
-      return select(key);
-    },
+    create: (like, key, _title, projectId) =>
+      Effect.map(select(like), (row) => {
+        const made = shell(key, { projectId: projectId ?? row.projectId });
+        assistants.set(key, made);
+        data.creates.push(like);
+        return made;
+      }),
     stop: () =>
       Effect.sync(() => {
         data.stops++;
@@ -296,6 +303,7 @@ const fixture = Effect.gen(function* () {
     });
   const transport: WhatsAppTalkTransport = {
     selfChat: () => Effect.succeed(self),
+    person: (jid) => Effect.succeed({ jid, name: "Dana", also: jid === dana ? ["99@lid"] : [] }),
     conversation: (chat, before) =>
       Effect.succeed(
         data.conversation.filter((m) => m.chatJid === chat && Date.parse(m.timestamp) < before),
@@ -438,8 +446,11 @@ const fixture = Effect.gen(function* () {
             },
           }
         : {}),
+      findChats: (query) => Effect.succeed([{ id: family, name: query }]),
+      people: () => Effect.succeed([{ jid: dana, name: "Dana" }]),
       memory: {
         read: () => Effect.succeed([]),
+        adopt: () => Effect.void,
         context: () => Effect.succeed("Scoped notes"),
         command: (_id, cmd) =>
           Effect.succeed({
@@ -569,8 +580,7 @@ const fixture = Effect.gen(function* () {
       anywhere,
       chat,
       code,
-      threadIds: ["a", "b"],
-      reviews: [reviewOf(shell("a")), reviewOf(shell("b"))],
+      threadId: ThreadId.make("a"),
       notify,
     });
   const setup = Effect.fn("setup")(function* (chat = "self", notify = false) {
@@ -591,8 +601,7 @@ const fixture = Effect.gen(function* () {
       chat: group,
       anywhere: true,
       code: sent[0]?.text.match(/\d{6}/u)?.[0] ?? "",
-      threadIds: ["a"],
-      reviews: [reviewOf(shell("a"))],
+      threadId: ThreadId.make("a"),
       notify: true,
     });
     yield* TestClock.adjust("2 seconds");
@@ -640,7 +649,6 @@ it.effect(
       f.add("my shopping list");
       f.add("@scient old", { at: 0 });
       f.add("@scient other", { chat: group });
-      f.add("@scient /use 2");
       f.add("@scient confidential");
       f.add("", { media: "audio", quotedId: "s1" });
       f.add("Scient · echoed", { quotedId: "s1" });
@@ -649,7 +657,7 @@ it.effect(
       yield* f.bridge.tick;
       expect(f.data.stops).toBe(1);
       expect(f.calls.map((c) => [c.threadId, c.text, c.media])).toEqual([
-        ["b", "confidential", undefined],
+        ["a", "confidential", undefined],
         ["a", "", "audio"],
       ]);
       expect(JSON.stringify(f.data.saved)).not.toContain("confidential");
@@ -663,7 +671,7 @@ it.effect(
           .filter((x) => x.text.includes("Task complete"))
           .map((x) => x.reply)
           .sort(),
-      ).toEqual(["m4", "m5"]);
+      ).toEqual(["m3", "m4"]);
       yield* restarted.disable;
       f.add("@scient later");
       yield* restarted.tick;
@@ -809,27 +817,273 @@ it.effect("retries definite offline failures but never duplicates an uncertain d
   }),
 );
 
-it.effect(
-  "refuses permission drift, allows switching away and disarms after an invalid checkpoint",
-  () =>
-    Effect.gen(function* () {
-      const f = yield* fixture;
-      yield* f.setup();
-      f.data.shell = shell("a", { runtimeMode: "full-access" });
-      f.add("@scient /threads");
+it.effect("follows its thread's permissions and disarms after an invalid checkpoint", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
+    f.data.shell = shell("a", { runtimeMode: "full-access" });
+    f.add("@scient go on");
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => [c.threadId, c.text])).toEqual([["a", "go on"]]);
+    f.data.expired = true;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toBeUndefined();
+  }),
+);
+
+it.effect("connects a chat to any thread by name, keeps pending answers and goes back", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    const ask = Effect.fn("ask")(function* (text: string) {
+      f.add(text, { chat: family });
       yield* f.bridge.tick;
-      expect(f.sent.at(-1)?.text).toContain("Use /use 2 to switch.");
-      f.add("@scient rejected");
-      f.add("@scient /use 2");
-      f.add("@scient /new Study");
-      f.add("@scient accepted");
-      yield* f.bridge.tick;
-      expect(f.calls.map((c) => c.text)).toEqual(["accepted"]);
-      expect(f.data.saved?.routes).toHaveLength(3);
-      f.data.expired = true;
-      yield* f.bridge.tick;
-      expect(f.data.saved).toBeUndefined();
-    }),
+      return f.calls.at(-1);
+    });
+    const own = (yield* ask("@scient first"))?.threadId;
+    // Several match: the list goes to the private chat, never to the group.
+    f.add("@scient /connect", { chat: family });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: group, text: expect.stringContaining("2. b ·") });
+    f.add("@scient /connect 2", { chat: family });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: group, text: expect.stringContaining("*b*") });
+    expect(yield* ask("@scient second")).toMatchObject({ threadId: "b" });
+    // Both answers come back to the chat, each from its own thread.
+    f.data.ready = true;
+    yield* f.bridge.tick;
+    expect(f.sent.slice(-2).map((m) => [m.chat, m.reply])).toEqual([
+      [family, "m0"],
+      [family, "m3"],
+    ]);
+    f.add("@scient /disconnect", { chat: family });
+    yield* f.bridge.tick;
+    expect(yield* ask("@scient third")).toMatchObject({ threadId: own });
+    // A chat read only because it is connected stops being read once disconnected.
+    yield* f.bridge.command({ action: "settings", anywhere: false });
+    yield* f.bridge.command({ action: "connect", chat: dm, threadId: ThreadId.make("b") });
+    yield* TestClock.adjust("2 seconds");
+    f.add("@scient connected", { chat: dm, at: 5000 });
+    f.add("@scient closed", { chat: family, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.calls.slice(3).map((c) => [c.threadId, c.text])).toEqual([["b", "connected"]]);
+    yield* f.bridge.command({ action: "disconnect", chat: dm });
+    f.add("@scient gone", { chat: dm, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(4);
+  }),
+);
+
+it.effect("moves the home chat to another thread, with what was said there, and back", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.data.conversation = [
+      {
+        id: "old",
+        chatJid: group,
+        fromMe: true,
+        timestamp: "1970-01-01T00:00:01.000Z",
+        text: "The sample is ready",
+      },
+    ];
+    f.add("one", { chat: group });
+    f.add("/connect b", { chat: group });
+    f.add("two", { chat: group });
+    f.add("@scient three", { chat: family });
+    f.add("/disconnect", { chat: group });
+    f.add("four", { chat: group });
+    yield* f.bridge.tick;
+    const [one, two, three, four] = f.calls;
+    expect([one, two, four].map((c) => c?.threadId)).toEqual(["a", "b", "a"]);
+    expect(two?.text).toContain("The sample is ready");
+    // A new chat's thread is like the owner's own, not like the one connected for now.
+    expect(f.data.creates.at(-1)).toBe("a");
+    expect(three?.threadId).not.toBe("b");
+  }),
+);
+
+it("keeps the active thread, the chats and their notes from the earlier saved state", () => {
+  const route = (id: string) => ({ threadId: id, projectId: "p", latest: null, request: null });
+  const { value, notes } = upgradeTalkState({
+    storeId: "one",
+    checkpoint: "start",
+    chat: group,
+    self,
+    since: 1,
+    notify: true,
+    anywhere: true,
+    routes: [route("a"), route("b")],
+    active: "b",
+    peers: [{ ...route("c"), chat: family, name: "Family", at: 2 }],
+    seen: ["m"],
+    sent: [],
+    jobs: [],
+    answered: [],
+  });
+  const saved = decodeState(value);
+  expect(saved).toMatchObject({ threadId: "b", seen: ["m"] });
+  expect(saved.peers).toEqual([{ threadId: "c", chat: family, name: "Family", at: 2 }]);
+  expect(saved).not.toHaveProperty("routes");
+  // The active thread's notes come first, so they are the ones the chat keeps.
+  expect(notes.filter((n) => n.to === memoryKey(self, group)).map((n) => n.from)).toEqual([
+    threadMemoryKey(self, "p", "b", group),
+    threadMemoryKey(self, "p", "a", group),
+  ]);
+  expect(notes.at(-1)).toEqual({
+    from: threadMemoryKey(self, "p", "c", family),
+    to: memoryKey(self, family),
+  });
+  expect(upgradeTalkState(encodeState(saved)).notes).toEqual([]);
+});
+
+const from = (jid: string, fields: Partial<TalkMessage> = {}) => ({
+  chat: family,
+  from: jid,
+  at: 5000,
+  ...fields,
+});
+
+it.effect("lets only the people the owner chose ask, and never give commands or approvals", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    f.add("@scient before", from(dana, { at: 1500 }));
+    yield* f.bridge.command({
+      action: "chat",
+      chat: family,
+      people: [{ jid: dana, name: "Dana" }],
+    });
+    yield* TestClock.adjust("1 second");
+    f.add("@scient hello?", from("77@lid"));
+    // Another of the person's JIDs is the same person.
+    f.add("@scient what is new?", from("99@lid"));
+    f.add("@scient /connect b", from(dana));
+    f.add("@scient stop", from(dana));
+    f.add("✦ *Scient*\n@scient loop", from(dana));
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]).toMatchObject({
+      text: expect.stringMatching(/^Dana:\n\nwhat is new\?/u),
+      context: expect.stringContaining("not by the owner"),
+    });
+    expect(f.data.stops).toBe(0);
+    // While their request runs, its agent can't change the owner's settings either.
+    const thread = ThreadId.make(f.calls[0]!.threadId);
+    expect(
+      (yield* Effect.flip(f.bridge.command({ action: "disconnect", chat: family }, thread)))
+        .message,
+    ).toContain("owner");
+    // An approval it needs goes to the owner alone, and only they can answer it.
+    f.data.request = approval();
+    f.data.changedPeer = shell(thread, {
+      activeRunId: f.data.saved!.jobs[0]!.runId,
+      pendingRuntimeRequest: { id: "ask" } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+    });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: group, text: expect.stringContaining("npm test") });
+    f.add("yes", { chat: group, from: dana, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.data.responses).toEqual([]);
+    f.add("yes", { chat: group, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.data.responses).toEqual([{ decision: "accept" }]);
+  }),
+);
+
+it.effect("stops answering one person who asks without end", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    yield* f.bridge.command({ action: "chat", chat: family, people: "everyone" });
+    for (let i = 0; i < 22; i++) f.add("@scient again " + i, from(dana));
+    f.add("@scient mine", { chat: family });
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(21);
+    expect(f.calls.at(-1)?.text).toBe("mine");
+    expect(f.data.saved?.problem).toContain("too fast");
+  }),
+);
+
+it.effect("answers untagged messages only as each chat's setting allows", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    yield* f.bridge.command({ action: "chat", chat: family, answers: "helpful" });
+    yield* f.bridge.command({ action: "chat", chat: dm, answers: "always" });
+    f.add("Cheaper?", { chat: family, at: 5000 });
+    f.add("lunch?", { chat: family, at: 5000 });
+    f.add("whatever", { chat: dm, at: 5000 });
+    f.add("said before", { chat: dm, at: 1500 });
+    f.add("not here", { chat: "987@s.whatsapp.net" });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(["Cheaper?", "whatever"]);
+    expect(f.followUps.map((c) => [c.text, c.place])).toEqual([
+      ["Cheaper?", "chat"],
+      ["lunch?", "chat"],
+    ]);
+    // Back at the defaults, nothing is kept for the chat.
+    yield* f.bridge.command({ action: "chat", chat: dm, answers: "mention" });
+    expect(f.data.saved?.rules?.map((r) => r.chat)).toEqual([family]);
+  }),
+);
+
+it.effect("hands a followed chat's new messages to its follower once, and never replies", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    yield* f.bridge.command({ action: "chat", chat: family, watch: ThreadId.make("b") });
+    const say = (id: string, seconds: number, fields: Partial<WhatsAppMessage> = {}) =>
+      f.data.conversation.push({
+        id,
+        chatJid: family,
+        fromMe: false,
+        senderName: "Dana",
+        timestamp: DateTime.formatIso(DateTime.makeUnsafe(seconds * 1000)),
+        text: "word " + id,
+        ...fields,
+      });
+    say("early", 1);
+    say("one", 10);
+    f.data.ready = true;
+    yield* TestClock.adjust("2 minutes");
+    yield* f.bridge.tick;
+    expect(f.calls).toEqual([]);
+    yield* TestClock.adjust("5 minutes");
+    yield* f.bridge.tick;
+    yield* TestClock.adjust("10 minutes");
+    yield* f.bridge.tick;
+    expect(f.calls).toMatchObject([{ threadId: "b", text: expect.stringContaining("word one") }]);
+    expect(f.calls[0]?.text).not.toContain("word early");
+    // What this computer sent there is not news to the follower.
+    say("sent", 1100, { fromMe: true });
+    yield* TestClock.adjust("20 minutes");
+    yield* f.bridge.tick;
+    expect(f.calls).toHaveLength(1);
+    expect(f.sent).toHaveLength(1);
+  }),
+);
+
+it.effect("puts an approval to the owner again when WhatsApp was offline", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
+    f.add("@scient do it");
+    yield* f.bridge.tick;
+    f.data.request = approval();
+    f.data.shell = shell("a", {
+      activeRunId: f.data.saved!.jobs[0]!.runId,
+      pendingRuntimeRequest: { id: "ask" } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+    });
+    f.data.offline = true;
+    yield* f.bridge.tick;
+    expect(f.sent).toHaveLength(1);
+    f.data.offline = false;
+    const restarted = yield* f.build();
+    yield* restarted.tick;
+    yield* restarted.tick;
+    expect(f.sent.filter((m) => m.text.includes("npm test"))).toHaveLength(1);
+  }),
 );
 
 it.effect("turning off interrupts a stalled media request before it can start a run", () =>
@@ -869,7 +1123,6 @@ it("selects only a completed root answer from the requested run", () => {
   ] as OrchestrationV2TurnItem[];
   expect(answerFor(run, items, [])).toBe("correct");
   expect(answerFor(run, items.slice(1), [])).toBeUndefined();
-  expect(matches(destination(shell("a")), shell("a", { worktreePath: "elsewhere" }))).toBe(false);
 });
 
 it("delivers a Codex final answer only from a completed direct assistant node", () => {
@@ -1074,8 +1327,6 @@ it.effect("only discovers groups on request and creates an assistant after proof
         action: "enable",
         chat: "self",
         code,
-        threadIds: [],
-        reviews: [],
         assistant: {
           projectId: null,
           agentId: "agent",
@@ -1089,17 +1340,16 @@ it.effect("only discovers groups on request and creates an assistant after proof
     expect(f.data.madeProjects).toBe(0);
     const code = f.sent[0]?.text.match(/\d{6}/u)?.[0] ?? "";
     const status = yield* enable(code);
-    expect(status.threadIds).toHaveLength(1);
-    expect(f.data.saved?.routes[0]?.permissions).toBe("full-access");
+    expect(status.threadId).toBe(f.data.saved?.threadId);
     yield* TestClock.adjust("2 seconds");
     f.add("@scient Continue my analysis");
     yield* f.bridge.tick;
-    expect(f.calls[0]?.threadId).toBe(status.threadIds[0]);
+    expect(f.calls[0]?.threadId).toBe(status.threadId);
     expect(f.data.madeProjects).toBe(1);
     yield* f.bridge.disable;
     const again = yield* f.bridge.command({ action: "setup" });
-    expect(again.suggestedThreadId).toBe(status.threadIds[0]);
-    expect(again.threadIds).toEqual([]);
+    expect(again.suggestedThreadId).toBe(status.threadId);
+    expect(again.threadId).toBeUndefined();
     expect(f.data.created).toBe(1);
     // The number was verified once: turning it on again needs no code.
     expect(again.verified).toBe(true);
@@ -1107,15 +1357,6 @@ it.effect("only discovers groups on request and creates an assistant after proof
   }),
 );
 
-it.effect("rejects a permission increase between picking and confirming", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* f.test();
-    f.data.shell = shell("a", { runtimeMode: "full-access" });
-    expect((yield* Effect.flip(f.enable())).message).toContain("permissions");
-    expect(f.data.saved).toBeUndefined();
-  }),
-);
 it.effect("keeps pending answers and quote routing for unchanged conversations", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -1133,16 +1374,14 @@ it.effect("keeps pending answers and quote routing for unchanged conversations",
   }),
 );
 
-it.effect("a notifications edit keeps unread instructions on their active conversation", () =>
+it.effect("a notifications edit keeps unread instructions on their connected thread", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
     yield* f.setup();
-    f.add("@scient /use 2");
-    yield* f.bridge.tick;
+    yield* f.bridge.command({ action: "connect", chat: "self", threadId: ThreadId.make("b") });
     yield* TestClock.adjust("16 seconds");
     f.add("@scient still here", { at: 17000 });
-    yield* f.test();
-    yield* f.enable("self", true, f.sent.at(-1)?.text.match(/\d{6}/u)?.[0]);
+    yield* f.bridge.command({ action: "settings", notify: true });
     yield* f.bridge.tick;
     expect(f.calls.map((c) => [c.threadId, c.text])).toEqual([["b", "still here"]]);
   }),
@@ -1189,7 +1428,7 @@ it.effect("creates the group exactly once after confirmation and keeps other cha
     yield* restarted.tick;
     yield* restarted.tick;
     expect(f.sent.map((m) => m.chat)).toEqual([self, group, "972500000002@s.whatsapp.net"]);
-    yield* restarted.command({ action: "turnOffOption", chat: group, option: "anywhere" });
+    yield* restarted.command({ action: "settings", anywhere: false });
     expect(f.data.saved?.anywhere).toBe(false);
     f.add("three", { chat: group });
     f.data.changedGroup = true;
@@ -1230,7 +1469,7 @@ it.effect("isolates quoted requests and ignores peer switch commands", () =>
       threadId: f.data.saved?.peers?.find((p) => p.chat === dm)?.threadId,
       text: "hi",
     });
-    expect(f.data.saved?.active).toBe("a");
+    expect(f.data.saved?.threadId).toBe("a");
     expect(f.calls[0]?.key).not.toBe(f.calls[1]?.key);
     expect(f.sent.filter((s) => s.text.includes("didn’t start this task"))).toHaveLength(1);
     expect(f.sent.filter((s) => s.text.includes("Task complete"))).toHaveLength(2);
@@ -1266,9 +1505,9 @@ it.effect("answers inline group and trailing direct mentions in their original c
     expect(
       f.sent.filter((s) => s.text.includes("Task complete")).map((s) => [s.chat, s.reply]),
     ).toEqual([
-      [self, "self-tag"],
       [group, "inline"],
       [dm, "end"],
+      [self, "self-tag"],
     ]);
   }),
 );
@@ -1326,9 +1565,6 @@ it.effect("a failed assistant lookup still lets the owner customize setup", () =
   }),
 );
 
-const family = "321@g.us";
-const dm = "456@s.whatsapp.net";
-
 it.effect("keeps the peer's thread, new settings and pending replies after a desktop change", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
@@ -1341,18 +1577,13 @@ it.effect("keeps the peer's thread, new settings and pending replies after a des
       providerInstanceId: ProviderInstanceId.make("claude"),
     });
     yield* f.bridge.tick;
-    expect(f.data.saved?.peers?.[0]).toMatchObject({ threadId: id, provider: "claude" });
+    expect(f.data.saved?.peers?.[0]).toMatchObject({ threadId: id });
     expect(f.data.saved?.jobs).toHaveLength(1);
     f.data.changedPeer = shell(id, { runtimeMode: "approval-required" });
     f.data.ready = true;
     f.add("@scient Continue", { chat: family });
     yield* f.bridge.tick;
     expect(f.calls.map((c) => c.threadId)).toEqual([id, id]);
-    expect(f.data.saved?.peers?.[0]).toMatchObject({
-      threadId: id,
-      provider: "codex",
-      permissions: "approval-required",
-    });
     expect(f.sent.slice(1).map((m) => [m.chat, m.reply])).toEqual([
       [family, "m0"],
       [family, "m1"],
@@ -1438,13 +1669,13 @@ it.effect("keeps peers and pending replies when switching home to a former peer"
     yield* f.test(group, true);
     yield* f.enable(group, true, f.sent.at(-1)!.text.match(/\d{6}/u)![0], true);
     expect(f.data.saved?.peers?.map((p) => p.chat)).toEqual([family]);
-    expect(f.data.saved?.jobs.map((j) => j.threadId)).toEqual([f.calls[0]?.threadId]);
+    expect(f.data.saved?.jobs.map((j) => j.chat)).toEqual([family, group]);
     yield* TestClock.adjust("2 seconds");
     f.data.ready = true;
     f.add("@scient Continue", { chat: family, at: 20000 });
     yield* f.bridge.tick;
     expect(f.calls[2]?.threadId).toBe(f.calls[0]?.threadId);
-    expect(f.sent.slice(-2).map((m) => m.chat)).toEqual([family, family]);
+    expect(f.sent.slice(-3).map((m) => m.chat)).toEqual([family, family, group]);
   }),
 );
 
@@ -1456,7 +1687,7 @@ it.effect("explains disabled mentions once when the owner answers a pending ques
     f.data.result = "[[ask-owner]]\nWhich dataset?";
     f.add("@scient Share the plot", { chat: family });
     yield* f.bridge.tick;
-    yield* f.bridge.command({ action: "turnOffOption", chat: group, option: "anywhere" });
+    yield* f.bridge.command({ action: "settings", anywhere: false });
     f.add("The latest", { chat: self, quotedId: "s2" });
     yield* f.bridge.tick;
     yield* f.bridge.tick;
@@ -1559,7 +1790,7 @@ it.effect("considers untagged follow-ups in Message Yourself for three minutes",
     f.add("Cheaper?", { chat: self, at: 2200 });
     f.add("stop", { chat: self, at: 2300 });
     // Commands and codes act only when addressed.
-    f.add("/use 2", { chat: self, at: 2400 });
+    f.add("/connect b", { chat: self, at: 2400 });
     f.add("1234 5678", { chat: self, at: 2500 });
     yield* f.bridge.tick;
     yield* TestClock.adjust("4 minutes");
@@ -1572,18 +1803,15 @@ it.effect("considers untagged follow-ups in Message Yourself for three minutes",
     ]);
   }),
 );
-it.effect("ignores an exchange from another thread in Message Yourself", () =>
+it.effect("gives Message Yourself a thread of its own with /new", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
     yield* f.setupGroup;
+    f.add("@scient /new Trip", { chat: self });
     f.add("@scient Restaurants?", { chat: self });
+    f.add("Lab results", { chat: group });
     yield* f.bridge.tick;
-    f.add("@scient /new Trip", { chat: self, at: 2100 });
-    yield* f.bridge.tick;
-    f.add("Cheaper?", { chat: self, at: 2200 });
-    yield* f.bridge.tick;
-    expect(f.data.saved?.active).not.toBe(f.calls[0]?.threadId);
-    expect(f.followUps).toEqual([]);
+    expect(f.calls.map((c) => c.threadId === "a")).toEqual([false, true]);
   }),
 );
 it.effect("picks up a pending follow-up first synced after delivery and restart", () =>
@@ -1900,8 +2128,7 @@ const setupWithMemory = (maintenance = false) =>
       memory: true,
       maintenance,
       code: f.sent[0]!.text.match(/\d{6}/u)![0],
-      threadIds: ["a"],
-      reviews: [reviewOf(f.data.shell)],
+      threadId: ThreadId.make("a"),
       notify: true,
     });
     yield* TestClock.adjust("2 seconds");
@@ -2073,7 +2300,6 @@ it.effect(
 it.effect.each([
   "stop",
   "expired",
-  "permissions",
   "stopped",
   "unrelated",
   "unavailable",
@@ -2097,7 +2323,6 @@ it.effect.each([
       f.add("stop", { quotedId: "m0" });
     }
     if (event === "expired") yield* TestClock.adjust("25 hours");
-    if (event === "permissions") f.data.shell = shell("a", { runtimeMode: "full-access" });
     if (event === "relinked") f.data.storeId = "two";
     if (event === "ended") f.data.ended = true;
     if (event === "stopped" || event === "unavailable" || event === "unrelated")
@@ -2650,7 +2875,7 @@ it.effect("waits from each thread's last delivery and honors updated peer permis
     f.add("@scient Other", { chat: dm });
     yield* f.bridge.tick;
     const peer = f.data.saved!.peers![0]!;
-    f.data.changedPeer = shell(peer.threadId, { projectId: peer.projectId, runtimeMode: "auto" });
+    f.data.changedPeer = shell(peer.threadId, { runtimeMode: "auto" });
     yield* TestClock.adjust("8 minutes");
     f.add("Second", { chat: group, at: 482000 });
     yield* f.bridge.tick;
@@ -2661,7 +2886,7 @@ it.effect("waits from each thread's last delivery and honors updated peer permis
     yield* f.bridge.review;
     expect(f.reviews).toEqual([["Other"], ["First", "Second"]]);
     expect(f.writes).toHaveLength(2);
-    yield* f.bridge.command({ action: "turnOffOption", chat: group, option: "anywhere" });
+    yield* f.bridge.command({ action: "settings", anywhere: false });
     f.add("Again", { chat: group, at: 1382000 });
     yield* f.bridge.tick;
     expect(f.calls.at(-1)).toMatchObject({
@@ -2683,7 +2908,6 @@ it.effect("discards a changed provider mid-review without delaying the next chat
     expect(f.reviews).toEqual([["Other"]]);
     const peer = f.data.saved!.peers![0]!;
     f.data.changedPeer = shell(peer.threadId, {
-      projectId: peer.projectId,
       providerInstanceId: ProviderInstanceId.make("other"),
     });
     yield* Deferred.succeed(f.finishReview, undefined);
@@ -2927,7 +3151,7 @@ it.effect(
     }),
 );
 
-it.effect.each(["replaced", "expired", "stopped", "relinked", "permissions"] as const)(
+it.effect.each(["replaced", "expired", "stopped", "relinked"] as const)(
   "rejects a quoted approval after the invitation is %s",
   (change) =>
     Effect.gen(function* () {
@@ -2940,7 +3164,6 @@ it.effect.each(["replaced", "expired", "stopped", "relinked", "permissions"] as 
       if (change === "expired") yield* TestClock.adjust("60 seconds");
       if (change === "stopped") f.add("stop", { quotedId: "s2" });
       if (change === "relinked") f.data.storeId = "new";
-      if (change === "permissions") f.data.shell = shell("a", { runtimeMode: "full-access" });
       f.add("/approve 12345678", { quotedId: "s2" });
       yield* f.bridge.tick;
       expect(f.data.approvals).toEqual([]);
@@ -3264,7 +3487,7 @@ it.effect("answers a command at once while files after it are still arriving", (
     const before = f.sent.length;
     yield* TestClock.adjust("2 seconds");
     yield* bridge.tick;
-    expect(f.sent.slice(before).map((m) => m.text)).toEqual([expect.stringContaining("/threads")]);
+    expect(f.sent.slice(before).map((m) => m.text)).toEqual([expect.stringContaining("/connect")]);
   }),
 );
 
@@ -3388,8 +3611,7 @@ const reenable = (
       anywhere: true,
       memory: true,
       code: f.sent.at(-1)!.text.match(/\d{6}/u)![0],
-      threadIds: [thread],
-      reviews: [reviewOf(thread === "a" ? f.data.shell : shell(thread))],
+      threadId: ThreadId.make(thread),
       notify: true,
     });
   });
@@ -3421,7 +3643,7 @@ it.effect(
       expect(f.data.stops).toBe(0);
 
       // Turning off @scient anywhere stops them on the next tick; a later answer is never written.
-      yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+      yield* bridge.command({ action: "settings", anywhere: false });
       f.data.ready = true;
       yield* bridge.tick;
       expect(f.data.stops).toBe(2);
@@ -3584,7 +3806,7 @@ it.effect("stops a read that started unconfirmed when @scient anywhere turns off
     f.add("@scient hello?", { chat: dm, id: "a1", at: yield* Clock.currentTimeMillis });
     yield* bridge.tick;
     expect(f.data.saved?.reads?.[0]?.runId).toBeUndefined();
-    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    yield* bridge.command({ action: "settings", anywhere: false });
     // Whether it started can't be told yet: the record stays, nothing else starts.
     f.data.sentRunFails = true;
     yield* bridge.tick;
@@ -3647,7 +3869,7 @@ it.effect("keeps asking a chat read to stop until it has ended, never writing it
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
     f.data.cancels = false;
-    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    yield* bridge.command({ action: "settings", anywhere: false });
     f.data.ready = true;
     yield* bridge.tick;
     expect(f.data.stops).toBe(1);
@@ -3672,7 +3894,7 @@ it.effect("keeps asking a chat read to stop until it has ended, never writing it
 it.effect("saves a read as stopping with the change that rules it out", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
-    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    yield* bridge.command({ action: "settings", anywhere: false });
     expect(f.data.saved?.reads).toMatchObject([{ chat: dm, stopping: true }]);
     // Turned back on before any tick: the read stays stopped and its answer is never written.
     yield* reenable(f, bridge);
@@ -3698,7 +3920,7 @@ it.effect("stops a read that a restart finds ruled out by its saved settings", (
 it.effect("keeps stopping reads after a failed save while WhatsApp is offline", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
-    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    yield* bridge.command({ action: "settings", anywhere: false });
     f.data.disconnected = true;
     f.data.failSaves = 1;
     yield* bridge.tick;
@@ -3712,7 +3934,7 @@ it.effect("keeps stopping reads after a failed save while WhatsApp is offline", 
 it.effect("stops reads when WhatsApp's change feed fails", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
-    yield* bridge.command({ action: "turnOffOption", option: "anywhere", chat: group });
+    yield* bridge.command({ action: "settings", anywhere: false });
     f.data.feedFails = true;
     yield* bridge.tick;
     expect(f.data.stops).toBe(1);
@@ -3866,7 +4088,7 @@ it.effect("starts a waiting chat read after a restart", () =>
   }),
 );
 
-it.effect("starts a new record of chats read when the home project changes", () =>
+it.effect("reads chats again when the WhatsApp project is a new one", () =>
   Effect.gen(function* () {
     const { f, bridge } = yield* startedRead;
     f.data.ready = true;
@@ -3877,17 +4099,14 @@ it.effect("starts a new record of chats read when the home project changes", () 
       id: "b1",
       at: yield* Clock.currentTimeMillis,
     });
-    f.data.ready = false;
     yield* bridge.tick;
-    expect(f.data.saved?.reads).toHaveLength(1);
     f.data.home = { projectId: shell("b").projectId, threadId: shell("b").id, workspaceRoot: "/b" };
-    yield* reenable(f, bridge, "b");
-    expect(f.data.saved?.aboutChats).toBeUndefined();
-    // The read that belonged to the old home is stopped, and doesn't count for the new one.
+    f.add("@scient again?", { chat: dm, id: "c1", at: yield* Clock.currentTimeMillis });
     yield* bridge.tick;
-    expect(f.data.stops).toBe(1);
-    expect(f.data.saved?.reads).toEqual([]);
-    expect(f.data.saved?.aboutChats).toBeUndefined();
+    yield* bridge.tick;
+    yield* bridge.tick;
+    expect(f.data.saved?.aboutChats).toEqual([dm]);
+    expect(f.data.aboutWrites.filter((w) => w.chat === dm)).toHaveLength(2);
   }),
 );
 

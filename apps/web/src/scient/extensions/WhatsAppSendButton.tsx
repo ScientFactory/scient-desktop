@@ -45,7 +45,9 @@ export function WhatsAppSendButton({
   readonly messageId: MessageId;
 }) {
   const { talk } = useWhatsAppTalkStatus(threadRef.environmentId);
-  const conversations = talk?.enabled ? orderWhatsAppConversations(talk.conversations ?? []) : [];
+  const conversations = talk?.enabled
+    ? orderWhatsAppConversations((talk.conversations ?? []).filter((c) => c.threadId))
+    : [];
   if (!conversations.length) return null;
   return <SendPopover threadRef={threadRef} messageId={messageId} conversations={conversations} />;
 }

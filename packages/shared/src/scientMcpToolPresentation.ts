@@ -94,6 +94,10 @@ export const SCIENT_MCP_TOOLS = {
     "scient-whatsapp",
   ),
   whatsapp_group: tool(["Read", "Reading", "Read", "a WhatsApp group"], "scient-whatsapp"),
+  whatsapp_connection: tool(
+    ["Manage", "Managing", "Managed", "WhatsApp connections"],
+    "scient-whatsapp",
+  ),
   whatsapp_pin: tool(["Pin", "Pinning", "Pinned", "a WhatsApp message"], "scient-whatsapp"),
   whatsapp_send: tool(["Send", "Sending", "Sent", "a WhatsApp message"], "scient-whatsapp"),
   preview_network: {

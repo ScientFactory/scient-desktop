@@ -1,4 +1,6 @@
 import {
+  type WhatsAppTalkCommand,
+  type WhatsAppTalkStatus,
   type WhatsAppSendResult,
   type WhatsAppStatus,
   WhatsAppToolError,
@@ -7,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../../../scient/whatsapp/WhatsAppTalk.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { LIMITS, WhatsAppToolkit, type WhatsAppToolStatus } from "./tools.ts";
@@ -135,10 +138,15 @@ const sendFiles = Effect.fn("WhatsAppTools.sendFiles")(function* (
     }
     const first = sent[0];
     if (first === undefined) return yield* result.failure;
+    const uncertain = result.failure.code === "send-uncertain";
     return {
       ...first,
       messageIds: sent.map((s) => s.messageId),
-      notSent: { files: input.files.slice(index), reason: withCode(result.failure).message },
+      ...(uncertain ? { unconfirmed: path } : {}),
+      notSent: {
+        files: input.files.slice(uncertain ? index + 1 : index),
+        reason: withCode(result.failure).message,
+      },
     };
   }
   return input.files.length === 1
@@ -146,7 +154,99 @@ const sendFiles = Effect.fn("WhatsAppTools.sendFiles")(function* (
     : { ...sent[0]!, messageIds: sent.map((s) => s.messageId) };
 });
 
+const talk = Effect.fn("WhatsAppTools.talk")(function* (input: WhatsAppTalkCommand) {
+  yield* requireWhatsApp;
+  const caller = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
+  return yield* (yield* WhatsAppTalk)
+    .command(input, caller)
+    .pipe(
+      Effect.mapError(
+        (error) => new WhatsAppToolError({ code: "invalid-input", message: error.message }),
+      ),
+    );
+});
+const connections = (status: WhatsAppTalkStatus) => ({
+  enabled: status.enabled,
+  connections: (status.conversations ?? []).map((row) => {
+    const thread = status.threads.find((t) => t.id === row.threadId);
+    return {
+      chat: row.chat,
+      name: row.name,
+      ...(row.threadId ? { threadId: row.threadId } : {}),
+      ...(thread ? { thread: `${thread.title} (${thread.project})` } : {}),
+      connected: row.linked === true,
+      answers: row.answers ?? "mention",
+      people: row.people === "everyone" ? row.people : (row.people ?? []).map(({ jid }) => jid),
+      ...(row.watch ? { followedBy: row.watch } : {}),
+    };
+  }),
+});
+
 export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
+  whatsapp_connection: McpToolAccess.either(
+    (input) => input.action === "list",
+    reads(() => talk({ action: "inspect" }).pipe(Effect.map(connections))),
+    McpToolAccess.requiringGrantHere(
+      "whatsapp",
+      McpToolAccess.writesWithCapability(
+        (input) =>
+          Effect.gen(function* () {
+            const invalid = (message: string) =>
+              new WhatsAppToolError({ code: "invalid-input", message });
+            const { chat, answers, people, follow } = input;
+            if (chat === undefined) return yield* invalid("Give the chat.");
+            const threadId =
+              input.threadId ?? (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
+            if (input.action === "disconnect")
+              return connections(yield* talk({ action: "disconnect", chat }));
+            if (input.action === "connect") {
+              if (threadId === undefined) return yield* invalid("Give the thread to connect.");
+              return connections(yield* talk({ action: "connect", chat, threadId }));
+            }
+            if (follow && threadId === undefined)
+              return yield* invalid("Give the thread that follows the chat.");
+            return connections(
+              yield* talk({
+                action: "chat",
+                chat,
+                ...(answers === undefined ? {} : { answers }),
+                ...(people === undefined
+                  ? {}
+                  : {
+                      people:
+                        people === "everyone" ? people : people.map((jid) => ({ jid, name: "" })),
+                    }),
+                ...(follow === undefined ? {} : { watch: follow ? threadId! : null }),
+              }),
+            );
+          }),
+        {
+          // Whoever may ask in the chat acts with the connected thread's permissions.
+          approvalFor: (input) => ({
+            key: "whatsapp-connection",
+            state: JSON.stringify(input),
+            message:
+              input.action === "connect"
+                ? `Let ${input.threadId ? `thread ${input.threadId}` : "this thread"} answer in the WhatsApp chat ${input.chat}?`
+                : input.action === "disconnect"
+                  ? `Disconnect the WhatsApp chat ${input.chat} from its thread?`
+                  : `Change these settings of the WhatsApp chat ${input.chat}?\n` +
+                    [
+                      input.answers && `Scient answers: ${input.answers}`,
+                      input.people &&
+                        `Who may ask, with the thread's permissions: ${input.people === "everyone" ? "everyone there" : input.people.join(", ") || "only you"}`,
+                      input.follow !== undefined &&
+                        (input.follow ? "A thread follows its messages" : "No thread follows it"),
+                    ]
+                      .filter(Boolean)
+                      .join("\n"),
+            unavailable:
+              "This conversation can't change WhatsApp connections, and its agent can't ask the user here. Ask the user to change it in Settings → Extensions → WhatsApp.",
+          }),
+        },
+      ),
+    ),
+  ),
   whatsapp_status: reads(() =>
     requireWhatsApp.pipe(
       Effect.flatMap((whatsapp) => whatsapp.status),

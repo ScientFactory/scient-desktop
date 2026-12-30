@@ -17,12 +17,13 @@ export type TalkRequestAnswer =
 
 const YES = /^(?:yes|y|ok|okay|approve|allow|כן|אשר|מאשר|מאשרת|👍)[.!]*$/iu;
 const NO = /^(?:no|n|decline|deny|לא|👎)[.!]*$/iu;
+const NUMBERS = /^\d{1,2}(?:\s*[,\s]\s*\d{1,2})*$/u;
 const clip = (text: string, length: number) =>
   text.length <= length ? text : text.slice(0, length).replace(/[\uD800-\uDBFF]$/u, "") + "…";
 
 /** Whether a message that quotes nothing can be read as an answer: only an unmistakable one is. */
 export const looksLikeAnswer = (text: string) =>
-  YES.test(text.trim()) || NO.test(text.trim()) || /^\d{1,2}$/u.test(text.trim());
+  YES.test(text.trim()) || NO.test(text.trim()) || NUMBERS.test(text.trim());
 
 /** What the owner reads in WhatsApp, or undefined when it can only be answered in Scient. */
 export function describeRequest(request: TalkRequest, thread: string): string | undefined {
@@ -60,18 +61,18 @@ export function describeRequest(request: TalkRequest, thread: string): string | 
 }
 
 function answerQuestion(question: OrchestrationV2UserInputQuestion, text: string) {
-  const picks = /^\d{1,2}(?:\s*[,\s]\s*\d{1,2})*$/u.test(text) ? text.split(/[,\s]+/u) : [text];
+  const picks = NUMBERS.test(text) ? text.split(/[,\s]+/u) : [text];
   const values = picks.map((pick) => {
     const option =
       question.options[Number(pick) - 1] ??
       question.options.find((o) => o.label.toLowerCase() === pick.toLowerCase());
     return option && (option.value ?? option.label);
   });
-  const chosen = values.filter((value) => value !== undefined);
-  if (chosen.length === picks.length && chosen.length > 0)
+  const chosen = [...new Set(values.filter((value) => value !== undefined))];
+  if (!values.includes(undefined))
     return question.multiSelect
       ? chosen.length >= (question.minSelections ?? 1)
-        ? [...new Set(chosen)]
+        ? chosen
         : undefined
       : chosen.length === 1
         ? chosen[0]

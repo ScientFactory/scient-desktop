@@ -20,6 +20,7 @@ import {
   readShownChat,
   readShownMessage,
   readMessageIds,
+  readResolvedContacts,
   readMessages,
   readOwnerMessageKeys,
   type WacliDoctor,
@@ -28,8 +29,10 @@ import {
   type WacliShownMessage,
 } from "./wacliJson.ts";
 
-/** One message the user wrote themselves; `at` in epoch milliseconds. */
+/** One message the user wrote themselves, or `from` someone else; `at` in epoch milliseconds. */
 export type TalkMessage = {
+  /** The sender's JID when it isn't the user. */
+  readonly from?: string;
   readonly chat: string;
   readonly id: string;
   readonly at: number;
@@ -43,7 +46,19 @@ export type TalkMessage = {
   readonly forwarded?: true;
 };
 
-type MentionScope = { readonly chat: string; readonly self: string; readonly since: number };
+type MentionScope = {
+  readonly chat: string;
+  readonly self: string;
+  readonly since: number;
+  /** Chats where other people's messages count too. */
+  readonly everyone?: ReadonlySet<string>;
+};
+/** Someone in a chat, with every JID WhatsApp may name them by. */
+export interface TalkPerson {
+  readonly jid: string;
+  readonly name: string;
+  readonly also: ReadonlyArray<string>;
+}
 export interface TalkChanges {
   readonly storeId: string;
   readonly checkpoint: string;
@@ -105,13 +120,17 @@ export interface WhatsAppTalkTransport {
    * Only the owner's original messages qualify. Without `mention`: own chat or a proven solo
    * group. With `mention`: any person's chat or group, containing `@scient` unless
    * `allowUnprefixed` (the caller opted this chat in: dedicated group or follow-up window).
+   * With `others`, someone else's message qualifies too and names them in `from`.
    */
   readonly message: (
     chat: string,
     id: string,
     mention?: boolean,
     allowUnprefixed?: boolean,
+    others?: boolean,
   ) => Effect.Effect<TalkMessage | undefined, WhatsAppToolError>;
+  /** Who a JID is: their name and the other JID WhatsApp may use for them. */
+  readonly person?: (jid: string) => Effect.Effect<TalkPerson, WhatsAppToolError>;
   /**
    * Resolve only an explicitly quoted message in the same chat as a verified owner request.
    * `allowUnprefixed` accepts an owner request without `@scient`, as {@link message} does.
@@ -167,6 +186,7 @@ export interface WhatsAppTalkTransport {
     id: string,
     mention?: boolean,
     allowUnprefixed?: boolean,
+    others?: boolean,
   ) => Effect.Effect<TalkMedia, WhatsAppToolError>;
   /**
    * One text answer in a person's chat or a group the caller already authorized, quoting
@@ -280,8 +300,8 @@ export const talkPrefix = /^@scient(?=\s|$)/iu;
 // URL or a longer handle as a request.
 export const talkMention =
   /(?<!\S)[\u200e\u200f]*(?:\(@scient\)|\*@scient\*|@scient)[\u200e\u200f]*(?=$|[\s,:;!?…]|\.(?![\p{L}\p{N}]))/iu;
-export const canMentionIn = (chat: string) =>
-  GROUP_JID.test(chat) || /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(chat);
+const PERSON_JID = /^\d+@(?:s\.whatsapp\.net|lid)$/u;
+export const canMentionIn = (chat: string) => GROUP_JID.test(chat) || PERSON_JID.test(chat);
 const MESSAGE_ID = /^[A-Za-z0-9._-]{1,128}$/u;
 // A wacli checkpoint is unpadded base64url JSON of at most 2048 characters.
 const CHECKPOINT = /^[A-Za-z0-9_-]{1,2048}$/u;
@@ -347,11 +367,17 @@ function groupProofProblem(input: {
 /** The message when talk may use it: the user's own, original words or file. */
 function talkMessageFrom(
   row: WacliShownMessage,
-  input: { readonly chat: string; readonly id: string; readonly ownChat: string },
+  input: {
+    readonly chat: string;
+    readonly id: string;
+    readonly ownChat: string;
+    readonly others?: boolean;
+  },
 ): TalkMessage | undefined {
   if (row.chat !== input.chat || row.id !== input.id) return undefined;
   // FromMe alone also covers what this device sent; those carry no sender in wacli's store.
-  if (!row.fromMe || row.senderJid !== input.ownChat) return undefined;
+  const own = row.fromMe && row.senderJid === input.ownChat;
+  if (!own && (!input.others || row.fromMe || !PERSON_JID.test(row.senderJid))) return undefined;
   if (row.edited || row.deleted || row.reaction || row.hasButtons) {
     return undefined;
   }
@@ -360,6 +386,7 @@ function talkMessageFrom(
   const text = row.text !== "" ? row.text : row.caption;
   if (text.trim() === "" && row.mediaType === undefined) return undefined;
   return {
+    ...(own ? {} : { from: row.senderJid }),
     chat: row.chat,
     id: row.id,
     at: row.at,
@@ -538,6 +565,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     id: string,
     mention = false,
     allowUnprefixed = false,
+    others = false,
   ) {
     if (mention && !canMentionIn(chat)) return undefined;
     yield* checkId(id, "message");
@@ -546,8 +574,9 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     const own = mention ? yield* ownChat : (yield* talkChat(chat)).own;
     const row = yield* readRow(chat, id);
     if (!row) return undefined;
-    const found = talkMessageFrom(row, { chat, id, ownChat: own });
+    const found = talkMessageFrom(row, { chat, id, ownChat: own, others: mention && others });
     if (!found) return undefined;
+    if (found.from) return found;
     const unprefixed = mention && allowUnprefixed;
     // A forwarded @scient is someone else's words: it never addresses Scient.
     if (mention && !unprefixed && (found.forwarded || !talkMention.test(found.text)))
@@ -633,7 +662,10 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
 
   const transport: WhatsAppTalkTransport &
     Required<
-      Pick<WhatsAppTalkTransport, "sendFile" | "chatInfo" | "recent" | "conversation" | "groupsOf">
+      Pick<
+        WhatsAppTalkTransport,
+        "sendFile" | "chatInfo" | "recent" | "conversation" | "groupsOf" | "person"
+      >
     > = {
     checkpoint,
     changes: Effect.fn("WhatsAppTalk.changes")(function* (
@@ -655,7 +687,11 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       // opening hundreds of unrelated incoming messages in a busy chat. If truncated
       // or unavailable, fall back to the exact lookup with all the same checks.
       const external = (chat: string) =>
-        mentions && chat !== mentions.chat && chat !== mentions.self && canMentionIn(chat);
+        mentions &&
+        chat !== mentions.chat &&
+        chat !== mentions.self &&
+        !mentions.everyone?.has(chat) &&
+        canMentionIn(chat);
       let ownerKeys: Set<string> | undefined;
       if (mentions) {
         const times = page.changes.flatMap((c) =>
@@ -758,7 +794,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       );
     }),
     groupsOf: Effect.fn("WhatsAppTalk.groupsOf")(function* (person: string) {
-      if (!/^\d+@(?:s\.whatsapp\.net|lid)$/u.test(person)) return [];
+      if (!PERSON_JID.test(person)) return [];
       const rows = readMessages(
         yield* readOk(["messages", "list", `--sender=${person}`, "--limit=500"], "messages list"),
       );
@@ -767,6 +803,16 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
         if (GROUP_JID.test(m.chatJid) && !groups.has(m.chatJid))
           groups.set(m.chatJid, m.chatName ?? "");
       return [...groups].slice(0, 20).map(([jid, name]) => ({ jid, name }));
+    }),
+    person: Effect.fn("WhatsAppTalk.person")(function* (jid: string) {
+      if (!PERSON_JID.test(jid)) return yield* invalid("That isn't a person on WhatsApp.");
+      const known = readResolvedContacts(
+        yield* readOk(["contacts", "resolve", "--", jid], "contacts resolve"),
+      ).get(jid);
+      const also = [known?.jid, known?.lid].filter(
+        (other): other is string => other !== undefined && other !== jid && PERSON_JID.test(other),
+      );
+      return { jid, name: known?.name ?? "", also };
     }),
     send: Effect.fn("WhatsAppTalk.send")(function* (chat: string, text: string, replyTo?: string) {
       if (text.trim() === "" || text.length > TALK_MAX_TEXT_LENGTH) {
@@ -896,8 +942,9 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       id: string,
       mention = false,
       allowUnprefixed = false,
+      others = false,
     ) {
-      const found = yield* message(chat, id, mention, allowUnprefixed);
+      const found = yield* message(chat, id, mention, allowUnprefixed, others);
       if (found === undefined) {
         return yield* invalid("Scient opens only files you sent yourself in this chat.");
       }
@@ -911,11 +958,20 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       if (!request.quotedId || !canMentionIn(request.chat)) return yield* unavailable;
       // Re-read the actual owner request. Never accept a chat or attachment ID from command text.
       const owner = yield* readRow(request.chat, request.id);
+      const verified =
+        owner &&
+        talkMessageFrom(owner, {
+          chat: request.chat,
+          id: request.id,
+          ownChat: yield* ownChat,
+          others: request.from !== undefined,
+        });
       if (
         !owner ||
+        !verified ||
+        verified.from !== request.from ||
         owner.forwarded ||
         owner.quotedId !== request.quotedId ||
-        !talkMessageFrom(owner, { chat: request.chat, id: request.id, ownChat: yield* ownChat }) ||
         (!allowUnprefixed && !talkMention.test(owner.text || owner.caption)) ||
         (yield* deps.sent.has(request.id)) ||
         (allowUnprefixed &&

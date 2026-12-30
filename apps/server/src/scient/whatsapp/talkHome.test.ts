@@ -128,9 +128,9 @@ Remove guidance comments as they are replaced by meaningful project content.
         );
         yield* fs.writeFileString(path.join(root, "LESSONS.md"), "My lessons");
         yield* fs.remove(path.join(root, "MEMORY.md"));
-        yield* home.upgrade("phone-a", unrelated.id);
+        yield* home.upgrade("phone-b");
         assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
-        yield* home.upgrade("phone-a", id);
+        yield* home.upgrade("phone-a");
         assert.include(yield* fs.readFileString(project), "from your phone");
         assert.equal(yield* fs.readFileString(file), "Personal preferences");
         assert.equal(yield* fs.readFileString(path.join(root, "LESSONS.md")), "My lessons");
@@ -139,7 +139,7 @@ Remove guidance comments as they are replaced by meaningful project content.
           "scient_project_list",
         );
         yield* fs.remove(path.join(root, "MEMORY.md"));
-        yield* home.upgrade("phone-a", id);
+        yield* home.upgrade("phone-a");
         assert.isFalse(yield* fs.exists(path.join(root, "MEMORY.md")));
         const before = yield* fs.readDirectory(managed);
         const failure = new ProjectInvalidError({ projectId: id, detail: "test failure" });

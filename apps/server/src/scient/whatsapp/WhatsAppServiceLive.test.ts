@@ -1381,18 +1381,23 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
   );
 
   it.effect.each([
-    { chat: PRIVATE_GROUP, fromMe: true, reply: { ok: true, id: "D", target: "A" }, code: "sent" },
+    {
+      chat: PRIVATE_GROUP,
+      fromMe: true,
+      reply: { ok: true, sent: true, id: "D", target: "A", to: PRIVATE_GROUP },
+      code: "sent",
+    },
     // A person's chat names both of their addresses, so the same message can't be two people's.
     {
       chat: "15555550100@s.whatsapp.net",
       fromMe: true,
-      reply: { ok: true, id: "D", target: "A" },
+      reply: { ok: true, sent: true, id: "D", target: "A", to: "15555550100@s.whatsapp.net" },
       code: "sent",
     },
     {
       chat: PRIVATE_GROUP,
       fromMe: true,
-      reply: { ok: true, id: "D", target: "X" },
+      reply: { ok: true, sent: true, id: "D", target: "X", to: PRIVATE_GROUP },
       code: "send-uncertain",
     },
     {

@@ -63,9 +63,9 @@ export const makeTalkHome = Effect.gen(function* () {
   }, Effect.mapError(unavailable));
   // Upgrade once, only for a verified server-created binding. Retain custom copies
   // and offer the new guidance alongside them. Setup never adopts folders by name.
-  const upgrade = Effect.fn("WhatsApp.home.upgrade")(function* (account: string, id: ProjectId) {
+  const upgrade = Effect.fn("WhatsApp.home.upgrade")(function* (account: string) {
     const current = yield* lookup(account);
-    if (!current || current.projectId !== id || current.guidanceVersion) return;
+    if (!current || current.guidanceVersion) return;
     const root = current.workspaceRoot;
     if (
       path.dirname(root) !== path.resolve(config.baseDir, "projects") ||

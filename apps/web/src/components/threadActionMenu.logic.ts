@@ -19,6 +19,7 @@ import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindo
 import type { BrowserProfileMenuId } from "../scient/accounts/threadProfileMenu";
 import { shareMenuItems, type ShareLinkMenuId } from "../scient/cloud/menu";
 import type { FavoriteMenuId } from "../scient/sidebar/favoriteMenu";
+import type { WhatsAppMenuId } from "../scient/extensions/WhatsAppConnections";
 // SCIENT-FORK:END
 
 export type ThreadActionMenuId =
@@ -29,6 +30,7 @@ export type ThreadActionMenuId =
   | OpenInNewWindowMenuId
   | ShareLinkMenuId
   | FavoriteMenuId
+  | WhatsAppMenuId
   // SCIENT-FORK:END
   | "find"
   | "popout"
@@ -179,6 +181,8 @@ export interface ThreadActionMenuState {
   /** Present only where the app can open another window. */
   readonly openInNewWindow?: ContextMenuItem<OpenInNewWindowMenuId> | null;
   readonly browserProfileMenu?: ContextMenuItem<BrowserProfileMenuId> | null;
+  /** Present only while Talk to Scient is on. */
+  readonly whatsAppMenu?: ContextMenuItem<WhatsAppMenuId> | null;
   /** Add to or Remove from favorites, a local star listed by the Favorites scope. */
   readonly favoriteMenu?: ContextMenuItem<FavoriteMenuId> | null;
   // SCIENT-FORK:END
@@ -559,6 +563,7 @@ export function buildSidebarThreadMenuItems(
       // SCIENT-FORK:START
       ...(state.openInNewWindow ? [state.openInNewWindow] : []),
       ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
+      ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
       // SCIENT-FORK:END
       ...(state.branch ? [newThreadOnBranchItem(state.branch, resolve)] : []),
       ...(state.canPopout
@@ -760,8 +765,9 @@ export function buildThreadActionMenuItems(
     // SCIENT-FORK:START — keep the computer awake until a thread is done.
     ...keepAwakeMenu(state.keepAwakeChosen, resolve),
     // SCIENT-FORK:END
-    // SCIENT-FORK:START — the conversation's browser profile.
+    // SCIENT-FORK:START — the conversation's browser profile and WhatsApp chats.
     ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
+    ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
     // SCIENT-FORK:END
     {
       id: "copy-thread",

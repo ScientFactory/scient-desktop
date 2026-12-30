@@ -3,7 +3,9 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts/orchestratorMcp";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  WhatsAppAnswers,
   WhatsAppChat,
   WhatsAppConnection,
   WhatsAppContact,
@@ -25,6 +27,7 @@ import {
   Poll,
 } from "../../../scient/whatsapp/agentActions.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../../../scient/whatsapp/WhatsAppTalk.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const readDependencies = [McpInvocationContext.McpInvocationContext, WhatsAppService];
@@ -49,6 +52,62 @@ const Limit = (fallback: number, maximum: number) =>
   );
 const Chat = Text.annotate({ description: "Chat JID, phone number or exact chat name." });
 const Time = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}/));
+
+const ConnectionTool = Tool.make("whatsapp_connection", {
+  description:
+    "Which Scient thread answers in each WhatsApp chat. list: every connection and its settings. connect: from now on, requests in `chat` go to `threadId`, this thread when omitted, in any project; answers return to the chat. disconnect: back to the chat's earlier thread. update: change when Scient answers there, who may ask, or whether a thread follows the chat. Change only what the user asked for.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    action: Schema.Literals(["list", "connect", "disconnect", "update"]),
+    chat: Schema.optional(
+      Text.annotate({
+        description: 'Chat JID from whatsapp_chats, or "self" for Message Yourself.',
+      }),
+    ),
+    threadId: Schema.optional(ThreadId),
+    answers: Schema.optional(
+      WhatsAppAnswers.annotate({
+        description:
+          "On a tag or reply only (default), when a quick check says Scient can help, or always.",
+      }),
+    ),
+    people: Schema.optional(
+      Schema.Union([Schema.Literal("everyone"), Schema.Array(Text)]).annotate({
+        description:
+          "Who besides the user may ask: JIDs from whatsapp_group, everyone, or [] for nobody. They get the thread's full permissions.",
+      }),
+    ),
+    follow: Schema.optional(
+      Schema.Boolean.annotate({
+        description: "Whether `threadId` gets the chat's messages without ever answering there.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    /** False: turned off in Settings, so nothing is connected. */
+    enabled: Schema.Boolean,
+    connections: Schema.Array(
+      Schema.Struct({
+        chat: Schema.String,
+        name: Schema.String,
+        threadId: Schema.optional(ThreadId),
+        thread: Schema.optional(Schema.String),
+        /** The user chose this thread for the chat. */
+        connected: Schema.Boolean,
+        answers: WhatsAppAnswers,
+        people: Schema.Union([Schema.Literal("everyone"), Schema.Array(Schema.String)]),
+        followedBy: Schema.optional(ThreadId),
+      }),
+    ),
+  }),
+  failure: WhatsAppToolFailure,
+  dependencies: [...sendDependencies, WhatsAppTalk],
+})
+  .annotate(Tool.Title, "WhatsApp connections")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
 
 export const LIMITS = {
   chats: { fallback: 20, maximum: 100 },
@@ -453,6 +512,7 @@ const SendTool = Tool.make("whatsapp_send", {
 
 export const WhatsAppToolkit = Toolkit.make(
   StatusTool,
+  ConnectionTool,
   ChatsTool,
   MessagesTool,
   AttachmentTool,

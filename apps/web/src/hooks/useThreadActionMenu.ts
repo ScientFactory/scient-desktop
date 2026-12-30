@@ -74,6 +74,10 @@ import { useThreadSectionMenu } from "../scient/sections/useThreadSectionMenu";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
 import {
+  handleWhatsAppMenuAction,
+  whatsAppMenuItem,
+} from "../scient/extensions/WhatsAppConnections";
+import {
   handleOpenInNewWindowMenuAction,
   openInNewWindowMenuItem,
 } from "../scient/multiWindow/openInNewWindow";
@@ -224,6 +228,7 @@ export function useThreadActionMenu(input: {
         // SCIENT-FORK:START
         sectionMenu: input.onRequestNewSection ? sectionMenuFor([thread]) : null,
         openInNewWindow: openInNewWindowMenuItem(m),
+        whatsAppMenu: whatsAppMenuItem(threadRef, m),
         // SCIENT-FORK:END
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
@@ -275,6 +280,7 @@ export function useThreadActionMenu(input: {
       if (anchor && (await handleSectionMenuAction(action, [threadRef], anchor))) return;
       if (handleConversationExportMenuAction(action, threadRef)) return;
       if (handleShareLinkMenuAction(action, threadRef)) return;
+      if (handleWhatsAppMenuAction(action, threadRef)) return;
       // SCIENT-FORK:END
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.

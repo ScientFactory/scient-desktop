@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   WhatsAppError,
   type WhatsAppTalkCommand,
@@ -42,7 +42,6 @@ import { WhatsAppTalkSection } from "./WhatsAppTalk";
 const threads = [
   {
     id: "thread-a",
-    review: "a",
     title: "Survival analysis",
     project: "Cohort study",
     projectId: "cohort",
@@ -51,7 +50,6 @@ const threads = [
   },
   {
     id: "thread-b",
-    review: "b",
     title: "Draft the methods",
     project: "Paper",
     projectId: "paper",
@@ -65,7 +63,6 @@ const chats = [
 ];
 const off: WhatsAppTalkStatus = {
   enabled: false,
-  threadIds: [],
   notify: false,
   threads: [],
   chats: chats.slice(0, 1),
@@ -83,7 +80,11 @@ const options = {
 const on: WhatsAppTalkStatus = {
   enabled: true,
   chat: "self",
-  threadIds: ["thread-b", "thread-a"],
+  threadId: ThreadId.make("thread-b"),
+  conversations: [
+    { chat: "self", name: "Message Yourself", kind: "home", threadId: ThreadId.make("thread-b") },
+    { chat: "lab@g.us", name: "Lab", kind: "group", threadId: ThreadId.make("thread-a") },
+  ],
   notify: true,
   threads,
   chats,
@@ -103,10 +104,36 @@ async function setup(
     const answered = answer(input);
     if (answered !== undefined) return answered;
     if (input.action === "setup") return { ...current, ...options };
-    if (input.action === "turnOffOption") current = { ...current, [input.option]: false };
+    if (input.action === "settings") {
+      const { action: _action, workspace: _workspace, ...settings } = input;
+      current = { ...current, ...settings };
+    }
+    const change = (chat: string, next: object) => {
+      current = {
+        ...current,
+        conversations: (current.conversations ?? []).map((c) =>
+          c.chat === chat ? { ...c, ...next } : c,
+        ),
+      };
+    };
+    if (input.action === "chat") {
+      const { action: _action, chat, ...next } = input;
+      change(chat, next);
+    }
+    if (input.action === "connect") change(input.chat, { threadId: input.threadId, linked: true });
+    if (input.action === "findChats")
+      return { ...current, chats: [{ id: "lab@g.us", name: "Lab" }] };
+    if (input.action === "people")
+      return {
+        ...current,
+        people: [
+          { jid: "1@lid", name: "Dana" },
+          { jid: "2@lid", name: "Omer" },
+        ],
+      };
     if (input.action === "groups") return { ...current, chats };
     if (input.action === "search")
-      return { ...current, threads: threads.filter((t) => t.projectId === input.projectId) };
+      return { ...current, threads: threads.filter((t) => t.title.includes(input.query)) };
     if (input.action === "enable")
       current = {
         ...current,
@@ -130,7 +157,15 @@ async function setup(
               },
             ]
           : threads,
-        threadIds: input.assistant ? ["new"] : input.threadIds,
+        threadId: ThreadId.make(input.assistant ? "new" : input.threadId!),
+        conversations: [
+          {
+            chat: input.chat === "new" ? "123456@g.us" : input.chat,
+            name: input.chat === "self" ? "Message Yourself" : "Scient",
+            kind: "home",
+            threadId: ThreadId.make(input.assistant ? "new" : input.threadId!),
+          },
+        ],
         notify: input.notify,
       };
     if (input.action === "disable") current = { ...current, enabled: false };
@@ -265,10 +300,51 @@ describe("Talk to Scient", () => {
   it("saves without a code once the number was verified", async () => {
     await using _ = await setup({ ...on, verified: true });
     await button("Change").click();
+    await button("Use another chat").click();
     await button("Save changes").click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     expect(calls().map((c) => c.action)).toEqual(["inspect", "setup", "enable"]);
+    expect(calls().at(-1)).toMatchObject({ chat: "self", threadId: "thread-b", notify: true });
     expect(calls().at(-1)).not.toHaveProperty("code");
+  });
+
+  it("changes a chat's thread and settings at once, each only when chosen", async () => {
+    await using _ = await setup(on);
+    await button("Settings for Lab").click();
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByText("Survival analysis")).toBeVisible();
+    await dialog.getByRole("button", { name: "Change" }).click();
+    await page.getByRole("searchbox").fill("Draft");
+    await dialog.getByText("Draft the methods").click();
+    expect(calls().at(-1)).toEqual({ action: "connect", chat: "lab@g.us", threadId: "thread-b" });
+    await expect.element(button("Disconnect")).toBeVisible();
+    await page.getByRole("combobox", { name: "Scient answers" }).click();
+    await page.getByRole("option", { name: "When it can help" }).click();
+    expect(calls().at(-1)).toEqual({ action: "chat", chat: "lab@g.us", answers: "helpful" });
+    // Choosing people changes nothing until someone is chosen.
+    await page.getByRole("combobox", { name: "Who can ask" }).click();
+    await page.getByRole("option", { name: "People you choose" }).click();
+    expect(calls().at(-1)).toEqual({ action: "people", chat: "lab@g.us" });
+    await dialog.getByText("Dana").click();
+    expect(calls().at(-1)).toEqual({
+      action: "chat",
+      chat: "lab@g.us",
+      people: [{ jid: "1@lid", name: "Dana" }],
+    });
+    await button("Done").click();
+    await expect
+      .element(section().getByText(/Paper.*Answers when it can help.*2 people can ask/))
+      .toBeVisible();
+  });
+
+  it("connects any chat to a thread in any project", async () => {
+    await using _ = await setup(on);
+    await button("Connect a chat").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Lab" }).click();
+    await dialog.getByText("Draft the methods").click();
+    await expect.element(dialog).not.toBeInTheDocument();
+    expect(calls().at(-1)).toEqual({ action: "connect", chat: "lab@g.us", threadId: "thread-b" });
   });
 
   it("defaults to a dedicated assistant and verifies before creating anything", async () => {
@@ -311,17 +387,17 @@ describe("Talk to Scient", () => {
         model: "Opus",
         runtimeMode: "full-access",
       },
-      threadIds: [],
-      reviews: [],
+      memory: true,
+      maintenance: false,
     });
     await expect
       .element(page.getByRole("switch", { name: "Talk to Scient" }))
       .toHaveAttribute("aria-checked", "true");
   });
 
-  it("searches a large project in bounded pages, switches project and orders destinations", async () => {
+  it("searches every project in bounded pages and starts from an existing thread", async () => {
     await using _fixture = await setup(off, (input) =>
-      input.action === "search" && input.projectId === "cohort" && !input.query
+      input.action === "search" && !input.query
         ? {
             ...off,
             threads: Array.from({ length: 10 }, (_, i) => ({
@@ -336,25 +412,15 @@ describe("Talk to Scient", () => {
     await button("Set up").click();
     await button("Customize").click();
     await button("Message Yourself").click();
-    await button("Use an existing conversation").click();
+    await button("Use an existing thread").click();
     await expect.element(page.getByText("Study 9", { exact: true })).toBeVisible();
     expect(page.getByText(/^Study \d+$/).elements()).toHaveLength(10);
     await button("Next").click();
     await expect.element(page.getByText("Study 19", { exact: true })).toBeVisible();
     await page.getByRole("searchbox").fill("Survival");
     await page.getByText("Survival analysis").click();
-    expect(calls().at(-1)).toMatchObject({
-      action: "search",
-      offset: 0,
-      query: "Survival",
-      projectId: "cohort",
-    });
+    expect(calls().at(-1)).toEqual({ action: "search", offset: 0, query: "Survival" });
     await page.getByRole("switch", { name: "Notifications" }).click();
-    await button("Add another conversation").click();
-    await page.getByRole("combobox", { name: "Project" }).click();
-    await page.getByRole("option", { name: "Paper" }).click();
-    await page.getByText("Draft the methods").click();
-    await button("Make default").click();
     await button("Send verification code").click();
     await firstDigit().fill("482913");
     await expect.poll(() => calls().at(-1)?.action).toBe("enable");
@@ -364,11 +430,12 @@ describe("Talk to Scient", () => {
       anywhere: true,
       code: "482913",
       notify: false,
-      threadIds: ["thread-b", "thread-a"],
-      reviews: ["b", "a"],
+      memory: true,
+      maintenance: false,
+      threadId: "thread-a",
     });
     await page.getByText("How to use Scient on WhatsApp").click();
-    await expect.element(page.getByRole("dialog").getByText("@scient /threads")).toBeVisible();
+    await expect.element(page.getByRole("dialog").getByText("@scient /connect")).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
@@ -395,26 +462,14 @@ describe("Talk to Scient", () => {
       chat: "new",
       anywhere: true,
     });
-    await expect.element(section().getByText(/Ask and get replies here/)).toBeVisible();
+    await expect.element(section().getByText(/WhatsApp assistant/)).toBeVisible();
     await expect.element(toggle).toHaveAttribute("aria-checked", "true");
-    await button("Change").click();
-    await expect
-      .element(page.getByRole("dialog").getByRole("switch", { name: "@scient anywhere" }))
-      .toHaveAttribute("aria-checked", "true");
-    await expect.element(button("New Scient group")).toHaveAttribute("aria-pressed", "false");
-    await button("Cancel").click();
+    // On the page the switches apply at once.
     await toggle.click();
-    expect(calls().at(-1)).toEqual({
-      action: "turnOffOption",
-      option: "anywhere",
-      chat: "123456@g.us",
-    });
+    expect(calls().at(-1)).toEqual({ action: "settings", anywhere: false });
     await expect.element(toggle).toHaveAttribute("aria-checked", "false");
     await toggle.click();
-    expect(calls().at(-1)).toEqual({ action: "setup" });
-    await expect
-      .element(page.getByRole("dialog").getByRole("switch", { name: "@scient anywhere" }))
-      .toHaveAttribute("aria-checked", "true");
+    expect(calls().at(-1)).toEqual({ action: "settings", anywhere: true });
   });
   it("discovers groups only on demand and requires a fresh code when changing chat", async () => {
     await using _fixture = await setup(off);
@@ -470,8 +525,6 @@ describe("Talk to Scient", () => {
           model,
           runtimeMode: "full-access",
         },
-        threadIds: [],
-        reviews: [],
       },
     ]);
   });
@@ -479,7 +532,12 @@ describe("Talk to Scient", () => {
   it("offers the previous assistant on relink and submits its reviewed permissions", async () => {
     await using _fixture = await setup(off, (input) =>
       input.action === "setup"
-        ? { ...off, ...options, suggestedThreadId: "thread-a", threads: [threads[0]] }
+        ? {
+            ...off,
+            ...options,
+            suggestedThreadId: ThreadId.make("thread-a"),
+            threads: [threads[0]],
+          }
         : undefined,
     );
     await button("Set up").click();
@@ -488,30 +546,18 @@ describe("Talk to Scient", () => {
     await expect.element(firstDigit()).toHaveFocus();
     pasteCode("482913");
     await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toMatchObject({ threadIds: ["thread-a"], reviews: ["a"] });
+    expect(calls().at(-1)).toMatchObject({ threadId: "thread-a" });
     expect(calls().at(-1)).not.toHaveProperty("assistant");
   });
 
-  it("offers existing conversations if no agent supports Full access", async () => {
+  it("offers existing threads if no agent supports Full access", async () => {
     await using _fixture = await setup(off, (input) =>
       input.action === "setup" ? { ...off, projects: options.projects, agents: [] } : undefined,
     );
     await button("Set up").click();
     await expect.element(page.getByText(/Choose an agent that supports/)).toBeVisible();
-    await expect.element(button("Use an existing conversation")).toBeEnabled();
+    await expect.element(button("Use an existing thread")).toBeEnabled();
     await expect.element(button("Send verification code")).toBeDisabled();
-  });
-
-  it("keeps selected conversations in order and drops unavailable choices when reopened", async () => {
-    await using _fixture = await setup(on, (input) =>
-      input.action === "setup" ? { ...on, ...options, threads: threads.slice(0, 1) } : undefined,
-    );
-    await button("Change").click();
-    await expect.element(page.getByText(/Unavailable conversations/)).toBeVisible();
-    await button("Send verification code").click();
-    await firstDigit().fill("482913");
-    await expect.poll(() => calls().at(-1)?.action).toBe("enable");
-    expect(calls().at(-1)).toMatchObject({ action: "enable", threadIds: ["thread-a"] });
   });
 
   it("tells new setups where answers appear and lets them turn off @scient anywhere first", async () => {
@@ -532,7 +578,6 @@ describe("Talk to Scient", () => {
     pasteCode("482913");
     await expect.poll(() => calls().at(-1)?.action).toBe("enable");
     expect(calls().at(-1)).not.toHaveProperty("anywhere");
-    await expect.element(section().getByText("Group · Ask and get replies here")).toBeVisible();
     await expect.element(section().getByText(/Solo group/)).not.toBeInTheDocument();
     await expect
       .element(section().getByRole("switch", { name: "Answer where you ask" }))

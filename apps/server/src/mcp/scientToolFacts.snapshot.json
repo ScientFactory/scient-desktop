@@ -2150,6 +2150,15 @@
     "openWorld": true,
     "destructive": false
   },
+  "whatsapp_connection": {
+    "effect": "external-write",
+    "approval": "ask",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": true,
+    "destructive": false
+  },
   "whatsapp_contacts": {
     "effect": "read",
     "approval": "none",

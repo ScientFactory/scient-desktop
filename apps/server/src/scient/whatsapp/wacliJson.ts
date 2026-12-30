@@ -597,6 +597,8 @@ const DelegateReply = Schema.Struct({
   chat: OptionalText,
   action: OptionalText,
   target: OptionalText,
+  sent: Schema.optional(Schema.Boolean),
+  deleted_for_me: Schema.optional(Schema.Boolean),
   group: Schema.optional(Schema.NullOr(Schema.Struct({ JID: Schema.String }))),
 });
 const decodeDelegateReply = Schema.decodeUnknownOption(DelegateReply);

@@ -3,6 +3,7 @@ import {
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
 } from "@t3tools/contracts/scient/whatsapp";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,7 +16,14 @@ import { AccountsService } from "../accounts/AccountsService.ts";
 import type { PrivateSignIns } from "../accounts/agent/PrivateSignIns.ts";
 import { paperJobStatus, type PaperJobStatus } from "../papers/paperJobStatus.ts";
 import { WhatsAppService } from "./WhatsAppService.ts";
-import { makeBridge, type PaperProgress, type SelfJob, TalkState } from "./talkBridge.ts";
+import {
+  makeBridge,
+  type PaperProgress,
+  type SelfJob,
+  TalkState,
+  upgradeTalkState,
+} from "./talkBridge.ts";
+import { canMentionIn } from "./talkTransport.ts";
 import { makeTalkHome } from "./talkHome.ts";
 import { makeTalkUpdates } from "./talkUpdates.ts";
 import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
@@ -28,8 +36,10 @@ import { makeTalkThreads } from "./talkThreads.ts";
 export class WhatsAppTalk extends Context.Service<
   WhatsAppTalk,
   {
+    /** `caller`: the thread whose agent gives the command, refused while someone else's request runs there. */
     readonly command: (
       input: WhatsAppTalkCommand,
+      caller?: ThreadId,
     ) => Effect.Effect<WhatsAppTalkStatus, WhatsAppError>;
     readonly canRestart: Effect.Effect<boolean>;
     readonly disable: Effect.Effect<void, WhatsAppError>;
@@ -38,7 +48,8 @@ export class WhatsAppTalk extends Context.Service<
 
 const stateFile = Schema.fromJsonString(TalkState);
 const encodeState = Schema.encodeEffect(stateFile);
-const decodeState = Schema.decodeUnknownEffect(stateFile);
+const decodeState = Schema.decodeUnknownEffect(TalkState);
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
   privateSignIns: Pick<PrivateSignIns, "jobs" | "invitations" | "approve">,
@@ -113,10 +124,14 @@ const make = Effect.gen(function* () {
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path | ServerConfig>();
   const startup = yield* ServerRuntimeStartup;
   const file = path.join(config.stateDir, "whatsapp", "talk.json");
-  const initial = yield* fs.readFileString(file).pipe(
-    Effect.flatMap(decodeState),
-    Effect.orElseSucceed(() => undefined),
-  );
+  const memory = yield* makeTalkMemory;
+  const initial = yield* Effect.gen(function* () {
+    const { value, notes } = upgradeTalkState(yield* decodeJson(yield* fs.readFileString(file)));
+    const saved = yield* decodeState(value);
+    // Notes that can't move stay where they were. They never keep Talk from starting.
+    for (const { from, to } of notes) yield* memory.adopt(from, to).pipe(Effect.ignore);
+    return saved;
+  }).pipe(Effect.orElseSucceed(() => undefined));
   const persist = (value: TalkState | undefined) =>
     value === undefined
       ? fs.remove(file, { force: true })
@@ -131,8 +146,34 @@ const make = Effect.gen(function* () {
       paperJobStatus({ threadId, runId }).pipe(Effect.provideContext(context)),
     )),
     transport,
+    findChats: (query) =>
+      wa
+        .listChats({ ...(query.trim() ? { query: query.trim() } : {}), limit: 30 })
+        .pipe(
+          Effect.map((chats) =>
+            chats
+              .filter((chat) => canMentionIn(chat.jid))
+              .map((chat) => ({ id: chat.jid, name: chat.name || chat.jid.split("@")[0]! })),
+          ),
+        ),
+    people: (chat) =>
+      chat.endsWith("@g.us")
+        ? wa.group(chat).pipe(
+            Effect.map(({ members }) =>
+              members
+                .filter((member) => !member.you)
+                .map((member) => ({
+                  jid: member.jid,
+                  name: member.name || member.phone || member.jid.split("@")[0]!,
+                })),
+            ),
+          )
+        : Effect.map(
+            transport.person?.(chat) ?? Effect.succeed({ jid: chat, name: "", also: [] }),
+            ({ jid, name }) => [{ jid, name: name || jid.split("@")[0]! }],
+          ),
     home: yield* makeTalkHome,
-    memory: yield* makeTalkMemory,
+    memory,
     chatNotes: yield* makeTalkChatNotes,
     maintenance: yield* makeMaintenance,
     ...(yield* makeTalkUpdates),

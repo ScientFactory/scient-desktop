@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { type WhatsAppStatus, WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,7 @@ import * as McpServer from "effect/ai/McpServer";
 import * as ServerConfig from "../../../config.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../../../scient/whatsapp/WhatsAppTalk.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -64,8 +65,13 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
   },
   sendFile: (input) => {
     calls.push({ operation: "sendFile", input });
-    return input.path.includes("missing")
-      ? Effect.fail(new WhatsAppToolError({ code: "invalid-input", message: "Can't read it." }))
+    return /missing|lost/u.test(input.path)
+      ? Effect.fail(
+          new WhatsAppToolError({
+            code: input.path.includes("lost") ? "send-uncertain" : "invalid-input",
+            message: "Can't read it.",
+          }),
+        )
       : Effect.succeed({
           messageId: `F${calls.length}`,
           to: "972501234567@s.whatsapp.net",
@@ -73,10 +79,41 @@ const layerWhatsAppMock = Layer.mock(WhatsAppService)({
   },
 });
 
+const layerTalkMock = Layer.mock(WhatsAppTalk)({
+  command: (input, caller) => {
+    calls.push({ operation: caller ?? "", input });
+    return Effect.succeed({
+      enabled: true,
+      notify: true,
+      chats: [],
+      threads: [
+        {
+          id: ThreadId.make("t"),
+          title: "Notes",
+          project: "Thesis",
+          projectId: ProjectId.make("p"),
+          agent: "a",
+          permissions: "Full access",
+        },
+      ],
+      conversations: [
+        {
+          chat: "123456789@g.us",
+          name: "Lab",
+          kind: "group",
+          threadId: ThreadId.make("t"),
+          linked: true,
+          people: [{ jid: "77@lid", name: "Dana" }],
+        },
+      ],
+    });
+  },
+});
+
 const layerTest = McpHttpServer.layerWhatsAppToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-test-" })),
   Layer.provide(NodeServices.layer),
 );
@@ -183,6 +220,42 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("connects this thread by default and changes only the settings it was given", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const chat = target.chat;
+    const list = yield* call("whatsapp_connection", { action: "list" });
+    expect(list.structuredContent).toEqual({
+      enabled: true,
+      connections: [
+        {
+          chat,
+          name: "Lab",
+          threadId: "t",
+          thread: "Notes (Thesis)",
+          connected: true,
+          answers: "mention",
+          people: ["77@lid"],
+        },
+      ],
+    });
+    yield* call("whatsapp_connection", { action: "connect", chat });
+    yield* call("whatsapp_connection", { action: "update", chat, answers: "always", people: [] });
+    yield* call("whatsapp_connection", { action: "update", chat, follow: true });
+    yield* call("whatsapp_connection", { action: "disconnect", chat });
+    expect((yield* call("whatsapp_connection", { action: "connect" })).isError).toBe(true);
+    expect(calls.map((c) => c.input)).toEqual([
+      { action: "inspect" },
+      { action: "connect", chat, threadId },
+      { action: "chat", chat, answers: "always", people: [] },
+      { action: "chat", chat, watch: threadId },
+      { action: "disconnect", chat },
+    ]);
+    // The bridge learns which thread asks, to refuse someone else's request.
+    expect(calls.every((c) => c.operation === threadId)).toBe(true);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("sends a location or a contact card alone, and tags people only in a text", () =>
   Effect.gen(function* () {
     calls.length = 0;
@@ -269,6 +342,15 @@ it.effect("sends several files in order and says which were left when one fails"
       { path: "/missing.png" },
     ]);
     expect(calls[1]?.input).not.toHaveProperty("caption");
+    // A file that may have arrived is never listed as left out.
+    const lost = yield* call("whatsapp_send", {
+      to: "+972501234567",
+      file: ["/a.png", "/lost.png", "/d.png"],
+    });
+    expect(lost.structuredContent).toMatchObject({
+      unconfirmed: "/lost.png",
+      notSent: { files: ["/d.png"] },
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -288,7 +370,7 @@ const layerRestricted = McpHttpServer.layerWhatsAppToolkit.pipe(
       ),
     ).pipe(Layer.provide(McpToolAccessTestkit.liveThreadsLayer)),
   ),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-test-" })),
   Layer.provide(NodeServices.layer),
 );
@@ -356,7 +438,7 @@ const layerLinked = McpHttpServer.layerWhatsAppToolkit.pipe(
   ),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-  Layer.provideMerge(layerWhatsAppMock),
+  Layer.provideMerge(Layer.merge(layerWhatsAppMock, layerTalkMock)),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-whatsapp-linked-" })),
   Layer.provide(NodeServices.layer),
 );

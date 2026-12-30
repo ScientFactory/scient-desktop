@@ -1672,7 +1672,17 @@ const make = Effect.gen(function* () {
         post_send_wait_ms: POST_SEND_WAIT_MS,
       }),
     });
-    if (!reply.id?.trim() || reply.target !== id) return yield* sendUncertainError();
+    if (
+      !reply.sent ||
+      reply.deleted_for_me ||
+      !reply.id?.trim() ||
+      reply.target !== id ||
+      reply.to !== chat
+    )
+      return yield* new WhatsAppToolError({
+        code: "send-uncertain",
+        message: "WhatsApp didn't confirm the deletion. Check the chat before trying again.",
+      });
     yield* rememberTalkSent(reply.id);
     return { messageId: reply.id, to: chat };
   }, Effect.uninterruptible);
@@ -1967,7 +1977,8 @@ const make = Effect.gen(function* () {
     changeChat,
     forward: Effect.fn("WhatsAppService.forward")((input) => forwardMessage(input)),
     deleteForEveryone: Effect.fn("WhatsAppService.delete")((input) =>
-      agentSending.withPermits(1)(asAgentCall(deleteMessage(input))),
+      // The call is counted first, as for every other send: the other order can deadlock.
+      asAgentCall(agentSending.withPermits(1)(deleteMessage(input))),
     ),
     poll: Effect.fn("WhatsAppService.poll")((target) => asAgentCall(pollFor(target))),
     searchMessages: Effect.fn("WhatsAppService.searchMessages")(function* ({ query, chat, limit }) {
@@ -2062,8 +2073,12 @@ const make = Effect.gen(function* () {
       checkpoint: () => talkCall(talkTransport.checkpoint()),
       changes: (checkpoint, mentions) => talkCall(talkTransport.changes(checkpoint, mentions)),
       selfChat: () => talkCall(talkTransport.selfChat()),
-      message: (chat, id, mention, allowUnprefixed) =>
-        ownerRead(allowUnprefixed, talkTransport.message(chat, id, mention, allowUnprefixed)),
+      message: (chat, id, mention, allowUnprefixed, others) =>
+        ownerRead(
+          allowUnprefixed,
+          talkTransport.message(chat, id, mention, allowUnprefixed, others),
+        ),
+      person: (jid) => talkCall(talkTransport.person(jid)),
       // Untagged reads wait for agent sends, which carry no tag either.
       recent: (chat, after, mention) => ownerRead(true, talkTransport.recent(chat, after, mention)),
       conversation: (chat, before, limit) =>
@@ -2077,8 +2092,8 @@ const make = Effect.gen(function* () {
         talkCall(talkTransport.sendFile(chat, file, caption, replyTo, guard, options)),
       chatInfo: (chat) => talkCall(talkTransport.chatInfo(chat)),
       privateGroups: (only) => talkCall(talkTransport.privateGroups(only)),
-      download: (chat, id, mention, allowUnprefixed) =>
-        talkCall(talkTransport.download(chat, id, mention, allowUnprefixed)),
+      download: (chat, id, mention, allowUnprefixed, others) =>
+        talkCall(talkTransport.download(chat, id, mention, allowUnprefixed, others)),
     },
   });
 
