@@ -862,66 +862,92 @@ const bookmark = (text: string) =>
   '<w:bookmarkStart w:id="1" w:name="Study"/>' +
   (text ? run(text) : "") +
   '<w:bookmarkEnd w:id="1"/>';
+const cite =
+  run("number ") +
+  '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> ADDIN ZOTERO_ITEM CSL_CITATION {} </w:instrText></w:r>' +
+  '<w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+  run("(1)") +
+  '<w:r><w:fldChar w:fldCharType="end"/></w:r>' +
+  run(" ");
 
 it.each([
   ["first move", run("number "), ""],
   ["late turn", run("number "), "turn"],
   ["comment", run("number "), "comment"],
+  ["copy comment", run("number "), ""],
+  ["copy citation", cite, ""],
+  ["move citation", cite, ""],
+  ["whole bookmark", bookmark("number") + run(" "), ""],
   ["partial bookmark", bookmark("number") + run(" "), "bookmark"],
   ["adjacent space", run("number") + bookmark(" "), "bookmark"],
   ["copy point", run("number") + bookmark("") + run(" "), "bookmark"],
   ["suggested move", bookmark("number") + run(" "), "bookmark"],
+  ["suggested cut", run("numb") + proposed("er") + run(" "), "pending change"],
 ] as const)(
   "drags selected text without losing its anchor (%s)",
   async (kind, content, refusal) => {
-    const { screen, words, placeCaret, give } = await opened(
+    const { screen, words, placeCaret, give, drafts } = await opened(
       kind === "late turn" ? { later: true } : { turn: 1 },
       [run("A ") + content + run("to review"), run("Dose 50"), run("Move here Z")],
     );
     await using _ = screen;
     const editor = reader.editor!;
-    if (kind === "suggested move") editor.setEditingMode("suggesting");
+    const copy = kind.startsWith("copy");
+    const citation = kind.endsWith("citation");
+    if (kind.startsWith("suggested")) editor.setEditingMode("suggesting");
     placeCaret("A number");
     const { paragraphId } = editor.surface!.state().selection.anchor;
     const select = () =>
       editor.surface!.setSelection({
         anchor: { paragraphId, offset: kind === "partial bookmark" ? 3 : 2 },
-        head: { paragraphId, offset: 8 },
+        head: { paragraphId, offset: citation ? 11 : 8 },
       });
     if (kind !== "first move" && kind !== "late turn") give();
-    if (kind === "comment") {
+    if (kind.endsWith("comment")) {
       select();
       editor.exec({ type: "addComment", text: "Please check the number." });
     }
     select();
-    const source = words("A number")!.querySelector(".docx-line")!;
-    const target = words("Move here")!.querySelector(".docx-line")!;
     const saved = () => unzipSync(editor.surface!.session.save());
     const before = saved();
-    if (kind === "comment")
+    if (kind.endsWith("comment"))
       expect(strFromU8(before["word/comments.xml"]!)).toContain("Please check");
-    const drop = middleOf(target, "Z");
-    if (kind === "copy point") await userEvent.keyboard("{Alt>}");
+    if (copy) await userEvent.keyboard("{Alt>}");
     try {
+      const source = words("A number")!.querySelector(".docx-line")!;
+      const target = words("Move here")!.querySelector(".docx-line")!;
+      const drop = middleOf(target, "Z");
       await userEvent.dragAndDrop(source, target, {
         sourcePosition: middleOf(source, "umb"),
         targetPosition: { ...drop, x: drop.x - 2 },
         force: true,
       });
     } finally {
-      if (kind === "copy point") await userEvent.keyboard("{/Alt}");
+      if (copy) await userEvent.keyboard("{/Alt}");
     }
     if (refusal) {
       if (kind === "late turn") give();
       await vi.waitFor(() => expect(notices()[0]?.textContent).toContain(refusal));
       expect(saved()).toEqual(before);
+      expect(drafts()).toHaveLength(0);
       return;
     }
-    await vi.waitFor(() => expect(words("Move here number Z")).toBeDefined());
-    expect(words("A to review")).toBeDefined();
+    await vi.waitFor(() =>
+      expect(words(citation ? "Move here number (1) Z" : "Move here number Z")).toBeDefined(),
+    );
+    expect(words(copy ? "A number" : "A to review")).toBeDefined();
+    const after = saved();
+    const xml = strFromU8(after["word/document.xml"]!);
+    if (citation) expect(xml.match(/ADDIN ZOTERO_ITEM/g)).toHaveLength(copy ? 2 : 1);
+    if (kind === "whole bookmark")
+      expect(xml).toMatch(/Move here.*bookmarkStart.*Study.*number.*bookmarkEnd/);
+    if (kind === "copy comment") {
+      expect(after["word/comments.xml"]).toEqual(before["word/comments.xml"]);
+      expect(xml.match(/<w:commentRangeStart/g)).toHaveLength(1);
+    }
     await screen.getByRole("button", { name: /^Undo/ }).click();
-    await vi.waitFor(() => expect(words("A number to review")).toBeDefined());
-    expect(words("Move here Z")).toBeDefined();
+    await vi.waitFor(() => expect(words("Move here Z")).toBeDefined());
+    expect(words(citation ? "A number (1) to review" : "A number to review")).toBeDefined();
   },
 );
 

@@ -273,10 +273,15 @@ shows or hides comments and tracked changes. Pinch over the page or use Ctrl+scr
 Click the zoom percentage and choose **Automatic** to follow panel size again.
 
 To move text, select it and drag from inside the selection. To copy it, hold
-**Option** on macOS or **Ctrl** on Windows and Linux while dragging. If the
-move would remove a comment or break a bookmark, Scient explains why it
-stopped and leaves the text in place. In **Editing** mode you can move a
-whole bookmark with its text.
+**Option** on macOS or **Ctrl** on Windows and Linux while dragging. A copy
+leaves comments on the original text. To move a bookmarked phrase, select
+the whole phrase in **Editing** mode. Drop whole paragraphs at the start of
+another paragraph to keep their formatting.
+
+If a drag would lose a discussion, break a bookmark or section, or change a
+pending suggestion, Scient leaves the text in place and explains why. A hidden
+bookmark may mark the target of a cross-reference. If another writer changes
+the document during a drag, check the selection and try again.
 
 On the formatting bar, **Insert** adds tables, images, footnotes, page breaks and other items.
 For a table, choose **Insert → Table**. Move toward the edge of the grid to expand it

@@ -1,6 +1,7 @@
 import type { StoryScope } from "@docx-editor.dev/core/store";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
+import { citationXml, runXml } from "../testPeers.ts";
 import { openWord } from "../word/open.ts";
 import type { Change } from "./change.ts";
 import { OrderedSession } from "./session.ts";
@@ -85,6 +86,68 @@ const next = () => Promise.resolve();
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+it("keeps the turn during a drag, then lets a waiting agent write after the drop", () => {
+  const { session, b, server } = attached();
+  const anchor = { paragraphId: b.place(0), offset: 0 };
+  const selection = { anchor, head: { ...anchor, offset: 2 } };
+  const drag = session.scientTextDrag(b.pkg, selection);
+  expect(session.turn.isMine).toBe(false);
+  drag.begin();
+  server.room.turns.hear(server.room.name("agent", true), { ask: { patient: true } });
+  vi.advanceTimersByTime(1500);
+  expect(session.turn.isMine).toBe(true);
+  drag.end();
+  const span = { start: anchor, end: selection.head, split: false, drop: { ...anchor, offset: 5 } };
+  expect(drag.problem(b.pkg, selection, span, false, false)).toBeNull();
+  expect(drag.problem(b.pkg, { ...selection, head: anchor }, span, false, false)).toContain(
+    "changed",
+  );
+  expect(drag.problem(openWord(server.file), selection, span, false, false)).toContain("changed");
+  vi.advanceTimersByTime(100);
+  expect(session.turn.isMine).toBe(true);
+  vi.advanceTimersByTime(PAUSE_MS);
+  expect(session.turn.isMine).toBe(false);
+});
+
+const marker = (id: number) => `<w:bookmarkStart w:id="${id}" w:name="_Toc1"/>`;
+const stop = (id: number) => `<w:bookmarkEnd w:id="${id}"/>`;
+const line = runXml("Study");
+it.each([
+  ["hidden bookmark", "<w:p>" + marker(1) + line + "</w:p>" + stop(1)],
+  ["section break", "<w:p><w:pPr><w:sectPr/></w:pPr>" + line + "</w:p>"],
+  ["citation", "<w:p>" + runXml("See ") + citationXml("(1)") + "</w:p>"],
+] as const)("protects the selected %s on a paragraph move", (reason, source) => {
+  const { session, b, take } = attached([source, "Next", "End"]);
+  take();
+  const start = { paragraphId: b.place(0), offset: 0 };
+  const selection = { anchor: start, head: { ...start, offset: 5 } };
+  const span = {
+    start,
+    end: { paragraphId: b.place(1), offset: 0 },
+    drop: { paragraphId: b.place(2), offset: 0 },
+    split: false,
+  };
+  const drag = session.scientTextDrag(b.pkg, selection);
+  expect(drag.problem(b.pkg, selection, span, false, false)).toContain(reason);
+});
+
+it("checks every duplicate bookmark but leaves unrelated text draggable", () => {
+  const { session, b, take } = attached(
+    [1, 2].map((id) => "<w:p>" + marker(id) + line + stop(id) + "</w:p>").concat("Other text"),
+  );
+  take();
+  const drop = { paragraphId: b.place(2), offset: 9 };
+  const check = (at: number) => {
+    const start = { paragraphId: b.place(at), offset: 0 };
+    const end = { ...start, offset: 5 };
+    const selection = { anchor: start, head: end };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    return drag.problem(b.pkg, selection, { start, end, drop, split: false }, false, false);
+  };
+  expect(check(1)).toContain("duplicate");
+  expect(check(2)).toBeNull();
+});
 
 it("lets nothing in without the turn, and everything with it", () => {
   const { session, does, gate, erase, take, insert, b, go, server } = attached();

@@ -212,6 +212,7 @@ export class OrderedSession implements EditorCollaborationSession {
   #editor: HandledEditor | null = null;
   /** What the server says while a word is being composed. */
   #later: Array<() => void> | null = null;
+  #dragUntil = 0;
   #was: ReturnType<WordWindow["was"]> | undefined;
   window: WordWindow | null = null;
   /** What an older Scient kept, and this document cannot tell what it says. */
@@ -241,7 +242,8 @@ export class OrderedSession implements EditorCollaborationSession {
     this.turn = new Turn({
       say: options.say,
       flush: () => this.#flush(),
-      isBusy: () => this.#later !== null || this.#hands?.isSlow === true,
+      isBusy: () =>
+        this.#later !== null || this.#hands?.isSlow === true || Date.now() < this.#dragUntil,
       whenFree: (run) => void (this.#later === null ? run() : this.#later.push(run)),
     });
   }
@@ -621,9 +623,24 @@ export class OrderedSession implements EditorCollaborationSession {
 
   readonly #direction = new ParagraphDirection();
 
-  /** The patched editor asks once on press, then at drag start and before dropping. */
+  /** A click inside a selection does not ask for a turn. Crossing the drag
+   * threshold does. Bound the hold even if the window misses pointerup. */
   scientTextDrag(pkg: WordPackage, selection: DragSelection) {
-    return textDrag(this.turn, pkg, selection, this.flushPendingJournals);
+    return {
+      begin: () => {
+        this.#dragUntil = Date.now() + 10_000;
+        this.turn.do({ run: () => {} });
+      },
+      end: () => {
+        // Count the release as activity too, so an immediate Undo stays with
+        // the person who just finished a long drag.
+        if (this.#dragUntil && this.turn.isMine) this.turn.touch();
+        this.#dragUntil = 0;
+      },
+      problem: textDrag(this.turn, pkg, selection),
+      // Publish the grouped move before the final selection refreshes Undo.
+      finish: this.flushPendingJournals,
+    };
   }
 
   // The engine calls these after the turn check and after a successful commit respectively.
