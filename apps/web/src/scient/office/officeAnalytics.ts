@@ -22,13 +22,14 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
 
 import { recordScientAnalyticsInContext, scientAnalyticsProductContext } from "../analytics/client";
-import { clientDimensions, type Fields } from "../analytics/experience";
+import { clientDimensions } from "../analytics/experience";
 import { type OfficeFacts, readOfficeFacts } from "./officeFacts";
 import { typingDelay } from "./typingDelay";
 
 type Properties = Record<string, ScientAnalyticsUiEvent["properties"][string] | undefined>;
-/** False while it is not known yet whether anything may be sent. */
-export type OfficeSend = (name: string, properties: Properties) => boolean;
+export type OfficeSend = (name: string, properties: Properties) => void;
+/** What may be sent from now on, under the consent that holds now. Undefined: record nothing. */
+export type OfficeConsent = () => OfficeSend | undefined;
 
 /** Without a key, click or scroll for this long a session is over; going on starts another one. */
 export const IDLE_MS = 10 * 60_000;
@@ -46,7 +47,7 @@ const MOST_FILES = 32;
 
 const now = () => performance.now();
 const whole = (ms: number) => Math.max(0, Math.round(ms));
-const safely = (work: () => void) => {
+export const safely = (work: () => void) => {
   try {
     work();
   } catch {
@@ -54,25 +55,29 @@ const safely = (work: () => void) => {
   }
 };
 
-/** Sends under the consent that held when its work began, as `recordScientAnalyticsInContext` asks. */
-export function officeSender(environmentId: EnvironmentId): OfficeSend {
-  let context: string | undefined;
-  let client: Fields | undefined;
-  return (name, properties) => {
-    context ??= scientAnalyticsProductContext(environmentId);
-    if (context === undefined) return false;
-    client ??= clientDimensions(environmentId);
-    const known = Object.entries({ ...client, ...properties }).filter(
-      (entry): entry is [string, ScientAnalyticsUiEvent["properties"][string]] =>
-        entry[1] !== undefined,
-    );
-    recordScientAnalyticsInContext(environmentId, context, {
-      name,
-      properties: Object.fromEntries(known),
-    });
-    return true;
+/** The same `OfficeSend` for as long as the consent stays the same. */
+const senders = new Map<string, { readonly context: string; readonly send: OfficeSend }>();
+export const officeConsent =
+  (environmentId: EnvironmentId): OfficeConsent =>
+  () => {
+    const context = scientAnalyticsProductContext(environmentId);
+    if (context === undefined) return undefined;
+    const known = senders.get(environmentId);
+    if (known?.context === context) return known.send;
+    const send: OfficeSend = (name, properties) => {
+      const all = Object.entries({ ...clientDimensions(environmentId), ...properties }).filter(
+        (entry): entry is [string, ScientAnalyticsUiEvent["properties"][string]] =>
+          entry[1] !== undefined,
+      );
+      // Dropped there once the consent is another one.
+      recordScientAnalyticsInContext(environmentId, context, {
+        name,
+        properties: Object.fromEntries(all),
+      });
+    };
+    senders.set(environmentId, { context, send });
+    return send;
   };
-}
 
 export interface OfficeProblem {
   readonly step: OfficeSessionStep;
@@ -86,16 +91,18 @@ interface LastProblem extends Omit<OfficeProblem, "step"> {
   readonly step: OfficeStep;
   readonly app: OfficeApp;
   readonly at: number;
+  readonly send: OfficeSend;
   readonly sessionRef?: string | undefined;
 }
 
 /** By file, only in this window and never sent: the last problem that nothing has put right. */
 const lastProblems = new Map<string, LastProblem>();
-const failedOpenings = new Set<string>();
-const remember = (file: string, problem: LastProblem) => {
-  lastProblems.delete(file);
-  lastProblems.set(file, problem);
-  if (lastProblems.size > MOST_FILES) lastProblems.delete(lastProblems.keys().next().value!);
+/** The files whose last opening failed, and under which consent. */
+const failedOpenings = new Map<string, OfficeSend>();
+const remember = <Value>(files: Map<string, Value>, file: string, value: Value) => {
+  files.delete(file);
+  files.set(file, value);
+  if (files.size > MOST_FILES) files.delete(files.keys().next().value!);
 };
 
 /** Names a file in this window. It is never sent. */
@@ -103,7 +110,7 @@ export const officeFileKey = (environmentId: string, cwd: string, path: string) 
   JSON.stringify([environmentId, cwd, path]);
 
 /** Someone turned to something else for this file. It counts only soon after a problem with it. */
-function officeGaveUp(send: OfficeSend, file: string, how: OfficeGiveUp) {
+function officeGaveUp(file: string, how: OfficeGiveUp) {
   safely(() => {
     const last = lastProblems.get(file);
     if (last === undefined) return;
@@ -111,7 +118,7 @@ function officeGaveUp(send: OfficeSend, file: string, how: OfficeGiveUp) {
     const afterMs = now() - last.at;
     if (afterMs > GIVE_UP_MS) return;
     const { app, sessionRef, step, result, reason, action } = last;
-    send("office.gave_up", {
+    last.send("office.gave_up", {
       app,
       sessionRef,
       how,
@@ -132,8 +139,6 @@ const factsOf = ({ sizeBytes, itemCount, contains, containsPartial }: OfficeFact
 });
 
 export interface OfficeOpening {
-  /** The first content is there, where that comes before `ready`. */
-  readonly shown: () => void;
   readonly ready: (known?: {
     readonly bytes?: ArrayBuffer | Uint8Array | undefined;
     /** How large the file itself is, where `bytes` can be a changed copy of it. */
@@ -150,17 +155,21 @@ export interface OfficeOpening {
   readonly left: () => void;
 }
 
+const nothing = () => {};
+const UNSEEN: OfficeOpening = { ready: nothing, failed: nothing, waits: nothing, left: nothing };
+
 /** One opening of a file, from the request until it can be used, fails or is left. */
 export function officeOpening(options: {
-  readonly send: OfficeSend;
+  readonly consent: OfficeConsent;
   readonly app: OfficeApp;
   readonly surface: OfficeSurface;
   readonly file: string;
   readonly editing: OfficeSwitch;
 }): OfficeOpening {
-  const { send, app, surface, file, editing } = options;
+  const { consent, app, surface, file, editing } = options;
+  const send = consent();
+  if (send === undefined) return UNSEEN;
   const startedAt = now();
-  let shownAt: number | undefined;
   let isDone = false;
   let isUntimed = document.visibilityState === "hidden";
   const onVisibility = () => {
@@ -171,7 +180,7 @@ export function officeOpening(options: {
     if (isDone) return;
     isDone = true;
     document.removeEventListener("visibilitychange", onVisibility);
-    const afterFailure = failedOpenings.has(file);
+    const afterFailure = failedOpenings.get(file) === send;
     const tell = (known?: OfficeFacts) =>
       safely(() => {
         send("office.opened", {
@@ -187,9 +196,6 @@ export function officeOpening(options: {
     else void facts.then(tell, () => tell());
   };
   return {
-    shown: () => {
-      shownAt ??= now();
-    },
     ready: ({ bytes, fileBytes, kept = false, limited = false } = {}) =>
       safely(() => {
         const at = now();
@@ -199,21 +205,27 @@ export function officeOpening(options: {
             kept,
             limited,
             ...(fileBytes !== undefined && { sizeBytes: fileBytes }),
-            ...(!isUntimed && {
-              readyMs: whole(at - startedAt),
-              ...(shownAt !== undefined && { shownMs: whole(shownAt - startedAt) }),
-            }),
+            ...(!isUntimed && { readyMs: whole(at - startedAt) }),
           },
           bytes && readOfficeFacts(app, bytes),
         );
         failedOpenings.delete(file);
+        if (lastProblems.get(file)?.step === "open") lastProblems.delete(file);
       }),
     failed: (reason: OfficeReason) =>
       safely(() => {
         if (isDone) return;
         finish({ outcome: "failed", reason });
-        failedOpenings.add(file);
-        remember(file, { app, step: "open", result: "failed", reason, shown: true, at: now() });
+        remember(failedOpenings, file, send);
+        remember(lastProblems, file, {
+          app,
+          step: "open",
+          result: "failed",
+          reason,
+          shown: true,
+          at: now(),
+          send,
+        });
       }),
     waits: () => {
       isUntimed = true;
@@ -232,9 +244,8 @@ interface Tally {
 }
 /** One stretch of use, from its first moment on screen until its summary. */
 interface Stretch {
+  readonly send: OfficeSend;
   readonly ref: string;
-  readonly continued: boolean;
-  isAnnounced: boolean;
   shownAt: number | undefined;
   visibleMs: number;
   activeMs: number;
@@ -258,30 +269,33 @@ const quit = (event: Event) => {
 
 /** One open editor. It makes one summary for each stretch of use in it. */
 export class OfficeSession {
-  readonly #send: OfficeSend;
+  readonly #consent: OfficeConsent;
   readonly #app: OfficeApp;
   readonly #file: string;
   #facts: OfficeFacts | undefined;
   #stretch: Stretch | undefined;
-  #hasEnded = false;
+  /** The one before, for a problem that comes after its summary. */
+  #ended: Stretch | undefined;
   #isClosed = false;
   #isShown = false;
   #via: OfficeVia = "page";
+  /** What they last touched was in this editor, so a menu that is open now is its own. */
+  #isHere = false;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #leaving: OfficeEnding | undefined;
   readonly #typing = typingDelay();
-  readonly #stop: Array<() => void> = [];
+  readonly #stop = new Set<() => void>();
 
   constructor(options: {
-    readonly send: OfficeSend;
+    readonly consent: OfficeConsent;
     readonly app: OfficeApp;
     readonly file: string;
     readonly bytes?: ArrayBuffer | Uint8Array | undefined;
   }) {
-    this.#send = options.send;
+    this.#consent = options.consent;
     this.#app = options.app;
     this.#file = options.file;
-    if (options.bytes)
+    if (options.bytes && options.consent() !== undefined)
       void readOfficeFacts(options.app, options.bytes).then((facts) => {
         this.#facts = facts;
       });
@@ -296,42 +310,54 @@ export class OfficeSession {
   watch(root: Element): () => void {
     const page = root.ownerDocument;
     const inside = (target: EventTarget | null) => target instanceof Node && root.contains(target);
-    const input = (event: Event) => {
-      const { target } = event;
-      const element = target instanceof Element ? target : null;
-      // A menu opens outside the editor's own element.
-      if (element?.closest('[role="menu"], [role="menubar"]')) this.#via = "menu";
-      else if (!inside(target)) return;
-      else if (event.type === "keydown") {
-        this.#via = "keyboard";
-        this.#typing.key(event as KeyboardEvent);
-      } else
-        this.#via = element?.closest('button, select, input, [role="toolbar"], [role="combobox"]')
-          ? "toolbar"
-          : "page";
-      this.#present(true);
-    };
+    const input = (event: Event) =>
+      safely(() => {
+        const element = event.target instanceof Element ? event.target : null;
+        // A menu opens outside the editor's own element.
+        if (element?.closest('[role="menu"], [role="menubar"]') && !inside(element)) {
+          if (!this.#isHere) return;
+          this.#via = "menu";
+        } else {
+          this.#isHere = inside(element);
+          if (!this.#isHere) return;
+          if (element!.closest('[role="menu"], [role="menubar"]')) this.#via = "menu";
+          else if (event.type === "keydown") {
+            this.#via = "keyboard";
+            this.#typing.key(event as KeyboardEvent);
+          } else
+            this.#via = element!.closest(
+              'button, select, input, [role="toolbar"], [role="combobox"]',
+            )
+              ? "toolbar"
+              : "page";
+        }
+        this.#present(true);
+      });
     const scroll = (event: Event) => {
-      if (inside(event.target)) this.#present(false);
+      if (inside(event.target)) safely(() => this.#present(false));
     };
     // Back at the window is not back at work: after a session ended, that takes a key or a click.
     const visibility = () => {
-      if (this.#stretch !== undefined || !this.#hasEnded) this.show(this.#isShown);
+      if (this.#stretch !== undefined || this.#ended === undefined) this.show(this.#isShown);
     };
     const passive = { capture: true, passive: true } as const;
-    page.addEventListener("keydown", input, passive);
-    page.addEventListener("pointerdown", input, passive);
-    page.addEventListener("wheel", scroll, passive);
-    page.addEventListener("visibilitychange", visibility);
-    const stopTyping = this.#typing.watch();
+    let stopTyping = nothing;
     const stop = () => {
+      this.#stop.delete(stop);
       page.removeEventListener("keydown", input, passive);
       page.removeEventListener("pointerdown", input, passive);
       page.removeEventListener("wheel", scroll, passive);
       page.removeEventListener("visibilitychange", visibility);
-      stopTyping();
+      safely(stopTyping);
     };
-    this.#stop.push(stop);
+    this.#stop.add(stop);
+    page.addEventListener("keydown", input, passive);
+    page.addEventListener("pointerdown", input, passive);
+    page.addEventListener("wheel", scroll, passive);
+    page.addEventListener("visibilitychange", visibility);
+    safely(() => {
+      stopTyping = this.#typing.watch();
+    });
     return stop;
   }
 
@@ -362,7 +388,8 @@ export class OfficeSession {
       if (action === "type") {
         const goesOn = at - stretch.typedAt < TYPING_RUN_MS;
         stretch.typedAt = at;
-        if (goesOn) return;
+        // What was put right is, also in the middle of a run.
+        if (goesOn) return this.#recovered(stretch, "edit", action);
       } else stretch.typedAt = -Infinity;
       const key = `${action} ${via}`;
       const known = stretch.actions.get(key);
@@ -377,7 +404,8 @@ export class OfficeSession {
   /** A step worked: the file was saved, a draft came back, a slide was drawn. */
   worked(step: Exclude<OfficeSessionStep, "edit">, ms?: number) {
     safely(() => {
-      const stretch = this.#stretch ?? this.#begin();
+      // It can come of itself, behind a session that is over. Nobody went on with it for that.
+      const stretch = this.#stretch;
       if (stretch === undefined) return;
       this.#worked(stretch, step);
       if (step === "save" && ms !== undefined && stretch.saves.length < 500)
@@ -387,22 +415,30 @@ export class OfficeSession {
 
   problem(problem: OfficeProblem) {
     safely(() => {
-      const stretch = this.#stretch ?? this.#begin();
-      if (stretch === undefined) return;
       const { step, result, reason, action, shown } = problem;
-      // Nobody tried what was never offered, so it is no part of the rate.
-      if (result !== "withheld") {
+      const isTried = result !== "withheld";
+      // Only an edit is something they do. The rest can come of itself, after the summary.
+      const stretch = this.#stretch ?? (step === "edit" && isTried ? this.#begin() : this.#ended);
+      if (stretch === undefined) return;
+      // Nobody tried what was never offered, so it is no part of a rate and no reason to leave.
+      if (isTried) {
         this.#tally(stretch, step).problems += 1;
         const key = `${step} ${action ?? ""}`;
         stretch.open.set(key, (stretch.open.get(key) ?? 0) + 1);
+        const { send, ref: sessionRef } = stretch;
+        remember(lastProblems, this.#file, {
+          ...problem,
+          app: this.#app,
+          send,
+          sessionRef,
+          at: now(),
+        });
       }
-      const at = now();
-      remember(this.#file, { ...problem, app: this.#app, sessionRef: stretch.ref, at });
       const key = `${step} ${action} ${reason} ${result}`;
       const count = (stretch.sent.get(key) ?? 0) + 1;
       stretch.sent.set(key, count);
       if (count > SAME_PROBLEM_EVENTS) return;
-      this.#send("office.problem", {
+      stretch.send("office.problem", {
         app: this.#app,
         surface: "editor",
         sessionRef: stretch.ref,
@@ -432,7 +468,7 @@ export class OfficeSession {
   close(by: OfficeEnding = "closed") {
     this.pause(by);
     this.#isClosed = true;
-    for (const stop of this.#stop.splice(0)) safely(stop);
+    for (const stop of this.#stop) stop();
     live.delete(this);
     if (live.size > 0) return;
     window.removeEventListener("pagehide", quit);
@@ -440,15 +476,15 @@ export class OfficeSession {
   }
 
   #begin(): Stretch | undefined {
-    if (this.#isClosed) return undefined;
+    const send = this.#isClosed ? undefined : this.#consent();
+    if (send === undefined) return undefined;
     const at = now();
     const isVisible = this.#isShown && document.visibilityState !== "hidden";
     const stretch: Stretch = {
+      send,
       ref: Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) =>
         byte.toString(16).padStart(2, "0"),
       ).join(""),
-      continued: this.#hasEnded,
-      isAnnounced: false,
       shownAt: isVisible ? at : undefined,
       visibleMs: 0,
       activeMs: 0,
@@ -463,16 +499,13 @@ export class OfficeSession {
       saves: [],
     };
     this.#stretch = stretch;
-    this.#announce(stretch);
-    this.#wait(IDLE_MS);
-    return stretch;
-  }
-  #announce(stretch: Stretch) {
-    stretch.isAnnounced ||= this.#send("office.session.started", {
+    send("office.session.started", {
       app: this.#app,
       sessionRef: stretch.ref,
-      continued: stretch.continued,
+      continued: this.#ended !== undefined,
     });
+    this.#wait(IDLE_MS);
+    return stretch;
   }
   /** One timer, set again only when it runs out: a key costs none. */
   #wait(ms: number) {
@@ -483,7 +516,6 @@ export class OfficeSession {
           const stretch = this.#stretch;
           if (stretch === undefined) return;
           if (this.#leaving !== undefined) return this.#end(this.#leaving);
-          this.#announce(stretch);
           const left = stretch.presentAt + IDLE_MS - now();
           if (left > 0) this.#wait(left);
           else this.#end(stretch.shownAt === undefined ? "hidden" : "idle");
@@ -513,11 +545,14 @@ export class OfficeSession {
   #worked(stretch: Stretch, step: OfficeSessionStep, action?: OfficeAction) {
     const tally = this.#tally(stretch, step);
     tally.ok += 1;
+    this.#recovered(stretch, step, action);
+  }
+  #recovered(stretch: Stretch, step: OfficeSessionStep, action?: OfficeAction) {
     const key = `${step} ${action ?? ""}`;
     const before = stretch.open.get(key);
     if (before !== undefined) {
       stretch.open.delete(key);
-      tally.recovered += before;
+      this.#tally(stretch, step).recovered += before;
       const last = lastProblems.get(this.#file);
       if (last?.step === step && last.action === action) lastProblems.delete(this.#file);
     }
@@ -527,10 +562,9 @@ export class OfficeSession {
     if (stretch === undefined) return;
     this.#stretch = undefined;
     this.#leaving = undefined;
-    this.#hasEnded = true;
+    this.#ended = stretch;
     clearTimeout(this.#timer);
     this.#rest(stretch);
-    this.#announce(stretch);
     const actions = [...stretch.actions.values()];
     const steps = OFFICE_SESSION_STEPS.flatMap((step) => {
       const tally = stretch.steps.get(step);
@@ -544,7 +578,7 @@ export class OfficeSession {
       ] as const;
     });
     const saves = stretch.saves.toSorted((a, b) => a - b);
-    this.#send("office.session.ended", {
+    stretch.send("office.session.ended", {
       app: this.#app,
       sessionRef: stretch.ref,
       endedBy: by,
@@ -570,8 +604,9 @@ export class OfficeSession {
 /** One file open in an editor: the opening, and then the session in it. */
 export class OfficeEditing {
   readonly #app: OfficeApp;
-  readonly #send: OfficeSend;
+  readonly #consent: OfficeConsent;
   readonly #file: string;
+  #hasFailed = false;
   #opening: OfficeOpening | undefined;
   #session: OfficeSession | undefined;
   #isShown = true;
@@ -582,37 +617,44 @@ export class OfficeEditing {
     environmentId: EnvironmentId,
     cwd: string,
     path: string,
-    send: OfficeSend = officeSender(environmentId),
+    consent: OfficeConsent = officeConsent(environmentId),
   ) {
     this.#app = app;
-    this.#send = send;
+    this.#consent = consent;
     this.#file = officeFileKey(environmentId, cwd, path);
   }
 
-  /** The file was asked for. `isTimed` is false for a try that nobody saw begin. */
-  open(isTimed = true) {
+  /** The file was asked for. */
+  open() {
     this.#ending = "closed";
+    this.#hasFailed = false;
     safely(() => {
       this.#opening = officeOpening({
-        send: this.#send,
+        consent: this.#consent,
         app: this.#app,
         surface: "editor",
         file: this.#file,
         editing: "on",
       });
-      if (!isTimed) this.#opening.waits();
     });
   }
-  shown() {
-    this.#opening?.shown();
+  /** After a failure what comes next is of another try, which nobody saw begin. */
+  #again() {
+    if (!this.#hasFailed) return;
+    this.open();
+    this.#opening?.waits();
+  }
+  get isReady() {
+    return this.#session !== undefined;
   }
   /** The document is there and takes edits. */
   ready(bytes: ArrayBuffer | Uint8Array) {
     if (this.#session) return;
     safely(() => {
+      this.#again();
       this.#opening?.ready({ bytes });
       this.#session = new OfficeSession({
-        send: this.#send,
+        consent: this.#consent,
         app: this.#app,
         file: this.#file,
         bytes,
@@ -620,8 +662,12 @@ export class OfficeEditing {
       this.#session.show(this.#isShown);
     });
   }
+  /** It did not open. Once it is open this says nothing. */
   failed(reason: OfficeReason) {
+    if (this.#session) return;
+    this.#again();
     this.#opening?.failed(reason);
+    this.#hasFailed = true;
   }
   show(isShown: boolean) {
     this.#isShown = isShown;
@@ -630,7 +676,7 @@ export class OfficeEditing {
   }
   /** Once `ready`: listens to where in the editor the person works. */
   watch(root: Element): () => void {
-    return this.#session?.watch(root) ?? (() => {});
+    return this.#session?.watch(root) ?? nothing;
   }
   did(action: OfficeAction, via?: OfficeVia) {
     this.#session?.did(action, via);
@@ -642,7 +688,7 @@ export class OfficeEditing {
     this.#session?.problem(problem);
   }
   gaveUp(how: OfficeGiveUp) {
-    officeGaveUp(this.#send, this.#file, how);
+    officeGaveUp(this.#file, how);
   }
   /** They chose the reader. The editor closes for that, or stays hidden for when they return. */
   toReader() {
@@ -665,6 +711,5 @@ export function officeLeftFor(
   path: string,
   how: OfficeGiveUp,
 ) {
-  const file = officeFileKey(environmentId, cwd, path);
-  if (lastProblems.has(file)) officeGaveUp(officeSender(environmentId), file, how);
+  officeGaveUp(officeFileKey(environmentId, cwd, path), how);
 }

@@ -25,6 +25,7 @@ export const OfficeProblem = Schema.Literals([
   "not-written",
   "check-failed",
   "draft-unreadable",
+  "other",
 ]);
 export type OfficeProblem = typeof OfficeProblem.Type;
 

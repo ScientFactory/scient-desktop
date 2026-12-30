@@ -1733,7 +1733,6 @@ function officeProperties(name: string, input: Readonly<Record<string, unknown>>
         ...optionalClosed(input, "switch", OFFICE_SWITCHES),
         ...optionalProperties(input, {
           readyMs: "count",
-          shownMs: "count",
           waitedMs: "count",
           kept: "boolean",
           limited: "boolean",

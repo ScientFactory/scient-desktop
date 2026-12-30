@@ -2,7 +2,7 @@ import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { IDLE_MS, OfficeEditing, type OfficeSend } from "./officeAnalytics";
+import { IDLE_MS, type OfficeConsent, OfficeEditing, type OfficeSend } from "./officeAnalytics";
 
 const sent = {
   may: true,
@@ -11,9 +11,9 @@ const sent = {
 };
 const send: OfficeSend = (name, properties) => {
   if (sent.isBroken) throw new Error("analytics is broken");
-  if (sent.may) sent.events.push({ name, properties });
-  return sent.may;
+  sent.events.push({ name, properties });
 };
+const consent: OfficeConsent = () => (sent.may ? send : undefined);
 const secret = "SECRET-NAME";
 /** Another file in each test: the recorder remembers a problem with a file for a while. */
 let folder = 0;
@@ -23,7 +23,7 @@ const editing = () => {
     EnvironmentId.make("e"),
     `/${secret}${folder}`,
     `${secret}.pptx`,
-    send,
+    consent,
   );
   one.open();
   return one;
@@ -200,29 +200,82 @@ it("tells a failed opening from the later one that worked, outside any session",
   );
 });
 
-it("asks again when it may not send yet, and never disturbs the editor when it breaks", () => {
+it("keeps nothing from before it may record, and never disturbs the editor when it breaks", () => {
   sent.may = false;
-  const off = editing();
-  off.ready(new Uint8Array(1));
-  off.did("bold", "menu");
-  off.problem(refusal);
-  expect(sent.events).toEqual([]);
-  // The client knows by now that it may. The session still has its start.
+  const deck = editing();
+  deck.ready(new Uint8Array(1));
+  deck.did("bold", "menu");
+  deck.problem(refusal);
   sent.may = true;
-  off.close();
-  expect(sent.events.map(({ name }) => name)).toEqual([
-    "office.session.started",
-    "office.session.ended",
-  ]);
+  deck.gaveUp("copy");
+  deck.close();
+  expect(sent.events).toEqual([]);
+  // What they do once it may is a session from there on.
+  sent.may = false;
+  const later = editing();
+  later.ready(new Uint8Array(1));
+  later.did("bold", "menu");
+  sent.may = true;
+  later.did("italic", "menu");
+  later.close();
+  expect(received("office.session.ended")).toMatchObject([{ actions: ["italic"], editOk: 1 }]);
+  expect(received("office.opened")).toEqual([]);
   Object.assign(sent, { may: true, isBroken: true });
+  vi.stubGlobal(
+    "PerformanceObserver",
+    class {
+      static supportedEntryTypes = ["event"];
+      observe() {
+        throw new Error("no observer");
+      }
+    },
+  );
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const listening = [vi.spyOn(page, "addEventListener"), vi.spyOn(page, "removeEventListener")];
   const broken = editing();
   expect(() => {
     broken.ready(new Uint8Array(1));
+    broken.watch({ ownerDocument: page } as unknown as Element);
     broken.did("bold", "menu");
     broken.problem(refusal);
     broken.toReader();
     broken.close();
   }).not.toThrow();
+  expect(listening[1]!.mock.calls.length).toBe(listening[0]!.mock.calls.length);
+  expect(listening[0]).toHaveBeenCalled();
+});
+
+it("lets what comes of itself neither start a session nor become a reason to leave", () => {
+  const deck = editing();
+  deck.ready(new Uint8Array(1));
+  deck.toReader();
+  deck.show(false);
+  vi.advanceTimersByTime(60_000);
+  deck.worked("save");
+  deck.problem({ step: "save", result: "failed", reason: "moved", shown: true });
+  vi.advanceTimersByTime(IDLE_MS + 1);
+  expect(received("office.session.started")).toHaveLength(1);
+  // The summary is gone, and the failure says which one it belongs to.
+  expect(received("office.problem")).toMatchObject([
+    { step: "save", sessionRef: received("office.session.ended")[0]!.sessionRef },
+  ]);
+  const other = editing();
+  other.ready(new Uint8Array(1));
+  other.problem({ ...refusal, result: "withheld", shown: false });
+  other.gaveUp("copy");
+  // Put right in the middle of a run of typing.
+  other.did("type", "keyboard");
+  other.problem({ ...refusal, action: "type" });
+  other.did("type", "keyboard");
+  other.toReader();
+  other.close();
+  expect(received("office.session.ended").at(-1)).toMatchObject({ editOk: 1, editRecovered: 1 });
+  const failed = editing();
+  failed.failed("engine");
+  failed.ready(new Uint8Array(1));
+  failed.toReader();
+  failed.close();
+  expect(received("office.gave_up").filter(({ step }) => step !== "save")).toEqual([]);
 });
 
 it("never passes on what identifies a file", async () => {

@@ -536,17 +536,23 @@ export class Hands<Place> {
   // ── commands ───────────────────────────────────────────────────────────────────────────
 
   /** Says what came of a command, once that is known. One that another one is made of says nothing. */
-  #tell(type: string, args: ReadonlyArray<unknown>, result: unknown) {
+  #tell(name: string, args: ReadonlyArray<unknown>, result: unknown) {
     const { onAct } = this.#options;
     if (onAct === undefined || this.#depth > 0) return;
-    const { ok, code } = (result ?? {}) as { readonly ok?: boolean; readonly code?: string };
-    const mark = (args[0] as Command | null)?.mark;
-    onAct({
-      type,
-      isDone: ok !== false,
-      ...(typeof mark === "string" && { mark }),
-      ...(ok === false && typeof code === "string" && { code }),
-    });
+    const command = args[0] as Command | null;
+    const type = name === "executeImageCommand" ? command!.type : name;
+    const mark = command?.mark;
+    const say = (is: unknown) => {
+      const { ok, code } = (is ?? {}) as { readonly ok?: boolean; readonly code?: string };
+      onAct({
+        type,
+        isDone: ok === true,
+        ...(typeof mark === "string" && { mark }),
+        ...(typeof code === "string" && { code }),
+      });
+    };
+    if (result instanceof Promise) void result.then(say, () => say(undefined));
+    else say(result);
   }
   #act(name: (typeof ACTS)[number], raw: Run, args: ReadonlyArray<unknown>): unknown {
     const { turn, isOpen, place } = this.#options;

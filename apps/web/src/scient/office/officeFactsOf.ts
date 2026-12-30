@@ -38,7 +38,10 @@ const MARKS: Readonly<Record<OfficeApp, ReadonlyArray<readonly [RegExp, OfficeCo
     [/<w:(?:foot|end)noteReference /u, "notes"],
     [/<w:sdt>/u, "content-controls"],
     [/<w:(?:fldSimple|instrText)[ >]/u, "fields"],
-    [/ADDIN (?:ZOTERO|EN\.CITE|CSL_CITATION|Mendeley)|<w:citation\/>/u, "citations"],
+    [
+      /<w:(?:instrText(?: [^>]*)?>|fldSimple [^>]*w:instr=")\s*ADDIN (?:ZOTERO|EN\.CITE|CSL_CITATION|Mendeley)|<w:citation\/>/u,
+      "citations",
+    ],
     [/<m:oMath[ >]/u, "equations"],
     [/<w:documentProtection /u, "protected"],
   ],

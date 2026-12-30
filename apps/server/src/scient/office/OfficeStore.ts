@@ -228,18 +228,17 @@ export const makeOfficeStore = Effect.gen(function* () {
     ...(open.saveMs !== null && { saveMs: open.saveMs }),
   });
   const problemOf = ({ fileProblem, saveProblem, note, earlier }: OpenDocument) => {
-    const problem: Trouble | null =
-      fileProblem ??
-      saveProblem ??
-      (note === null ? null : { message: NOTES[note], code: "draft-unreadable" }) ??
-      (earlier === null
-        ? null
-        : {
-            message: `Edits made in an earlier version of Scient are not in this file. They are kept in ${earlier}.`,
-          });
-    if (problem === null) return {};
-    const { message, code } = problem;
-    return { saveProblem: message, ...(isOfficeProblem(code) && { problem: code }) };
+    const trouble = fileProblem ?? saveProblem;
+    if (trouble !== null) {
+      const { message, code } = trouble;
+      return { saveProblem: message, problem: isOfficeProblem(code) ? code : ("other" as const) };
+    }
+    if (note !== null) return { saveProblem: NOTES[note], problem: "draft-unreadable" as const };
+    return earlier === null
+      ? {}
+      : {
+          saveProblem: `Edits made in an earlier version of Scient are not in this file. They are kept in ${earlier}.`,
+        };
   };
   const tell = (open: OpenDocument, event: OfficeEvent, except?: Client) => {
     for (const client of open.clients)

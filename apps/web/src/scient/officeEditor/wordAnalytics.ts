@@ -3,7 +3,7 @@ import type { OfficeAction, OfficeReason } from "@scientfactory/analytics/office
 import type { Acted, Blocked, WordView } from "@scientfactory/scient-office/session";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-import { OfficeEditing, type OfficeSend } from "../office/officeAnalytics";
+import { type OfficeConsent, OfficeEditing, safely } from "../office/officeAnalytics";
 
 /** Commands that only change what is on the screen. */
 const VIEWS =
@@ -150,7 +150,8 @@ const listed = (reasons: ReadonlyArray<OfficeReason>, code: string | undefined):
 export class WordAnalytics {
   readonly #editing: OfficeEditing;
   #before: WordView | undefined;
-  #hasFailed = false;
+  /** An edit made here is not in the file yet, as far as this editor knows. */
+  #isUnsaved = false;
   /** An edit that was refused just now, until it is known which command that was. */
   #blocked: OfficeReason | undefined;
   /** What a key, the clipboard or the mouse is about to do. */
@@ -158,18 +159,23 @@ export class WordAnalytics {
   /** What just changed the document, until it is known whether a command did. */
   #edited: OfficeAction | undefined;
 
-  constructor(environmentId: EnvironmentId, cwd: string, path: string, send?: OfficeSend) {
-    this.#editing = new OfficeEditing("word", environmentId, cwd, path, send);
+  constructor(environmentId: EnvironmentId, cwd: string, path: string, consent?: OfficeConsent) {
+    this.#editing = new OfficeEditing("word", environmentId, cwd, path, consent);
     this.#editing.open();
   }
 
   /** The pages are there and take what is typed. Returns how to stop listening to them. */
   ready(file: Uint8Array, root: Element): () => void {
     this.#editing.ready(file);
+    // What was wrong already is said once, now that there is a session.
+    const view = this.#before;
+    this.#before = undefined;
+    if (view !== undefined) this.see(view);
     const stop = this.#editing.watch(root);
-    const input = (event: Event) => {
-      this.#input = inputAction(event) ?? this.#input;
-    };
+    const input = (event: Event) =>
+      safely(() => {
+        this.#input = inputAction(event) ?? this.#input;
+      });
     const forget = () => {
       this.#input = undefined;
     };
@@ -184,26 +190,29 @@ export class WordAnalytics {
     };
   }
 
-  onAct = (acted: Acted) => {
-    const action = wordAction(acted);
-    // The change it made came first, and was not typed.
-    this.#edited = undefined;
-    this.#input = undefined;
-    const blocked = this.#blocked;
-    this.#blocked = undefined;
-    if (action === undefined) return;
-    if (acted.isDone) return this.#editing.did(action);
-    const reason = blocked ?? CODES[acted.code ?? ""] ?? "unsupported";
-    this.#editing.problem({
-      step: "edit",
-      result: "refused",
-      reason,
-      action,
-      shown: blocked !== undefined,
+  onAct = (acted: Acted) =>
+    safely(() => {
+      const action = wordAction(acted);
+      // The change it made came first, and was not typed.
+      this.#edited = undefined;
+      this.#input = undefined;
+      const blocked = this.#blocked;
+      this.#blocked = undefined;
+      if (action === undefined) return;
+      // The engine can say yes to what was then taken back.
+      if (acted.isDone && blocked === undefined) return this.#editing.did(action);
+      const reason = blocked ?? CODES[acted.code ?? ""] ?? "unsupported";
+      this.#editing.problem({
+        step: "edit",
+        result: "refused",
+        reason,
+        action,
+        shown: blocked !== undefined,
+      });
     });
-  };
   /** Keys, the clipboard and the mouse change the document without a command. */
   onEdit = () => {
+    this.#isUnsaved = true;
     const action = this.#input;
     if (action === undefined) return;
     if (action !== "type") this.#input = undefined;
@@ -228,18 +237,19 @@ export class WordAnalytics {
 
   /** What the document and its file have come to. */
   see(view: WordView) {
+    safely(() => this.#see(view));
+  }
+  #see(view: WordView) {
     const before = this.#before;
     this.#before = view;
     if (view.opened === null) {
-      if (view.problem !== null && view.problem !== before?.problem) {
-        this.#openAgain();
+      if (view.problem !== null && view.problem !== before?.problem)
         this.#editing.failed(listed(OPEN_REASONS, view.problemCode));
-        this.#hasFailed = true;
-      }
       return;
     }
-    this.#openAgain();
     const session = this.#editing;
+    // `ready` looks at it again.
+    if (!session.isReady) return;
     if (!view.isKept && before?.isKept !== false)
       session.problem({ step: "draft", result: "failed", reason: "storage-full", shown: true });
     if (view.isKept && before?.isKept === false) session.worked("draft");
@@ -247,25 +257,24 @@ export class WordAnalytics {
       session.problem({ step: "draft", result: "failed", reason: "draft-unreadable", shown: true });
     const [status, had] = [view.status, before?.status];
     if (status === null || status === had) return;
-    if (status.saved && had?.saved === false) session.worked("save", status.saveMs);
     if (status.notAdded > (had?.notAdded ?? 0))
       session.problem({ step: "merge", result: "failed", reason: "changed", shown: true });
-    if (status.saveProblem === undefined || status.problem === had?.problem) return;
-    const isDraft = status.problem === "draft-unreadable";
-    if (!isDraft && status.problem === undefined) return;
-    session.problem({
-      step: isDraft ? "draft" : "save",
-      result: "failed",
-      reason: isDraft ? "draft-unreadable" : listed(SAVE_REASONS, status.problem),
-      shown: true,
-    });
-  }
-
-  /** It goes on trying by itself. That is another opening once something comes of it. */
-  #openAgain() {
-    if (!this.#hasFailed) return;
-    this.#hasFailed = false;
-    this.#editing.open(false);
+    const { problem } = status;
+    if (problem === "draft-unreadable" && had?.problem !== problem)
+      session.problem({ step: "draft", result: "failed", reason: problem, shown: true });
+    // Everyone who has the document open hears of each save. It is theirs if they had edited, and
+    // not if an agent or another window did.
+    if (!this.#isUnsaved) return;
+    if (status.saved) {
+      if (had?.saved === false) session.worked("save", status.saveMs);
+      this.#isUnsaved = had?.saved !== false;
+    } else if (problem !== undefined && problem !== "draft-unreadable" && had?.problem !== problem)
+      session.problem({
+        step: "save",
+        result: "failed",
+        reason: listed(SAVE_REASONS, problem),
+        shown: true,
+      });
   }
 
   show(isShown: boolean) {

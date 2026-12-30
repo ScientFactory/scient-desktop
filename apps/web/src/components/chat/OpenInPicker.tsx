@@ -123,7 +123,7 @@ export const OpenInPicker = memo(function OpenInPicker({
       if (!opened) return false;
       markRemoteHintSeen();
       setPreferredEditor(editor);
-      onOpened?.(); // SCIENT-FORK
+      if (editor !== "file-manager") onOpened?.(); // SCIENT-FORK
       return true;
     }
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
@@ -139,7 +139,8 @@ export const OpenInPicker = memo(function OpenInPicker({
     setPreferredEditor(editor);
     // SCIENT-FORK:START
     const isOpened = (await result)._tag === "Success";
-    if (isOpened) onOpened?.();
+    // Showing it in its folder opens it nowhere.
+    if (isOpened && editor !== "file-manager") onOpened?.();
     return isOpened;
     // SCIENT-FORK:END
   };

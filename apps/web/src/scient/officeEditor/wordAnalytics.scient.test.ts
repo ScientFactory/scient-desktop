@@ -47,11 +47,9 @@ it("counts a refused command, a refused key and each trouble with the file once,
   vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
   const root = Object.assign(new EventTarget(), { ownerDocument: document, contains: () => false });
   const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
-  const send = (name: string, properties: Record<string, unknown>) => {
-    events.push({ name, properties });
-    return true;
-  };
-  const word = new WordAnalytics(EnvironmentId.make("e"), "/project", "a.docx", send);
+  const consent = () => (name: string, properties: Record<string, unknown>) =>
+    void events.push({ name, properties });
+  const word = new WordAnalytics(EnvironmentId.make("e"), "/project", "a.docx", consent);
   word.ready(new Uint8Array(1), root as unknown as Element);
   // Told in the middle of the command, which then says that it was not done.
   word.onBlocked({ why: "SECRET", isStale: true });
@@ -73,6 +71,9 @@ it("counts a refused command, a refused key and each trouble with the file once,
   };
   const behind = { saved: false, notAdded: 0 };
   const moved = { ...behind, saveProblem: "SECRET is gone", problem: "moved" };
+  // An agent's edit, or one in another window: not a save of this session.
+  for (const status of [view.status, behind, moved, view.status]) word.see({ ...view, status });
+  word.onEdit();
   for (const status of [
     view.status,
     behind,
@@ -109,11 +110,10 @@ it("counts a file that does not open once, and once more when a later try works"
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
   const opened: unknown[] = [];
-  const open = () =>
-    new WordAnalytics(EnvironmentId.make("e"), "/project", "b.docx", (name, properties) => {
-      if (name === "office.opened") opened.push([properties.outcome, properties.afterFailure]);
-      return true;
-    });
+  const send = (name: string, properties: Record<string, unknown>) => {
+    if (name === "office.opened") opened.push([properties.outcome, properties.afterFailure]);
+  };
+  const open = () => new WordAnalytics(EnvironmentId.make("e"), "/project", "b.docx", () => send);
   const view = { opened: null, problem: null } as WordView;
   const failed = { ...view, problem: "SECRET cannot be read" } as WordView;
   const given = open();

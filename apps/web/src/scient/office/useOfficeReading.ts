@@ -7,7 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 
-import { officeFileKey, type OfficeOpening, officeOpening, officeSender } from "./officeAnalytics";
+import { officeFileKey, type OfficeOpening, officeOpening, officeConsent } from "./officeAnalytics";
 import { OfficeFileContext } from "./officeQuote";
 
 const READERS = {
@@ -49,7 +49,7 @@ export function useOfficeReading(kind: string) {
             ? "on"
             : "off";
       opening.current = officeOpening({
-        send: officeSender(environmentId),
+        consent: officeConsent(environmentId),
         app: reader.app,
         surface: "reader",
         file:

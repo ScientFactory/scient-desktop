@@ -43,7 +43,7 @@ import { OfficeThumbnails } from "../OfficeThumbnails";
 import type { OfficeFile } from "../officeQuote";
 import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
 import { officeRevision } from "../officeRevision";
-import { OfficeEditing, type OfficeSend } from "../officeAnalytics";
+import { type OfficeConsent, OfficeEditing } from "../officeAnalytics";
 import { saveOfficeFile } from "../saveOfficeFile";
 import {
   openParts,
@@ -155,31 +155,13 @@ const SLIDE_ACTIONS = {
   later: "slide-move",
 } as const satisfies Record<SlideAction, OfficeAction>;
 
-/** Why the first object that is not offered for editing is not, in a closed word. */
-function whyNotEditable(
-  parts: Parts,
-  part: string,
-  objects: readonly { readonly id: number }[],
-): OfficeReason {
-  try {
-    const doc = read(parts, part);
-    for (const { id } of objects) {
-      const el = shape(doc, id);
-      if (el.localName !== "pic") shapeText(el);
-    }
-  } catch (cause) {
-    return slideReason(cause, "unsupported");
-  }
-  return "unsupported";
-}
-
 type Props = {
   file: Extract<OfficeFile, { path: string }>;
   source: ArrayBuffer;
   writable: boolean;
   renderDeck?: typeof preview;
   saveProject?: typeof saveOfficeFile;
-  sendAnalytics?: OfficeSend;
+  analyticsConsent?: OfficeConsent;
   onClose: (bytes?: ArrayBuffer) => void;
   /** Editing was turned off: go to the reader, and leave what is not saved as a draft. */
   retire?: boolean;
@@ -202,7 +184,8 @@ export default function PowerPointEditor(props: Props) {
   const [chosen, setChosen] = useState<Draft>();
   const { citeThread, cwd, path } = props.file;
   const [analytics] = useState(
-    () => new OfficeEditing("powerpoint", citeThread.environmentId, cwd, path, props.sendAnalytics),
+    () =>
+      new OfficeEditing("powerpoint", citeThread.environmentId, cwd, path, props.analyticsConsent),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- usage reports measure from the request for the editor until it is gone.
   useEffect(() => {
@@ -250,7 +233,12 @@ export default function PowerPointEditor(props: Props) {
         <p>
           <T>Editing is unavailable. Check that the deck is unsigned, unprotected and readable.</T>
         </p>
-        <Button onClick={() => props.onClose()}>
+        <Button
+          onClick={() => {
+            analytics.toReader();
+            props.onClose();
+          }}
+        >
           <T>Back to slides</T>
         </Button>
       </div>
@@ -382,10 +370,14 @@ function Editor({
     const d = owner.current;
     if (d?.pending && (await officeRevision(new Uint8Array(d.pending))) === disk) {
       if (signal.aborted) return;
-      if ((d.pendingId ?? d.id) === d.id) accept(d, d.pending, disk);
-      else {
+      if ((d.pendingId ?? d.id) === d.id) {
+        accept(d, d.pending, disk);
+        // It was in the file after all.
+        analytics.worked("save");
+      } else {
         const readBack = await openParts(d.pending);
         if (signal.aborted) return;
+        analytics.worked("save");
         setBase(readBack);
         setLatest(d.pending);
         setRevision(disk);
@@ -470,6 +462,7 @@ function Editor({
       })
       .catch(() => {
         if (!controller.signal.aborted) {
+          analytics.failed("engine");
           analytics.problem({ step: "draw", result: "failed", reason: "engine", shown: true });
           setPainted(undefined);
           setFailedSlide(slide);
@@ -640,11 +633,13 @@ function Editor({
       setWarning(gt`This object cannot be moved or resized safely.`);
     }
   }
-  const objects = (() => {
-    if (!part || !slide) return [];
+  /** With why the first one that is not offered for editing is not, in a closed word. */
+  const { objects, withheld } = (() => {
+    const none: never[] = [];
+    if (!part || !slide) return { objects: none, withheld: undefined };
     try {
       const doc = read(now.parts, part);
-      return (slide.objects ?? []).flatMap((box) => {
+      const all = (slide.objects ?? []).map((box) => {
         try {
           const el = shape(doc, box.id);
           const picture = el.localName === "pic";
@@ -656,8 +651,8 @@ function Editor({
           const props = el.getElementsByTagNameNS(A, "rPr")[0];
           const color =
             props && child(props, A, "solidFill")?.firstElementChild?.getAttribute("val");
-          return [
-            {
+          return {
+            object: {
               ...box,
               picture,
               dir,
@@ -668,30 +663,28 @@ function Editor({
               bold: props?.getAttribute("b") === "1",
               color: color && /^[0-9a-f]{6}$/i.test(color) ? "#" + color : "#142338",
             },
-          ];
-        } catch {
-          return [];
+            withheld: undefined,
+          };
+        } catch (cause) {
+          return { object: undefined, withheld: slideReason(cause, "unsupported") };
         }
       });
-    } catch {
-      return [];
+      return {
+        objects: all.flatMap(({ object }) => object ?? []),
+        withheld: all.find((one) => one.withheld)?.withheld,
+      };
+    } catch (cause) {
+      return { objects: none, withheld: slideReason(cause, "unsupported") };
     }
   })();
   const current = objects.find((o) => o.id === selected);
-  const { parts } = now;
-  const isHoldingBack = isReady && objects.length < (slide?.objects?.length ?? 0);
+  const heldBack = isReady ? withheld : undefined;
   // Objects that cannot be edited are not offered, and nothing says so.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells usage reports once for each slide shown, which no event of the person does.
   useEffect(() => {
-    if (isHoldingBack && part)
-      analytics.problem({
-        step: "edit",
-        result: "withheld",
-        reason: whyNotEditable(parts, part, slide?.objects ?? []),
-        shown: false,
-      });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each slide, not for each edit on it
-  }, [isHoldingBack, part, analytics]);
+    if (heldBack && part)
+      analytics.problem({ step: "edit", result: "withheld", reason: heldBack, shown: false });
+  }, [heldBack, part, analytics]);
   function replace(id: number, text: string, rtl?: boolean) {
     if (!part || loadingPicture) return;
     const action = rtl === undefined ? "type" : "text-direction";
@@ -761,11 +754,13 @@ function Editor({
         const disk = await readRevision(boundary.url, controller.signal);
         const earlier = await officeRevision(new Uint8Array(draft.pending));
         if (disk !== revision && disk !== earlier) {
+          notSaved("changed");
           await markConflict();
           return;
         }
         const earlierParts = await openParts(draft.pending);
         if (disk === earlier) {
+          analytics.worked("save");
           setBase(earlierParts);
           setLatest(draft.pending);
           setRevision(disk);
@@ -807,6 +802,7 @@ function Editor({
             setBase(inFlight.parts);
             setLatest(inFlight.bytes);
             setRevision(inFlight.digest);
+            analytics.worked("save");
             const current = owner.current;
             if (current)
               await persist({ ...withoutPending(current, inFlight.digest), id: randomUUID() });

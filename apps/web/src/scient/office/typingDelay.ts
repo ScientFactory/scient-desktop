@@ -9,7 +9,12 @@ const MOST_WAITING = 256;
 
 /** Two readings of one event's time can differ in their last digits. */
 const nameOf = (time: number) => Math.round(time * 10);
+/** In the document, and not in Find, a dialog or the toolbar. The editor plays some keys again. */
 const writes = (event: KeyboardEvent) =>
+  event.isTrusted &&
+  !(event.target as Element).closest(
+    'input, [role="search"], [role="dialog"], [role="toolbar"], [role="menu"]',
+  ) &&
   !event.ctrlKey &&
   !event.metaKey &&
   (event.key.length === 1 || ["Enter", "Backspace", "Delete"].includes(event.key));

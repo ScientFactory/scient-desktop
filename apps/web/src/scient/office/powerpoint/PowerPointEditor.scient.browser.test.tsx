@@ -889,6 +889,8 @@ it("closes the choice of drafts when editing is turned off, and keeps them", asy
 
 it("reports what was done, refused and not saved, and nothing the deck says or is called", async () => {
   const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
+  const consent = () => (name: string, properties: Record<string, unknown>) =>
+    void events.push({ name, properties });
   const secret = "SECRET-NAME";
   const doc = { ...file, cwd: `/${secret}`, path: `${secret}.pptx` };
   await using screen = await render(
@@ -897,10 +899,7 @@ it("reports what was done, refused and not saved, and nothing the deck says or i
         file={doc}
         source={await example(secret)}
         renderDeck={renderDeck}
-        sendAnalytics={(name, properties) => {
-          events.push({ name, properties });
-          return true;
-        }}
+        analyticsConsent={consent}
         writable
         onClose={() => {}}
       />
@@ -960,4 +959,42 @@ it("reports what was done, refused and not saved, and nothing the deck says or i
     { step: "save", result: "failed", reason: "unconfirmed", failureOwner: "unknown" },
   ]);
   expect(received.at(-2)).toMatchObject({ name: "office.gave_up", how: "reader", step: "save" });
+});
+
+it("reports a first slide that cannot be drawn as an opening that failed, and then the one that worked", async () => {
+  let isBroken = true;
+  const failingOnce: typeof preview = async (...args) => {
+    const view = await renderDeck(...args);
+    const paint = () => {
+      const was = isBroken;
+      isBroken = false;
+      return was ? Promise.reject(new Error("No bitmap")) : Promise.resolve();
+    };
+    return { ...view, opened: { ...view.opened, paint } };
+  };
+  const events: Array<[string, unknown]> = [];
+  const send = (name: string, { outcome, step }: Record<string, unknown>) =>
+    void events.push([name, outcome ?? step]);
+  await using screen = await render(
+    <PowerPointEditor
+      file={{ ...file, path: "First.pptx" }}
+      source={await example("First")}
+      renderDeck={failingOnce}
+      analyticsConsent={() => send}
+      writable
+      onClose={() => {}}
+    />,
+    { router: false },
+  );
+  await button("Retry slide").click();
+  await expect.element(button("Edit Title")).toBeEnabled();
+  await screen.unmount();
+  await vi.waitFor(() =>
+    expect(events.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
+      ["office.opened", "failed"],
+      ["office.opened", "ready"],
+      ["office.session.ended", undefined],
+      ["office.session.started", undefined],
+    ]),
+  );
 });

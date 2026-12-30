@@ -28,6 +28,9 @@ it("names what a file holds from closed words and never anything it says", () =>
     ]),
   });
   expect(word.contains).toHaveLength(5);
+  // Only the structure counts, not what someone wrote about it.
+  const about = "<w:p><w:t>How to remove ADDIN ZOTERO and macros from a file</w:t></w:p>";
+  expect(officeFactsOf("word", zip({ "word/document.xml": about })).contains).toEqual([]);
   const excel = officeFactsOf(
     "excel",
     zip({

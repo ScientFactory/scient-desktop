@@ -2110,11 +2110,9 @@ it("lets go of an editor that was left with only a draft, which is in storage", 
 
 it("tells usage reports how each edit was started, once, and nothing that was written", async () => {
   const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
-  const send = (name: string, properties: Record<string, unknown>) => {
-    events.push({ name, properties });
-    return true;
-  };
-  const analytics = new WordAnalytics(EnvironmentId.make("e"), "/SECRET", "SECRET.docx", send);
+  const consent = () => (name: string, properties: Record<string, unknown>) =>
+    void events.push({ name, properties });
+  const analytics = new WordAnalytics(EnvironmentId.make("e"), "/SECRET", "SECRET.docx", consent);
   const { screen, placeCaret } = await opened(
     { turn: 1 },
     BODY,
@@ -2143,7 +2141,8 @@ it("tells usage reports how each edit was started, once, and nothing that was wr
     actionCounts: [1, 1, 1, 1, 1],
     editOk: 5,
     editProblems: 0,
-    typedKeys: 7,
+    // The first key waited for the turn, so nothing timed it.
+    typedKeys: 6,
   });
   expect(JSON.stringify(events)).not.toContain("SECRET");
 });
