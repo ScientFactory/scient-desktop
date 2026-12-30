@@ -11,7 +11,7 @@ import { answerFor, eventFor, refusal, type Asker } from "./access.ts";
 import { makeBrowserExtensions } from "./BrowserExtensions.ts";
 import type { ChromeApi } from "./chromeApi.ts";
 import { openCrx } from "./crx.ts";
-import { installPackage, preparedManifest, removeFolder } from "./package.ts";
+import { installPackage, preparedManifest, refreshPageScript, removeFolder } from "./package.ts";
 import { grantsOf, mayHave } from "./permissions.ts";
 import { compareVersions, storeVersions } from "./store.ts";
 
@@ -485,6 +485,12 @@ it("opens only a package signed by the key it is named after, and unpacks it for
   expect(await NodeFSP.readFile(`${unpacked.folder}/popup.html`, "utf8")).toBe(
     '<!-- ours -->\n<!DOCTYPE html><script src="/scient-page.js"></script><html><script src=popup.js></script>',
   );
+  // One that an earlier Scient unpacked gets today's script before it runs again.
+  const pageScript = `${unpacked.folder}/scient-page.js`;
+  const today = await NodeFSP.readFile(pageScript, "utf8");
+  await NodeFSP.writeFile(pageScript, "an earlier script");
+  await refreshPageScript(unpacked.folder);
+  expect(await NodeFSP.readFile(pageScript, "utf8")).toBe(today);
   // A page with no doctype gets it at its start, behind a byte order mark, however it begins.
   const comments = `\uFEFF${"<!-- a -->".repeat(50_000)}<p>`;
   const odd = await installPackage(

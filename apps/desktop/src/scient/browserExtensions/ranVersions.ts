@@ -24,7 +24,9 @@ const read = (session: Place): Record<string, string> => {
 };
 const write = (session: Place, versions: Record<string, string>) => {
   const file = fileOf(session);
-  if (file) NodeFS.writeFileSync(file, JSON.stringify(versions), { mode: 0o600 });
+  if (!file) return;
+  NodeFS.writeFileSync(`${file}.new`, JSON.stringify(versions), { mode: 0o600 });
+  NodeFS.renameSync(`${file}.new`, file);
 };
 
 /** Whether this version is new to the session: added now, or put in place of another. */
@@ -35,6 +37,7 @@ export function newlyInstalled(session: Place, id: string, version: string): Ins
     ? { reason: "install" }
     : { reason: "update", previousVersion };
 }
+/** Once its worker has been told: one stopped before that hears it at the next start. */
 export const noteRan = (session: Place, id: string, version: string) =>
   write(session, { ...read(session), [id]: version });
 /** It was removed: adding it again installs it. */

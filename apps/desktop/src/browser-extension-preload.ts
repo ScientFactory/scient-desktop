@@ -79,6 +79,19 @@ if (ownPage && process.contextIsolated) {
         // Nobody is signed in to the browser itself: Chrome says so with empty fields.
         "identity.getProfileUserInfo": () => ({ email: "", id: "" }),
       };
+      /** `lastError` is there while the caller hears of it, and only then. */
+      const failing = (message: string, tell: () => void) => {
+        const { runtime } = chrome;
+        if (!runtime) return tell();
+        const before = Object.getOwnPropertyDescriptor(runtime, "lastError");
+        Object.defineProperty(runtime, "lastError", { value: { message }, configurable: true });
+        try {
+          tell();
+        } finally {
+          if (before) Object.defineProperty(runtime, "lastError", before);
+          else delete runtime.lastError;
+        }
+      };
       const settled = (_: unknown, done?: unknown) => {
         if (typeof done !== "function") return Promise.resolve();
         queueMicrotask(done as () => void);
@@ -96,7 +109,7 @@ if (ownPage && process.contextIsolated) {
           if (typeof done !== "function") return answer;
           void answer.then(
             (url) => (done as (url?: unknown) => void)(url),
-            () => (done as () => void)(),
+            () => failing("The user did not approve access.", done as () => void),
           );
         },
       };
@@ -155,8 +168,11 @@ if (ownPage && process.contextIsolated) {
       // Bitwarden turns on its menu in login fields, others add theirs or open a first page.
       if (chrome.runtime) {
         const waiting = new Set<(details: unknown) => void>();
+        const heard = new Set<(details: unknown) => void>();
         let news: unknown;
         const tell = (listener: (details: unknown) => void) => {
+          if (heard.has(listener) || !waiting.has(listener)) return;
+          heard.add(listener);
           try {
             listener(news);
           } catch (error) {
@@ -192,17 +208,6 @@ if (ownPage && process.contextIsolated) {
       const { runtime } = chrome;
       if (typeof runtime?.connectNative === "function") {
         const message = "Specified native messaging host not found.";
-        /** `lastError` is there while the caller hears of it, and only then. */
-        const failing = (tell: () => void) => {
-          const before = Object.getOwnPropertyDescriptor(runtime, "lastError");
-          Object.defineProperty(runtime, "lastError", { value: { message }, configurable: true });
-          try {
-            tell();
-          } finally {
-            if (before) Object.defineProperty(runtime, "lastError", before);
-            else delete runtime.lastError;
-          }
-        };
         runtime.connectNative = () => {
           const waiting = new Set<(port: object) => void>();
           let open = true;
@@ -229,7 +234,7 @@ if (ownPage && process.contextIsolated) {
             if (!open) return;
             open = false;
             for (const listener of Array.from(waiting))
-              failing(() => {
+              failing(message, () => {
                 try {
                   listener(port);
                 } catch (error) {
@@ -243,7 +248,7 @@ if (ownPage && process.contextIsolated) {
           const done = given.at(-1);
           if (typeof done !== "function") return Promise.reject(new Error(message));
           // oxlint-disable-next-line effecttsgo/global-timers -- An extension's page has no Effect.
-          setTimeout(() => failing(() => (done as () => void)()));
+          setTimeout(() => failing(message, () => (done as () => void)()));
         };
       }
       // The library's events throw when asked whether a listener is theirs (Zotero asks as it

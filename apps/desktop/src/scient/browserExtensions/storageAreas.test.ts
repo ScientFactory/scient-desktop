@@ -82,6 +82,11 @@ it("keeps what an extension moves from its synced settings to its local ones", a
   await local.clear(undefined);
   expect(await local.get(null)).toEqual({});
   expect(await sync.get(null)).toEqual({ theme: "dark" });
+  // Not waited for: a write after a clear stays whole.
+  await local.set({ a: 1 });
+  await Promise.all([local.clear(undefined), local.set({ a: 2, b: 2 })]);
+  expect(await local.get(null)).toEqual({ a: 2, b: 2 });
+  await local.clear(undefined);
   await local.set({ kept: 1 });
   await sync.clear(undefined);
   expect(await sync.get(null)).toEqual({});

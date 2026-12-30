@@ -88,8 +88,28 @@ export function separateStorageAreas(prefix: string): void {
     if (!storage || !local || done in local) continue;
     const own = <Name extends "get" | "set" | "remove" | "getBytesInUse">(name: Name): Method =>
       (local[name] as Method).bind(local);
-    const [get, set, remove] = [own("get"), own("set"), own("remove")];
-    const measure = local.getBytesInUse && own("getBytesInUse");
+    const [takeAll, drop] = [own("get"), own("remove")];
+    /** A clear reads the keys, then removes them: what is asked meanwhile comes after, as in Chrome. */
+    let clearing: Promise<unknown> | undefined;
+    const inOrder =
+      (call: Method): Method =>
+      (...given) =>
+        clearing ? clearing.then(() => call(...given)) : call(...given);
+    const [get, set, remove] = [inOrder(takeAll), inOrder(own("set")), inOrder(drop)];
+    const measure = local.getBytesInUse && inOrder(own("getBytesInUse"));
+    const clear = (sync: boolean) => {
+      const work = (clearing ?? Promise.resolve())
+        .then(() => takeAll(null))
+        .then((items) => drop(Object.keys(items as Items).filter((key) => synced(key) === sync)))
+        .then(() => undefined);
+      const mine = work
+        .catch(() => undefined)
+        .then(() => {
+          if (clearing === mine) clearing = undefined;
+        });
+      clearing = mine;
+      return work;
+    };
     const all = async (sync: boolean) => picked(await get(null), sync);
     const real = async (sync: boolean) =>
       Object.keys(await all(sync)).map((key) => (sync ? prefix + key : key));
@@ -101,13 +121,9 @@ export function separateStorageAreas(prefix: string): void {
           typeof keys === "function"
             ? ask(get, [null], keys, (items) => picked(items, sync))
             : ask(get, [name(keys ?? null)], back, (items) => picked(items, sync)),
-        clear: (back?: unknown) =>
-          answered(
-            real(sync)
-              .then((keys) => remove(keys))
-              .then(() => undefined),
-            back,
-          ),
+        set: (items: unknown, back?: unknown) => ask(set, [name(items)], back),
+        remove: (keys: unknown, back?: unknown) => ask(remove, [name(keys)], back),
+        clear: (back?: unknown) => answered(clear(sync), back),
         getKeys: (back?: unknown) => answered(all(sync).then(Object.keys), back),
         ...(measure && {
           getBytesInUse: (keys?: unknown, back?: unknown) => {
@@ -154,8 +170,6 @@ export function separateStorageAreas(prefix: string): void {
       MAX_WRITE_OPERATIONS_PER_HOUR: 1800,
       MAX_WRITE_OPERATIONS_PER_MINUTE: 120,
       ...area(true),
-      set: (items: unknown, back?: unknown) => ask(set, [prefixed(items)], back),
-      remove: (keys: unknown, back?: unknown) => ask(remove, [prefixed(keys)], back),
       setAccessLevel: (_: unknown, back?: unknown) => answered(Promise.resolve(), back),
       onChanged: changes(true) ?? never,
     });

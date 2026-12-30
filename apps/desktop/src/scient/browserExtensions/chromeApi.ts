@@ -136,6 +136,13 @@ const NEW_TAB_MS = 10_000;
 const POPUP_CLOSE_MS = 250;
 /** A popup not shown by then won't be; the next press opens a new one. */
 const POPUP_LOAD_MS = 3_000;
+/** What `chrome.identity.launchWebAuthFlow` takes. */
+interface SignIn {
+  readonly url?: string;
+  readonly interactive?: boolean;
+  readonly abortOnLoadForNonInteractive?: boolean;
+  readonly timeoutMsForNonInteractive?: number;
+}
 /** A sign-in without the person that has not come back by then won't. */
 const SILENT_SIGN_IN_MS = 60_000;
 /** An extension's own windows at once. A page that opens itself as it loads would never stop. */
@@ -307,6 +314,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     parent?.once("closed", close);
     window.once("closed", () => {
       ownWindows.delete(window);
+      windowDetails.delete(id);
       parent?.off("closed", close);
       router.broadcastEvent("windows.onRemoved", id);
     });
@@ -341,7 +349,12 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
    */
   const signIn = async (
     extension: Electron.Extension,
-    { url, interactive = false }: { url?: string; interactive?: boolean } = {},
+    {
+      url,
+      interactive = false,
+      abortOnLoadForNonInteractive = true,
+      timeoutMsForNonInteractive = SILENT_SIGN_IN_MS,
+    }: SignIn = {},
   ) => {
     if (typeof url !== "string" || !isWebPage(url)) throw new Error("The sign-in has no web page");
     const window = await openOwnWindow(extension, url, {
@@ -361,9 +374,11 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     page.on("will-navigate", arrive);
     window.once("closed", () => reject(new Error("The user did not approve access.")));
     const refuse = () => reject(new Error("User interaction required."));
-    if (!interactive) page.once("did-finish-load", refuse);
-    // oxlint-disable-next-line effecttsgo/global-timers -- The extension's call runs outside Effect.
-    const timer = interactive ? undefined : setTimeout(refuse, SILENT_SIGN_IN_MS);
+    if (!interactive && abortOnLoadForNonInteractive) page.once("did-finish-load", refuse);
+    const timer = interactive
+      ? undefined
+      : // oxlint-disable-next-line effecttsgo/global-timers -- The extension's call runs outside Effect.
+        setTimeout(refuse, Math.min(timeoutMsForNonInteractive, SILENT_SIGN_IN_MS));
     try {
       return await promise;
     } finally {
@@ -450,6 +465,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   // Answers come from the page as it is now. The cache stays the last state told to extensions,
   // which `tabs.onUpdated` compares against.
   const told = store.tabDetailsCache as Map<number, TabDetails>;
+  const windowDetails = store.windowDetailsCache as Map<number, unknown>;
   api.tabs.getTabDetails = (page) => {
     const before = told.get(page.id);
     const now = api.tabs.createTabDetails(page);
@@ -531,7 +547,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   });
 
   /** Added or updated by the load that is starting them, and not told yet. */
-  const installed = new Map<string, Installed>();
+  const installed = new Map<string, { readonly news: Installed; readonly version: string }>();
   const ownWindow = (id: number) => [...ownWindows.keys()].find((window) => window.id === id);
   const handlers: Record<string, Handler> = {
     "tabs.query": (event, query: WindowQuery & { url?: unknown; title?: unknown } = {}) => {
@@ -617,9 +633,15 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     "windows.remove": (_event, id: number) => ownWindow(id)?.destroy(),
     // Its worker asks once each time it starts, and is told once.
     "runtime.onInstalled": ({ extension }) => {
-      const news = installed.get(extension.id);
+      const found = installed.get(extension.id);
+      if (!found) return undefined;
       installed.delete(extension.id);
-      return news;
+      try {
+        noteRan(session, extension.id, found.version);
+      } catch (error) {
+        host.warn("An extension will hear again that it was installed", error);
+      }
+      return found.news;
     },
     "runtime.openOptionsPage": async ({ extension }) => {
       const { options_ui: ui, options_page: page } = extension.manifest as {
@@ -801,13 +823,10 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       // Known before it loads: its worker asks as it starts. A copy's folder is named by its version.
       const version = NodePath.basename(folder);
       const news = newlyInstalled(session, id, version);
-      if (news) installed.set(id, news);
+      if (news) installed.set(id, { news, version });
       try {
         const loaded = await session.extensions.loadExtension(folder);
-        if (loaded.id === id) {
-          if (news) noteRan(session, id, version);
-          return;
-        }
+        if (loaded.id === id) return;
         session.extensions.removeExtension(loaded.id);
         throw new Error("The package has another identity");
       } catch (error) {
@@ -819,6 +838,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     unload(id: string) {
       if (!session.extensions.getExtension(id)) return;
       closeOwn(id);
+      installed.delete(id);
       session.extensions.removeExtension(id);
       if (added().length === 0) end();
     },

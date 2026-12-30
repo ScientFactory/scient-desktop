@@ -83,6 +83,25 @@ export async function installedPackages(
   return found;
 }
 
+/**
+ * A copy unpacked by an earlier Scient has that one's page script; its workers get today's preload,
+ * and the two must agree on where settings are. Ours is the longest name of its kind.
+ */
+export async function refreshPageScript(folder: string) {
+  const has = (name: string) =>
+    NodeFSP.access(NodePath.join(folder, name)).then(
+      () => true,
+      () => false,
+    );
+  let name = "scient-page.js";
+  while (await has(`scient-${name}`)) name = `scient-${name}`;
+  if (!(await has(name))) return;
+  const file = NodePath.join(folder, name);
+  if ((await NodeFSP.readFile(file, "utf8")) === PAGE_SCRIPT) return;
+  await NodeFSP.writeFile(`${file}.new`, PAGE_SCRIPT);
+  await patiently(() => NodeFSP.rename(`${file}.new`, file));
+}
+
 export const deletePackage = (root: string, id: string) => removeFolder(NodePath.join(root, id));
 
 /** Every copy but the versions named: older ones, and what an interrupted unpacking left. */

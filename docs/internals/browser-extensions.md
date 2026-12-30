@@ -140,6 +140,9 @@ preload of Scient's runs:
 
 The store's own manifest is kept in `<version>.json` beside the copy.
 
+The page script of a copy is replaced by today's before the copy runs, so an update of Scient never
+leaves pages and workers with different ideas of where settings are.
+
 The page script also keeps an offscreen document from cameras and microphones. Electron answers
 such a page through a check written for Chrome apps, and stops the whole browser when it asks which
 devices there are. There the list is empty and the request is refused; the extension's other pages
@@ -160,8 +163,8 @@ In extension pages and workers the preload also:
   sends it to the extension's `chromiumapp.org` address, which is never loaded. Of `sidePanel`, the
   calls that only set it up do nothing and succeed;
 - tells a worker once that its extension was installed or updated (`runtime.onInstalled`), which
-  Electron never does. The version that last ran is kept beside the session's data
-  (`ranVersions.ts`);
+  Electron never does. The version it was told of is kept beside the session's data
+  (`ranVersions.ts`), so a worker stopped before it heard is told at the next start;
 - answers `connectNative` and `sendNativeMessage` as Chrome does when the desktop app is not there,
   and `chrome.privacy` with settings nobody can change. The library leaves both without an answer,
   and Bitwarden waits for them;

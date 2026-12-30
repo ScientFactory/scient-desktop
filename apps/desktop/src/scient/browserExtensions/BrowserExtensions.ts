@@ -11,6 +11,7 @@ import {
   deletePackage,
   installedPackages,
   installPackage,
+  refreshPageScript,
   removeFolder,
   type InstalledPackage,
 } from "./package.ts";
@@ -151,6 +152,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
       let failure: unknown = new Error("No copy of it is here");
       for (const each of found)
         try {
+          await refreshPageScript(each.folder);
           await api.load(id, each.folder);
           return each;
         } catch (error) {
