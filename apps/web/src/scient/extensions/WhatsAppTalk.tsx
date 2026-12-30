@@ -113,7 +113,9 @@ function TalkSetup({
   const [speed, setSpeed] = useState<"balanced" | "fast" | "default">("balanced");
   const [agentId, setAgentId] = useState("");
   const [groups, setGroups] = useState<readonly Choice[]>([]);
-  const [chat, setChat] = useState(talk.chat ?? "new");
+  // With a number of its own, Scient already has a private chat with the owner.
+  const direct = talk.number?.on === true;
+  const [chat, setChat] = useState(talk.chat ?? (direct ? "self" : "new"));
   const [anywhere, setAnywhere] = useState(!!talk.anywhere || !talk.enabled);
   const [notify, setNotify] = useState(!talk.enabled || talk.notify);
   const [code, setCode] = useState("");
@@ -241,10 +243,14 @@ function TalkSetup({
                   <UsersIcon className="size-4 shrink-0 text-muted-foreground" />
                   <div>
                     <p className="text-sm font-medium">
-                      <T>New Scient group</T>
+                      {direct ? <T>Your chat with Scient</T> : <T>New Scient group</T>}
                     </p>
                     <p className={hint}>
-                      <T>Starts with only you. Ask and get replies here.</T>
+                      {direct ? (
+                        <T>Write to Scient's number. No tag needed.</T>
+                      ) : (
+                        <T>Starts with only you. Ask and get replies here.</T>
+                      )}
                     </p>
                   </div>
                 </CardRow>
@@ -357,12 +363,14 @@ function TalkSetup({
                     onClick={() => setChat("self")}
                   >
                     <MessageCircleIcon />
-                    <T>Message Yourself</T>
+                    {direct ? <T>Your chat with Scient</T> : <T>Message Yourself</T>}
                     {self ? <CheckIcon className="ms-auto!" /> : null}
                   </Button>
                 </div>
                 <p className={hint}>
-                  {self ? (
+                  {self && direct ? (
+                    <T>Every message you send there goes to Scient.</T>
+                  ) : self ? (
                     <T>
                       Start with <code>@scient</code> or reply to a Scient message.
                     </T>
@@ -762,6 +770,7 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
   const shown = conversations.find((c) => c.chat === openChat);
   const first = talk?.threads.find((t) => t.id === talk.threadId);
   const group = talk?.chat !== "self";
+  const direct = talk?.number?.on === true;
   const chatName = home?.name ?? (group ? gt`WhatsApp group` : gt`Message Yourself`);
   const workspaces = [
     { id: "", name: first?.project ?? gt`WhatsApp` },
@@ -860,10 +869,17 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
                         <T>@scient anywhere</T>
                       </p>
                       <p className={hint}>
-                        <T>
-                          Scient answers in that chat from your number. Reply or follow up within 3
-                          minutes to continue.
-                        </T>
+                        {direct ? (
+                          <T>
+                            Scient answers from its own number where it's a member, and from yours
+                            elsewhere. Reply or follow up within 3 minutes to continue.
+                          </T>
+                        ) : (
+                          <T>
+                            Scient answers in that chat from your number. Reply or follow up within
+                            3 minutes to continue.
+                          </T>
+                        )}
                       </p>
                     </div>
                     <Switch
@@ -1026,6 +1042,13 @@ export function WhatsAppTalkSection({ environmentId }: { readonly environmentId:
                               Send a message, voice note, photo or file in your Scient group. If you
                               add people, they see answers and updates. Only you can ask, unless you
                               let others in the chat’s settings.
+                            </T>
+                          </p>
+                        ) : direct ? (
+                          <p>
+                            <T>
+                              Send a message, voice note, photo or file to Scient's number. Add it
+                              to a group and mention it there.
                             </T>
                           </p>
                         ) : (

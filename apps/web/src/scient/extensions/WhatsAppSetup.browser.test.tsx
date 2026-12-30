@@ -37,6 +37,7 @@ vi.mock("../../state/environments", async (importOriginal) => ({
 }));
 
 const statusAtom = Atom.make<WhatsAppStatus | null>(null).pipe(Atom.keepAlive);
+const scientAtom = Atom.make<WhatsAppStatus | null>(null).pipe(Atom.keepAlive);
 
 vi.mock("./whatsAppState", async () => {
   const { useAtomValue } = await import("@effect/atom-react");
@@ -49,7 +50,10 @@ vi.mock("./whatsAppState", async () => {
     run: promiseCommandRun((_registry: unknown, target: unknown) => submit(target)),
   });
   return {
-    useWhatsAppStatus: () => ({ status: useAtomValue(statusAtom), error: null }),
+    useWhatsAppStatus: (_environment: unknown, account?: "scient") => ({
+      status: useAtomValue(account ? scientAtom : statusAtom),
+      error: null,
+    }),
     startWhatsAppLink: command("start-link", mocks.startLink),
     cancelWhatsAppLink: command("cancel-link", mocks.cancelLink),
     unlinkWhatsApp: command("unlink", mocks.unlinkWhatsApp),
@@ -96,6 +100,8 @@ async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
   stack.defer(() => registry.dispose());
   const update = (state: WhatsAppLinkState) =>
     act(() => registry.set(statusAtom, { state, deviceName, platformSupported: true }));
+  const updateNumber = (state: WhatsAppLinkState) =>
+    act(() => registry.set(scientAtom, { state, deviceName, platformSupported: true }));
   try {
     await update(initial);
     const screen = stack.use(
@@ -106,7 +112,7 @@ async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
         { router: "/settings/extensions/item/account/whatsapp" },
       ),
     );
-    return { screen, update, [Symbol.asyncDispose]: () => stack.disposeAsync() };
+    return { screen, update, updateNumber, [Symbol.asyncDispose]: () => stack.disposeAsync() };
   } catch (error) {
     await stack.disposeAsync();
     throw error;
@@ -147,5 +153,42 @@ describe("WhatsApp setup", () => {
 
     await confirm.getByRole("button", { name: "Unlink", exact: true }).click();
     expect(mocks.unlinkWhatsApp).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
+  it("gives Scient its own number and confirms whose it is", async () => {
+    await using fixture = await setup(linked);
+    await fixture.updateNumber({ _tag: "Unlinked" });
+    const section = page.getByRole("region", { name: "Scient's own number" });
+    await section.getByRole("button", { name: "Set up" }).click();
+    const dialog = page.getByRole("dialog", { name: "Give Scient its own number" });
+    expect(mocks.startLink).not.toHaveBeenCalled();
+    await dialog.getByRole("button", { name: "Continue" }).click();
+    const scient = { environmentId, input: { account: "scient" } };
+    expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(scient);
+
+    const off = { enabled: false, notify: false, threads: [], chats: [] };
+    const confirm = "https://wa.me/15550102000?text=Connect";
+    mocks.talk.mockResolvedValue({
+      ...off,
+      number: { account: "+15550102000", on: false, confirm, problem: "same-number" },
+    });
+    await fixture.updateNumber({ ...linked, account: "+15550102000" });
+    await expect
+      .element(section.getByRole("img", { name: "Confirm the number" }))
+      .toBeInTheDocument();
+    await expect.element(section.getByText(/That came from Scient's own account/)).toBeVisible();
+
+    // The owner's message arrives: the page notices by itself.
+    const number = { account: "+15550102000", on: true, owner: account };
+    mocks.talk.mockResolvedValue({ ...off, number });
+    const answer = section.getByRole("switch", { name: "Answer from this number" });
+    await expect.element(answer, { timeout: 5000 }).toBeChecked();
+    mocks.talk.mockResolvedValue({ ...off, number: { ...number, on: false } });
+    await answer.click();
+    expect(mocks.talk).toHaveBeenCalledWith({
+      environmentId,
+      input: { action: "number", on: false },
+    });
+    await expect.element(section.getByText("Scient answers from your number.")).toBeVisible();
   });
 });

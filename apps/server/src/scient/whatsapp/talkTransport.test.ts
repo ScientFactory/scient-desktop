@@ -117,6 +117,7 @@ function fakeDeps(scenario: Scenario) {
             return { ok: false, error: `unexpected ${name}` } as const;
         }
       }),
+    sendTyping: () => Effect.void,
     doctor: Effect.sync(() => ({
       authenticated: true,
       session_revoked: false,

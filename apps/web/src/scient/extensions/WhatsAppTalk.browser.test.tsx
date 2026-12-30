@@ -331,6 +331,13 @@ describe("Talk to Scient", () => {
       chat: "lab@g.us",
       people: [{ jid: "1@lid", name: "Dana" }],
     });
+    // From everyone straight to some: the list shows, and nothing changes until a pick.
+    await page.getByRole("combobox", { name: "Who can ask" }).click();
+    await page.getByRole("option", { name: "Everyone in this chat" }).click();
+    await page.getByRole("combobox", { name: "Who can ask" }).click();
+    await page.getByRole("option", { name: "People you choose" }).click();
+    await dialog.getByText("Dana").click();
+    expect(calls().at(-1)).toMatchObject({ people: [{ name: "Dana" }] });
     await button("Done").click();
     await expect
       .element(section().getByText(/Paper.*Answers when it can help.*2 people can ask/))

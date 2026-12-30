@@ -33,7 +33,24 @@ const client = McpSchema.McpServerClient.of({
 });
 
 const calls: Array<{ readonly operation: string; readonly input: unknown }> = [];
+const scientAccount = {
+  status: Effect.succeed({
+    state: { _tag: "Linked", account: "+222", connection: "connected" },
+    deviceName: "x",
+    platformSupported: true,
+  }),
+  sendText: (input: unknown) => {
+    calls.push({ operation: "scient", input });
+    return Effect.succeed({ messageId: "S", to: "77@lid" });
+  },
+} as unknown as NonNullable<WhatsAppService["Service"]["scient"]>;
 const layerWhatsAppMock = Layer.mock(WhatsAppService)({
+  scient: scientAccount,
+  status: Effect.succeed({
+    state: { _tag: "Linked", account: "+111", connection: "connected" },
+    deviceName: "x",
+    platformSupported: true,
+  }),
   forward: (input) => {
     calls.push({ operation: "forward", input });
     return Effect.succeed({ messageId: "F", to: input.to });
@@ -288,6 +305,20 @@ it.effect("sends to one recipient only", () =>
       expect(refused).toBeInstanceOf(McpSchema.InvalidParams);
     }
     expect(calls).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("sends from the user's number unless told to use Scient's", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    yield* call("whatsapp_send", { to: "77@lid", text: "hi" });
+    const result = yield* call("whatsapp_send", { to: "77@lid", text: "hi", account: "scient" });
+    expect(calls.map((c) => c.operation)).toEqual(["sendText", "scient"]);
+    expect(result.structuredContent).toMatchObject({ messageId: "S", from: "+222" });
+    expect((yield* call("whatsapp_status", {})).structuredContent).toMatchObject({
+      account: "+111",
+      scient: { account: "+222" },
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 

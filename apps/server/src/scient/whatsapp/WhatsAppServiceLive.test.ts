@@ -331,6 +331,35 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
+  it.effect("links Scient's own number apart from the user's, with its owner in its store", () =>
+    withService(
+      {
+        "auth.stderr": event("connected"),
+        "doctor.stdout": LINKED_DOCTOR,
+        "sync.stderr": event("connected"),
+        "sync.hold": "",
+      },
+      {},
+      ({ storeDir }) =>
+        Effect.gen(function* () {
+          const service = yield* WhatsAppService;
+          const scient = service.scient!;
+          yield* scient.startLink;
+          yield* scient.changes.pipe(
+            Stream.filter(({ state }) => state._tag === "Linked"),
+            Stream.runHead,
+          );
+          expect((yield* service.status).state._tag).toBe("Unlinked");
+          expect(NodeFS.existsSync(storeDir)).toBe(false);
+          const owner = { jid: "111@s.whatsapp.net", also: ["9@lid"] };
+          yield* scient.setOwner(owner);
+          expect(yield* scient.owner).toEqual(owner);
+          yield* scient.unlink;
+          expect(yield* scient.owner).toBeUndefined();
+        }),
+    ),
+  );
+
   it.effect.each([
     { storeVersion: "1.0.0", kept: ["wacli.db"] },
     { storeVersion: "2.0.0", kept: undefined },

@@ -150,6 +150,8 @@ export const WhatsAppGroup = Schema.Struct({
 export type WhatsAppGroup = typeof WhatsAppGroup.Type;
 
 export const WhatsAppSendResult = Schema.Struct({
+  /** Scient's own number, as `+<digits>`, when it was sent from there. */
+  from: Schema.optional(Schema.String),
   /** WhatsApp accepted the message and gave it this id. Acceptance is not delivery. */
   messageId: NonEmptyText,
   to: NonEmptyText,
@@ -201,8 +203,13 @@ export const SCIENT_WHATSAPP_WS_METHODS = {
   whatsappUnlink: "whatsapp.unlink",
 } as const;
 
+/** Scient's own number, when the owner gave it one; the owner's WhatsApp when absent. */
+export const WhatsAppAccountInput = Schema.Struct({
+  account: Schema.optionalKey(Schema.Literal("scient")),
+});
+
 export const WsWhatsAppStatusRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappStatus, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
@@ -210,25 +217,25 @@ export const WsWhatsAppStatusRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappS
 /** The current status first, then every change. */
 export const WsWhatsAppSubscribeStatusRpc = Rpc.make(
   SCIENT_WHATSAPP_WS_METHODS.whatsappSubscribeStatus,
-  { payload: Schema.Struct({}), success: WhatsAppStatus, error: WhatsAppRpcError, stream: true },
+  { payload: WhatsAppAccountInput, success: WhatsAppStatus, error: WhatsAppRpcError, stream: true },
 );
 
 /** Start linking: QR codes and progress arrive through the status stream. Replaces a broken or removed link. */
 export const WsWhatsAppStartLinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappStartLink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
 
 export const WsWhatsAppCancelLinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappCancelLink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
 
 /** Log this device out of WhatsApp and delete Scient's local copy of the chats. */
 export const WsWhatsAppUnlinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappUnlink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
@@ -321,11 +328,28 @@ export const WhatsAppTalkCommand = Schema.Union([
     threadId: Schema.optionalKey(ThreadId),
     notify: Schema.Boolean,
   }),
+  /** Whether Scient answers from its own number wherever that number is in the chat. */
+  Schema.Struct({ action: Schema.Literal("number"), on: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("disable") }),
 ]);
 export type WhatsAppTalkCommand = typeof WhatsAppTalkCommand.Type;
 
+/** A WhatsApp number of Scient's own. */
+export const WhatsAppNumber = Schema.Struct({
+  /** `+<digits>`. */
+  account: NonEmptyText,
+  on: Schema.Boolean,
+  /** Whose number it is, once they confirmed it. */
+  owner: Schema.optionalKey(NonEmptyText),
+  /** Until then: a link that opens the owner's message to the number, ready to send. */
+  confirm: Schema.optionalKey(NonEmptyText),
+  /** The message came from Scient's own account, or from someone else's than the linked one. */
+  problem: Schema.optionalKey(Schema.Literals(["same-number", "other-number"])),
+});
+export type WhatsAppNumber = typeof WhatsAppNumber.Type;
+
 export const WhatsAppTalkStatus = Schema.Struct({
+  number: Schema.optionalKey(WhatsAppNumber),
   conversations: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

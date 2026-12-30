@@ -1,11 +1,15 @@
 import { useScientAnalyticsView } from "../analytics/client";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { WhatsAppFailureReason, WhatsAppStatus } from "@t3tools/contracts/scient/whatsapp";
+import type {
+  WhatsAppFailureReason,
+  WhatsAppNumber,
+  WhatsAppStatus,
+} from "@t3tools/contracts/scient/whatsapp";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import {
@@ -30,6 +34,7 @@ import {
 } from "../../components/ui/dialog";
 import { QRCodeSvg } from "../../components/ui/qr-code";
 import { Spinner } from "../../components/ui/spinner";
+import { Switch } from "../../components/ui/switch";
 import { useEnvironment, useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -39,6 +44,7 @@ import {
 } from "./accountServices";
 import {
   AboutCard,
+  CardRow,
   DetailHeader,
   DetailLayout,
   DetailSection,
@@ -60,6 +66,7 @@ import {
   useWhatsAppStatus,
 } from "./whatsAppState";
 import { WhatsAppTalkSection } from "./WhatsAppTalk";
+import { whatsAppTalk } from "./whatsAppTalkState";
 
 /**
  * The label of the machine running this environment's Scient server when it is not this
@@ -146,11 +153,71 @@ function RiskDialog({
   );
 }
 
+/** What it takes to give Scient a number, before its account is linked like any other. */
+function NumberDialog({
+  busy,
+  onLink,
+  onClose,
+}: {
+  readonly busy: boolean;
+  readonly onLink: () => void;
+  readonly onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup>
+        <DialogHeader>
+          <DialogTitle>
+            <T>Give Scient its own number</T>
+          </DialogTitle>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="grid gap-3 text-sm">
+            <ol className="grid list-decimal gap-2 ps-5">
+              <li>
+                <T>
+                  Get a number only for Scient: a SIM or eSIM that can receive a code. Internet
+                  numbers usually don't work.
+                </T>
+              </li>
+              <li>
+                <T>
+                  On your phone, open WhatsApp → Settings and tap Add account next to your name.
+                  Register the number and name it Scient.
+                </T>
+              </li>
+              <li>
+                <T>Stay in that account and continue here.</T>
+              </li>
+            </ol>
+            <p className="text-muted-foreground">
+              <T>
+                WhatsApp may restrict a new number that writes to many people. Let others write to
+                Scient first.
+              </T>
+            </p>
+          </div>
+        </DialogPanel>
+        <DialogFooter variant="bare">
+          <DialogClose render={<Button variant="outline" />}>
+            <T>Cancel</T>
+          </DialogClose>
+          <Button disabled={busy} onClick={onLink}>
+            <T>Continue</T>
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 function UnlinkDialog({
+  scients,
   disabled,
   onUnlink,
   onClose,
 }: {
+  readonly scients: boolean;
   readonly disabled: boolean;
   readonly onUnlink: () => void;
   readonly onClose: () => void;
@@ -160,10 +227,14 @@ function UnlinkDialog({
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            <T>Unlink WhatsApp?</T>
+            {scients ? <T>Unlink Scient's number?</T> : <T>Unlink WhatsApp?</T>}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            <T>This also deletes Scient's copy of your chats.</T>
+            {scients ? (
+              <T>Scient answers from your number again. Its copy of that account is deleted.</T>
+            ) : (
+              <T>This also deletes Scient's copy of your chats.</T>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -196,6 +267,7 @@ function useDeviceLink(
   environmentId: EnvironmentId,
   status: WhatsAppStatus | null,
   elsewhere: string | null,
+  account?: "scient",
 ) {
   const gt = useGT();
   const locale = useLocale();
@@ -215,7 +287,7 @@ function useDeviceLink(
     setDialog(null);
     setError(null);
     setPending(true);
-    const result = await command({ environmentId, input: {} });
+    const result = await command({ environmentId, input: account ? { account } : {} });
     setPending(false);
     setError(whatsAppFailureMessage(result, messages));
   };
@@ -236,9 +308,15 @@ function useDeviceLink(
   const unlinkDisabled = !canWrite || !canUnlink || pending;
 
   const actions = canLinkFromState ? (
-    <PrimaryAction icon={PlusIcon} disabled={linkDisabled} onClick={() => setDialog("risk")}>
-      {gt({ context: "verb, links WhatsApp to Scient" })`Link`}
-    </PrimaryAction>
+    account ? (
+      <Button size="sm" variant="outline" disabled={linkDisabled} onClick={() => setDialog("risk")}>
+        {state?._tag === "Unlinked" ? <T>Set up</T> : <T>Link again</T>}
+      </Button>
+    ) : (
+      <PrimaryAction icon={PlusIcon} disabled={linkDisabled} onClick={() => setDialog("risk")}>
+        {gt({ context: "verb, links WhatsApp to Scient" })`Link`}
+      </PrimaryAction>
+    )
   ) : canUnlinkFromState ? (
     <Button
       size="sm"
@@ -292,7 +370,14 @@ function useDeviceLink(
               <QRCodeSvg value={state.qr} size={208} marginSize={4} title={gt`WhatsApp code`} />
             </div>
             <p className="text-sm">
-              <T>Scan with your phone: WhatsApp → Settings → Linked devices → Link a device.</T>
+              {account ? (
+                <T>
+                  With Scient's account open on your phone: WhatsApp → Settings → Linked devices →
+                  Link a device.
+                </T>
+              ) : (
+                <T>Scan with your phone: WhatsApp → Settings → Linked devices → Link a device.</T>
+              )}
             </p>
             {cancelButton}
           </>
@@ -305,7 +390,7 @@ function useDeviceLink(
           </>
         );
       case "Linked":
-        return (
+        return account ? null : (
           <p className="text-sm">
             <T>
               Linked to <Var>{state.account}</Var>
@@ -328,7 +413,14 @@ function useDeviceLink(
       case "RemovedByPhone":
         return (
           <MutedLine>
-            <T>Your phone removed this link.</T>
+            {account ? (
+              <T>
+                WhatsApp removed this link. Open Scient's account on your phone at least every two
+                weeks.
+              </T>
+            ) : (
+              <T>Your phone removed this link.</T>
+            )}
           </MutedLine>
         );
       case "Failed":
@@ -354,7 +446,13 @@ function useDeviceLink(
             : gt`Offline`;
 
   const dialogs =
-    dialog === "risk" && canLinkFromState ? (
+    dialog === "risk" && canLinkFromState && account ? (
+      <NumberDialog
+        busy={linkDisabled}
+        onLink={() => void run(start)}
+        onClose={() => setDialog(null)}
+      />
+    ) : dialog === "risk" && canLinkFromState ? (
       <RiskDialog
         elsewhere={elsewhere}
         busy={linkDisabled}
@@ -363,6 +461,7 @@ function useDeviceLink(
       />
     ) : dialog === "unlink" && canUnlinkFromState ? (
       <UnlinkDialog
+        scients={account !== undefined}
         disabled={unlinkDisabled}
         onUnlink={() => void run(unlink)}
         onClose={() => setDialog(null)}
@@ -370,6 +469,124 @@ function useDeviceLink(
     ) : null;
 
   return { actions, body, connection, dialogs, error };
+}
+
+/** Scient's own number: link it, confirm whose it is, and choose whether Scient answers from it. */
+function ScientNumberSection({
+  environmentId,
+  onChanged,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** Which chat is the owner's private one may have changed. */
+  readonly onChanged: (number: WhatsAppNumber | null) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { status } = useWhatsAppStatus(environmentId, "scient");
+  const link = useDeviceLink(environmentId, status, null, "scient");
+  const allowed = useAtomValue(whatsAppTalk.permissionAtom(environmentId));
+  const send = useAtomCommand(whatsAppTalk, { reportFailure: false });
+  const [loaded, setNumber] = useState<WhatsAppNumber | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const linked = status?.state._tag === "Linked";
+  const number = linked ? loaded : null;
+  type Answer = Awaited<ReturnType<typeof send>>;
+  const receive = (result: Answer) => {
+    setError(whatsAppFailureMessage(result, messages));
+    if (result._tag !== "Success") return;
+    const next = result.value.number ?? null;
+    setNumber(next);
+    onChanged(next);
+  };
+  const received = useEffectEvent(receive);
+  const waiting = linked && !number?.owner;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server notices the owner's message; ask until it has
+  useEffect(() => {
+    if (!allowed || !linked) return;
+    const ask = () => void send({ environmentId, input: { action: "inspect" } }).then(received);
+    ask();
+    if (!waiting) return;
+    const timer = window.setInterval(ask, 3000);
+    return () => window.clearInterval(timer);
+  }, [allowed, linked, waiting, environmentId, send]);
+  const setOn = async (on: boolean) => {
+    setBusy(true);
+    receive(await send({ environmentId, input: { action: "number", on } }));
+    setBusy(false);
+  };
+  if (!status?.platformSupported) return null;
+  return (
+    <DetailSection title={gt`Scient's own number`} status={link.connection} action={link.actions}>
+      {link.body}
+      {status.state._tag === "Unlinked" ? (
+        <MutedLine>
+          <T>Optional. Scient answers as itself, and its messages notify you like anyone else's.</T>
+        </MutedLine>
+      ) : null}
+      {linked && number?.confirm ? (
+        <>
+          <div className="w-fit rounded-xl border bg-white p-2">
+            <QRCodeSvg
+              value={number.confirm}
+              size={208}
+              marginSize={4}
+              title={gt`Confirm the number`}
+            />
+          </div>
+          <p className="text-sm">
+            <T>
+              Last step. Switch back to your own account in WhatsApp, scan this with your phone's
+              camera and send the message.
+            </T>
+          </p>
+          {number.problem ? (
+            <Alert variant="warning">
+              <TriangleAlertIcon />
+              <AlertDescription>
+                {number.problem === "same-number" ? (
+                  <T>
+                    That came from Scient's own account. Switch to yours and scan the code again.
+                  </T>
+                ) : (
+                  <T>That came from another number. Send it from the WhatsApp linked above.</T>
+                )}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+        </>
+      ) : null}
+      {linked && number?.owner ? (
+        <div className="overflow-hidden rounded-xl border bg-card">
+          <CardRow>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">
+                <bdi>{number.account}</bdi>
+              </p>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {number.on ? (
+                  <T>
+                    Write to Scient here, no tag needed. It answers from this number in every chat
+                    it's in, and from yours elsewhere.
+                  </T>
+                ) : (
+                  <T>Scient answers from your number.</T>
+                )}
+              </p>
+            </div>
+            <Switch
+              aria-label={gt`Answer from this number`}
+              checked={number.on}
+              disabled={busy || !allowed}
+              onCheckedChange={(on) => void setOn(on)}
+            />
+          </CardRow>
+        </div>
+      ) : null}
+      <ActionError message={link.error ?? error} />
+      {link.dialogs}
+    </DetailSection>
+  );
 }
 
 /**
@@ -390,6 +607,9 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   const elsewhere = useElsewhereLabel(environmentId);
   const link = useDeviceLink(environmentId, status, elsewhere);
   const linked = status?.state._tag === "Linked" || status?.state._tag === "Restricted";
+  const scient = useWhatsAppStatus(canWrite ? environmentId : null, "scient").status?.state;
+  const [number, setNumber] = useState<WhatsAppNumber | null>(null);
+  const numberOn = scient?._tag === "Linked" && number?.on === true;
   const unavailable =
     status === null
       ? canWrite
@@ -420,8 +640,15 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
           {link.body}
         </DetailSection>
       ) : null}
-      {status?.state._tag === "Linked" ? (
-        <WhatsAppTalkSection key={environmentId} environmentId={environmentId} />
+      {canWrite && status ? (
+        <ScientNumberSection
+          key={environmentId}
+          environmentId={environmentId}
+          onChanged={setNumber}
+        />
+      ) : null}
+      {status?.state._tag === "Linked" || numberOn ? (
+        <WhatsAppTalkSection key={`${environmentId}:${numberOn}`} environmentId={environmentId} />
       ) : null}
       {link.dialogs}
       <Link

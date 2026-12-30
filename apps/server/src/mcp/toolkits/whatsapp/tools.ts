@@ -53,6 +53,12 @@ const Limit = (fallback: number, maximum: number) =>
 const Chat = Text.annotate({ description: "Chat JID, phone number or exact chat name." });
 const Time = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}/));
 
+const Account = Schema.optional(
+  Schema.Literals(["own", "scient"]).annotate({
+    description: "The user's own WhatsApp, unless scient: Scient's own number.",
+  }),
+);
+
 const ConnectionTool = Tool.make("whatsapp_connection", {
   description:
     "Which Scient thread answers in each WhatsApp chat. list: every connection and its settings. connect: from now on, requests in `chat` go to `threadId`, this thread when omitted, in any project; answers return to the chat. disconnect: back to the chat's earlier thread. update: change when Scient answers there, who may ask, or whether a thread follows the chat. Change only what the user asked for.",
@@ -61,7 +67,8 @@ const ConnectionTool = Tool.make("whatsapp_connection", {
     action: Schema.Literals(["list", "connect", "disconnect", "update"]),
     chat: Schema.optional(
       Text.annotate({
-        description: 'Chat JID from whatsapp_chats, or "self" for Message Yourself.',
+        description:
+          "Chat JID from whatsapp_chats, \"self\" for the user's private chat with Scient, or scient:<JID> for someone's chat with Scient's own number.",
       }),
     ),
     threadId: Schema.optional(ThreadId),
@@ -116,7 +123,7 @@ export const LIMITS = {
   contacts: { fallback: 10, maximum: 50 },
 } as const;
 
-export const WhatsAppToolStatus = Schema.Struct({
+const accountStatus = {
   linked: Schema.Boolean,
   state: Schema.Literals([
     "unlinked",
@@ -135,13 +142,18 @@ export const WhatsAppToolStatus = Schema.Struct({
   restrictedUntil: Schema.optional(Schema.String),
   /** What the agent should do or tell the user. */
   next: Schema.optional(Schema.String),
+};
+export const WhatsAppToolStatus = Schema.Struct({
+  ...accountStatus,
+  /** Scient's own number, when the user gave it one. */
+  scient: Schema.optional(Schema.Struct(accountStatus)),
 });
 export type WhatsAppToolStatus = typeof WhatsAppToolStatus.Type;
 
 const StatusTool = Tool.make("whatsapp_status", {
   description:
-    "Whether the user's WhatsApp is linked to Scient and connected. When it is not linked, ask the user to link it in Settings → Extensions → WhatsApp; never try to link it yourself.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+    "Whether the user's WhatsApp, and Scient's own number if it has one, is linked and connected. When it is not linked, ask the user to link it in Settings → Extensions → WhatsApp; never try to link it yourself.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget, account: Account }),
   success: WhatsAppToolStatus,
   failure: WhatsAppToolFailure,
   dependencies: readDependencies,
@@ -156,6 +168,7 @@ const ChatsTool = Tool.make("whatsapp_chats", {
   description: `List the user's WhatsApp chats, most recent first. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     query: Schema.optional(Text.annotate({ description: "Match chat names or numbers." })),
     unreadOnly: Schema.optional(Schema.Boolean),
     limit: Limit(LIMITS.chats.fallback, LIMITS.chats.maximum),
@@ -174,6 +187,7 @@ const MessagesTool = Tool.make("whatsapp_messages", {
   description: `Read stored WhatsApp messages, newest first. Use id for a reply or reaction target, or to check deletion. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     chat: Chat,
     id: Schema.optional(
       Text.annotate({ description: "Exact message ID. Use chat JID. Ignores paging." }),
@@ -199,6 +213,7 @@ const MessagesTool = Tool.make("whatsapp_messages", {
 
 const Target = {
   environmentId: OrchestratorMcpEnvironmentTarget,
+  account: Account,
   chat: Text.annotate({ description: "Chat JID from the message." }),
   id: Text.annotate({ description: "Message ID in that chat." }),
 };
@@ -206,7 +221,11 @@ const Target = {
 const HistoryTool = Tool.make("whatsapp_history", {
   description:
     "Ask the phone for one earlier batch of WhatsApp messages. Sync briefly pauses. Check whatsapp_messages with oldestFirst afterwards. received=false means requested but no response yet. Never assume the chat begins there.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget, chat: Target.chat }),
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
+    chat: Target.chat,
+  }),
   success: Schema.Struct({ chat: Schema.String, received: Schema.Boolean }),
   failure: WhatsAppToolFailure,
   dependencies: sendDependencies,
@@ -240,6 +259,7 @@ const SearchTool = Tool.make("whatsapp_search", {
   description: `Search WhatsApp messages by text. For “Poll: …” use whatsapp_poll. Use whatsapp_attachment for media. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     query: Text,
     chat: Schema.optional(Chat),
     limit: Limit(LIMITS.search.fallback, LIMITS.search.maximum),
@@ -258,6 +278,7 @@ const ContactsTool = Tool.make("whatsapp_contacts", {
   description: `Find WhatsApp contacts by name or number, for the JID whatsapp_send needs. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     query: Text,
     limit: Limit(LIMITS.contacts.fallback, LIMITS.contacts.maximum),
   }),
@@ -275,6 +296,7 @@ const GroupTool = Tool.make("whatsapp_group", {
   description: `Read one WhatsApp group: description, and every member's name, number and role. live=false means the list last saved here. ${OTHER_PEOPLES_CONTENT}`,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     chat: Text.annotate({ description: "Group JID, ending in @g.us." }),
   }),
   success: WhatsAppGroup,
@@ -323,6 +345,7 @@ const CreatePollTool = Tool.make("whatsapp_create_poll", {
     "Create a poll with 2–12 distinct options. maxChoices defaults to 1. " + ACTION_GUIDANCE,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     chat: Target.chat,
     question: Text,
     options: Schema.Array(Text).check(Schema.isMinLength(2), Schema.isMaxLength(12)),
@@ -379,6 +402,7 @@ const ChatStateTool = Tool.make("whatsapp_chat_state", {
     ACTION_GUIDANCE,
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     chat: Target.chat,
     action: ChatAction,
     muteHours: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
@@ -445,9 +469,10 @@ const FilePath = Schema.String.check(Schema.isNonEmpty());
 
 const SendTool = Tool.make("whatsapp_send", {
   description:
-    "Send one WhatsApp text, or files with an optional caption, from the user's account to one chat, the user's own included. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered; notSent lists files left out. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
+    "Send one WhatsApp text, or files with an optional caption, from the user's account, or Scient's own number, to one chat, the user's own included. Send only what the user asked to send, to the person they meant. Success means WhatsApp accepted it, not that it was delivered; notSent lists files left out. On first-message-from-phone, tell the user to send the first message from their phone. On send-uncertain, check the chat with whatsapp_messages before any retry.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    account: Account,
     // A JID or one phone number: names and lists of recipients do not match.
     to: Schema.String.check(
       Schema.isPattern(/^(?:[^\s@,;]+@[^\s@,;]+|\+?\d[\d ()-]{4,}\d)$/),

@@ -8,7 +8,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
+import { type WhatsAppAccount, WhatsAppService } from "../../../scient/whatsapp/WhatsAppService.ts";
 import { WhatsAppTalk } from "../../../scient/whatsapp/WhatsAppTalk.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -18,7 +18,10 @@ const LINK_IN_SETTINGS =
   "Ask the user to link WhatsApp in Settings → Extensions → WhatsApp; never try to link it yourself.";
 
 /** Never returns the QR code: only the user's phone may scan it. */
-export function summarizeStatus({ state, platformSupported }: WhatsAppStatus): WhatsAppToolStatus {
+export function summarizeStatus({
+  state,
+  platformSupported,
+}: WhatsAppStatus): Omit<WhatsAppToolStatus, "scient"> {
   switch (state._tag) {
     case "Unlinked":
       return {
@@ -84,21 +87,35 @@ const clamp = (
 const withCode = (error: WhatsAppToolError) =>
   new WhatsAppToolError({ code: error.code, message: `${error.code}: ${error.message}` });
 
-const requireWhatsApp = McpInvocationContext.requireMcpCapability("whatsapp").pipe(
-  Effect.andThen(WhatsAppService),
-);
+type Account = "own" | "scient" | undefined;
+/** The account a call names, else the user's own; Scient's number when only that one is linked. */
+const requireWhatsApp = Effect.fn("WhatsAppTools.account")(function* (account: Account) {
+  yield* McpInvocationContext.requireMcpCapability("whatsapp");
+  const whatsapp = yield* WhatsAppService;
+  const { scient } = whatsapp;
+  if (account === "own" || !scient) {
+    if (account !== "scient") return whatsapp;
+    return yield* new WhatsAppToolError({
+      code: "not-linked",
+      message: "Scient has no number of its own here.",
+    });
+  }
+  if (account === "scient") return scient;
+  const linked = (status: WhatsAppStatus) => status.state._tag === "Linked";
+  return linked(yield* whatsapp.status) || !linked(yield* scient.status) ? whatsapp : scient;
+});
 
 // A call for a linked machine's WhatsApp needs the grant here too; the link's own grant is checked there.
 const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   McpToolAccess.requiringGrantHere("whatsapp", McpToolAccess.reads(handle));
 
-const writes = <P, A>(
-  handle: (wa: WhatsAppService["Service"], input: P) => Effect.Effect<A, WhatsAppToolError>,
+const writes = <P extends { readonly account?: Account }, A>(
+  handle: (wa: WhatsAppAccount, input: P) => Effect.Effect<A, WhatsAppToolError>,
 ) =>
   McpToolAccess.requiringGrantHere(
     "whatsapp",
     McpToolAccess.writesWithCapability((input: P) =>
-      requireWhatsApp.pipe(
+      requireWhatsApp(input.account).pipe(
         Effect.flatMap((wa) => handle(wa, input).pipe(Effect.mapError(withCode))),
       ),
     ),
@@ -109,7 +126,7 @@ const filesOf = (file: string | ReadonlyArray<string>) =>
 
 /** In order, the caption and quote on the first. What went stays reported when a later one fails. */
 const sendFiles = Effect.fn("WhatsAppTools.sendFiles")(function* (
-  whatsapp: WhatsAppService["Service"],
+  whatsapp: WhatsAppAccount,
   input: {
     readonly to: string;
     readonly files: ReadonlyArray<string>;
@@ -155,7 +172,7 @@ const sendFiles = Effect.fn("WhatsAppTools.sendFiles")(function* (
 });
 
 const talk = Effect.fn("WhatsAppTools.talk")(function* (input: WhatsAppTalkCommand) {
-  yield* requireWhatsApp;
+  yield* McpInvocationContext.requireMcpCapability("whatsapp");
   const caller = (yield* McpInvocationContext.McpInvocationContext).thread?.threadId;
   return yield* (yield* WhatsAppTalk)
     .command(input, caller)
@@ -247,14 +264,18 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       ),
     ),
   ),
-  whatsapp_status: reads(() =>
-    requireWhatsApp.pipe(
-      Effect.flatMap((whatsapp) => whatsapp.status),
-      Effect.map(summarizeStatus),
-    ),
+  whatsapp_status: reads(
+    Effect.fn("WhatsAppTools.status")(function* ({ account }) {
+      const status = summarizeStatus(yield* (yield* requireWhatsApp(account)).status);
+      if (account) return status;
+      const scient = yield* (yield* WhatsAppService).scient?.status ?? Effect.undefined;
+      return scient && scient.state._tag !== "Unlinked"
+        ? { ...status, scient: summarizeStatus(scient) }
+        : status;
+    }),
   ),
-  whatsapp_chats: reads(({ query, unreadOnly, limit }) =>
-    requireWhatsApp.pipe(
+  whatsapp_chats: reads(({ account, query, unreadOnly, limit }) =>
+    requireWhatsApp(account).pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
           .listChats({ query, unreadOnly, limit: clamp(limit, LIMITS.chats) })
@@ -263,8 +284,8 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((chats) => ({ chats })),
     ),
   ),
-  whatsapp_messages: reads(({ limit, ...input }) =>
-    requireWhatsApp.pipe(
+  whatsapp_messages: reads(({ account, limit, ...input }) =>
+    requireWhatsApp(account).pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
           .listMessages({ ...input, limit: clamp(limit, LIMITS.messages) })
@@ -274,16 +295,18 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
     ),
   ),
   whatsapp_poll: reads((input) =>
-    requireWhatsApp.pipe(Effect.flatMap((wa) => wa.poll(input).pipe(Effect.mapError(withCode)))),
+    requireWhatsApp(input.account).pipe(
+      Effect.flatMap((wa) => wa.poll(input).pipe(Effect.mapError(withCode))),
+    ),
   ),
   whatsapp_history: writes((wa, { chat }) => wa.history(chat)),
   whatsapp_attachment: reads((input) =>
-    requireWhatsApp.pipe(
+    requireWhatsApp(input.account).pipe(
       Effect.flatMap((wa) => wa.attachment(input).pipe(Effect.mapError(withCode))),
     ),
   ),
-  whatsapp_search: reads(({ limit, ...input }) =>
-    requireWhatsApp.pipe(
+  whatsapp_search: reads(({ account, limit, ...input }) =>
+    requireWhatsApp(account).pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
           .searchMessages({ ...input, limit: clamp(limit, LIMITS.search) })
@@ -292,8 +315,8 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((messages) => ({ messages })),
     ),
   ),
-  whatsapp_contacts: reads(({ query, limit }) =>
-    requireWhatsApp.pipe(
+  whatsapp_contacts: reads(({ account, query, limit }) =>
+    requireWhatsApp(account).pipe(
       Effect.flatMap((whatsapp) =>
         whatsapp
           .searchContacts({ query, limit: clamp(limit, LIMITS.contacts) })
@@ -302,8 +325,10 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
       Effect.map((contacts) => ({ contacts })),
     ),
   ),
-  whatsapp_group: reads(({ chat }) =>
-    requireWhatsApp.pipe(Effect.flatMap((wa) => wa.group(chat).pipe(Effect.mapError(withCode)))),
+  whatsapp_group: reads(({ account, chat }) =>
+    requireWhatsApp(account).pipe(
+      Effect.flatMap((wa) => wa.group(chat).pipe(Effect.mapError(withCode))),
+    ),
   ),
   whatsapp_react: writes((wa, input) => wa.act({ ...input, kind: "react" })),
   whatsapp_create_poll: writes((wa, input) => wa.act({ ...input, kind: "poll" })),
@@ -316,37 +341,45 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
   whatsapp_send: McpToolAccess.requiringGrantHere(
     "whatsapp",
     McpToolAccess.writesWithCapability(
-      (input) =>
-        requireWhatsApp.pipe(
-          Effect.flatMap((whatsapp) => {
-            const { file, text, location, contact, replyTo, to } = input;
-            const alone = location ?? contact;
-            const invalid = (message: string) =>
-              Effect.fail(new WhatsAppToolError({ code: "invalid-input", message }));
+      Effect.fn("WhatsAppTools.send")(
+        function* (input) {
+          const whatsapp = yield* requireWhatsApp(input.account);
+          const { file, text, location, contact, replyTo, to } = input;
+          const alone = location ?? contact;
+          const invalid = (message: string) =>
+            new WhatsAppToolError({ code: "invalid-input", message });
+          const send = Effect.gen(function* () {
             if (alone !== undefined) {
               // WhatsApp gives a pin or a card no room for words, tags or a quote.
               if (file ?? text ?? replyTo ?? input.mentions ?? (location && contact))
-                return invalid("Send a location or a contact card on its own.");
-              return location
+                return yield* invalid("Send a location or a contact card on its own.");
+              return yield* location
                 ? whatsapp.act({ ...location, kind: "location", chat: to })
                 : whatsapp.act({ ...contact!, kind: "contact", chat: to });
             }
-            if (file !== undefined)
-              return input.mentions?.length
-                ? invalid("Tag people in a text, not in a file's caption.")
-                : sendFiles(whatsapp, { ...input, files: filesOf(file) });
+            if (file !== undefined) {
+              if (input.mentions?.length)
+                return yield* invalid("Tag people in a text, not in a file's caption.");
+              return yield* sendFiles(whatsapp, { ...input, files: filesOf(file) });
+            }
             if (input.voiceNote || input.sticker)
-              return invalid("Give the file for a voice note or a sticker.");
-            if (text === undefined) return invalid("Give the text to send, a file, or both.");
-            return whatsapp.sendText({
+              return yield* invalid("Give the file for a voice note or a sticker.");
+            if (text === undefined)
+              return yield* invalid("Give the text to send, a file, or both.");
+            return yield* whatsapp.sendText({
               to,
               text,
               replyTo,
               ...(input.mentions?.length ? { mentions: input.mentions } : {}),
             });
-          }),
-          Effect.catchTags({ WhatsAppToolError: (error) => Effect.fail(withCode(error)) }),
-        ),
+          });
+          const sent: WhatsAppSendResult = yield* send;
+          if ((yield* WhatsAppService).scient !== whatsapp) return sent;
+          const { state } = yield* whatsapp.status;
+          return state._tag === "Linked" ? { ...sent, from: state.account } : sent;
+        },
+        Effect.catchTags({ WhatsAppToolError: (error) => Effect.fail(withCode(error)) }),
+      ),
       {
         // A file path reaches past a restricted thread's own sandbox.
         approvalFor: (input) => {
@@ -355,7 +388,7 @@ export const layer = McpToolAccess.toLayer(WhatsAppToolkit, {
           return {
             key: "whatsapp-file",
             state: JSON.stringify([input.to, files, input.text ?? ""]),
-            message: `Send ${files.length === 1 ? "this file" : `these ${files.length} files`} to ${input.to} on WhatsApp?\n${files.join("\n")}`,
+            message: `Send ${files.length === 1 ? "this file" : `these ${files.length} files`} to ${input.to} on WhatsApp${input.account === "scient" ? ", from Scient's own number" : ""}?\n${files.join("\n")}`,
             unavailable:
               "This conversation can't send a file from this computer, and its agent can't ask the user here. Ask the user to send it, or to raise this conversation's access.",
           };

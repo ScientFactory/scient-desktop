@@ -32,7 +32,7 @@ Scient stays disconnected until then.
 You can continue a conversation from your phone while Scient is running and
 connected. Talk starts off. Only turn it on if you trust everyone who can use
 your WhatsApp account, including on other linked devices. They can read replies
-and give instructions with the permissions of the threads you select.
+and give instructions with the permissions of the threads you connect.
 
 1. On the WhatsApp page, choose **Talk to Scient → Set up**.
 2. Choose **Continue** for a new **Scient** group with only you in it.
@@ -42,8 +42,8 @@ and give instructions with the permissions of the threads you select.
    edit files and run commands without asking first. Notifications and **@scient anywhere** start on. You can turn them off.
 3. Enter the six digits from **Message Yourself** within five minutes. You can
    paste the whole message in any box. The sixth digit confirms setup and creates
-   the group. Creating a group briefly pauses sync and Scient may miss messages.
-   If no code arrives, check your link and choose **Send a new code**.
+   the group. If no code arrives, check your link and choose **Send a new code**.
+   Scient asks for a code once per number.
 
 Ask the assistant to check another project, continue a thread by name or start a
 new conversation. For example, try `Ask the methods thread in my thesis project
@@ -56,14 +56,72 @@ Turning off Talk or unlinking leaves the project and conversations in Scient.
 
 - Use **Message Yourself** or choose an existing solo group. If a group is missing,
   send a message in it from your phone and reopen the picker.
-- Choose another project or agent, or **Use an existing conversation**. Search by
-  project and title. Up to 24 existing conversations can be connected. They keep
-  their permissions. Use **Make default** to pick where messages go.
+- Choose another project or agent, or **Use an existing thread** from any project.
+  It keeps its permissions.
 - Turn off **@scient anywhere** to keep requests in your chosen chat.
 - **Notifications** delivers scheduled results and updates from work you launch.
-  Direct answers still arrive when notifications are off. Approvals stay in Scient.
+  Direct answers still arrive when notifications are off.
 - Choose **Send verification code** when ready. Open **How to use Scient on WhatsApp**
   for examples.
+
+### Choose which thread answers in a chat
+
+Each chat has one Scient thread that answers in it. A chat you never set up gets
+a thread of its own the first time you ask there. Connect a chat to any other
+thread, in any project, in one of these ways.
+
+- On the WhatsApp page, choose **Connect a chat**, or open a chat in the list.
+- In Scient, open a thread's menu and choose **Connect to WhatsApp…**.
+- In the chat, send `@scient /connect` for a list, or add part of a title.
+- Ask an agent: "Connect my chat with Dana to this thread."
+
+From then on, what you ask in that chat goes to that thread, and its answers
+return to the chat. One thread can answer in several chats. **Disconnect**, or
+`@scient /disconnect`, goes back to the earlier thread. `/new Title` starts a new
+one. The thread keeps its own agent and permissions, and changes to them apply at once.
+
+Open a chat in the list for its settings.
+
+- **Scient answers** when mentioned, when it can help, or to every message. For
+  **When it can help**, a quick check with the thread's model reads each new
+  message and decides whether an answer would be useful.
+- **Who can ask** starts with only you. Choose people, or let everyone in the
+  chat ask. Their requests run with the thread's full permissions, so pick a
+  thread you would let them use. Commands, approvals, sign-ins and settings stay
+  with you. Scient answers one person at most 20 times in 10 minutes in a chat.
+- **Follower** gives a second thread the chat's new messages once the chat is
+  quiet for five minutes. It never answers in WhatsApp.
+
+**New chats open in** sets the project for chats you haven't connected.
+
+### Give Scient its own number
+
+Scient can answer from a WhatsApp number of its own. It then writes under its
+own name, its messages notify you like anyone else's, and people see who is
+talking. You need a number that can receive a code, on a SIM or eSIM. Internet
+numbers usually don't work. One phone can hold both accounts.
+
+1. On your phone, open **WhatsApp → Settings**, tap **Add account** next to your
+   name, register the number and name it Scient.
+2. On the WhatsApp page, under **Scient's own number**, choose **Set up**. With
+   Scient's account open on your phone, scan the code from **Linked devices**.
+3. Switch back to your own account, scan the second code with your phone's
+   camera and send the message it prepares. This proves the number is yours.
+
+Your chat with Scient's number is now your private chat with it. No tag needed.
+Approvals and alerts arrive there. An earlier Scient group keeps working without
+tags, from your own number until you add Scient's to it. Message Yourself is
+then a chat like any other: tag `@scient` there, with **@scient anywhere** on.
+
+- Add Scient's number to a group and it answers there as itself, also when you
+  tag its contact. Everywhere else it answers from your number, marked as Scient.
+- People can write to Scient's number directly. Nobody gets an answer until you
+  let them: choose **Connect a chat**, pick their chat **with Scient's number**,
+  and set **Who can ask**.
+- Turn the switch off to have all answers come from your number again.
+
+WhatsApp can end a link when the phone hasn't used the account for about 14
+days. Open Scient's account on your phone now and then.
 
 ### Personalize the WhatsApp assistant
 
@@ -195,8 +253,8 @@ before asking again. Scient skips an uncertain send to avoid duplicates.
 ### Where answers appear
 
 - **Your Scient group** receives answers to your messages, voice notes and files.
-  Everyone you add can see answers and updates. Only your
-  own messages can start work. If the group disappears from your synced groups,
+  Everyone you add can see answers and updates. Only your own messages can start
+  work, unless you let others ask. If the group disappears from your synced groups,
   continue in **Message Yourself**. Scient keeps the conversation in the app.
 - **Message Yourself** keeps your notes separate. Start with `@scient` or reply
   to a Scient message. With **@scient anywhere** on, the tag also works in the
@@ -209,11 +267,16 @@ before asking again. Scient skips an uncertain send to avoid duplicates.
   recognize messages meant for it without another tag. You can say hello,
   then ask your question, or add details while Scient works. If the recipient
   is unclear, Scient stays quiet. Tag it or reply directly to make sure it
-  answers. Everyone in the chat sees the answer from your number. Only your
-  messages can start a task.
+  answers. Everyone in the chat sees the answer. Only your messages can start a
+  task, unless you let others ask.
 - **Desktop** messages and answers stay in Scient. To share a finished answer,
   choose **Send to WhatsApp**, check the chat and send. Scheduled work requested
   via WhatsApp reports back to its originating chat with Notifications on.
+
+When a task needs your approval or has a question, Scient asks in your Scient
+chat, or in Message Yourself when others are in that group. Reply `yes` or `no`,
+or with the number of your answer. If several are open, reply directly to the
+one you mean.
 
 If Scient asks a private question, reply directly to it in **Message Yourself**. The result goes back to the original audience. To cancel a task, reply
 `stop` to your request or the acknowledgment.
@@ -234,9 +297,9 @@ don’t trigger Scient.
 
 | Send in Message Yourself                                                     | What happens                                                                      |
 | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `@scient /threads` or `@scient /projects`                                    | List your selected threads with their projects.                                   |
-| `@scient /use 2`                                                             | Send subsequent requests to the second thread.                                    |
-| `@scient /new Literature review`                                             | Start a thread in the current project with the same agent and permissions.        |
+| `@scient /connect` or `@scient /connect methods`                             | Choose which Scient thread answers in this chat.                                  |
+| `@scient /disconnect`                                                        | Go back to the thread that answered before.                                       |
+| `@scient /new Literature review`                                             | Start a new thread for this chat with the same agent and permissions.             |
 | `@scient /status` or `@scient /stop`                                         | Check or interrupt the current task.                                              |
 | `@scient Tomorrow at 9 am, check the results in this thread and report back` | Ask the agent to schedule work. Enable Notifications to receive the later result. |
 
@@ -267,7 +330,7 @@ takes more than a minute, expect a short acknowledgment. Long answers arrive
 in parts. Completed replies can arrive later, even after a restart. If WhatsApp
 can't confirm delivery, check the original conversation in Scient before retrying.
 
-Choose **Change** to select different threads. The switch beside **Talk to Scient**
+The switch beside **Talk to Scient**
 turns off messaging without unlinking WhatsApp. Open **How to use Scient on WhatsApp**
 for a reminder of the commands.
 Turning off or unlinking leaves work already started, schedules, messages and
@@ -287,8 +350,17 @@ You can also ask them to do the following.
   the computer running WhatsApp. The path works only there. Scient clears
   copies at restart or unlink and removes older ones as you open more.
   It tries to transcribe the first ten minutes of audio or video locally.
-- Send one text or file to one chat, forward a message, or send Ogg Opus
-  audio as a voice note. Sending a local file requires full access.
+- Send a text, up to 30 files of up to 2 GB each, a voice note, a sticker, a
+  location or a contact card to one chat, your own included. They can tag people
+  in a group and forward a message. Files over 100 MB go as documents. Scient
+  converts HEIC photos, MOV videos and most audio. Voice notes need FFmpeg on
+  the computer when the audio isn't Ogg Opus. Below full access, Scient asks you
+  before sending a local file.
+- See who is in a group, with names and admins.
+- Pin a message in a chat for everyone, or unpin it.
+- Connect a chat to a thread and change its settings. Scient asks you first
+  below full access.
+- Use Scient's own number instead of yours when you ask for it.
 - Add, replace or remove your emoji reaction. Read a poll and its votes,
   vote for one or more options where allowed, or create a poll.
 - Edit a recent text you sent. Ask explicitly to **delete for everyone**
@@ -296,12 +368,11 @@ You can also ask them to do the following.
 - Mark a chat read or unread, mute it for a number of hours or indefinitely,
   archive it or pin it. Agents can undo these settings.
 
-Forwarding, deleting and asking for older messages briefly interrupt sync.
+Forwarding and asking for older messages briefly interrupt sync.
 Wait 15 seconds after sync restarts before asking for another of these
 actions. Wait ten minutes between history requests in the same chat.
 
-Send the first message to someone new from your phone. Talk to Scient uses
-Message Yourself for replies. You can still manage that chat and its messages.
+Send the first message to someone new from your phone.
 If a change is unconfirmed, check WhatsApp before asking again.
 
 Agents on another machine [linked](./remote-access.md#link-another-environment)

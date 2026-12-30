@@ -355,6 +355,7 @@ const ShownMessage = Schema.Struct({
   Text: OptionalText,
   quoted_msg_id: OptionalText,
   quoted_sender_jid: OptionalText,
+  mentioned_jids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   Buttons: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
   IsForwarded: OptionalFlag,
   ForwardingScore: Schema.optional(Schema.NullOr(Schema.Finite)),
@@ -384,6 +385,7 @@ export interface WacliShownMessage {
   readonly caption: string;
   readonly quotedId: string | undefined;
   readonly quotedSender: string | undefined;
+  readonly mentions: ReadonlyArray<string>;
   readonly mediaType: string | undefined;
   readonly filename: string | undefined;
   readonly mimeType: string | undefined;
@@ -408,6 +410,7 @@ export function readShownMessage(data: unknown): WacliShownMessage | undefined {
     caption: row.MediaCaption ?? "",
     quotedId: nonEmpty(row.quoted_msg_id),
     quotedSender: nonEmpty(row.quoted_sender_jid),
+    mentions: row.mentioned_jids ?? [],
     mediaType: nonEmpty(row.MediaType),
     filename: nonEmpty(row.Filename),
     mimeType: nonEmpty(row.MimeType),

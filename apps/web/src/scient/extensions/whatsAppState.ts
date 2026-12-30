@@ -40,12 +40,18 @@ export const unlinkWhatsApp = createEnvironmentRpcCommand(connectionAtomRuntime,
 });
 
 /** The live status, or null until the server's first answer, with why it cannot answer. */
-export function useWhatsAppStatus(environmentId: EnvironmentId | null): {
+export function useWhatsAppStatus(
+  environmentId: EnvironmentId | null,
+  /** Scient's own number instead of the user's WhatsApp. */
+  account?: "scient",
+): {
   readonly status: WhatsAppStatus | null;
   readonly error: string | null;
 } {
   const view = useEnvironmentSubscription(
-    environmentId === null ? null : whatsAppStatus({ environmentId, input: {} }),
+    environmentId === null
+      ? null
+      : whatsAppStatus({ environmentId, input: account ? { account } : {} }),
   );
   return { status: view.data, error: view.error };
 }

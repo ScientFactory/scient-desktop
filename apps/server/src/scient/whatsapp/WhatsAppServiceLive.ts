@@ -86,7 +86,7 @@ import { classifyTalkMedia, makeWhatsAppTranscriber } from "./talkAttachments.ts
 import { conversionFor, makeOutgoingMedia } from "./outgoingMedia.ts";
 import { exportDigest, INLINE_AUDIO } from "./talkDelivery.ts";
 import { makeTalkTransport, type TalkSendGuard, type WacliReply } from "./talkTransport.ts";
-import { WhatsAppService } from "./WhatsAppService.ts";
+import { type NumberOwner, type WhatsAppAccount, WhatsAppService } from "./WhatsAppService.ts";
 
 const READ_TIMEOUT = Duration.seconds(30);
 /** `groups refresh` logs in and waits for WhatsApp's verdict. */
@@ -110,6 +110,8 @@ const SENT_FILE_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 /** Past this a file always goes as a document: photos and videos shown inline are smaller. */
 const INLINE_FILE_MAX_BYTES = 100 * 1024 * 1024;
 /** A file send's budget: the wait and pacing, then an upload as slow as 2 Mbit/s. */
+/** A typing sign that waits longer than this for its turn comes too late to matter. */
+const TYPING_BUDGET_MS = 20_000;
 const fileSendBudget = (bytes: number) => 180_000 + Math.ceil(bytes / 250);
 /** Types WhatsApp shows inline as a photo, video or audio; every other file goes as a document. */
 const INLINE_MEDIA = /^\.(?:jpe?g|png|mp4|3gp|mp3|m4a|aac|ogg|opus|amr)$/iu;
@@ -176,10 +178,31 @@ function isOpusNote(bytes: Uint8Array) {
   );
 }
 
-const make = Effect.gen(function* () {
+const SavedOwner = Schema.fromJsonString(
+  Schema.Struct({
+    jid: Schema.String,
+    also: Schema.Array(Schema.String),
+    off: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+const decodeOwner = Schema.decodeUnknownEffect(SavedOwner);
+const encodeOwner = Schema.encodeEffect(SavedOwner);
+
+const makeTools = Effect.all({
+  transcribe: makeWhatsAppTranscriber,
+  convertOutgoing: makeOutgoingMedia(),
+});
+
+/**
+ * One account, with its own store, connection and state in `folder`. `scients`: a number of
+ * Scient's own, where the person who proved it is theirs is its owner, not the account itself.
+ */
+const makeAccount = Effect.fn("WhatsApp.account")(function* (
+  folder: string,
+  { transcribe, convertOutgoing }: Effect.Success<typeof makeTools>,
+  scients: boolean,
+) {
   const usage = yield* makeWhatsAppUsage;
-  const transcribe = yield* makeWhatsAppTranscriber;
-  const convertOutgoing = yield* makeOutgoingMedia();
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const install = yield* WacliInstall;
@@ -191,7 +214,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<Services>();
 
-  const whatsappDir = path.join(config.stateDir, "whatsapp");
+  const whatsappDir = path.join(config.stateDir, folder);
   const storeDir = path.join(whatsappDir, "store");
   /** The wacli release that last opened the store for writing. */
   const storeVersionPath = path.join(whatsappDir, "store-version");
@@ -207,6 +230,28 @@ const make = Effect.gen(function* () {
   const talkMediaDir = path.join(whatsappDir, "talk-media");
   /** One private folder per sent file, holding Scient's copy until the send ends. */
   const talkOutboxDir = path.join(whatsappDir, "talk-outbox");
+  /** Inside the store, so the proof goes when the link does. */
+  const ownerPath = path.join(storeDir, "scient-owner.json");
+  const owner = fileSystem.readFileString(ownerPath).pipe(
+    Effect.flatMap(decodeOwner),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const setOwner = Effect.fn("WhatsApp.setOwner")(
+    function* (value: NumberOwner) {
+      const temporary = `${ownerPath}.tmp`;
+      yield* fileSystem.writeFileString(
+        temporary,
+        yield* encodeOwner({
+          jid: value.jid,
+          also: value.also,
+          ...(value.off ? { off: true } : {}),
+        }),
+        { mode: 0o600 },
+      );
+      yield* fileSystem.rename(temporary, ownerPath);
+    },
+    Effect.mapError(() => new WhatsAppError({ message: "Couldn’t save this WhatsApp setting." })),
+  );
   const deviceName = descriptor.label;
 
   // wacli opens its delegate socket inside the store; a deep store is reached through a short link.
@@ -1440,7 +1485,21 @@ const make = Effect.gen(function* () {
       Effect.provideContext(context),
     ),
     account: Effect.map(requireLink, (link) => link.account),
+    ...(scients ? { owner } : {}),
     connectedAt: Ref.get(connectedAt),
+    sendTyping: (chat) =>
+      dispatch({
+        to: chat,
+        budget: TYPING_BUDGET_MS,
+        request: (budget, deadline) => ({
+          version: 1,
+          kind: "presence",
+          to: chat,
+          presence_state: "composing",
+          timeout_ms: budget,
+          deadline_unix_ms: deadline,
+        }),
+      }).pipe(Effect.asVoid, Effect.provideContext(context)),
     sendText: (request) =>
       delegateText(request).pipe(
         Effect.map((result) => result.messageId),
@@ -1920,7 +1979,7 @@ const make = Effect.gen(function* () {
     return { chat, action };
   }, asAgentCall);
 
-  const service = WhatsAppService.of({
+  const account: WhatsAppAccount = {
     status: Deferred.await(ready).pipe(Effect.andThen(currentStatus)),
     changes: Stream.unwrap(
       Deferred.await(ready).pipe(
@@ -2099,8 +2158,10 @@ const make = Effect.gen(function* () {
       privateGroups: (only) => talkCall(talkTransport.privateGroups(only)),
       download: (chat, id, mention, allowUnprefixed, others) =>
         talkCall(talkTransport.download(chat, id, mention, allowUnprefixed, others)),
+      typing: (chat) => talkCall(talkTransport.typing(chat)),
+      sentHere: (chat, id, text) => ownerRead(true, talkTransport.sentHere(chat, id, text)),
     },
-  });
+  };
 
   // Startup: an existing store is a link to resume. Nothing runs, and nothing downloads, without
   // one; and nothing is deleted on a check that could not tell.
@@ -2135,7 +2196,14 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ensuring(Deferred.succeed(ready, undefined))),
   );
 
-  return service;
+  return { account, owner, setOwner };
+});
+
+const make = Effect.gen(function* () {
+  const tools = yield* makeTools;
+  const own = yield* makeAccount("whatsapp", tools, false);
+  const { account, owner, setOwner } = yield* makeAccount("whatsapp-scient", tools, true);
+  return WhatsAppService.of({ ...own.account, scient: { ...account, owner, setOwner } });
 });
 
 export const layer = Layer.effect(WhatsAppService, make);

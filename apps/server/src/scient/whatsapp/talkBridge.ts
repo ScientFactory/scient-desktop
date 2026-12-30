@@ -10,6 +10,7 @@ import {
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
   type WhatsAppMessage,
+  type WhatsAppNumber,
   type WhatsAppStatus,
 } from "@t3tools/contracts/scient/whatsapp";
 import * as Clock from "effect/Clock";
@@ -45,7 +46,9 @@ import {
 } from "./talkChatNotes.ts";
 import { Destination, destination, guestKey, type TalkThreads } from "./talkThreads.ts";
 import {
+  bareChat,
   canMentionIn,
+  isScientsChat,
   talkMention,
   talkPrefix,
   type TalkGroup,
@@ -237,6 +240,14 @@ export const TalkState = Schema.Struct({
   /** The WhatsApp project those notes went to: a new one starts its own record. */
   aboutProject: Schema.optionalKey(Schema.String),
   updatesSince: Schema.optionalKey(Schema.Number),
+  /** The owner's private chat is with Scient's own number. The home chat it replaced, if a group. */
+  number: Schema.optionalKey(
+    Schema.Struct({
+      home: Schema.optionalKey(
+        Schema.Struct({ chat: Schema.String, name: Schema.optionalKey(Schema.String) }),
+      ),
+    }),
+  ),
   /** Threads that answered in a chat before. What was scheduled there still comes back. */
   past: Schema.optionalKey(Schema.Array(ThreadId)),
   seen: Schema.Array(Schema.String),
@@ -364,6 +375,8 @@ const threadFor = (config: TalkState, chat: string) =>
 /** Message Yourself without a thread of its own, beside a home group. */
 const sharesHome = (config: TalkState) =>
   config.chat !== config.self && threadFor(config, config.self) === threadFor(config, config.chat);
+/** What the owner's private chat is called in WhatsApp. */
+const selfName = (config: TalkState) => (config.number ? "Scient" : "Message Yourself");
 /** Every thread that answers somewhere, or did just before the owner connected another. */
 const answering = (config: TalkState) =>
   [config, ...(config.peers ?? [])]
@@ -400,7 +413,7 @@ const conversations = (
       kind: "home" as const,
       threadId: config.threadId,
       chat: config.chat === config.self ? "self" : config.chat,
-      name: config.groupName ?? "Message Yourself",
+      name: config.groupName ?? selfName(config),
       ...(config.before ? { linked: true } : {}),
       ...ruled(config.chat),
     },
@@ -487,6 +500,59 @@ const withSelfHome = (config: TalkState): TalkState => {
     peers: (config.peers ?? []).filter((peer) => peer.chat !== config.self),
   };
 };
+/**
+ * Scient has its own number now: the owner's chat with it becomes the home chat. A home group goes
+ * on as before, without tags, but alerts and approvals come from Scient itself, with a sound.
+ */
+const withNumber = (config: TalkState): TalkState => {
+  if (config.chat === config.self) return { ...config, number: {} };
+  const { chat, groupName: name, threadId, before, homeSince } = config;
+  const at = homeSince ?? config.since;
+  const rule = ruleFor(config, chat);
+  return {
+    ...withSelfHome(config),
+    number: { home: { chat, ...(name ? { name } : {}) } },
+    peers: [
+      ...(config.peers ?? []).filter((peer) => peer.chat !== config.self),
+      {
+        threadId,
+        chat,
+        name: name ?? "Scient",
+        at,
+        linkedAt: at,
+        ...(before ? { before } : {}),
+      },
+    ],
+    rules: [
+      ...(config.rules ?? []).filter((row) => row !== rule),
+      { chat, name: name ?? "Scient", at, ...rule, answers: "always" },
+    ],
+  };
+};
+/** Back to the owner's number: the home group it replaced is home again. */
+const withoutNumber = (config: TalkState): TalkState => {
+  const { number, ...rest } = config;
+  const home = number?.home;
+  if (!home || config.chat !== config.self) return rest;
+  const { homeSince: _since, ...kept } = rest;
+  const peer = config.peers?.find((row) => row.chat === home.chat);
+  const { answers: _answers, ...rule } = ruleFor(config, home.chat) ?? {
+    chat: home.chat,
+    name: home.name ?? "",
+    at: 0,
+  };
+  return {
+    ...kept,
+    chat: home.chat,
+    ...(home.name ? { groupName: home.name } : {}),
+    ...(peer ? { threadId: peer.threadId, homeSince: peer.linkedAt ?? config.since } : {}),
+    peers: (config.peers ?? []).filter((row) => row.chat !== home.chat),
+    rules: [
+      ...(config.rules ?? []).filter((row) => row.chat !== home.chat),
+      ...(rule.people || rule.watch ? [rule] : []),
+    ],
+  };
+};
 const fail = (message: string) => Effect.fail(new WhatsAppError({ message }));
 const keyFor = (...parts: string[]) =>
   "wa-" + NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -502,9 +568,13 @@ const GATHER_LOOKBACK_MS = 120_000;
 const GATHER_MAX = 30;
 /** However busy the chat, a request waits at most this long for the rest of its files. */
 const GATHER_MAX_WAIT_MS = 30_000;
-// Bind other-chat receipts to their source without storing third-party chat IDs.
+// Bind receipts to their source without storing third-party chat IDs, whichever chat is home and
+// whichever number reads it.
 const receipt = (state: TalkState, chat: string, id: string) =>
-  chat === state.chat ? id : keyFor(state.storeId, chat, id);
+  keyFor(state.storeId, bareChat(chat), id);
+/** Older receipts of the home chat are plain message ids. */
+const wasSeen = (state: TalkState, chat: string, id: string) =>
+  state.seen.includes(receipt(state, chat, id)) || state.seen.includes(id);
 const accepts = (state: TalkState, chat: string) =>
   chat === state.chat ||
   chat === state.self ||
@@ -579,8 +649,8 @@ function companionsOf(
   message: TalkMessage,
   recent: ReadonlyArray<TalkMessage>,
 ): { readonly before: ReadonlyArray<TalkMessage>; readonly after: ReadonlyArray<TalkMessage> } {
-  const home = message.chat === state.chat;
-  const own = message.chat === state.self;
+  const home = message.chat === state.chat || (message.chat === state.self && !!state.number);
+  const own = message.chat === state.self && !state.number;
   // A closed Message Yourself takes only replies to Scient: nothing else there is material.
   if (own && !home && message.at <= (openSince(state, message.chat) ?? Infinity))
     return { before: [], after: [] };
@@ -592,7 +662,7 @@ function companionsOf(
     // A reply or a stop acts on something else: it is never material.
     !m.quotedId &&
     !/^\/?stop[.!]?$/iu.test(m.text.trim()) &&
-    !state.seen.includes(receipt(state, m.chat, m.id)) &&
+    !wasSeen(state, m.chat, m.id) &&
     !state.sent.some((sent) => sent.id === m.id) &&
     !m.text.startsWith(signature.trimEnd()) &&
     !m.text.startsWith(legacySignature) &&
@@ -649,7 +719,7 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     !Number.isFinite(message.at) ||
     message.at <= (message.chat === state.chat ? (state.homeSince ?? state.since) : state.since) ||
     message.at > now + 30_000 ||
-    state.seen.includes(receipt(state, message.chat, message.id)) ||
+    wasSeen(state, message.chat, message.id) ||
     state.sent.some((sent) => sent.id === message.id) ||
     message.text.startsWith(signature.trimEnd()) ||
     message.text.startsWith(legacySignature)
@@ -696,7 +766,8 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     state.jobs.some(
       (j) => !j.background && j.chat === message.chat && j.replyTo === message.quotedId,
     );
-  const own = message.chat === state.self;
+  // In the chat with Scient's own number everything is a request, as in a home group.
+  const own = message.chat === state.self && !state.number;
   // Message Yourself takes requests only when it is the home chat or Scient reads it too.
   const ownClosed =
     own && state.chat !== state.self && message.at <= (openSince(state, message.chat) ?? Infinity);
@@ -708,7 +779,7 @@ function activate(state: TalkState, message: TalkMessage, now: number) {
     !quotedStop &&
     rule &&
     message.at > rule.at &&
-    rule.answers;
+    (isScientsChat(message.chat) ? "always" : rule.answers);
   const always = untagged === "always";
   const helpful = untagged === "helpful" && !!text && !text.startsWith("/");
   // An untagged text shortly after an exchange may still be for Scient: a classifier decides.
@@ -800,6 +871,11 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   followUp?: Effect.Success<typeof makeFollowUp>;
   transport: WhatsAppTalkTransport;
   createGroup: Effect.Effect<TalkGroup, WhatsAppToolError>;
+  /** Scient's own number, and whether it answers. */
+  number?: {
+    readonly status: Effect.Effect<WhatsAppNumber | undefined>;
+    readonly setOn: (on: boolean) => Effect.Effect<void, WhatsAppError>;
+  };
   threads: TalkThreads;
   home: TalkHome;
   status: Effect.Effect<WhatsAppStatus>;
@@ -1064,7 +1140,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         ? "Daily review couldn’t update the workspace. Check the shared notes and model in Scient."
         : undefined) ??
       (incomplete ? incompleteMessage(incomplete) : undefined);
+    const number = yield* options.number?.status ?? Effect.undefined;
     return {
+      ...(number ? { number } : {}),
       enabled: config !== undefined,
       ...(config ? { memory: !!config.memory, maintenance: !!config.maintenance } : {}),
       conversations: chats,
@@ -1090,7 +1168,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         : {}),
       ...(page ? { more: page.more } : {}),
       chats: found ?? [
-        { id: "self", name: "Message Yourself" },
+        {
+          id: "self",
+          name:
+            config?.number || (yield* transport.direct ?? Effect.succeed(false))
+              ? "Scient"
+              : "Message Yourself",
+        },
         ...groups.map((g) => ({ id: g.chat, name: g.name })),
       ],
       ...(problem ? { problem } : {}),
@@ -1159,14 +1243,17 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   /** The chat an owner's command names, with its display name. */
   const namedChat = Effect.fn("WhatsApp.namedChat")(function* (config: TalkState, given: string) {
     const chat = given === "self" ? config.self : given;
-    if (chat === config.chat) return { chat, name: config.groupName ?? "Message Yourself" };
-    if (chat === config.self) return { chat, name: "Message Yourself" };
+    if (chat === config.chat) return { chat, name: config.groupName ?? selfName(config) };
+    if (chat === config.self) return { chat, name: selfName(config) };
     if (!canMentionIn(chat)) return yield* fail("Choose a person’s chat or a group.");
     const info = yield* (
       transport.chatInfo?.(chat).pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
     );
     if (info?.unavailable) return yield* fail("You’re no longer in this group.");
-    return { chat, name: shortTitle(info?.name.trim() || chat.split("@")[0] || "WhatsApp") };
+    return {
+      chat,
+      name: shortTitle(info?.name.trim() || bareChat(chat).split("@")[0] || "WhatsApp"),
+    };
   });
 
   /** Changes one chat's own settings. A chat back at the defaults keeps none. */
@@ -1210,10 +1297,21 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     };
   });
 
+  /** Moves the owner's private chat to Scient's own number, or back, as the owner set it. */
+  const followNumber = Effect.fn("WhatsApp.followNumber")(function* (config: TalkState) {
+    const direct = yield* transport.direct ?? Effect.succeed(false);
+    if (direct !== !!config.number)
+      yield* save(direct ? withNumber(config) : withoutNumber(config));
+  });
   const configure = Effect.fn("WhatsApp.configureTalk")(function* (input: WhatsAppTalkCommand) {
     if (input.action === "disable") {
       paused = true;
       yield* clear;
+      return;
+    }
+    if (input.action === "number") {
+      yield* options.number?.setOn(input.on) ?? Effect.void;
+      if (state) yield* followNumber(state);
       return;
     }
     if (input.action === "share") {
@@ -1354,6 +1452,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       before: _before,
       problem: _problem,
       homeSince: _homeSince,
+      number: _number,
       ...kept
     } = account ?? fresh;
     // The other chats keep their threads, pending answers and settings. A chat that becomes
@@ -1362,6 +1461,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       {
         ...kept,
         ...resolved,
+        // Whatever the owner picks now is home, also beside a number of Scient's own.
+        ...((yield* transport.direct ?? Effect.succeed(false)) ? { number: {} } : {}),
         threadId: thread.id,
         // Other chats go on from where they were. A new home counts from now, unless it was open.
         ...(account && !previous
@@ -1409,7 +1510,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         input.action === "settings" ||
         input.action === "connect" ||
         input.action === "disconnect" ||
-        input.action === "chat"
+        input.action === "chat" ||
+        input.action === "number"
       )
         yield* lock(configure(input));
       return yield* inspect(input);
@@ -1767,9 +1869,10 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
 
   /** Where only the owner reads: the Scient group while WhatsApp says they are alone in it. */
   const privateChat = Effect.fn("WhatsApp.privateChat")(function* (config: TalkState) {
-    if (config.chat === config.self) return config.self;
-    const alone = yield* (transport.onlyOwner?.(config.chat) ?? Effect.succeed(false)).pipe(
-      Effect.orElseSucceed(() => false),
+    if (config.chat === config.self || config.number) return config.self;
+    const alone = yield* (
+      transport.onlyOwner?.(config.chat).pipe(Effect.orElseSucceed(() => false)) ??
+      Effect.succeed(false)
     );
     return alone ? config.chat : config.self;
   });
@@ -1972,6 +2075,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       }
       // What only this computer sent is no news to it, and could come from this very thread.
       const news = batch.some((row) => !row.fromMe || row.senderJid === state?.self);
+      const place = yield* (
+        transport.place?.(chat).pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
+      );
       // Keyed by the last message, so a restart can't hand the same ones over twice.
       const sent =
         !news ||
@@ -1979,7 +2085,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
           .send(
             destination(shell),
             "follow-" + keyFor(state.storeId, chat, last.timestamp, last.id),
-            `New messages in the WhatsApp chat ${yield* encodeQuote(rule.name)} (${chat}), oldest first, as [UTC time, sender, text]:\n` +
+            `New messages in the WhatsApp chat ${yield* encodeQuote(rule.name)} (${place?.chat ?? chat}${place?.account ? ', account "scient"' : ""}), oldest first, as [UTC time, sender, text]:\n` +
               (yield* encodeMetadata(lines)),
             undefined,
             () => !paused,
@@ -2086,6 +2192,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
                   (): ReadonlyArray<{ readonly jid: string; readonly name: string }> => [],
                 ),
               );
+      const place = yield* transport.place?.(chat) ?? Effect.succeed({ chat, account: undefined });
       const thread = destination(
         yield* openThread(
           config,
@@ -2097,7 +2204,12 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       const runId = yield* threads.send(
         thread,
         readKeys(read).run,
-        aboutBrief({ chat, name, groups, requestHistory: thread.permissions === "full-access" }),
+        aboutBrief({
+          ...place,
+          name,
+          groups,
+          requestHistory: thread.permissions === "full-access",
+        }),
         undefined,
         () => !paused,
       );
@@ -2356,7 +2468,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         transport.chatInfo?.(chat).pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
       );
       if (info?.unavailable) return yield* save(next);
-      const name = shortTitle(info?.name.trim() || chat.split("@")[0] || "WhatsApp");
+      const name = shortTitle(info?.name.trim() || bareChat(chat).split("@")[0] || "WhatsApp");
       // Whether Scient can help is judged before anything is made for the chat.
       if (input.helpful && !(yield* canHelp(config.threadId, message, body)))
         return yield* save(next);
@@ -2571,15 +2683,21 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         peerChat && notesRoot && options.chatNotes
           ? yield* options.chatNotes.read(notesRoot, chat)
           : undefined;
+      const place = yield* (
+        transport.place?.(chat).pipe(Effect.orElseSucceed(() => undefined)) ?? Effect.undefined
+      );
       const context = [
         "WhatsApp request. The final answer goes automatically to " +
           (chat === config.self
-            ? "Message Yourself"
+            ? config.number
+              ? "the owner's private chat with Scient's own number"
+              : "Message Yourself"
             : chat.endsWith("@g.us")
               ? "everyone in this group"
               : "this direct chat") +
           " (" +
-          chat +
+          (place?.chat ?? chat) +
+          (place?.account ? ', account "scient" in the WhatsApp tools' : "") +
           "). Do not send a duplicate.",
         asker
           ? "Asked by " +
@@ -2955,7 +3073,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         target,
         key,
         batch || previous
-          ? "Check scient_papers_status for the original request. Use newly available papers now and finish independent work. Report only new results and remaining gaps, including any filing failures. Do not wait for access, repeat prior actions or downloads, or resend earlier answers or files. Your answer goes to Message Yourself automatically."
+          ? "Check scient_papers_status for the original request. Use newly available papers now and finish independent work. Report only new results and remaining gaps, including any filing failures. Do not wait for access, repeat prior actions or downloads, or resend earlier answers or files. Your answer goes to the owner’s private WhatsApp chat automatically."
           : "Read the completed paper result with scient_papers_status and finish the original request. Do not repeat the download or any earlier actions.",
         [],
         () => !paused && verified,
@@ -2963,6 +3081,26 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       .pipe(Effect.orElseSucceed(() => undefined));
     if (runId) yield* adoptPaper(state, dispatch, runId);
     return true;
+  });
+
+  // WhatsApp shows typing for some 25 seconds. A long task gets a message instead.
+  const typed = new Map<RunId, number>();
+  const showTyping = Effect.fn("WhatsApp.showTyping")(function* (
+    job: Job,
+    request: string | undefined,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      !transport.typing ||
+      !job.chat ||
+      job.background ||
+      request ||
+      now - (job.startedAt ?? 0) > 60_000 ||
+      now - (typed.get(job.runId) ?? -Infinity) < 20_000
+    )
+      return;
+    typed.set(job.runId, now);
+    yield* transport.typing(job.chat).pipe(Effect.ignore);
   });
 
   const checkJob = Effect.fn("WhatsApp.checkJob")(function* (
@@ -3018,6 +3156,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     }
     failedJobs.delete(job.runId);
     if (!answer) {
+      yield* showTyping(job, request);
       if (yield* invite(job)) return;
       if (
         job.chat &&
@@ -3184,7 +3323,9 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     cached = undefined;
     challenge = undefined;
     const problem =
-      "The Scient group is unavailable. Continue in Message Yourself with @scient or choose another group in settings.";
+      "The Scient group is unavailable. Continue " +
+      (config.number ? "here" : "in Message Yourself with @scient") +
+      " or choose another group in settings.";
     const moved = {
       ...withSelfHome(config),
       problem,
@@ -3439,6 +3580,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       warning = "WhatsApp changed. Test the connection again.";
       return;
     }
+    yield* followNumber(state);
     checkedAt = yield* Clock.currentTimeMillis;
     ownerVerified = true;
     verified = true;
@@ -3457,7 +3599,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     for (const change of page.changes) {
       if (paused || !state) return;
       const seenId = receipt(state, change.chat, change.id);
-      if (!accepts(state, change.chat) || state.seen.includes(seenId)) continue;
+      if (!accepts(state, change.chat) || wasSeen(state, change.chat, change.id)) continue;
       const mention = change.chat !== state.chat && change.chat !== state.self;
       if (
         change.at !== undefined &&

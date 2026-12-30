@@ -40,6 +40,11 @@ Everything Scient runs uses the store `<stateDir>/whatsapp/store` (mode 0700) an
 | `WACLI_DEVICE_LABEL`    | the computer's name (server environment label) | the phone lists the device as the computer, and wacli otherwise sends "wacli" to WhatsApp's servers in its client details on every connection |
 | `WACLI_DEVICE_PLATFORM` | `DESKTOP`                                      |                                                                                                                                               |
 
+A newer wacli converts the store the first time it opens it for writing. Before
+the first sync with one, Scient copies `wacli.db` once to `store-backup`, without
+the session's keys, and records the release in `store-version`. Without room for
+the copy the connection waits.
+
 The device name is fixed when the device links; renaming the computer later does not rename it.
 
 wacli opens its delegate socket at `<store>/.send.sock`, and macOS and Linux cap Unix socket
@@ -84,12 +89,11 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   not that it was delivered; a request that went out without a complete reply, or whose reply
   says the connection dropped first, is `send-uncertain`. A dispatched send runs to its end even
   when the agent call is cancelled, and keeps its slot meanwhile.
-- **Exclusive commands.** The pinned delegate has no native forward, delete or history
-  backfill. As for group creation, hold the lifecycle lock, drain calls, stop sync,
-  run one bounded command and resume sync even after an uncertain result.
-  Forward and delete recheck the exact stored row while sync is stopped. Use
-  `messages delete` without `--for-me` because it requires an outgoing message in
-  the store. Keep at least three seconds between sends across these restarts.
+- **Exclusive commands.** The pinned delegate has no native forward or history
+  backfill. Hold the lifecycle lock, drain calls, stop sync, run one bounded
+  command and resume sync even after an uncertain result. A forward rechecks the
+  exact stored row while sync is stopped. Deleting, creating a group and the
+  live member lookup go through the delegate and leave sync running. Keep at least three seconds between sends across these restarts.
   Leave 15 seconds after restarting sync before another exclusive command.
   For a forward to a phone number, record the registered address wacli returns.
   History requests ask for one batch of 100 per chat every ten minutes at
@@ -131,33 +135,38 @@ Linked state is derived from the store at startup (`wacli --read-only --json doc
   grants it only to a link paired with full access (`McpOAuth.layerMcpClientAuthenticator`).
   Threads every link starts get the grant as local threads do. All mutations and
   history requests use the same link checks as sending (`writesWithCapability`).
-  A voice note uses the existing full-access file path and requires an Ogg Opus header.
+  `whatsapp_connection` lists and changes which thread answers in which chat;
+  `whatsapp_group` and `whatsapp_pin` cover members and pins. `account: "scient"`
+  picks Scient's own number. Below full access, sending a local file and changing a
+  connection ask the user first. `outgoingMedia.ts` converts HEIC, MOV and audio
+  with the bundled FFmpeg, or the computer's own for Ogg Opus voice notes.
   Attachment reads use the same bounded download and local transcription as Talk.
   A generated file under `talk-media` survives the call for the agent to open.
   Each open retires copies older than an hour, then the oldest copies above
   64 files or 256 MiB. Startup and unlink clear these copies.
-- **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
+- **Web**: Settings → Extensions → WhatsApp (`WhatsAppSetup.tsx`, `WhatsAppTalk.tsx` and
+  `WhatsAppConnections.tsx` in `apps/web/src/scient/extensions`), and **Connect to WhatsApp…** in
+  a thread's menu.
 
 ## Talk to Scient
 
 The environment owns one primary input and an optional @scient shortcut in other chats. Settings write, orchestration
 read and orchestration operate are all required. A six-digit challenge lives in
-memory for five minutes. Enabling takes a fresh change checkpoint and snapshots
-the selected local threads. Removing the link or losing the checkpoint requires
+memory for five minutes and is needed once per number (`talkHome.verified`).
+Enabling takes a fresh change checkpoint. Removing the link or losing the checkpoint requires
 a new setup. The background loop waits for command readiness before dispatch.
 
 Opening the page reads only the saved destinations. Setup loads active projects
 and agents that support Full access. A title search fetches ten conversations
 at a time in one project. Only the group picker requests the list of solo groups.
-Before saving, the server checks each reviewed conversation against its current
-project, worktree, provider, model, title and permissions. A new assistant is
+A new assistant is
 launched with Full access at the project root only after verification. The
 client must explicitly request that mode. Existing conversations keep their
-permissions, and `/new` inherits the active conversation’s mode. A settings change keeps
-outstanding replies and quote routing for unchanged destinations on the same link.
+permissions, and `/new` copies the owner's own WhatsApp thread. A settings change keeps
+outstanding replies, quote routing and unread requests of the other chats.
 Agent sends can target the Scient group. Owner reads wait for in-flight agent
 sends to record their IDs so even a command sent by an agent cannot trigger Talk.
-The setup code binds the input chat and shortcut setting to the linked account.
+The setup code binds the input chat to the linked account.
 
 The default assistant requests a null project ID. After code and provider
 validation, `talkHome.ts` creates a private folder under the server’s projects
@@ -172,18 +181,14 @@ After verification, the default creates a group with no invitees. Under the
 creation lock, a read-only search of synced group names picks the first free
 name in the sequence Scient, Scient 2, Scient 3 and so on. This includes shared
 groups. A group missing from the local store can still have the same name.
-Routing uses the returned group ID. Creation
-takes the lifecycle lock and drains agent calls, stops sync for the single
-writable wacli operation and restarts the connection even on failure. Messages
-received during this window may be absent from the local archive. A lost
+Routing uses the returned group ID. A lost
 response can mean a group exists. Check WhatsApp before trying again. The
 group stays on the account after disabling Talk.
 
 `talkTransport.ts` follows the supervised sync with read-only change pages.
-The six-digit challenge binds the account, store, chat and anywhere switch.
 All setups answer in the originating chat. Older pending jobs without a
 recorded destination finish in Message Yourself. Only original messages
-from the owner qualify.
+from the owner, or from people the owner lets ask in that chat, qualify.
 The change feed prefilters by a complete owner page when available. Quoted
 content stays in the same chat and is marked as untrusted. Other people's
 quoted photos and audio are skipped because the store loses view-once metadata.
@@ -211,9 +216,7 @@ workspace outbox qualify for file delivery, of any type and up to 100 MB:
 as a document, and `[[document:…]]` always sends a document. Scient stages
 them privately and sends them through the running sync. The send ledger and
 signed header prevent echoes. `whatsapp_send` takes one file the same way,
-through the same private staging; a file needs a full-access caller
-(`writesWithCapability`'s `fullAccessFor`) and never goes to the owner's own
-number. Captioned audio goes as a document, since inline audio drops captions.
+through the same private staging. Captioned audio goes as a document, since inline audio drops captions.
 
 Incoming media covers audio, images, stickers, videos, GIFs and documents up
 to the chat attachment limit (50 MiB). A video's sound is transcribed like a
@@ -232,6 +235,67 @@ message, at most 30 seconds, by re-reading the change page. Commands and a full 
 stored one at a time. A gathered file that can't be fetched is reported in
 the prompt instead of failing the request. A forwarded file's transcript is
 marked as untrusted reference material.
+
+### Chats, threads and who may ask
+
+One chat has one answering thread, in any project; one thread may serve several
+chats, and each answer returns to the chat that asked. The state (`TalkState` in
+`talkBridge.ts`) holds the home chat's thread, a `peers` row for every other chat
+with a thread, and `rules` with what the owner set for a chat. Connecting keeps
+the earlier thread in `before`, for `/disconnect`. Every thread that ever
+answered stays in `past`, so a result scheduled there still finds its chat. A
+thread is read anew at each step: its agent, permissions and tools apply as they
+are now. `upgradeTalkState` turns older files, which had several threads in the
+home chat, into this shape. An older Scient can't read the new file and starts
+with Talk off.
+
+Someone else's request runs with the thread's full permissions, by the owner's
+decision. Commands, stops, codes, approvals and connection changes are the
+owner's alone. A guest's request carries `wa-guest-` in its message id, which
+schedules, launch notices and child threads lead back to (`threads.forGuest`), so
+an agent working on one can't change connections. The loop guard is 20 requests
+per person, chat and ten minutes.
+
+A question or approval goes to the owner's private chat: the home group only
+while a live lookup says they are alone in it, else Message Yourself. The owner's
+quoted reply, or a bare answer when one request is open, resolves it through the
+ordinary runtime request.
+
+A follower gets the chat's messages after five quiet minutes, or an hour at most,
+in parts of up to 8,000 characters. The cursor moves only past what was handed
+over; ids settle ties, since WhatsApp's times have whole seconds.
+
+### Scient's own number
+
+The owner can give Scient a second WhatsApp account. `WhatsAppServiceLive` runs
+the same account code twice, each with its own store, connection and restriction:
+`<stateDir>/whatsapp` for the owner's and `<stateDir>/whatsapp-scient` for
+Scient's (`WhatsAppService.scient`). The owner proves the number is theirs by
+sending it a random code from their own account, through a `wa.me` link on the
+settings page. The proof (`scient-owner.json`) lives in the store, so it goes when
+the link does. With the owner's account linked too, the code must come from it.
+
+`talkNumbers.ts` shows the bridge one transport over both accounts:
+
+- The owner's chat with Scient's number is their private chat, in the place of
+  Message Yourself (`self`). It needs no tag. Sign-in links, approvals and private
+  notes go there.
+- Both accounts see a shared group. The owner's reads it, because it has the
+  history; Scient's reads only groups the owner isn't in. Scient's account answers
+  wherever it is a member, the owner's everywhere else, with the signature.
+- `own:<JID>` is Message Yourself and `scient:<JID>` someone else's chat with
+  Scient's number. Other chats keep their JID.
+- One checkpoint holds both feeds. Either account can go away and the other goes
+  on; Talk ends only when neither is the one it knew.
+- Messages from Scient's number are never requests. Neither is what an agent sent
+  from the owner's number to Scient's (`sentHere`), or an agent could approve its
+  own request.
+- A tag of Scient's contact reads as `@scient`.
+
+`withNumber` makes the private chat home and leaves an earlier home group
+connected to the same thread, answering every message; `withoutNumber` puts it
+back. The switch keeps the link and only stops its use. Typing is shown from
+Scient's number alone.
 
 `talk.json` stores routing, chat names, checkpoints, run IDs and delivery
 receipts. It contains no codes or message bodies. WhatsApp message keys
@@ -273,7 +337,7 @@ The per-account home binding identifies the managed project. Upgrade the two
 shipped v1 templates only on an exact match, offer sidecars for edits and leave
 custom projects alone. The project Markdown files are shared guidance. Automatic
 notes live under the server's `whatsapp-assistants/notes` outside the workspace,
-keyed by account, project, thread and chat. This scopes automatic recall. Full
+keyed by account and chat, whichever thread answers there. This scopes automatic recall. Full
 access still lets a local agent read files and inspect other threads.
 
 The dispatch path marks eligible turns. Only confirmed delivery queues run IDs

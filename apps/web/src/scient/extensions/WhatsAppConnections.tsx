@@ -8,7 +8,7 @@ import type {
   WhatsAppTalkCommand,
   WhatsAppTalkStatus,
 } from "@t3tools/contracts/scient/whatsapp";
-import { T, msg, useGT, useMessages } from "gt-react";
+import { T, Var, msg, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, HouseIcon, MessageCircleIcon, UsersIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { create } from "zustand";
@@ -206,6 +206,9 @@ export function ThreadPicker({
   );
 }
 
+/** Someone's direct chat with Scient's own number: whatever they may ask, Scient answers. */
+const isScientsChat = (chat: string) => chat.startsWith("scient:");
+
 export function ChatIcon({ kind }: { readonly kind: Conversation["kind"] }) {
   const Icon = kind === "home" ? HouseIcon : kind === "group" ? UsersIcon : MessageCircleIcon;
   return <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
@@ -256,6 +259,11 @@ function ChatPicker({
           >
             <ChatIcon kind={chat.id.endsWith("@g.us") ? "group" : "direct"} />
             <bdi className="truncate">{chat.name}</bdi>
+            {isScientsChat(chat.id) ? (
+              <span className={`${hint} ms-auto shrink-0`}>
+                <T>with Scient's number</T>
+              </span>
+            ) : null}
           </Button>
         ))}
       </div>
@@ -268,6 +276,7 @@ export function useChatSummary() {
   const gt = useGT();
   return (chat: Conversation) =>
     [
+      isScientsChat(chat.chat) ? gt`With Scient's number` : null,
       chat.answers === "always"
         ? gt`Answers every message`
         : chat.answers === "helpful"
@@ -418,7 +427,7 @@ export function ChatDialog({
                   </Button>
                 </div>
               </Setting>
-              {chat.kind === "home" ? null : (
+              {chat.kind === "home" || isScientsChat(chat.chat) ? null : (
                 <Setting title={gt`Scient answers`}>
                   <Picker
                     hideLabel
@@ -449,7 +458,7 @@ export function ChatDialog({
                     hideLabel
                     label={gt`Who can ask`}
                     items={[
-                      { id: "me", name: gt`Only you` },
+                      { id: "me", name: isScientsChat(chat.chat) ? gt`No one` : gt`Only you` },
                       { id: "some", name: gt`People you choose` },
                       { id: "everyone", name: gt`Everyone in this chat` },
                     ]}
@@ -603,7 +612,11 @@ export function ConnectDialog({
           <DialogTitle>
             {chat ? (
               <T>
-                Which thread answers in <bdi>{chat.name}</bdi>?
+                Which thread answers in{" "}
+                <Var>
+                  <bdi>{chat.name}</bdi>
+                </Var>
+                ?
               </T>
             ) : threadId ? (
               gt`Connect to a WhatsApp chat`

@@ -162,6 +162,8 @@ const fixture = Effect.gen(function* () {
     guestThread: "",
     /** WhatsApp says others are in the home group. */
     notAlone: false,
+    /** Scient has a number of its own. */
+    direct: false,
     /** Runs while the answer of this run is read. */
     onAnswer: undefined as { runId: string; effect: Effect.Effect<void> } | undefined,
     /** Chat-read starts that fail; "after" fails once the message is in. */
@@ -319,6 +321,7 @@ const fixture = Effect.gen(function* () {
           .filter((m) => m.chatJid === chat && Date.parse(m.timestamp) >= after)
           .slice(0, limit),
       ),
+    direct: Effect.sync(() => data.direct),
     onlyOwner: () => Effect.succeed(!data.notAlone),
     groupsOf: () => Effect.succeed([{ jid: "1-2@g.us", name: "Lab" }]),
     privateGroups: () =>
@@ -1126,6 +1129,41 @@ it.effect("keeps requests, scheduled results and one self thread when chats move
     yield* f.bridge.tick;
     expect(f.calls.map((c) => [c.threadId, c.text.split("\n")[0]])).toEqual([["c", "still here"]]);
     expect(f.data.saved?.jobs.map((j) => [j.runId, j.chat])).toContainEqual(["scheduled", self]);
+  }),
+);
+
+it.effect("moves home to Scient's own number and back, answering without tags in both", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setupGroup;
+    yield* f.bridge.command({ action: "chat", chat: group, people: "everyone" });
+    f.add("done already", { chat: group });
+    yield* f.bridge.tick;
+    f.data.direct = true;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toMatchObject({ chat: self, threadId: "a" });
+    f.add("hello", { chat: self, at: 5000 });
+    f.add("still here", { chat: group, at: 5000 });
+    f.add("me too", { chat: "scient:" + dana, from: dana, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.calls.map((c) => c.text)).toEqual(["done already", "hello", "still here"]);
+    // Someone writing to Scient's number is heard once the owner lets them, without a tag.
+    yield* f.bridge.command({ action: "chat", chat: "scient:" + dana, people: "everyone" });
+    yield* TestClock.adjust("10 seconds");
+    f.add("and now?", { chat: "scient:" + dana, from: dana, at: 12_000 });
+    yield* f.bridge.tick;
+    expect(f.calls.at(-1)?.text).toContain("and now?");
+    f.data.direct = false;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toMatchObject({ chat: group, threadId: "a", groupName: "Chat " + group });
+    expect(f.data.saved?.rules?.find((r) => r.chat === group)).toEqual(
+      expect.objectContaining({ people: "everyone" }),
+    );
+    expect(f.data.saved?.rules?.find((r) => r.chat === group)).not.toHaveProperty("answers");
+    const before = f.calls.length;
+    f.add("back home", { chat: group, at: 12_000 });
+    yield* f.bridge.tick;
+    expect(f.calls.slice(before).map((c) => c.text)).toEqual(["back home"]);
   }),
 );
 

@@ -23,7 +23,9 @@ import {
   TalkState,
   upgradeTalkState,
 } from "./talkBridge.ts";
-import { canMentionIn } from "./talkTransport.ts";
+import { bareChat, canMentionIn } from "./talkTransport.ts";
+import { makeTalkNumbers } from "./talkNumbers.ts";
+import { signature } from "./talkDelivery.ts";
 import { makeTalkHome } from "./talkHome.ts";
 import { makeTalkUpdates } from "./talkUpdates.ts";
 import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
@@ -41,11 +43,14 @@ export class WhatsAppTalk extends Context.Service<
       input: WhatsAppTalkCommand,
       caller?: ThreadId,
     ) => Effect.Effect<WhatsAppTalkStatus, WhatsAppError>;
+    /** Before an account is unlinked: ends messaging when no other account can go on with it. */
+    readonly release: (account: "scient" | undefined) => Effect.Effect<void, WhatsAppError>;
     readonly canRestart: Effect.Effect<boolean>;
     readonly disable: Effect.Effect<void, WhatsAppError>;
   }
 >()("t3/scient/whatsapp/WhatsAppTalk") {}
 
+const isGroup = (chat: string) => chat.endsWith("@g.us");
 const stateFile = Schema.fromJsonString(TalkState);
 const encodeState = Schema.encodeEffect(stateFile);
 const decodeState = Schema.decodeUnknownEffect(TalkState);
@@ -106,14 +111,15 @@ export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
 
 const make = Effect.gen(function* () {
   const wa = yield* WhatsAppService;
-  const transport = wa.talk;
+  const own = wa.talk;
   const unavailable = Effect.fail(
     new WhatsAppError({ message: "Messaging is unavailable on this computer." }),
   );
-  if (!transport)
+  if (!own)
     return WhatsAppTalk.of({
       command: Effect.fn("WhatsAppTalk.command")(() => unavailable),
       disable: Effect.void,
+      release: Effect.fn("WhatsAppTalk.release")(() => Effect.void),
       canRestart: Effect.succeed(true),
     });
   const fs = yield* FileSystem.FileSystem;
@@ -141,27 +147,51 @@ const make = Effect.gen(function* () {
           yield* fs.rename(temp, file);
         });
   const threads = yield* makeTalkThreads;
+  const home = yield* makeTalkHome;
+  const scient = wa.scient;
+  const { transport, number, confirm, setOn } = yield* makeTalkNumbers(
+    wa,
+    own,
+    initial?.checkpoint,
+  );
+  const chatsOf = (account: Pick<typeof wa, "listChats">, query: string) =>
+    account.listChats({ ...(query.trim() ? { query: query.trim() } : {}), limit: 30 });
+  const isLinked = Effect.map(wa.status, ({ state }) => state._tag === "Linked");
   const bridge = yield* makeBridge({
     ...(yield* makeTalkHandoffs(privateSignIns, ({ threadId, runId }) =>
       paperJobStatus({ threadId, runId }).pipe(Effect.provideContext(context)),
     )),
     transport,
-    findChats: (query) =>
-      wa
-        .listChats({ ...(query.trim() ? { query: query.trim() } : {}), limit: 30 })
-        .pipe(
-          Effect.map((chats) =>
-            chats
-              .filter((chat) => canMentionIn(chat.jid))
-              .map((chat) => ({ id: chat.jid, name: chat.name || chat.jid.split("@")[0]! })),
-          ),
-        ),
+    findChats: Effect.fn("WhatsAppTalk.findChats")(function* (query) {
+      const direct = yield* transport.direct;
+      const mine = (yield* isLinked) || !direct ? yield* chatsOf(wa, query) : [];
+      const self = direct ? yield* transport.selfChat() : undefined;
+      const others = direct && scient ? yield* chatsOf(scient, query) : [];
+      const number = (yield* scient?.status ?? Effect.undefined)?.state;
+      const scientsJid =
+        direct && number?._tag === "Linked" ? number.account.slice(1) + "@s.whatsapp.net" : "";
+      const found = [
+        ...mine
+          // The owner's chat with Scient's number is their Scient chat, not one to connect.
+          .filter((chat) => chat.jid !== scientsJid)
+          .map((chat) => ({ ...chat, id: chat.jid === self ? "own:" + chat.jid : chat.jid })),
+        ...others
+          .filter(
+            (chat) => chat.jid !== self && !mine.some((m) => m.jid === chat.jid && isGroup(m.jid)),
+          )
+          .map((chat) => ({ ...chat, id: isGroup(chat.jid) ? chat.jid : "scient:" + chat.jid })),
+      ];
+      return found
+        .filter((chat) => canMentionIn(chat.jid))
+        .map((chat) => ({ id: chat.id, name: chat.name || chat.jid.split("@")[0]! }));
+    }),
     people: (chat) =>
       chat.endsWith("@g.us")
-        ? wa.group(chat).pipe(
-            Effect.map(({ members }) =>
+        ? transport.place(chat).pipe(
+            Effect.flatMap((place) => (place.account && scient ? scient : wa).group(chat)),
+            Effect.zipWith(transport.selfChat(), ({ members }, self) =>
               members
-                .filter((member) => !member.you)
+                .filter((member) => !member.you && member.jid !== self)
                 .map((member) => ({
                   jid: member.jid,
                   name: member.name || member.phone || member.jid.split("@")[0]!,
@@ -169,10 +199,11 @@ const make = Effect.gen(function* () {
             ),
           )
         : Effect.map(
-            transport.person?.(chat) ?? Effect.succeed({ jid: chat, name: "", also: [] }),
+            transport.person?.(chat) ?? Effect.succeed({ jid: bareChat(chat), name: "", also: [] }),
             ({ jid, name }) => [{ jid, name: name || jid.split("@")[0]! }],
           ),
-    home: yield* makeTalkHome,
+    home,
+    number: { status: number, setOn },
     memory,
     chatNotes: yield* makeTalkChatNotes,
     maintenance: yield* makeMaintenance,
@@ -180,8 +211,8 @@ const make = Effect.gen(function* () {
     outbox: yield* makeOutbox,
     followUp: yield* makeFollowUp,
     threads,
-    createGroup: transport.createGroup,
-    status: wa.status,
+    createGroup: own.createGroup,
+    status: transport.status,
     initial,
     persist: (value) =>
       persist(value).pipe(
@@ -191,7 +222,22 @@ const make = Effect.gen(function* () {
       ),
   });
   const scope = yield* Effect.scope;
+  // The owner's message arrived on Scient's own number: the number is theirs.
+  const welcome = Effect.gen(function* () {
+    const owner = yield* confirm;
+    if (!owner) return;
+    yield* home.markVerified(owner.jid);
+    const { enabled } = yield* bridge.command({ action: "inspect" });
+    yield* transport.sendChat(
+      owner.jid,
+      signature +
+        (enabled
+          ? "You’re connected. Write to me here, no tag needed."
+          : "This number is yours now. Finish the setup in Scient, then write to me here."),
+    );
+  }).pipe(Effect.ignore);
   const tick = Effect.gen(function* () {
+    yield* welcome;
     yield* bridge.tick;
     if (bridge.reviewDue(yield* Clock.currentTimeMillis)) {
       yield* bridge.review.pipe(Effect.forkIn(scope));
@@ -202,14 +248,18 @@ const make = Effect.gen(function* () {
     Effect.andThen(tick.pipe(Effect.forever)),
     Effect.forkScoped,
   );
+  const disable = bridge.disable.pipe(
+    Effect.mapError(
+      () => new WhatsAppError({ message: "Couldn’t turn off messaging. Try again." }),
+    ),
+  );
   return WhatsAppTalk.of({
     command: bridge.command,
     canRestart: bridge.canRestart,
-    disable: bridge.disable.pipe(
-      Effect.mapError(
-        () => new WhatsAppError({ message: "Couldn’t turn off messaging. Try again." }),
-      ),
-    ),
+    disable,
+    release: Effect.fn("WhatsAppTalk.release")(function* (account) {
+      if (!(yield* account ? isLinked : transport.direct)) yield* disable;
+    }),
   });
 });
 
