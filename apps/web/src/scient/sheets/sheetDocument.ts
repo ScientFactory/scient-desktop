@@ -111,6 +111,8 @@ export type SheetMessage =
       readonly more: number;
       readonly titles?: readonly string[];
     }
+  /** These cells kept the look they have. */
+  | { readonly kind: "unformatted"; readonly cell: string; readonly reason: string }
   /** `also` is what there was to say besides. It comes up once this is dismissed. */
   | { readonly kind: "unkept"; readonly also?: SheetMessage | undefined }
   /** The draft store did not answer on opening. It may hold edits of this file. */
@@ -190,8 +192,6 @@ function arrived(state: DraftState, revision: string, unsure: boolean): DraftSta
 
 /** How this computer writes numbers and dates. */
 export const systemLocale = () => window.desktopBridge?.getSystemLocale() ?? navigator.language;
-
-const sameLook = (a: CellLook, b: CellLook | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
 function changedLook(look: CellLook, change: LookChange): CellLook {
   const { bold, italic, underline, textColor, fillColor, align } = change;
@@ -1163,6 +1163,8 @@ export class SheetDocument {
     const done = { ...reply.command, ...named };
     if (result.box) this.keep(outcome === undefined ? done : { ...done, outcome }, turn);
     if (this.closed) return result;
+    // Another cell may be in its place now.
+    this.looked = undefined;
     this.update({
       canUndo,
       canRedo,
@@ -1221,29 +1223,78 @@ export class SheetDocument {
   }
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
-  async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
+  async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit" | "toggle") {
+    const { formats } = this;
+    const isNow = () => {
+      const { grid } = this.state;
+      const active = grid?.active();
+      return (
+        formats === this.formats &&
+        grid?.sheet === sheet &&
+        active?.row === at.row &&
+        active.col === at.col
+      );
+    };
     const found = await this.engine
       ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
       .catch(() => undefined);
-    if (found && (found.marked !== this.state.marked || !sameLook(found.look, this.state.look)))
-      this.update({ marked: found.marked, look: found.look });
+    if (found && isNow()) {
+      const { marked, look } = found;
+      this.looked = { sheet, at };
+      const same = JSON.stringify(look) === JSON.stringify(this.state.look);
+      if (!same || marked !== this.state.marked) this.update({ marked, look });
+    }
     return found;
   }
+  /** The cell that `state.look` is of. */
+  private looked: { readonly sheet: number; readonly at: CellPoint } | undefined;
+  /** Counts the changes of looks asked for. What was seen before the last of them is out of date. */
+  private formats = 0;
+  private toggling: Promise<void> = Promise.resolve();
 
   /** Gives the selected cells what the first of them does not have, or takes it from all of them. */
   toggle(one: "bold" | "italic" | "underline"): Promise<void> {
-    const { look } = this.state;
-    return look ? this.format({ [one]: !look[one] }) : Promise.resolve();
+    const selected = this.selected();
+    if (!selected) return Promise.resolve();
+    const { sheet, at, box } = selected;
+    const turn = async () => {
+      // Pressed right after another cell was selected, its look is not known yet.
+      const known = this.isLooked(sheet, at) ? this.state.look : undefined;
+      const look = known ?? (await this.inspect(sheet, at, "toggle"))?.look;
+      if (look) await this.format({ [one]: !look[one] }, { sheet, at, box });
+    };
+    if (this.isLooked(sheet, at)) return turn();
+    return (this.toggling = this.toggling.then(turn));
+  }
+
+  private isLooked(sheet: number, at: CellPoint): boolean {
+    const { looked } = this;
+    return looked?.sheet === sheet && looked.at.row === at.row && looked.at.col === at.col;
+  }
+
+  private selected() {
+    const { grid, editable, moving } = this.state;
+    if (!grid || !editable || moving) return undefined;
+    return { sheet: grid.sheet, at: grid.active(), box: grid.range() };
   }
 
   /** Changes how the selected cells look. The buttons show it at once, so that pressing one again takes it back. */
-  async format(change: LookChange): Promise<void> {
-    const { grid, look } = this.state;
-    if (!grid || !this.state.editable || this.state.moving) return;
-    const command = { kind: "format", sheet: grid.sheet, box: grid.range(), change } as const;
-    if (look) this.update({ look: changedLook(look, change) });
-    const result = await this.press(command);
-    if (!result?.ok || !result.box) await this.inspect(grid.sheet, grid.active(), "select");
+  async format(change: LookChange, selected = this.selected()): Promise<void> {
+    if (!selected) return;
+    const { sheet, at, box } = selected;
+    this.formats++;
+    const { look } = this.state;
+    if (look && this.isLooked(sheet, at)) this.update({ look: changedLook(look, change) });
+    const result = await this.press({ kind: "format", sheet, box, change });
+    if (this.closed) return;
+    // Without one, it was only meant if what was typed before was accepted.
+    const refused = result && !result.ok ? result.refused[0] : undefined;
+    if (refused)
+      this.update({
+        message: { kind: "unformatted", cell: refused.cell, reason: refused.reason },
+      });
+    const { grid } = this.state;
+    if (grid) await this.inspect(grid.sheet, grid.active(), "select");
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. The worker has the cells. */

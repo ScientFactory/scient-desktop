@@ -151,6 +151,8 @@ export function placeOf(command: SheetCommand): string {
       return command.boxes.map(boxName).join(", ");
     case "put":
       return command.cells.map(({ at }) => cellName(at)).join(", ");
+    case "dress":
+      return command.looks.flatMap(({ boxes }) => boxes.map(boxName)).join(", ");
     case "markText":
       return columnName(command.col);
     case "clear":

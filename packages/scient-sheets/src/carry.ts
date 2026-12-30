@@ -1,10 +1,19 @@
 import { changesFile } from "./blocks.ts";
 import type { SheetBook } from "./book.ts";
-import { general, type NumberFormat, sameFormat } from "./formats.ts";
+import { changeBetween, sameTrait, traitsOf } from "./cellLook.ts";
+import { general, type NumberFormat, sameFormat, textFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
 import { change, MergedNames, sameName } from "./merged.ts";
-import { boxCells, boxName, type CellBox, type CellPoint, cellName, inBox } from "./refs.ts";
+import {
+  boxCells,
+  boxesOf,
+  boxName,
+  type CellBox,
+  type CellPoint,
+  cellName,
+  inBox,
+} from "./refs.ts";
 import { type KeptCommand, placeOf, replay, sinceSaved, standing } from "./replay.ts";
 import { pointKey, pointOf } from "./results.ts";
 import {
@@ -15,7 +24,6 @@ import {
   type PutCell,
   type Refusal,
   sameContent,
-  type SheetCommand,
   type SheetContents,
   type SheetSession,
 } from "./session.ts";
@@ -47,9 +55,12 @@ interface Edit {
   readonly was: CellState;
   readonly is: CellState;
   readonly look: Look | undefined;
-  /** Only its look changed, and doing again what changed it brings that. */
-  readonly dressed?: boolean;
+  /** What else of its look changed, to be changed there without touching the rest. */
+  readonly change?: Change;
+  /** Whether it got a value. Otherwise only its look changed, and its value is the file's. */
+  readonly entered: boolean;
 }
+type Change = NonNullable<ReturnType<typeof changeBetween>>;
 
 /** One sheet of one of the workbooks. */
 interface Place {
@@ -91,7 +102,6 @@ export function carry(
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
 
   const compare = new Comparison(before, now);
-  const formats = formatsSince(commands, saved, missing);
   const marks = columnsMarked(
     commands.filter((_, index) => !missing.has(index)),
     saved,
@@ -100,6 +110,8 @@ export function carry(
   const causes = new Set<string>();
   const clashes: string[] = [];
   const titles: string[] = [];
+  const dressed: { readonly from: number; readonly to: number; readonly edits: readonly Edit[] }[] =
+    [];
   const planned: { readonly from: number; readonly command: CellCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
@@ -108,8 +120,7 @@ export function carry(
       for (const at of cells) lost.push(`${title}!${cellName(at)}`);
     };
     const columns = marks.get(from) ?? new Set<number>();
-    const looks = formats?.get(from) ?? [];
-    const { edits, stuck } = editsOf(before, after, from, columns, looks);
+    const { edits, stuck } = editsOf(before, after, from, columns);
     if (edits.length === 0 && stuck.length === 0 && columns.size === 0) continue;
     const headings = [...columns].map((col) => ({ row: 0, col }));
     const all = [...edits.map((edit) => edit.at), ...stuck, ...headings];
@@ -140,10 +151,11 @@ export function carry(
       to,
       edits.map((edit) => edit.at),
     );
-    const cells = edits.flatMap(({ at, is, look, dressed }): PutCell[] => {
-      if (dressed) return [];
-      const has = there.get(cellName(at));
-      if (has && sameContent(has.value, is.value) && sameLook(has.look, is.look, look)) return [];
+    const has = (at: CellPoint) => there.get(cellName(at));
+    const cells = edits.flatMap(({ at, is, look, entered }): PutCell[] => {
+      const now = has(at);
+      if (!entered) return [];
+      if (now && sameContent(now.value, is.value) && sameLook(now.look, is.look, look)) return [];
       return [{ at, value: is.value, look }];
     });
     for (const at of heads.titles(cells.map((cell) => cell.at)))
@@ -151,8 +163,28 @@ export function carry(
     for (const col of columns)
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
-    // Last, for what was entered comes with the look it was given on its own.
-    for (const one of looks) planned.push({ from, command: { ...one, sheet: to } });
+    // Last, for a mark or a value can bring a number format of its own.
+    const looks = new Map<string, { change: Change; cells: CellPoint[] }>();
+    for (const { at, change } of edits) {
+      if (!change) continue;
+      const key = JSON.stringify(change);
+      const known = looks.get(key);
+      if (known) known.cells.push(at);
+      else looks.set(key, { change, cells: [at] });
+    }
+    if (looks.size > 0)
+      planned.push({
+        from,
+        command: {
+          kind: "dress",
+          sheet: to,
+          looks: [...looks.values()].map((one) => ({
+            boxes: boxesOf(one.cells),
+            change: one.change,
+          })),
+        },
+      });
+    dressed.push({ from, to, edits: edits.filter(({ change }) => change !== undefined) });
   }
   if (lost.length > 0) {
     const cells = new Set(lost);
@@ -162,15 +194,34 @@ export function carry(
   }
 
   const ran: KeptCommand[] = [];
+  const takeBack = () => {
+    for (const _ of ran) books.now.run({ kind: "undo" });
+  };
   for (const { from, command } of planned) {
     const result = books.now.run(command);
     if (!result.ok) {
-      for (const _ of ran) books.now.run({ kind: "undo" });
+      takeBack();
       const title = before.sheets[from]?.name ?? "";
       const cells = result.refused.map((one) => `${title}!${one.cell}`);
       return { ok: false, refused, cells, changed: [] };
     }
     if (result.box) ran.push({ ...command, outcome: books.now.outcome });
+  }
+  // It must have come out as it was here.
+  const other = dressed.flatMap(({ from, to, edits }) => {
+    const states = now.states(
+      to,
+      edits.map(({ at }) => at),
+    );
+    return edits.flatMap(({ at, is, change = {} }) => {
+      const has = states.get(cellName(at));
+      const same = has && traitsOf(change).every((trait) => sameTrait(has.look, is.look, trait));
+      return same ? [] : [`${before.sheets[from]?.name ?? ""}!${cellName(at)}`];
+    });
+  });
+  if (other.length > 0) {
+    takeBack();
+    return { ok: false, refused, cells: other, changed: [] };
   }
   return { ok: true, refused, commands: ran, clashes, titles };
 }
@@ -189,31 +240,12 @@ function columnsMarked(
   return marks;
 }
 
-type Format = Extract<SheetCommand, { readonly kind: "format" }>;
-/** What gave cells another look since the save, by sheet. Undefined when a look the file has was taken back. */
-function formatsSince(
-  commands: readonly KeptCommand[],
-  saved: number,
-  missing: ReadonlySet<number>,
-): ReadonlyMap<number, readonly Format[]> | undefined {
-  const isFormat = (one: SheetCommand): one is Format => one.kind === "format";
-  const now = new Set(standing(commands.filter((_, index) => !missing.has(index))));
-  const old = standing(commands.slice(0, saved)).filter(isFormat);
-  if (old.some((one) => !now.has(one))) return undefined;
-  const had = new Set(old);
-  const formats = new Map<number, Format[]>();
-  for (const one of [...now].filter(isFormat))
-    if (!had.has(one)) formats.set(one.sheet, [...(formats.get(one.sheet) ?? []), one]);
-  return formats;
-}
-
 /** The cells that are other than they were at the save, whichever commands made them so. */
 function editsOf(
   before: SheetSession,
   after: SheetSession,
   sheet: number,
   marked: ReadonlySet<number>,
-  formats: readonly Format[],
 ): { readonly edits: readonly Edit[]; readonly stuck: readonly CellPoint[] } {
   const cells = new Map(
     [before, after].flatMap((book) =>
@@ -226,23 +258,37 @@ function editsOf(
   for (const [cell, at] of cells) {
     const [was, is] = [old?.get(cell), next?.get(cell)];
     if (!was || !is) continue;
-    const since = lookSince(was.look, is.look);
     const same = sameContent(was.value, is.value);
-    if (same && !since) continue;
-    const origin = after.origin(sheet, at);
-    const formatted = since && formats.some(({ box }) => inBox(at, box));
-    if (formatted && same && origin !== "entered") {
-      edits.push({ at, was, is, look: undefined, dressed: true });
+    const entry = after.entry(sheet, at);
+    // What was entered before the save is in the file, and may have been changed there since.
+    const entered = !same || (entry !== undefined && entry !== before.entry(sheet, at));
+    const own = { format: formatOf(is.look), quote: quoteOf(is.look) };
+    // The mark on its column would give it a format that it does not have here.
+    const unmarked = marked.has(at.col) && sameFormat(own.format, general);
+    const between = changeBetween(was.look, is.look);
+    const change = between && unmarked ? { ...between, numberFormat: general } : between;
+    if (!entered) {
+      if (change && Object.keys(change).length === 0) continue;
+      // The mark on its column gives it this look.
+      if (marked.has(at.col) && onlyMarked(was.look, is.look)) continue;
+      if (change) edits.push({ at, was, is, look: undefined, change, entered });
+      else stuck.push(at);
       continue;
     }
-    // The look is given to it again after its value.
-    const look = formatted ? numberLook(was.look, is.look) : since;
-    if (origin === "entered") edits.push({ at, was, is, look });
-    // The mark on its column gives it this look.
-    else if (same && marked.has(at.col)) continue;
-    // Taking back a mark or bringing back words in several fonts takes more than a value.
-    else if (same || origin === "rich") stuck.push(at);
-    else edits.push({ at, was, is, look });
+    // Bringing back words in several fonts takes more than a value.
+    if (after.origin(sheet, at) === "rich") {
+      stuck.push(at);
+      continue;
+    }
+    const { numberFormat: _, ...rest } = change ?? {};
+    edits.push({
+      at,
+      was,
+      is,
+      entered,
+      look: !change ? lookSince(was.look, is.look) : unmarked ? own : numberLook(was.look, is.look),
+      ...(Object.keys(rest).length > 0 ? { change: rest } : {}),
+    });
   }
   return { edits, stuck };
 }
@@ -251,6 +297,11 @@ const formatOf = (look: Captured) => (look.numberFormat as NumberFormat | null) 
 const quoteOf = (look: Captured) => look.quotePrefix ?? false;
 const restOf = (look: Captured) =>
   JSON.stringify({ ...look, numberFormat: null, quotePrefix: false });
+
+const onlyMarked = (was: Captured, is: Captured) =>
+  restOf(was) === restOf(is) &&
+  sameFormat(formatOf(was), general) &&
+  sameFormat(formatOf(is), textFormat);
 
 function lookSince(was: Captured, is: Captured): Look | undefined {
   return restOf(was) === restOf(is) ? numberLook(was, is) : { whole: is };
@@ -380,10 +431,17 @@ class Comparison {
     );
     const misplaced: { at: CellPoint; because: CellPoint }[] = [];
     const changed: CellPoint[] = [];
-    for (const [index, { at, was, look }] of edits.entries()) {
+    for (const [index, { at, was, is, look, change = {}, entered }] of edits.entries()) {
       const row = rows.get(at.row);
       const has = states.get(cellName(at));
-      const same = has && sameContent(has.value, was.value) && sameLook(has.look, was.look, look);
+      const held = has && sameContent(has.value, was.value);
+      const same = held && (!entered || sameLook(has.look, was.look, look));
+      // Someone gave it another look of the kind it got here.
+      const overlaps =
+        has &&
+        traitsOf(change).some(
+          (trait) => !sameTrait(has.look, was.look, trait) && !sameTrait(has.look, is.look, trait),
+        );
       const went = [old, next].some(({ columns }) => {
         const content = columns.get(at.col)?.get(at.row);
         return content !== undefined && wandered(old, next, at.col).has(content);
@@ -395,7 +453,7 @@ class Comparison {
       if (because) misplaced.push({ at, because });
       // Another value may be this row's new one, or another row's.
       else if (!same && (!row?.named || went)) misplaced.push({ at, because: at });
-      else if (!same) changed.push(at);
+      else if (overlaps || (!same && entered)) changed.push(at);
     }
     return { misplaced, changed, headings };
   }

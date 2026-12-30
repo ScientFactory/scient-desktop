@@ -23816,6 +23816,7 @@
   "d4f25a11f553d044": ["Your edits: ", ["cells"]],
   "d8e61397beb81c32": ["Your edits no longer fit the file. It changed at ", ["cells"]],
   "9e06735d2021aa43": ["Not entered: ", ["cell"]],
+  "935bb1a41dc47547": ["Не отформатировано: ", ["cell"]],
   "5e5598dc86575c4c": "Save soon. These edits are not kept if Scient closes.",
   "7d66b1fc08d5d4ed": "Could not look for unsaved edits of this file. Reload to try again.",
   "554a6f19a5d352d2": "The file is saved. Scient may offer an older draft of it later.",

@@ -25,6 +25,7 @@ const ACTIONS: Readonly<
   markText: "column-as-text",
   choose: "reading-choose",
   put: "other",
+  dress: "other",
   size: "resize",
   move: "cells-move",
   undo: "undo",

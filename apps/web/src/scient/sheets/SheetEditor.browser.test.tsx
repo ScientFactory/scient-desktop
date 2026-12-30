@@ -577,6 +577,31 @@ it("changes the look of the selected cells from the keyboard and the toolbar, an
   await until(() => expect(look()).toMatchObject({ bold: false, fillColor: undefined }));
 });
 
+it("goes by the cell that was just selected, and says when it cannot format", async () => {
+  await using sheet = await openSheet();
+  sheet.panel.style.width = "1100px";
+  const bold = await until(() => {
+    const found = [...sheet.panel.querySelectorAll<HTMLElement>('button[aria-label="Bold"]')];
+    return found.find((one) => one.checkVisibility()) ?? Promise.reject(new Error("No button"));
+  });
+  const look = () => sheet.snapshot().look;
+  sheet.grid.select({ row: 1, col: 1 });
+  await until(() => expect(look()?.bold).toBe(false));
+  bold.click();
+  await until(() => expect(sheet.snapshot().canUndo).toBe(true));
+  await until(() => expect(look()?.bold).toBe(true));
+  // The bold cell is still the one whose look is known.
+  sheet.grid.select({ row: 3, col: 3 });
+  bold.click();
+  await until(() => expect(sheet.snapshot().version).toBe(2));
+  await until(() => expect(look()?.bold).toBe(true));
+  sheet.grid.select({ anchor: { row: 0, col: 0 }, focus: { row: 20_000, col: 25 } });
+  await until(() => expect(look()?.bold).toBe(false));
+  bold.click();
+  await until(() => expect(sheet.panel.textContent).toContain("Not formatted: A1:Z20001"));
+  await until(() => expect(look()?.bold).toBe(false));
+});
+
 it("keeps the tools behind one button where there is no room", async () => {
   await using sheet = await openSheet();
   sheet.panel.style.width = "480px";

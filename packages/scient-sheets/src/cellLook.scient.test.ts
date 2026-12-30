@@ -226,6 +226,22 @@ describe("the look of cells", () => {
     saved();
   });
 
+  it("gives whole columns and rows the same cells each time", () => {
+    const { run, saved, commands } = open(table(people));
+    const first = run(format("B1:B1048576", { bold: true }));
+    const steps = commands.length;
+    expect(run(format("B1:B1048576", { bold: true }))).toMatchObject({ box: undefined });
+    expect(commands).toHaveLength(steps);
+    const second = run(format("B1:B1048576", { italic: true }));
+    expect(second.ok && second.box).toEqual(first.ok && first.box);
+    const across = [true, false].map((bold) => run(format("A1:XFD1", { bold, underline: bold })));
+    expect(across.map((one) => one.ok && one.box?.right)).toEqual([27, 27]);
+    const again = open(saved());
+    expect(again.run(format("B1:B1048576", { bold: false }))).toMatchObject({
+      box: { bottom: 1003 },
+    });
+  });
+
   it("refuses a protected sheet and more cells than it can take", () => {
     const guarded = open(table(people, '<sheetProtection sheet="1"/>'));
     expect(guarded.run(format("A1", { bold: true }))).toMatchObject({
@@ -305,6 +321,12 @@ describe("the look of cells", () => {
     expect(more("h:mm:ss")).toBeUndefined();
     expect(more("@")).toBeUndefined();
     expect(fewer("0")).toBeUndefined();
+    expect(more(".00")).toEqual(custom(".000"));
+    expect(fewer(".0")).toEqual(custom("0"));
+    expect(withDecimals(custom('General" mg"'), 1, 2)).toEqual(custom('0.000" mg"'));
+    expect(more("000-00-0000")).toBeUndefined();
+    expect(more("[>1]0.0;h:mm:ss.00")).toEqual(custom("[>1]0.00;h:mm:ss.00"));
+    expect(more("#,##0.0,,")).toEqual(custom("#,##0.00,,"));
   });
 
   it("uses Excel's own numbers for its own formats", () => {
@@ -362,8 +384,162 @@ describe("the look of cells in a file that changed outside", () => {
     expect(now.look("A2").fillColor).toBeUndefined();
   });
 
-  it("does not come along once it was taken back", () => {
-    const { result } = brought(people, [format("A1", { bold: true }), { kind: "undo" }], 1);
-    expect(result.ok).toBe(false);
+  /** Someone else opens the file as it was saved, changes it, and these edits are brought to that. */
+  const after = (
+    file: Uint8Array,
+    edits: readonly SheetCommand[],
+    outside: readonly SheetCommand[],
+    saved = 0,
+  ) => {
+    const mine = open(file);
+    for (const edit of edits.slice(0, saved)) mine.run(edit);
+    const theirs = open(mine.saved());
+    for (const edit of edits.slice(saved)) mine.run(edit);
+    for (const edit of outside) expect(theirs.run(edit).ok).toBe(true);
+    const now = open(theirs.saved());
+    const fresh = () => new SheetBook(openWorkbook, file, setting);
+    const result = carry(mine.commands, saved, { before: fresh(), after: fresh(), now: now.book });
+    return { result, now, mine };
+  };
+  const other = enter("C4", "changed");
+
+  it("never brings back an older value with it", () => {
+    for (const [mine, theirs] of [
+      ["=12+5", "=100+1"],
+      ["17", "101"],
+    ] as const) {
+      const { result, now } = after(
+        table(people),
+        [enter("B2", mine), format("B2", { bold: true })],
+        [enter("B2", theirs)],
+        1,
+      );
+      expect(result.ok ? now.look("B2").bold : false).toBe(result.ok);
+      expect([now.shown("B2"), sheetOf(now.saved())]).toEqual([
+        "101",
+        expect.stringContaining(theirs.startsWith("=") ? "<f>100+1</f>" : "<v>101</v>"),
+      ]);
+    }
+  });
+
+  it("takes a look back that the file already has", () => {
+    const edits = [format("A1", { bold: true }), { kind: "undo" }] as const;
+    const { result, now } = after(table(people), edits, [other], 1);
+    expect(result.ok).toBe(true);
+    expect(now.look("A1").bold).toBe(false);
+  });
+
+  it("goes to exactly the cells that got it, whatever is hidden by now", () => {
+    const filter =
+      '<autoFilter ref="A1:C4"><filterColumn colId="0"><filters><filter val="S01"/><filter val="S03"/></filters></filterColumn></autoFilter>';
+    const bytes = (hidden: boolean) => {
+      const made = table(people, hidden ? filter : "");
+      const name = "xl/worksheets/sheet1.xml";
+      const sheet = hidden
+        ? sheetOf(made).replace('<row r="3">', '<row r="3" hidden="1">')
+        : sheetOf(made);
+      return zipSync({ ...unzipSync(made), [name]: strToU8(sheet) });
+    };
+    for (const hidden of [true, false]) {
+      const mine = open(bytes(hidden));
+      mine.run(format("B2:B4", { fillColor: "#FF0000" }));
+      const now = open(bytes(!hidden));
+      const fresh = () => new SheetBook(openWorkbook, bytes(hidden), setting);
+      const books = { before: fresh(), after: fresh(), now: now.book };
+      expect(carry(mine.commands, 0, books).ok).toBe(true);
+      expect(["B2", "B3", "B4"].map((cell) => now.look(cell).fillColor)).toEqual([
+        "#ff0000",
+        hidden ? undefined : "#ff0000",
+        "#ff0000",
+      ]);
+    }
+  });
+
+  it("leaves what others did to the look, and names the cells where both changed the same", () => {
+    const red = { fillColor: "#FF0000" };
+    const green = { fillColor: "#00FF00" };
+    const kept = after(
+      table(people),
+      [format("B3", red), format("B2:B3", red)],
+      [format("B3", green)],
+      1,
+    );
+    expect(kept.result).toMatchObject({ ok: true, clashes: [] });
+    expect(["B2", "B3"].map((cell) => kept.now.look(cell).fillColor)).toEqual([
+      "#ff0000",
+      "#00ff00",
+    ]);
+    const both = after(
+      table(people),
+      [format("B2", red)],
+      [format("B2", { ...green, italic: true })],
+    );
+    expect(both.result).toMatchObject({ ok: true, clashes: ["S!B2"] });
+    expect(both.now.look("B2")).toMatchObject({ fillColor: "#ff0000", italic: true });
+  });
+
+  it("comes out as it was, in whatever order values and looks were given", () => {
+    const percent = custom("0.00%");
+    const copy: SheetCommand = {
+      kind: "copy",
+      from: { sheet: 0, box: box("A4") },
+      sheet: 0,
+      to: box("A3"),
+    };
+    const cases: readonly (readonly [string, readonly SheetCommand[]])[] = [
+      ["B2", [enter("B2", "12.34"), format("B2", { decimals: -1 })]],
+      ["B2", [enter("B2", "12.345%"), format("B2", { decimals: 1 })]],
+      ["B2", [format("B2", { numberFormat: percent }), enter("B2", "12/30/2026")]],
+      [
+        "B2",
+        [
+          format("B2", { numberFormat: { kind: "builtin", id: 0 } }),
+          { kind: "markText", sheet: 0, col: 1 },
+        ],
+      ],
+      ["A3", [copy, format("A3", { bold: true })]],
+      // Copied into a column of text, it is still the number it was.
+      [
+        "A3",
+        [
+          { kind: "markText", sheet: 0, col: 0 },
+          { ...copy, from: { sheet: 0, box: box("B3") } },
+        ],
+      ],
+    ];
+    // B2 is a percent and A4 is red to begin with.
+    const start = open(table(people));
+    start.run(format("B2", { numberFormat: percent }));
+    start.run(format("A4", { fillColor: "#FF0000" }));
+    for (const [cell, edits] of cases) {
+      const { result, now, mine } = after(start.saved(), edits, [enter("C4", "changed")]);
+      expect(result.ok, JSON.stringify(edits)).toBe(true);
+      const again = open(now.saved());
+      expect([again.shown(cell), again.look(cell)]).toEqual([mine.shown(cell), mine.look(cell)]);
+    }
+  });
+});
+
+describe("formulas in cells with a new look", () => {
+  it("can still be worked out and saved, for several cells or as one of a shared formula", () => {
+    const rows = (first: string, second: string) =>
+      makeWorkbook({
+        S: `<sheetData><row r="1">${numberCell("A1", 1)}${first}</row><row r="2">${numberCell("A2", 2)}${second}</row></sheetData>`,
+      });
+    const array = open(
+      rows('<c r="B1"><f t="array" ref="B1:B2">A1:A2*2</f><v>2</v></c>', '<c r="B2"><v>4</v></c>'),
+    );
+    array.run(format("B2", { bold: true }));
+    array.run(enter("A2", "5"));
+    expect(sheetOf(array.saved())).toMatch(/<c r="B2" s="\d+"><v>10<\/v><\/c>/);
+    const shared = open(
+      rows(
+        '<c r="B1"><f t="shared" ref="B1:B2" si="0">A1*2</f><v>2</v></c>',
+        '<c r="B2"><f t="shared" si="0"/><v>4</v></c>',
+      ),
+    );
+    shared.run(format("B2", { bold: true }));
+    shared.run(enter("B1", "7"));
+    expect(sheetOf(shared.saved())).toMatch(/<c r="B2" s="\d+"><f>A2\*2<\/f><v>4<\/v><\/c>/);
   });
 });

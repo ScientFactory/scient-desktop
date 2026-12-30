@@ -44,6 +44,7 @@ import {
   boxOf,
   type CellBox,
   cellName,
+  columnRuns,
   type CellPoint,
   inBox,
   lastCol,
@@ -160,6 +161,15 @@ export type SheetCommand =
       readonly box: CellBox;
       readonly change: LookChange;
     }
+  /** Gives exactly these cells looks that were settled before, whatever hides them. */
+  | {
+      readonly kind: "dress";
+      readonly sheet: number;
+      readonly looks: readonly {
+        readonly boxes: readonly CellBox[];
+        readonly change: Omit<LookChange, "decimals">;
+      }[];
+    }
   /** Takes another of the readings a note offered, for the cells the note is about and no others. */
   | {
       readonly kind: "choose";
@@ -264,6 +274,8 @@ export interface Written {
   readonly style: number | null;
   /** Only the style is new. What the cell holds, down to the font of single words, is the file's. */
   readonly styleOnly?: boolean;
+  /** Which of the session's writes brought the value. Giving the cell another look leaves it as it is. */
+  readonly entry?: number;
 }
 
 /** Formulas left without a result, by sheet and cell, with their text. */
@@ -545,6 +557,8 @@ export class SheetSession {
         return this.markText(command.sheet, command.col);
       case "format":
         return this.format(command.sheet, command.box, command.change);
+      case "dress":
+        return this.dress(command);
       case "choose":
         return this.choose(command.sheet, command.boxes, command.to);
       case "put":
@@ -672,6 +686,12 @@ export class SheetSession {
     if (!rich) this.rich.set(sheet, (rich = part ? richCells(this.source, part) : new Set()));
     return rich.has(pointKey(at)) ? "rich" : "file";
   }
+
+  /** Which write the cell has its value from. The same commands on the same file give the same answer. */
+  entry(sheet: number, at: CellPoint): number | undefined {
+    return this.written.get(`${sheet}!${cellName(at)}`)?.entry;
+  }
+  private entries = 0;
 
   states(sheet: number, cells: readonly CellPoint[]): ReadonlyMap<string, CellState> {
     const states = new Map<string, CellState>();
@@ -1589,18 +1609,41 @@ export class SheetSession {
   /** The cells to give a look: of whole rows and columns those in use, and some after them for what is to come. */
   private formatted(sheet: number, box: CellBox): CellBox {
     const [rows, columns] = [box.right === lastCol, box.bottom === lastRow];
-    const used = this.usedBox(sheet);
-    const ahead = rows && columns ? 0 : markedAhead;
+    if (!rows && !columns) return box;
+    const filled = this.filledTo(sheet);
+    const [down, across] = rows && columns ? [0, 0] : [markedAhead, columnsAhead];
     return {
       ...box,
-      bottom: columns
-        ? Math.min(Math.max(used?.bottom ?? 0, box.top) + ahead, lastRow)
-        : box.bottom,
-      right: rows
-        ? Math.min(Math.max(used?.right ?? 0, box.left) + (columns ? 0 : columnsAhead), lastCol)
-        : box.right,
+      bottom: columns ? Math.min(Math.max(filled.row, box.top) + down, lastRow) : box.bottom,
+      right: rows ? Math.min(Math.max(filled.col, box.left) + across, lastCol) : box.right,
     };
   }
+
+  /** The last row and column with something in them. Cells that only have a look would push them on each time. */
+  private filledTo(sheet: number): CellPoint {
+    const part = this.source.sheets[sheet]?.part;
+    let known = this.filled.get(sheet);
+    if (!known) {
+      const lines = part === undefined ? [] : placedRows(this.source.text(part)).rows;
+      const cells = lines.flatMap((line) => {
+        const last = line.cells.findLast(
+          ({ element }) => element.contentEnd > element.contentStart,
+        );
+        return last ? [last.at] : [];
+      });
+      const { bottom, right } = around(cells);
+      this.filled.set(sheet, (known = { row: bottom, col: right }));
+    }
+    let { row, col } = known;
+    for (const at of this.touched.get(sheet) ?? []) {
+      const own = this.written.get(`${sheet}!${cellName(at)}`);
+      if (!own || own.styleOnly || own.value.kind === "empty") continue;
+      row = Math.max(row, at.row);
+      col = Math.max(col, at.col);
+    }
+    return { row, col };
+  }
+  private readonly filled = new Map<number, CellPoint>();
 
   private format(sheet: number, selected: CellBox, change: LookChange): SheetResult {
     const box = this.formatted(sheet, selected);
@@ -1619,38 +1662,60 @@ export class SheetSession {
     )
       return refuse("This text has several fonts, which only Excel can change", "unsupported");
     const boxes = this.shownRows(sheet, box);
-    const before = this.stylesIn(sheet, box);
-    const target = (one: CellBox) => ({ sheet, range: rangeOf(one) });
-    const patch = stylePatch(change);
-    const ops = boxes
-      .flatMap((one) => this.blocks(one))
-      .flatMap((one): object[] => [
-        ...(patch ? [{ type: "patchRangeStyle", ...target(one), patch }] : []),
-        ...(change.numberFormat
-          ? [
-              {
-                type: "setRangeNumberFormat",
-                ...target(one),
-                format: formatChange(change.numberFormat),
-              },
-            ]
-          : []),
+    const ops = this.lookOps(sheet, boxes, change);
+    if (change.decimals) ops.push(...this.decimalOps(sheet, boxes, change.decimals));
+    return this.giveLook(sheet, boxes, ops);
+  }
+
+  private dress({ sheet, looks }: Extract<SheetCommand, { kind: "dress" }>): SheetResult {
+    const boxes = looks.flatMap((one) => one.boxes);
+    const [first] = boxes;
+    if (first && this.locksOf(sheet)?.guarded)
+      return refusal([
+        { cell: boxName(first), reason: "The file protects this sheet", why: "locked" },
       ]);
-    if (change.decimals) ops.push(...this.decimalOps(sheet, boxes, before, change.decimals));
-    // What they were is only read when it is asked for, and it has to be before it changes.
-    for (const { top: row, left: col } of this.blocks(box)) before({ row, col });
+    const ops = looks.flatMap((one) => this.lookOps(sheet, one.boxes, one.change));
+    return this.giveLook(sheet, boxes, ops);
+  }
+
+  private lookOps(sheet: number, boxes: readonly CellBox[], change: LookChange): object[] {
+    const patch = stylePatch(change);
+    const { numberFormat } = change;
+    const format = numberFormat && formatChange(numberFormat);
+    return boxes
+      .flatMap((one) => this.blocks(one))
+      .flatMap((one) => {
+        const target = { sheet, range: rangeOf(one) };
+        return [
+          ...(patch ? [{ type: "patchRangeStyle", ...target, patch }] : []),
+          ...(format ? [{ type: "setRangeNumberFormat", ...target, format }] : []),
+        ];
+      });
+  }
+
+  /** Has the engine change looks, and notes which cells have another one now. */
+  private giveLook(sheet: number, boxes: readonly CellBox[], ops: object[]): SheetResult {
     const none: SheetResult = { ok: true, sheet, box: undefined, notes: [] };
-    if (ops.length === 0 || !this.apply(ops)) return none;
-    const styles = this.stylesIn(sheet, box);
+    if (ops.length === 0) return none;
+    const before = boxes.map((one) => {
+      const styles = this.stylesIn(sheet, one);
+      // They are only read when they are asked for, and that has to be before they change.
+      for (const { top: row, left: col } of this.blocks(one)) styles({ row, col });
+      return styles;
+    });
+    if (!this.apply(ops)) return none;
     const after = new Map<string, Written>();
-    for (const one of boxes)
+    for (const [index, one] of boxes.entries()) {
+      const styles = this.stylesIn(sheet, one);
       for (const { at, cell } of this.points(sheet, one)) {
         const style = styles(at).index;
-        if (style === before(at).index) continue;
+        if (style === before[index]?.(at).index) continue;
         const name = cellName(at);
         const own = this.written.get(`${sheet}!${name}`);
         after.set(name, { ...(own ?? { value: valueOf(cell), styleOnly: true }), style });
       }
+    }
+    const box = around(boxes.flatMap(cornersOf));
     this.remember({ sheet, box, after, readings: new Map(), stepped: true });
     return { ok: true, sheet, box, notes: [] };
   }
@@ -1674,16 +1739,12 @@ export class SheetSession {
     return blocks;
   }
 
-  private decimalOps(
-    sheet: number,
-    boxes: readonly CellBox[],
-    styles: (at: CellPoint) => CellStyle,
-    by: 1 | -1,
-  ): object[] {
+  private decimalOps(sheet: number, boxes: readonly CellBox[], by: 1 | -1): object[] {
     // Numbers without a format of their own all get as many decimals as the first of them that has any.
     let shown: number | undefined;
     const cells = new Map<number | null, { format: NumberFormat; at: CellPoint[] }>();
-    for (const box of boxes)
+    for (const box of boxes) {
+      const styles = this.stylesIn(sheet, box);
       for (const { at, cell } of this.points(sheet, box)) {
         const { index, format } = styles(at);
         const group = cells.get(index);
@@ -1692,6 +1753,7 @@ export class SheetSession {
         if (cell.value.kind === "number" && formatKind(format) === "general")
           shown ??= /[.,](\d+)/.exec(cell.displayText)?.[1]?.length;
       }
+    }
     return [...cells.values()].flatMap((group) => {
       const format = withDecimals(group.format, by, shown ?? 0);
       if (!format) return [];
@@ -1975,10 +2037,12 @@ export class SheetSession {
       if (made !== null && !whole) this.madeFrom.set(made, base.index);
       this.captured.set(base.index, base);
     }
+    const entry = ++this.entries;
     const after = new Map(
       placed.map(({ at, reading, style, key }): [string, Written] => [
         cellName(at),
         {
+          entry,
           value: reading.value,
           style: key === undefined ? style : (this.styles.get(key) ?? null),
         },
@@ -2335,19 +2399,6 @@ const cornersOf = (box: CellBox): readonly CellPoint[] => [
 
 function rangeOf(box: CellBox) {
   return { start: { row: box.top, col: box.left }, end: { row: box.bottom, col: box.right } };
-}
-
-/** Cells one under another as one range, so that a pasted column is formatted at once. */
-function columnRuns(cells: readonly CellPoint[]): CellBox[] {
-  const runs: CellBox[] = [];
-  const sorted = cells.toSorted((a, b) => a.col - b.col || a.row - b.row);
-  for (const at of sorted) {
-    const last = runs.at(-1);
-    if (last && last.left === at.col && last.bottom === at.row - 1)
-      runs[runs.length - 1] = { ...last, bottom: at.row };
-    else runs.push(boxOf(at));
-  }
-  return runs;
 }
 
 function blockBox(at: CellPoint, rows: number, columns: number): CellBox | undefined {
