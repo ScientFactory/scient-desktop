@@ -164,6 +164,26 @@ if (ownPage && process.contextIsolated) {
             clear: settled,
             onChange: event,
           });
+      // Many put the scripts of their manifest into the tabs already open when they are installed.
+      // There Scient's page script is in every entry, and Electron refuses a file named twice. Such a
+      // tab has none of it yet, so it goes first whichever files are given.
+      const { scripting } = chrome as {
+        scripting?: { executeScript?: (...given: unknown[]) => unknown };
+      };
+      const execute = scripting?.executeScript;
+      const pageScript = (
+        chrome.runtime?.getManifest?.() as { content_scripts?: ReadonlyArray<{ js?: string[] }> }
+      )?.content_scripts
+        ?.map(({ js }) => js?.[0])
+        .find((name) => /^(scient-)+page\.js$/.test(name ?? ""));
+      if (scripting && execute)
+        scripting.executeScript = (injection, ...rest) => {
+          const given = injection as { files?: unknown; world?: string } | undefined;
+          if (!Array.isArray(given?.files)) return execute.call(scripting, injection, ...rest);
+          const first = pageScript && given.world !== "MAIN" ? [pageScript] : [];
+          const files = [...new Set([...first, ...(given.files as string[])])];
+          return execute.call(scripting, { ...given, files }, ...rest);
+        };
       // Electron never says that an extension was installed or updated. Many set themselves up then:
       // Bitwarden turns on its menu in login fields, others add theirs or open a first page.
       if (chrome.runtime) {

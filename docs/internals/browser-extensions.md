@@ -165,6 +165,8 @@ In extension pages and workers the preload also:
 - tells a worker once that its extension was installed or updated (`runtime.onInstalled`), which
   Electron never does. The version it was told of is kept beside the session's data
   (`ranVersions.ts`), so a worker stopped before it heard is told at the next start;
+- puts the page script first, once, in the files of `scripting.executeScript`: extensions put their
+  manifest's scripts into open tabs when installed, and Electron refuses a file named twice;
 - answers `connectNative` and `sendNativeMessage` as Chrome does when the desktop app is not there,
   and `chrome.privacy` with settings nobody can change. The library leaves both without an answer,
   and Bitwarden waits for them;
