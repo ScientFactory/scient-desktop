@@ -3977,7 +3977,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* SCIENT-FORK: the shelf keeps the views of documents left recently. */}
         <ScientDocumentShelf
-          scope={JSON.stringify([threadRef.threadId, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
+          scope={JSON.stringify([threadRef.threadId, canWriteFiles, canEditWord])} // SCIENT-FORK: release hidden editors on access loss.
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
           // While a file this panel saves is being renamed, it takes no edits:
           // a save started now would go to the name that is going away.
@@ -4099,22 +4099,24 @@ function FilePreviewPanelContent({
             relativePath &&
             absolutePath &&
             /\.xlsx$/iu.test(relativePath) ? (
-            <ScientSurfaceSuspense>
-              <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
-                <ScientSheetSurface
-                  key={`${environmentId}:${absolutePath}`}
-                  environmentId={environmentId}
-                  cwd={cwd}
-                  relativePath={relativePath}
-                  resource={workspaceViewerAssetResource(
-                    { draft, threadRef, workspaceRoot: cwd, absolutePath, relativePath },
-                    "media-file",
-                  )}
-                  refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
-                  reloadKey={`${manualReloadKey}:${fileRefreshRevision}`}
-                />
-              </OfficeFileContext>
-            </ScientSurfaceSuspense>
+            <ShelfItem shelfKey={`sheet:${documentShelfKey}`}>
+              <ScientSurfaceSuspense>
+                <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
+                  <ScientSheetSurface
+                    key={documentShelfKey}
+                    environmentId={environmentId}
+                    cwd={cwd}
+                    relativePath={relativePath}
+                    resource={workspaceViewerAssetResource(
+                      { draft, threadRef, workspaceRoot: cwd, absolutePath, relativePath },
+                      "media-file",
+                    )}
+                    refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
+                    reloadKey={`${documentReloads}`}
+                  />
+                </OfficeFileContext>
+              </ScientSurfaceSuspense>
+            </ShelfItem>
           ) : // SCIENT-FORK:END
           // SCIENT-FORK:START — data files open in the paged grid; CSV and TSV keep their text view
           showDataGrid ? (

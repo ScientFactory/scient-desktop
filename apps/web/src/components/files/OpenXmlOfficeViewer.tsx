@@ -185,7 +185,8 @@ export default function OfficeViewer(
     return () => {
       current = false;
       unkeep?.();
-      acquired.release({ discard: failed.current || protectedFile });
+      // Nor does a workbook open for editing outlive its editor, which goes on from its draft.
+      acquired.release({ discard: failed.current || protectedFile || editable });
       if (lease.current === acquired) lease.current = null;
     };
     // SCIENT-FORK:END

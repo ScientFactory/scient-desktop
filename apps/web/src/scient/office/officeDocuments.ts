@@ -22,8 +22,13 @@ const officeKind: DocumentKind<OfficeDocument> = {
   },
   healthy: (document) => !document.session.current?.failed(),
   // The engine's own estimate once a viewer opened it; before, only the prepared file.
-  size: (document) =>
-    document.session.current?.memory() ?? document.prepared.bytes.byteLength * 2 + 1024 * 1024,
+  size: ({ session, prepared }) =>
+    session.current?.memory() ??
+    // A workbook open for editing: public files of about 1 MB took 20 to 280 MB in the engine.
+    (prepared.view && prepared.originalOfficeBytes
+      ? prepared.originalOfficeBytes.byteLength * 100
+      : prepared.bytes.byteLength * 2) +
+      1024 * 1024,
 };
 
 /**

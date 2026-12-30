@@ -1,12 +1,13 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { randomUUID } from "~/lib/utils";
+import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 import { officeRevision } from "../office/officeRevision";
 import { saveOfficeFile } from "../office/saveOfficeFile";
 import { SheetDocument } from "./sheetDocument";
@@ -33,6 +34,7 @@ export function ScientSheetSurface(props: {
   const revision = asset._tag === "Success" ? asset.fileRevision : undefined;
   const document = useRef<SheetDocument | null>(null);
   const { opened, reopen, setLoaded } = useOpenedAddress(url, reloadKey);
+  const [view] = useState(randomUUID);
 
   const onDocument = useStableCallback((next: SheetDocument | null) => {
     document.current = next;
@@ -67,13 +69,16 @@ export function ScientSheetSurface(props: {
   if (!opened) return <FileSurfaceLoading />;
   return (
     <SheetEditContext value={host}>
-      <OfficeFilePreview
-        key={opened.count}
-        src={opened.url}
-        name={relativePath}
-        kind="xlsx"
-        isLocalFile
-      />
+      {/* The shelf keeps this opening while another file is shown. No other one may take it over. */}
+      <DocumentIdentityContext value={`${view}:${opened.count}`}>
+        <OfficeFilePreview
+          key={opened.count}
+          src={opened.url}
+          name={relativePath}
+          kind="xlsx"
+          isLocalFile
+        />
+      </DocumentIdentityContext>
     </SheetEditContext>
   );
 }

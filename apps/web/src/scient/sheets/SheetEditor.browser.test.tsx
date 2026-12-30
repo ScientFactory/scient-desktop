@@ -1,8 +1,19 @@
-import { expect, it } from "vite-plus/test";
+import { makeWorkbook, numberCell } from "@scientfactory/scient-sheets/testing";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
+import { randomUUID } from "~/lib/utils";
 import { moveWorkspaceFocus } from "~/lib/workspaceFocus";
 import { openSheet, until } from "../../../test/openSheet";
+import { render } from "../../../test/render";
+import { DocumentIdentityContext } from "../documentCache/documentIdentity";
+import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import { SheetDocument } from "./sheetDocument";
+import { SheetEditContext } from "./sheetEditContext";
+import { SheetEditor } from "./SheetEditor";
+import { SheetToolbar } from "./SheetToolbar";
 
 const typing = () =>
   Object.keys(localStorage).filter((key) => key.startsWith("scient:sheet-typing:"));
@@ -96,4 +107,60 @@ it("writes down what is typed with every key, until it is entered or given up", 
   expect(typing()).toEqual([]);
   await userEvent.keyboard("43{Enter}");
   await until(() => expect(typing()).toEqual([]));
+});
+
+it("goes on where it was left once another file was shown", async () => {
+  const file = {
+    environmentId: EnvironmentId.make("local"),
+    cwd: "/project",
+    relativePath: `left-${randomUUID()}.xlsx`,
+  };
+  const sheet = `<sheetData><row r="1">${numberCell("A1", 118)}</row></sheetData>`;
+  const src = URL.createObjectURL(new Blob([new Uint8Array(makeWorkbook({ Visits: sheet }))]));
+  let editing: SheetDocument | null = null;
+  const host = {
+    file,
+    open: (original: ArrayBuffer) => new SheetDocument(original, file, "ask", vi.fn(), randomUUID),
+    Editor: SheetEditor,
+    Toolbar: SheetToolbar,
+    reload: vi.fn(),
+    onDocument: (opened: SheetDocument | null) => {
+      editing = opened;
+    },
+  };
+  const shown = (name: string) => (
+    <div style={{ display: "flex", width: 720, height: 440 }}>
+      <ScientDocumentShelf className="flex min-w-0 flex-1 flex-col">
+        {name === "workbook" ? (
+          <ShelfItem shelfKey={name}>
+            <SheetEditContext value={host}>
+              <DocumentIdentityContext value={file.relativePath}>
+                <OfficeFilePreview src={src} name={file.relativePath} kind="xlsx" isLocalFile />
+              </DocumentIdentityContext>
+            </SheetEditContext>
+          </ShelfItem>
+        ) : (
+          <p>{name}</p>
+        )}
+      </ScientDocumentShelf>
+    </div>
+  );
+  await using screen = await render(shown("workbook"));
+  const grid = await until(() => {
+    const handle = editing?.snapshot().grid;
+    if (!handle) throw new Error("Waiting for the workbook");
+    return handle;
+  });
+  grid.root.focus();
+  await userEvent.keyboard("120{Enter}");
+  await until(() => expect(editing!.snapshot().canUndo).toBe(true));
+  const before = editing;
+
+  await screen.rerender(shown("another file"));
+  await screen.rerender(shown("workbook"));
+  expect(editing).toBe(before);
+  expect(grid.active()).toEqual({ row: 1, col: 0 });
+  await screen.getByRole("button", { name: "Undo" }).click();
+  await until(() => expect(editing!.snapshot()).toMatchObject({ dirty: false, canRedo: true }));
+  URL.revokeObjectURL(src);
 });
