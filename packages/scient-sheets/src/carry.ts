@@ -3,7 +3,7 @@ import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
 import { change, MergedNames, sameName } from "./merged.ts";
 import { boxCells, boxName, type CellBox, type CellPoint, cellName, inBox } from "./refs.ts";
-import { type KeptCommand, replay, standing } from "./replay.ts";
+import { type KeptCommand, placeOf, replay, sinceSaved, standing } from "./replay.ts";
 import { pointKey, pointOf } from "./results.ts";
 import {
   type Captured,
@@ -67,8 +67,15 @@ export function carry(
   },
 ): Carried {
   const { before, after, now } = books;
-  replay(before, commands.slice(0, saved), saved);
-  const refused = replay(after, commands, saved).refused.filter(({ index }) => index >= saved);
+  if (replay(before, commands.slice(0, saved), saved).left.length > 0) {
+    // What the file had when these were made is not known, so nothing tells what they changed.
+    const cells = sinceSaved(commands, saved).map((command) => {
+      const title = "sheet" in command ? before.sheets[command.sheet]?.name : undefined;
+      return `${title ?? ""}!${placeOf(command)}`;
+    });
+    return { ok: false, refused: [], cells: [...new Set(cells)], changed: [] };
+  }
+  const { refused } = replay(after, commands);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };

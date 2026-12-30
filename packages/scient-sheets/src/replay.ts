@@ -1,4 +1,4 @@
-import { boxName } from "./refs.ts";
+import { boxName, type CellBox, cellName, columnName } from "./refs.ts";
 import type { Refusal, SheetCommand, SheetSession } from "./session.ts";
 
 /** A command with what it came to in the cells it wrote, so that carrying it out again can be held against that. */
@@ -9,15 +9,7 @@ export interface Replayed {
   readonly ran: readonly KeptCommand[];
   /** The places in the list of those that were not. */
   readonly left: readonly number[];
-  /** Why, with the command's place in the list. */
-  readonly refused: readonly (Refusal & { readonly index: number })[];
-}
-
-/** A step as it was made. Only one that was made again `here` can be undone here. */
-interface Step {
-  readonly index: number;
-  readonly here: boolean;
-  readonly cell: string;
+  readonly refused: readonly Refusal[];
 }
 
 /**
@@ -31,18 +23,16 @@ export function replay(
 ): Replayed {
   const ran: KeptCommand[] = [];
   const left: number[] = [];
-  const refused: (Refusal & { index: number })[] = [];
-  const done: Step[] = [];
-  let undone: Step[] = [];
-  const lost = () => new Map(done.flatMap((one) => (one.here ? [] : [[one.index, one.cell]])));
-  let before = lost();
+  const refused: Refusal[] = [];
+  // Whether each step is one here too. Only then it can be undone here.
+  const done: boolean[] = [];
+  let undone: boolean[] = [];
   for (const [index, command] of commands.entries()) {
-    if (index === saved) before = lost();
     if (command.kind === "undo" || command.kind === "redo") {
       const [from, to] = command.kind === "undo" ? [done, undone] : [undone, done];
-      const step = from.pop();
-      if (step) to.push(step);
-      if (step?.here) {
+      const here = from.pop();
+      if (here !== undefined) to.push(here);
+      if (here) {
         session.run(command);
         ran.push(command);
       } else left.push(index);
@@ -52,30 +42,82 @@ export function replay(
     const result = session.run(command);
     const { outcome } = command;
     let here = session.steps > steps;
-    let cell = result.ok ? "" : (result.refused[0]?.cell ?? "");
-    if (!result.ok) refused.push(...result.refused.map((one) => ({ ...one, index })));
-    else if (command.kind !== "size") {
+    if (!result.ok) {
+      // One cell that is refused leaves out all that came with it.
+      const [first] = result.refused;
+      const cell = placeOf(command);
+      const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
+      refused.push({ cell, reason: reason.filter(Boolean).join(": ") });
+    } else if (command.kind !== "size") {
       const now = here ? session.outcome : undefined;
       const same = outcome === undefined ? index >= saved : outcome === now;
-      if (here && same && now !== undefined) ran.push({ ...command, outcome: now });
+      if (same && now !== undefined) ran.push({ ...command, outcome: now });
       if (!same) {
         if (here) session.takeBack();
         here = false;
-        cell = result.box ? boxName(result.box) : "";
-        refused.push({ cell, reason: "It would not be the same edit now", index });
+        refused.push({ cell: placeOf(command), reason: "It would not be the same edit now" });
       }
     } else if (here) ran.push(command);
     if (!here) left.push(index);
-    done.push({ index, here, cell });
+    done.push(here);
     undone = [];
   }
-  if (saved >= commands.length) return { ran, left, refused };
-  // The file has a saved edit that is lost here, or was to lose it again: what was done to it since cannot be.
-  const after = lost();
-  for (const [index, cell] of [...before, ...after])
-    if (index < saved && before.has(index) !== after.has(index))
-      refused.push({ cell, reason: "It was saved before, and cannot be undone now", index: saved });
   return { ran, left, refused };
+}
+
+/** The cells a command is about, as they are called on their sheet. */
+export function placeOf(command: SheetCommand): string {
+  switch (command.kind) {
+    case "enter":
+      return cellName(command.at);
+    case "paste":
+    case "set": {
+      const { at, rows } = command;
+      const width = rows.reduce((most, row) => Math.max(most, row.length), 1);
+      return boxName(blockAt(at.row, at.col, rows.length, width));
+    }
+    case "copy": {
+      const { to, from } = command;
+      const { top, left, bottom, right } = from.box;
+      const block = blockAt(to.top, to.left, bottom - top + 1, right - left + 1);
+      const most = {
+        bottom: Math.max(to.bottom, block.bottom),
+        right: Math.max(to.right, block.right),
+      };
+      return boxName({ ...to, ...most });
+    }
+    case "fill":
+      return boxName(command.to);
+    case "choose":
+      return command.boxes.map(boxName).join(", ");
+    case "put":
+      return command.cells.map(({ at }) => cellName(at)).join(", ");
+    case "markText":
+      return columnName(command.col);
+    case "clear":
+      return boxName(command.box);
+    case "replace":
+      return command.box ? boxName(command.box) : command.find;
+    default:
+      return "";
+  }
+}
+
+const blockAt = (top: number, left: number, rows: number, columns: number): CellBox => ({
+  top,
+  left,
+  bottom: top + Math.max(rows, 1) - 1,
+  right: left + columns - 1,
+});
+
+/** The commands that were done or undone after the first `saved`. Sizes are not saved. */
+export function sinceSaved(commands: readonly SheetCommand[], saved: number): SheetCommand[] {
+  const now = new Set(standing(commands));
+  const before = new Set(standing(commands.slice(0, saved)));
+  return [
+    ...[...before].filter((command) => !now.has(command)),
+    ...[...now].filter((command) => !before.has(command)),
+  ].filter((command) => command.kind !== "size");
 }
 
 /** The commands still in force, without what was undone. An undo of something before them has nothing to take back. */

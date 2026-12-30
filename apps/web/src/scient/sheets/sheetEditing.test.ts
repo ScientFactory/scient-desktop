@@ -104,7 +104,7 @@ function worker(): Engine {
             )
           : undefined;
       }
-      const result = (methods as any)[method](input);
+      const result = await (methods as any)[method](input);
       return structuredClone(result instanceof Transfer ? result.value : result);
     },
   } as unknown as Engine;
@@ -2675,27 +2675,34 @@ describe("keeping edits when the file changed", () => {
     expect(cell("B2")).toContain(">yes<");
   });
 
-  it("asks when an edit that is in the file is refused now", async () => {
-    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
-    const document = await open();
-    await run(document, enter("B2", "60"));
-    await document.save();
-    await run(document, enter("A5", "later"));
-    // As a version that reads it another way would find it.
-    document["commands"][0] = { ...enter("B2", "61"), outcome: "another" };
-    await document["keepAll"]();
-    await document.close();
-    const asked = await open();
-    expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
-    await asked.close();
-    // The same question again, in a new worker.
-    await show(asked);
-    expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
-    await asked.close();
-    expect(await keep()).toMatchObject({ changed: false });
-    expect(cell("B2")).toContain("<v>60</v>");
-    expect(cell("A5")).toContain(">later<");
-  });
+  it.each([
+    ["an undo of an overwrite", ["60", "40"], [undo], "40"],
+    ["what was there before", ["60"], [enter("C2", "10")], "60"],
+  ])(
+    "brings nothing after a saved edit that comes to something else: %s",
+    async (_, first, then, now) => {
+      disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+      const document = await open();
+      for (const text of first) await run(document, enter("C2", text));
+      await document.save();
+      await run(document, ...then, enter("A5", "later"));
+      // As a version that reads it another way would find it.
+      document["commands"][0] = { ...enter("C2", "61"), outcome: "another" };
+      await document["keepAll"]();
+      await document.close();
+      const asked = await open();
+      // Also in a new worker, the file is shown as it is.
+      for (const _ of [1, 2]) {
+        expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
+        expect(await asked.inspect(0, at("C2"), "select")).toMatchObject({ text: now });
+        await asked.close();
+        await show(asked);
+      }
+      await asked.close();
+      await unplaced(["Data!C2", "Data!A5"], [["A5", ">later<"]]);
+      expect(cell("C2")).toContain(`<v>${now}</v>`);
+    },
+  );
 
   it("refuses as a whole what the file no longer allows", async () => {
     const limited = (most: number) =>

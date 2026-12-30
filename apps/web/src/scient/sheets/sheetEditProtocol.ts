@@ -46,9 +46,11 @@ export type SheetEditMethods = {
       readonly layout: SheetLayout | undefined;
     }
   >;
+  /** Whether the edits that the file has come to the same again. Asked before anything is opened. */
+  readonly repeats: Method<KeptEdits, boolean>;
   /** Carries out edits kept from before again, on the same version of the file. */
   readonly replay: Method<
-    { readonly commands: readonly KeptCommand[]; readonly saved: number },
+    { readonly commands: readonly KeptCommand[] },
     SheetSteps & Replayed & { readonly layout: SheetLayout }
   >;
   /** Brings kept edits to the file that is open now, which changed since they were made. All of them, or none. */

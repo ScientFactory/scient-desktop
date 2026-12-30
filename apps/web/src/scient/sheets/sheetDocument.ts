@@ -58,6 +58,11 @@ export type Copied =
 /** What to do with kept edits when the file changed since. */
 export type Resolve = "ask" | "keep" | "discard";
 
+/** The first that was refused, and how many more there are. */
+export type Refused = Refusal & { readonly more: number };
+const firstOf = ([first, ...more]: readonly Refusal[]): Refused | undefined =>
+  first && { ...first, more: more.length };
+
 export type SheetMessage =
   /** The check before saving found this, so the file was left alone. */
   | { readonly kind: "stopped"; readonly problem: SaveProblem; readonly more: number }
@@ -67,14 +72,14 @@ export type SheetMessage =
   /** No answer came, so the file may or may not hold the edits. Saving again settles it. */
   | { readonly kind: "unconfirmed"; readonly text: string }
   /** Cells changed in the file too. Those entered here are what is shown. */
-  | ({ readonly kind: "clashes"; readonly refused?: Refusal | undefined } & OutsideChanges)
+  | ({ readonly kind: "clashes"; readonly refused?: Refused | undefined } & OutsideChanges)
   /** These edits have no sure place in the changed file, so none was brought there. */
   | {
       readonly kind: "unplaced";
       readonly cells: readonly string[];
       /** What changed in the file and is in the way, as far as it comes down to single cells. */
       readonly changed: readonly string[];
-      readonly refused?: Refusal | undefined;
+      readonly refused?: Refused | undefined;
     }
   | {
       readonly kind: "refused";
@@ -347,7 +352,22 @@ export class SheetDocument {
     if (this.loading && !(await this.resumed())) this.loading = undefined;
     await (this.loading ??= this.load());
     signal.throwIfAborted();
-    const { locale, year } = this.draft;
+    const { locale, year, saved, revision } = this.draft;
+    if (saved > 0 && this.commands.length > 0) {
+      const from = { original: this.base, locale, year };
+      const kept = { from, commands: this.commands, saved };
+      if ((await engine.call("repeats", kept, { signal })) === false) {
+        // A later version reads a saved edit another way. The others wait beside the file, as when it changed.
+        const state = { ...this.draft, changed: true as const };
+        const [found, live] = [{ base: this.base, state, commands: this.commands }, !this.kept];
+        this.base = this.original;
+        this.commands = [];
+        this.kept = false;
+        this.draft = { by: this.newId(), revision, saved: 0, locale, year };
+        await this.takeUp(found, live, "ask");
+      }
+      signal.throwIfAborted();
+    }
     const edit = { original: this.base.slice(0), locale, year };
     const value = await engine.call(
       "open",
@@ -361,7 +381,7 @@ export class SheetDocument {
     if (this.undecided && this.brings) {
       const kept = this.undecided;
       const { carried, layout, ...can } = await engine.call("carry", kept, { signal });
-      const [refused] = carried.refused;
+      const refused = firstOf(carried.refused);
       if (!carried.ok) {
         const { cells, changed } = carried;
         const message = { kind: "unplaced", cells, changed, refused } as const;
@@ -400,7 +420,6 @@ export class SheetDocument {
             : refused && {
                 kind: "refused",
                 ...refused,
-                more: carried.refused.length - 1,
                 titles: outside.titles,
               },
         ),
@@ -411,24 +430,8 @@ export class SheetDocument {
       this.update({ mode: "editing", dirty: false, canUndo: false, canRedo: false });
       return value;
     }
-    const { saved, revision, outside } = this.draft;
-    const again = await engine.call("replay", { commands: this.commands, saved }, { signal });
-    if (again.left.some((index) => index < saved)) {
-      // The file has an edit that cannot be made again. The later ones can only be brought to the file as it is.
-      const found = {
-        base: this.base,
-        state: { ...this.draft, changed: true as const },
-        commands: this.commands,
-      };
-      const live = !this.kept;
-      this.base = this.original;
-      this.commands = [];
-      this.kept = false;
-      this.draft = { by: this.newId(), revision, saved: 0, locale, year };
-      await this.takeUp(found, live, "ask");
-      this.update({ mode: "editing" });
-      return value;
-    }
+    const { outside } = this.draft;
+    const again = await engine.call("replay", { commands: this.commands }, { signal });
     const changed = again.left.length > 0;
     // Typed when the workbook was left, it is known only now what an edit comes to.
     const news = again.ran.some(({ outcome }, index) => outcome !== this.commands[index]?.outcome);
@@ -451,16 +454,14 @@ export class SheetDocument {
       await this.keepAll();
     } else if (!this.kept || news) await this.keepAll();
     this.noteTyping();
-    const [refused] = again.refused;
+    const refused = firstOf(again.refused);
     this.update({
       mode: "editing",
       canUndo: again.canUndo,
       canRedo: again.canRedo,
       dirty: this.unsaved,
       message: this.afterStorage(
-        refused
-          ? { kind: "refused", ...refused, more: again.refused.length - 1 }
-          : (this.state.message ?? this.told),
+        refused ? { kind: "refused", ...refused } : (this.state.message ?? this.told),
       ),
     });
     return { ...value, layout: { ...again.layout, info: value.layout.info } };
@@ -670,9 +671,8 @@ export class SheetDocument {
     if (!this.engine || !this.undecided) return undefined;
     try {
       const outcome = await this.engine.call("mine", this.undecided);
-      const [refused, ...more] = outcome.refused;
-      if (outcome.ok && refused)
-        this.update({ message: { kind: "refused", ...refused, more: more.length } });
+      const refused = firstOf(outcome.refused);
+      if (outcome.ok && refused) this.update({ message: { kind: "refused", ...refused } });
       if (outcome.ok) return outcome.bytes;
       this.stopped(outcome.problems);
     } catch (cause) {

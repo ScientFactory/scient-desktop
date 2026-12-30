@@ -1,8 +1,7 @@
-import type { Refusal } from "@scientfactory/scient-sheets";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 
-import type { SheetMessage } from "./sheetDocument";
+import type { Refused, SheetMessage } from "./sheetDocument";
 
 const cell = /^\$?[A-Z]{1,3}\$?\d{1,7}(?=\s)/;
 
@@ -105,7 +104,9 @@ function listed(all: readonly string[], m: MessageResolver): string {
 const andMore = (cells: string, more: number, m: MessageResolver) =>
   more > 0 ? m(msg`${{ cells }} and ${{ more }} more`) : cells;
 
-const notEntered = (refused: Refusal | undefined, m: MessageResolver) =>
+const notEntered = (refused: Refused | undefined, m: MessageResolver) =>
   refused
-    ? { detail: `${m(msg`Not entered: ${{ cell: refused.cell }}`)} (${refused.reason})` }
+    ? {
+        detail: `${m(msg`Not entered: ${{ cell: andMore(refused.cell, refused.more, m) }}`)} (${refused.reason})`,
+      }
     : undefined;

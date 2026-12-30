@@ -1,4 +1,4 @@
-import { openWorkbook } from "@betteroffice/xlsx";
+import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import {
   carry,
   regionFromLocale,
@@ -24,7 +24,10 @@ export function sheetEditing(
 ): {
   readonly [K in keyof SheetEditMethods]: (
     input: SheetEditMethods[K]["input"],
-  ) => SheetEditMethods[K]["output"] | Transfer<SheetEditMethods[K]["output"]>;
+  ) =>
+    | SheetEditMethods[K]["output"]
+    | Transfer<SheetEditMethods[K]["output"]>
+    | Promise<SheetEditMethods[K]["output"]>;
 } {
   const editing = () => {
     const { session, redrawn } = opened();
@@ -39,9 +42,18 @@ export function sheetEditing(
       const outcome = result.ok && result.box ? session.outcome : undefined;
       return { ...steps(session), result, outcome, layout: result.ok ? redrawn() : undefined };
     },
-    replay: ({ commands, saved }) => {
+    repeats: async ({ from, commands, saved }) => {
+      await initWasm();
+      const session = openForEditing(from);
+      try {
+        return replay(session, commands.slice(0, saved), saved).left.length === 0;
+      } finally {
+        session.workbook.dispose();
+      }
+    },
+    replay: ({ commands }) => {
       const { session, redrawn } = editing();
-      const replayed = replay(session, commands, saved);
+      const replayed = replay(session, commands);
       return { ...steps(session), ...replayed, layout: redrawn() };
     },
     carry: (kept) => {

@@ -101,17 +101,10 @@ describe("edits kept from an earlier window", () => {
     expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
   });
 
-  it("tell when a saved edit is not the same, or its undo is lost with it", () => {
-    const commands = recorded([enter("B3", "90"), enter("A3", "x"), undo, undo, enter("A4", "y")]);
-    const { left, refused } = replay(open(book(30, "50")), commands, 2);
-    expect(left).toEqual([0, 3]);
-    expect(refused.map(({ cell, index }) => [cell, index])).toEqual([
-      ["B3", 0],
-      ["B3", 2],
-    ]);
-    // Of an edit without its outcome nobody knows what the file got.
-    const { outcome: _, ...first } = commands[0]!;
-    expect(replay(open(book(30)), [first], 1).left).toEqual([0]);
+  it("have to be known to be the same when the file has them", () => {
+    const { outcome: _, ...edit } = recorded([enter("B3", "90")])[0]!;
+    expect(replay(open(book(30)), [edit]).left).toEqual([]);
+    expect(replay(open(book(30)), [edit], 1).left).toEqual([0]);
   });
 
   it("carry out a paste of very many rows", () => {
