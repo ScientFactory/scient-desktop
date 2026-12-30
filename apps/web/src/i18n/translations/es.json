@@ -20119,6 +20119,8 @@
   "0def0e84d22b1f59": "Legal",
   "cb024feeff8e5de3": ["Ocultar las secciones de ", ["page"]],
   "4f94a1a9c82873cc": ["Mostrar las secciones de ", ["page"]],
+  "35307f922d5992d6": "Todavía no se pueden cortar celdas.",
+  "a7d42302b242090e": ["Barra de fórmulas, celda ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

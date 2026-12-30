@@ -21221,6 +21221,8 @@
   "0def0e84d22b1f59": "Informacje prawne",
   "cb024feeff8e5de3": ["Ukryj sekcje: ", ["page"]],
   "4f94a1a9c82873cc": ["Pokaż sekcje: ", ["page"]],
+  "35307f922d5992d6": "Nie można jeszcze wycinać komórek.",
+  "a7d42302b242090e": ["Pasek formuły, komórka ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

@@ -19293,6 +19293,8 @@
   "0def0e84d22b1f59": "법적 고지",
   "cb024feeff8e5de3": [["page"], " 섹션 숨기기"],
   "4f94a1a9c82873cc": [["page"], " 섹션 표시"],
+  "35307f922d5992d6": "셀 잘라내기는 아직 지원되지 않습니다.",
+  "a7d42302b242090e": ["수식 입력줄, 셀 ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

@@ -20398,6 +20398,8 @@
   "0def0e84d22b1f59": "Rechtliches",
   "cb024feeff8e5de3": ["Abschnitte von ", ["page"], " ausblenden"],
   "4f94a1a9c82873cc": ["Abschnitte von ", ["page"], " anzeigen"],
+  "35307f922d5992d6": "Zellen können noch nicht ausgeschnitten werden.",
+  "a7d42302b242090e": ["Bearbeitungsleiste, Zelle ", ["cell"]],
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],
