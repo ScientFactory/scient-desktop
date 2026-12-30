@@ -23,6 +23,10 @@ import * as DevLaunchControl from "../scient/devLaunch/DevLaunchControl.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK: an update an earlier run downloaded installs at launch.
 import { installAtLaunch } from "../scient/automaticUpdates/installAtLaunch.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import * as BackgroundUpdatePreparation from "../scient/updatePreparation/BackgroundUpdatePreparation.ts";
+import type { PendingUpdateActivation } from "../scient/updateCoordination/session.ts";
+import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -503,8 +507,51 @@ const startup = Effect.gen(function* () {
     });
   }
   yield* appIdentity.configure;
+  // SCIENT-FORK:START — coordinate active update sessions before starting backend or opening windows.
+  const coordinator = yield* Effect.serviceOption(
+    DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+  );
+  if (Option.isSome(coordinator)) {
+    yield* coordinator.value.registerPowerListeners;
+    const launchArgs = yield* HostProcess.Arguments;
+    const schemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+    const initialActivations: Array<Omit<PendingUpdateActivation, "receivedAt">> = [];
+    for (const arg of launchArgs.slice(1)) {
+      if (arg.toLowerCase().startsWith(schemePrefix)) {
+        initialActivations.push({ kind: "open-url", value: arg, source: "launch-argv" });
+      } else if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".scic")) {
+        initialActivations.push({ kind: "open-file", value: arg, source: "launch-argv" });
+      }
+    }
+    const coordination = yield* coordinator.value.coordinateLaunch(initialActivations);
+    if (coordination.action === "wait-and-exit") {
+      yield* electronApp.exit(0);
+      return;
+    }
+    if (coordination.adoptedSession !== null) {
+      const quietMode = yield* coordinator.value.quietRelaunchMode;
+      if (quietMode !== null) {
+        yield* (yield* DesktopWindow.DesktopWindow).setQuietRelaunchMode(quietMode);
+      }
+      yield* coordinator.value.updateStage("starting-backend");
+    }
+  }
+  // SCIENT-FORK:END
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
+  // SCIENT-FORK:START — start throttled reversible background staging only after warmup settles
+  // (or after a short ceiling on windowless tray launches) so it never competes with startup.
+  const backgroundPrep = yield* Effect.serviceOption(
+    BackgroundUpdatePreparation.BackgroundUpdatePreparation,
+  );
+  if (Option.isSome(backgroundPrep)) {
+    yield* windowsStartup.awaitWarmup.pipe(
+      Effect.timeoutOption("5 seconds"),
+      Effect.andThen(backgroundPrep.value.start),
+      Effect.forkScoped,
+    );
+  }
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — before the backend starts nothing runs and no window holds work, so an
   // update an earlier run downloaded installs here. A shutdown requested meanwhile ends startup.
   if (!(yield* installAtLaunch)) return;
@@ -529,6 +576,30 @@ const startup = Effect.gen(function* () {
   yield* bootstrap(backendStarted).pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );
+  // SCIENT-FORK:START — replay any links/files/activations captured while an update was in flight.
+  if (Option.isSome(coordinator)) {
+    const queued = yield* coordinator.value.drainPendingActivations;
+    if (queued.length > 0) {
+      const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      const desktopWindow = yield* DesktopWindow.DesktopWindow;
+      let wantsActivate = false;
+      for (const item of queued) {
+        if (item.kind === "open-url" && item.value) {
+          yield* webLinks.receive(item.value).pipe(Effect.ignore);
+          wantsActivate = true;
+        } else if (item.kind === "open-file" && item.value) {
+          yield* webLinks.receive(`file://${encodeURI(item.value)}`).pipe(Effect.ignore);
+          wantsActivate = true;
+        } else if (item.kind === "activate") {
+          wantsActivate = true;
+        }
+      }
+      if (wantsActivate) {
+        yield* desktopWindow.activate.pipe(Effect.ignore);
+      }
+    }
+  }
+  // SCIENT-FORK:END
 }).pipe(Effect.withSpan("desktop.startup"));
 
 const scopedProgram = Effect.scoped(

@@ -21,6 +21,10 @@ const Attempt = Schema.Struct({
   shutdownAfterConfirmMs: Schema.optionalKey(Schema.Finite),
   handoffAfterConfirmMs: Schema.optionalKey(Schema.Finite),
   handoffAt: Schema.optionalKey(Schema.Finite),
+  // SCIENT-FORK:START — track prepared vs cold restart path & visible ack latency (<100ms SLA).
+  preparedForRestart: Schema.optionalKey(Schema.Boolean),
+  clickToAckMs: Schema.optionalKey(Schema.Finite),
+  // SCIENT-FORK:END
 });
 type Attempt = typeof Attempt.Type;
 const decodeAttempt = Schema.decodeUnknownOption(Schema.fromJsonString(Attempt));
@@ -65,10 +69,15 @@ export type RestartTimingEvent = {
   readonly composerUsable?: boolean;
   readonly windowUnlocked?: boolean;
   readonly settledAfterReadyMs?: number;
+  readonly preparedForRestart?: boolean;
+  readonly clickToAckMs?: number;
 };
 
 export interface RestartTiming {
-  readonly begin: (targetVersion: string) => Effect.Effect<void>;
+  readonly begin: (
+    targetVersion: string,
+    metadata?: { readonly preparedForRestart?: boolean; readonly clickToAckMs?: number },
+  ) => Effect.Effect<void>;
   readonly shutdownStarted: Effect.Effect<void>;
   readonly nativeHandoff: Effect.Effect<void>;
   readonly cancel: (
@@ -175,27 +184,44 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
       }),
     );
   return DesktopRestartTiming.of({
-    begin: Effect.fn("DesktopRestartTiming.begin")((targetVersion: string) =>
-      mutex.withPermits(1)(
-        Effect.gen(function* () {
-          if (attempt !== null) yield* abandon("superseded");
-          const now = yield* input.now;
-          attempt = {
-            schemaVersion: 1,
-            attemptId: yield* input.randomId,
-            fromVersion: input.appVersion,
-            targetVersion,
-            confirmedAt: now.wall,
-            phase: "confirmed",
-          };
-          confirmedMonotonic = now.monotonic;
-          launched = false;
-          backendAfterLaunch = undefined;
-          settling = null;
-          if (!(yield* persist())) return yield* abandon("persistence-failed");
-          yield* emit("confirmed");
-        }),
-      ),
+    begin: Effect.fn("DesktopRestartTiming.begin")(
+      (
+        targetVersion: string,
+        metadata?: { readonly preparedForRestart?: boolean; readonly clickToAckMs?: number },
+      ) =>
+        mutex.withPermits(1)(
+          Effect.gen(function* () {
+            if (attempt !== null) yield* abandon("superseded");
+            const now = yield* input.now;
+            attempt = {
+              schemaVersion: 1,
+              attemptId: yield* input.randomId,
+              fromVersion: input.appVersion,
+              targetVersion,
+              confirmedAt: now.wall,
+              phase: "confirmed",
+              ...(metadata?.preparedForRestart !== undefined
+                ? { preparedForRestart: metadata.preparedForRestart }
+                : {}),
+              ...(metadata?.clickToAckMs !== undefined
+                ? { clickToAckMs: metadata.clickToAckMs }
+                : {}),
+            };
+            confirmedMonotonic = now.monotonic;
+            launched = false;
+            backendAfterLaunch = undefined;
+            settling = null;
+            if (!(yield* persist())) return yield* abandon("persistence-failed");
+            yield* emit("confirmed", {
+              ...(metadata?.preparedForRestart !== undefined
+                ? { preparedForRestart: metadata.preparedForRestart }
+                : {}),
+              ...(metadata?.clickToAckMs !== undefined
+                ? { clickToAckMs: metadata.clickToAckMs }
+                : {}),
+            });
+          }),
+        ),
     ),
     shutdownStarted: transition("shutdown"),
     nativeHandoff: transition("handoff"),
@@ -291,6 +317,10 @@ export const makeRestartTiming = Effect.fn("desktop.restartTiming.make")(functio
               launchToReadyMs: Math.max(0, now.monotonic),
               launchToBackendMs: backendAfterLaunch,
               projectRestored: ack.projectRestored,
+              ...(attempt.preparedForRestart !== undefined
+                ? { preparedForRestart: attempt.preparedForRestart }
+                : {}),
+              ...(attempt.clickToAckMs !== undefined ? { clickToAckMs: attempt.clickToAckMs } : {}),
               ...ack.interaction,
             });
             settling = { attempt, readyMonotonic: now.monotonic };

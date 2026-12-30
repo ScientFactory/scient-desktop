@@ -185,6 +185,28 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.UPDATE_NOTICE, handler);
     };
   },
+  dismissUpdateReadyCard: (version) =>
+    ipcRenderer.invoke(IpcChannels.UPDATE_DISMISS_READY_CARD_CHANNEL, version),
+  onForegroundReturn: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (typeof payload !== "object" || payload === null) return;
+      const { awayMs, returnedAt } = payload as { awayMs?: unknown; returnedAt?: unknown };
+      if (
+        typeof awayMs === "number" &&
+        Number.isFinite(awayMs) &&
+        awayMs >= 0 &&
+        typeof returnedAt === "number" &&
+        Number.isFinite(returnedAt)
+      ) {
+        listener({ awayMs, returnedAt });
+      }
+    };
+    ipcRenderer.on(IpcChannels.UPDATE_FOREGROUND_RETURN_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.UPDATE_FOREGROUND_RETURN_CHANNEL, handler);
+    };
+  },
+  reportUserActivity: () => ipcRenderer.invoke(IpcChannels.UPDATE_USER_ACTIVITY_CHANNEL),
   getKeepRunningInBackground: () =>
     ipcRenderer.sendSync(IpcChannels.GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL) === true,
   setKeepRunningInBackground: (enabled) =>

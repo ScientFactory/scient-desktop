@@ -42,6 +42,14 @@ import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.t
 // SCIENT-FORK:END
 // SCIENT-FORK: an activation this run must keep holds off an install at launch.
 import { noteExternalActivation } from "../scient/automaticUpdates/launchActivation.ts";
+import {
+  appendPendingActivation,
+  evaluateSessionLiveness,
+  readUpdateInstallSessionSync,
+  sessionFilePath,
+  writeUpdateInstallSessionSync,
+} from "../scient/updateCoordination/session.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -383,13 +391,57 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(url));
         return true;
       };
-      handleOpenUrl = (url) =>
-        startProviderAuthHandoff(url) ||
-        resumeProviderAuth(url) ||
-        openWebLink(url) ||
-        openAppLink(url);
+      const coordinatorOption = yield* Effect.serviceOption(
+        DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+      );
+      const updateSessionPath =
+        typeof environment.baseDir === "string" && environment.baseDir.length > 0
+          ? sessionFilePath(environment.baseDir)
+          : null;
+      const interceptActiveUpdateActivation = (
+        kind: "open-url" | "open-file" | "activate",
+        value?: string,
+        source?: string,
+      ): boolean => {
+        if (updateSessionPath === null) return false;
+        const disk = readUpdateInstallSessionSync(updateSessionPath);
+        // oxlint-disable-next-line effecttsgo/global-date -- synchronous Electron activation handler
+        const nowMs = Date.now();
+        const decision = evaluateSessionLiveness({
+          session: disk,
+          now: nowMs,
+          runningVersion: environment.appVersion,
+          currentPid: process.pid,
+        });
+        if (decision.kind !== "active-old-version") return false;
+        const next = appendPendingActivation(
+          decision.session,
+          {
+            kind,
+            ...(value !== undefined ? { value } : {}),
+            ...(source !== undefined ? { source } : {}),
+            receivedAt: nowMs,
+          },
+          { revealProgress: true },
+        );
+        writeUpdateInstallSessionSync(updateSessionPath, next);
+        if (Option.isSome(coordinatorOption)) {
+          void runPromise(coordinatorOption.value.revealProgressIfActive.pipe(Effect.ignore));
+        }
+        return true;
+      };
+      handleOpenUrl = (url) => {
+        if (interceptActiveUpdateActivation("open-url", url, "open-url")) return true;
+        return (
+          startProviderAuthHandoff(url) ||
+          resumeProviderAuth(url) ||
+          openWebLink(url) ||
+          openAppLink(url)
+        );
+      };
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
       handleOpenFile = (file) => {
+        if (interceptActiveUpdateActivation("open-file", file, "open-file")) return;
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
       };
       for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
@@ -399,6 +451,33 @@ export const make = Effect.gen(function* () {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
+        // SCIENT-FORK:START — during an active update install, never open or focus the old
+        // workspace; capture every URL/file argument and reveal progress instead.
+        const activeSession =
+          updateSessionPath === null
+            ? { kind: "inactive" as const }
+            : evaluateSessionLiveness({
+                session: readUpdateInstallSessionSync(updateSessionPath),
+                // oxlint-disable-next-line effecttsgo/global-date -- synchronous second-instance handler
+                now: Date.now(),
+                runningVersion: environment.appVersion,
+                currentPid: process.pid,
+              });
+        if (activeSession.kind === "active-old-version") {
+          let queued = false;
+          for (const arg of argv?.slice(1) ?? []) {
+            if (arg.toLowerCase().startsWith(appSchemePrefix)) {
+              interceptActiveUpdateActivation("open-url", arg, "second-instance");
+              queued = true;
+            } else if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".scic")) {
+              interceptActiveUpdateActivation("open-file", arg, "second-instance");
+              queued = true;
+            }
+          }
+          if (!queued) interceptActiveUpdateActivation("activate", undefined, "second-instance");
+          return;
+        }
+        // SCIENT-FORK:END
         // Quit has closed every window but still holds the lock, so this launch already quit.
         // Electron starts it again once this process exits.
         if (Ref.getUnsafe(quitClosedWindows)) {

@@ -290,6 +290,14 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  // SCIENT-FORK:START — ready card, shared 24h dismissal, and early reversible preparation status.
+  /** Epoch ms when the current downloadedVersion first became ready. */
+  readySince?: number;
+  /** Epoch ms until which the inline sidebar ready card stays dismissed across windows/restarts. */
+  readyCardDismissedUntil?: number;
+  /** True when the downloaded release has been reversibly verified & staged for fast activation. */
+  preparedForRestart?: boolean;
+  // SCIENT-FORK:END
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -335,6 +343,11 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  // SCIENT-FORK:START — ready card, shared 24h dismissal, and early reversible preparation status.
+  readySince: Schema.optionalKey(Schema.Number),
+  readyCardDismissedUntil: Schema.optionalKey(Schema.Number),
+  preparedForRestart: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK:END
 });
 
 /** Scient-owned terminal shortcuts managed from desktop Settings. */

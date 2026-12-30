@@ -39,6 +39,7 @@ const recordBackground = (
 // SCIENT-FORK:START — quitting stops running work, so it asks first.
 import { announceQuit } from "../scient/quitGuard/announceQuit.ts";
 import { confirmQuitStopsRunningWork } from "../scient/quitGuard/quitGuard.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
 // SCIENT-FORK:END
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
@@ -422,6 +423,19 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
+          // SCIENT-FORK:START — during an active update install, never open the old workspace;
+          // record the activation and show progress instead.
+          const coordinator = yield* Effect.serviceOption(
+            DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+          );
+          if (Option.isSome(coordinator) && (yield* coordinator.value.hasActiveSession)) {
+            yield* coordinator.value.recordActivation(
+              { kind: "activate", source: "dock" },
+              { revealProgress: true },
+            );
+            return;
+          }
+          // SCIENT-FORK:END
           if (yield* Ref.get(state.quitting)) return;
           // SCIENT-FORK: the Dock icon, or opening Scient again on macOS.
           yield* desktopWindow.activate.pipe(

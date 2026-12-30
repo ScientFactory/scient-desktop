@@ -19,11 +19,15 @@ import {
   matchesWindowsProductVersion,
   payload,
   prepareMacUpdateCache,
+  QUALIFICATION_SLA_TARGETS,
   qualifyTiming,
   requireGracefulQuit,
   requireMacDeferral,
   requireWindowsShutdown,
+  seedLargeSyntheticWorkspace,
+  summarizeQualificationSamples,
   timingEvents,
+  verifyCoordinatorSessionCleared,
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
@@ -342,6 +346,59 @@ test("Mac recovery tracks the native PID before validating readiness and reports
     await NodeAssert.rejects(observe(unusable), /composerUsable/);
     NodeAssert.deepEqual(pids, [launch.processId, launch.processId]);
     NodeAssert.deepEqual(await observe(receipts()), qualify(receipts()));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("propagates preparedForRestart and clickToAckMs and evaluates SLA median/p95/ack targets", () => {
+  const preparedEvents = receipts();
+  preparedEvents[0] = { ...preparedEvents[0], preparedForRestart: true, clickToAckMs: 14 };
+  named(preparedEvents, "workspace-ready").preparedForRestart = true;
+  named(preparedEvents, "workspace-ready").clickToAckMs = 14;
+  const timed = qualify(preparedEvents);
+  NodeAssert.equal(timed.preparedForRestart, true);
+  NodeAssert.equal(timed.clickToAckMs, 14);
+
+  const summary = summarizeQualificationSamples(
+    [
+      { confirmToReadyMs: 3_200, clickToAckMs: 18, preparedForRestart: true },
+      { confirmToReadyMs: 4_100, clickToAckMs: 24, preparedForRestart: true },
+      { confirmToReadyMs: 7_800, clickToAckMs: 42, preparedForRestart: true },
+    ],
+    "mac-fast-recent",
+  );
+  NodeAssert.equal(summary.medianConfirmToReadyMs, 4_100);
+  NodeAssert.equal(summary.p95ConfirmToReadyMs, 7_800);
+  NodeAssert.equal(summary.maxClickToAckMs, 42);
+  NodeAssert.equal(summary.preparedCount, 3);
+  NodeAssert.equal(summary.withinMedianTarget, true);
+  NodeAssert.equal(summary.withinP95Target, true);
+  NodeAssert.equal(summary.withinAckTarget, true);
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["mac-apple-silicon"].medianMs, 10_000);
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["win-ordinary"].medianMs, 10_000);
+
+  const failing = summarizeQualificationSamples(
+    [{ confirmToReadyMs: 35_000, clickToAckMs: 140, preparedForRestart: false }],
+    "mac-apple-silicon",
+  );
+  NodeAssert.equal(failing.withinMedianTarget, false);
+  NodeAssert.equal(failing.withinP95Target, false);
+  NodeAssert.equal(failing.withinAckTarget, false);
+});
+
+test("seeds synthetic large workspaces and verifies cleared coordinator session files", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-qualify-helpers-"));
+  try {
+    const count = seedLargeSyntheticWorkspace(NodePath.join(root, "proj"), 6);
+    NodeAssert.equal(count, 6);
+    NodeAssert.equal(NodeFS.readdirSync(NodePath.join(root, "proj", "experiments")).length, 6);
+
+    verifyCoordinatorSessionCleared(root);
+    const runtimeDir = NodePath.join(root, "runtime");
+    NodeFS.mkdirSync(runtimeDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(runtimeDir, "desktop-update-session.json"), "{}\n");
+    NodeAssert.throws(() => verifyCoordinatorSessionCleared(root), /not cleared/);
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }

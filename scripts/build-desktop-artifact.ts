@@ -1258,6 +1258,7 @@ import {
 export { renderWindowsConversationAssociationInclude, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE };
 import { renderWindowsInstallFolderMacros } from "./scient/installFolderProtection.ts";
 import { renderWindowsInstallTimingMacros } from "./scient/installTiming.ts";
+import { renderWindowsVersionedLayoutMacros } from "./scient/windowsVersionedLayout.ts";
 // SCIENT-FORK:END
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/file-exchange",
@@ -1290,9 +1291,13 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/credentials/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/update-helper",
+  "!apps/desktop/prod-resources/update-helper/**/*",
 
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
+  "!apps/desktop/prod-resources/windows-launcher",
+  "!apps/desktop/prod-resources/windows-launcher/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/gnome-extension",
@@ -1404,6 +1409,11 @@ export const WINDOWS_SERVER_EXTRA_RESOURCES = [
     filter: [WINDOWS_SERVER_ASAR_RESOURCE, `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/**/*`],
   },
 ] as const;
+// SCIENT-FORK:START — stable Windows launcher for versioned releases and sub-second activation.
+export const WINDOWS_LAUNCHER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/windows-launcher", to: "windows-launcher" },
+] as const;
+// SCIENT-FORK:END
 export const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
 export const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
 export const WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE = {
@@ -1516,6 +1526,11 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
+// SCIENT-FORK:START — macOS reversible update staging & atomic swap helper (arm64 + x64).
+export const MAC_UPDATE_HELPER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/update-helper", to: "update-helper" },
+] as const;
+// SCIENT-FORK:END
 
 export interface MacPasskeySigningConfiguration {
   readonly appId: string;
@@ -3568,7 +3583,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_UPDATE_HELPER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
+      ...(platform === "win" ? WINDOWS_LAUNCHER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
     ...(platform === "mac" && (signed || nativePreviewPath)
@@ -5288,6 +5305,52 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
+  if (options.platform === "mac") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
+          `--arch=${options.arch}`,
+          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "stage macOS update helper", verbose: options.verbose },
+    );
+  }
+  if (options.platform === "win") {
+    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
+    const rustTarget =
+      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
+    yield* fs.makeDirectory(launcherDestination, { recursive: true });
+    const builtLauncher = path.join(
+      repoRoot,
+      "native/windows-launcher/target",
+      rustTarget,
+      "release/scient-win-launcher.exe",
+    );
+    if (!(yield* fs.exists(builtLauncher))) {
+      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
+      const spawnCmd = yield* resolveSpawnCommand("cargo", [
+        ...cargoSubcommand,
+        "--release",
+        "--manifest-path",
+        launcherManifest,
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
+          cwd: repoRoot,
+          shell: spawnCmd.shell,
+        }),
+        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
+      );
+    }
+    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
+  }
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
     yield* fs.makeDirectory(extensionDir, { recursive: true });
@@ -5357,6 +5420,52 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         stderrTail: cause instanceof Error ? cause.message : String(cause),
       }),
   });
+  if (options.platform === "mac") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
+          `--arch=${options.arch}`,
+          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "stage macOS update helper", verbose: options.verbose },
+    );
+  }
+  if (options.platform === "win") {
+    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
+    const rustTarget =
+      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
+    yield* fs.makeDirectory(launcherDestination, { recursive: true });
+    const builtLauncher = path.join(
+      repoRoot,
+      "native/windows-launcher/target",
+      rustTarget,
+      "release/scient-win-launcher.exe",
+    );
+    if (!(yield* fs.exists(builtLauncher))) {
+      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
+      const spawnCmd = yield* resolveSpawnCommand("cargo", [
+        ...cargoSubcommand,
+        "--release",
+        "--manifest-path",
+        launcherManifest,
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
+          cwd: repoRoot,
+          shell: spawnCmd.shell,
+        }),
+        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
+      );
+    }
+    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({
@@ -5475,6 +5584,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.writeFileString(
       path.join(stageResourcesDir, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE),
       renderWindowsInstallFolderMacros() +
+        renderWindowsVersionedLayoutMacros() +
         renderWindowsInstallTimingMacros() +
         renderWindowsConversationAssociationInclude(
           previewChannel,
@@ -5694,6 +5804,52 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       delete buildEnv[key];
     }
   }
+  if (options.platform === "mac") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
+          `--arch=${options.arch}`,
+          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "stage macOS update helper", verbose: options.verbose },
+    );
+  }
+  if (options.platform === "win") {
+    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
+    const rustTarget =
+      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
+    yield* fs.makeDirectory(launcherDestination, { recursive: true });
+    const builtLauncher = path.join(
+      repoRoot,
+      "native/windows-launcher/target",
+      rustTarget,
+      "release/scient-win-launcher.exe",
+    );
+    if (!(yield* fs.exists(builtLauncher))) {
+      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
+      const spawnCmd = yield* resolveSpawnCommand("cargo", [
+        ...cargoSubcommand,
+        "--release",
+        "--manifest-path",
+        launcherManifest,
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
+          cwd: repoRoot,
+          shell: spawnCmd.shell,
+        }),
+        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
+      );
+    }
+    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
+  }
   if (options.platform === "linux") {
     // fpm uses system xz through tar; threading cuts compression time on many-core runners.
     buildEnv.XZ_DEFAULTS = "-T0";
@@ -5892,6 +6048,52 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         stderrTail: "Qualified preview DLL missing from packaged resources.",
       });
     }
+  }
+  if (options.platform === "mac") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
+          `--arch=${options.arch}`,
+          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "stage macOS update helper", verbose: options.verbose },
+    );
+  }
+  if (options.platform === "win") {
+    const launcherManifest = path.join(repoRoot, "native/windows-launcher/Cargo.toml");
+    const rustTarget =
+      options.arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+    const launcherDestination = path.join(stageResourcesDir, "windows-launcher");
+    yield* fs.makeDirectory(launcherDestination, { recursive: true });
+    const builtLauncher = path.join(
+      repoRoot,
+      "native/windows-launcher/target",
+      rustTarget,
+      "release/scient-win-launcher.exe",
+    );
+    if (!(yield* fs.exists(builtLauncher))) {
+      const cargoSubcommand = hostPlatform === "win32" ? ["build"] : ["xwin", "build"];
+      const spawnCmd = yield* resolveSpawnCommand("cargo", [
+        ...cargoSubcommand,
+        "--release",
+        "--manifest-path",
+        launcherManifest,
+        "--target",
+        rustTarget,
+      ]);
+      yield* runCommand(
+        ChildProcess.make(spawnCmd.command, spawnCmd.args, {
+          cwd: repoRoot,
+          shell: spawnCmd.shell,
+        }),
+        { label: `cargo build windows launcher (${rustTarget})`, verbose: options.verbose },
+      );
+    }
+    yield* fs.copyFile(builtLauncher, path.join(launcherDestination, "scient-win-launcher.exe"));
   }
   if (options.platform === "linux") {
     yield* validateLinuxPackagedPayload({ stageDistDir, verbose: options.verbose });

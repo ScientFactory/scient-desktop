@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { runScientMigrations } from "../../orchestration-v2/scient-fork/scientMigrator.ts";
+import { ensureScientSchemaReady } from "../../orchestration-v2/scient-fork/scientMigrationFastCheck.ts";
 import {
   type ObservedWorkspaceEvidence,
   type ResolvedWorkspaceBinding,
@@ -217,7 +217,7 @@ export const samePhysicalRoot = (
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
-  yield* runScientMigrations(sql);
+  yield* ensureScientSchemaReady(sql);
 
   const selectColumns = `
     binding_id, schema_version, environment_id, host_project_id,

@@ -32,6 +32,7 @@ import * as ScientSearchRebuildRecovery from "./ScientSearchRebuildRecovery.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
+import packageJson from "../../package.json" with { type: "json" };
 
 export const WAL_SIZE_LIMIT_BYTES = 128 * 1024 * 1024;
 
@@ -111,7 +112,10 @@ const makeLayerSetup = <E, R>(
   migrate: Effect.Effect<unknown, E, R>,
   // SCIENT-FORK: retired thread files are cleaned beside the database they belonged to.
   filesystemPaths?: RetiredThreadFilesystemPaths,
-  options?: { readonly cli?: boolean },
+  options?: {
+    readonly cli?: boolean;
+    readonly writeMigrationGuard?: (highestAppliedMigration: number) => Effect.Effect<void>;
+  },
 ) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
@@ -160,11 +164,23 @@ const makeLayerSetup = <E, R>(
           yield* sql`ANALYZE sqlite_schema;`;
         }
       }
-      // SCIENT-FORK:START — keep workspace services out of CLI help and version commands.
-      const { runScientMigrations } = yield* Effect.promise(
-        () => import("../orchestration-v2/scient-fork/scientMigrator.ts"),
+      // SCIENT-FORK:START — fast-path exact ledger check skips loading all 33 migration modules on
+      // current databases; falls back to full scientMigrator on pending/legacy/invalid ledgers.
+      const { ensureScientSchemaReady } = yield* Effect.promise(
+        () => import("../orchestration-v2/scient-fork/scientMigrationFastCheck.ts"),
       );
-      yield* runScientMigrations(sql);
+      const scientExecuted = yield* ensureScientSchemaReady(sql);
+      // Record migration high-water mark beside the database when schema migrations ran so
+      // Windows versioned-release rollback never rolls back across an incompatible migration.
+      if (
+        options?.writeMigrationGuard !== undefined &&
+        (latest < BUILD_MIGRATION_HEAD || scientExecuted.length > 0)
+      ) {
+        const { SCIENT_MIGRATION_HEAD } = yield* Effect.promise(
+          () => import("../orchestration-v2/scient-fork/scientMigrationManifest.ts"),
+        );
+        yield* options.writeMigrationGuard(BUILD_MIGRATION_HEAD + SCIENT_MIGRATION_HEAD);
+      }
       // SCIENT-FORK:END
       if (filesystemPaths !== undefined) {
         yield* cleanupRetiredThreadFilesystem(filesystemPaths);
@@ -180,6 +196,7 @@ const makeLayerFromPath = <E, R>(
   makeSetup: (
     dbPath: string,
     filesystemPaths: RetiredThreadFilesystemPaths,
+    writeMigrationGuard: (highestAppliedMigration: number) => Effect.Effect<void>,
   ) => Layer.Layer<never, E, R>,
   options?: { readonly workers?: boolean },
 ) =>
@@ -214,13 +231,30 @@ const makeLayerFromPath = <E, R>(
         Effect.mapError(openError),
       );
     }
+    const writeMigrationGuard = (highestAppliedMigration: number): Effect.Effect<void> => {
+      const guardPath = path.join(stateDir, "database-migration-version.json");
+      const guardTmp = `${guardPath}.tmp`;
+      const payload = `${JSON.stringify({
+        schemaVersion: 1,
+        writtenByAppVersion: packageJson.version,
+        highestAppliedMigration,
+      })}\n`;
+      return fs.writeFileString(guardTmp, payload).pipe(
+        Effect.andThen(fs.rename(guardTmp, guardPath)),
+        Effect.catch(() => fs.remove(guardTmp, { force: true }).pipe(Effect.ignore)),
+      );
+    };
     return Layer.provideMerge(
-      makeSetup(dbPath, {
-        stateDir,
-        attachmentsDir: path.join(stateDir, "attachments"),
-        terminalLogsDir: path.join(stateDir, "logs", "terminals"),
-        providerLogsDir: path.join(stateDir, "logs", "provider"),
-      }),
+      makeSetup(
+        dbPath,
+        {
+          stateDir,
+          attachmentsDir: path.join(stateDir, "attachments"),
+          terminalLogsDir: path.join(stateDir, "logs", "terminals"),
+          providerLogsDir: path.join(stateDir, "logs", "provider"),
+        },
+        writeMigrationGuard,
+      ),
       sqliteClientLayer({
         filename: dbPath,
         ...(workers
@@ -242,8 +276,8 @@ const makeLayerFromPath = <E, R>(
     );
   }, Layer.unwrap);
 
-export const layerFromPath = makeLayerFromPath((_dbPath, filesystemPaths) =>
-  makeLayerSetup(runMigrations(), filesystemPaths),
+export const layerFromPath = makeLayerFromPath((_dbPath, filesystemPaths, writeMigrationGuard) =>
+  makeLayerSetup(runMigrations(), filesystemPaths, { writeMigrationGuard }),
 );
 
 export const layerMemory = NodeSqliteClient.layerMemory(layerSetup);
@@ -292,8 +326,8 @@ export const layerConfig = makeLayerConfig(layerFromPath);
 /** For CLI commands: pending migrations run only while no server owns the Scient home. */
 export const layerCliConfig = makeLayerConfig(
   makeLayerFromPath(
-    (_dbPath, filesystemPaths) =>
-      makeLayerSetup(runMigrationsAsOwner(), filesystemPaths, { cli: true }),
+    (_dbPath, filesystemPaths, writeMigrationGuard) =>
+      makeLayerSetup(runMigrationsAsOwner(), filesystemPaths, { cli: true, writeMigrationGuard }),
     {
       workers: false,
     },

@@ -59,6 +59,86 @@ export function timingEvents(text) {
   return events;
 }
 
+export const QUALIFICATION_SLA_TARGETS = Object.freeze({
+  "mac-fast-recent": { medianMs: 5_000, p95Ms: 10_000, ackMs: 100 },
+  "mac-apple-silicon": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [33_000, 52_000],
+  },
+  "mac-intel": { medianMs: 25_000, p95Ms: 45_000, ackMs: 100, baselineRangeMs: [65_000, 122_000] },
+  "win-ordinary": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [48_000, 55_000],
+  },
+  "win-slower": { medianMs: 20_000, p95Ms: 40_000, ackMs: 100 },
+});
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
+export function summarizeQualificationSamples(samples, tier) {
+  const target = QUALIFICATION_SLA_TARGETS[tier];
+  NodeAssert.ok(target, `Unknown qualification SLA tier: ${tier}`);
+  const confirmTimes = samples
+    .map((sample) => sample.confirmToReadyMs)
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  const ackTimes = samples
+    .map((sample) => sample.clickToAckMs)
+    .filter((value) => Number.isFinite(value));
+  const medianConfirmToReadyMs = percentile(confirmTimes, 50);
+  const p95ConfirmToReadyMs = percentile(confirmTimes, 95);
+  const maxClickToAckMs = ackTimes.length > 0 ? Math.max(...ackTimes) : null;
+  const preparedCount = samples.filter((sample) => sample.preparedForRestart === true).length;
+  const coldCount = samples.length - preparedCount;
+  return {
+    tier,
+    count: samples.length,
+    preparedCount,
+    coldCount,
+    medianConfirmToReadyMs,
+    p95ConfirmToReadyMs,
+    maxClickToAckMs,
+    targetMedianMs: target.medianMs,
+    targetP95Ms: target.p95Ms,
+    targetAckMs: target.ackMs,
+    withinMedianTarget:
+      medianConfirmToReadyMs !== null && medianConfirmToReadyMs <= target.medianMs,
+    withinP95Target: p95ConfirmToReadyMs !== null && p95ConfirmToReadyMs <= target.p95Ms,
+    withinAckTarget: maxClickToAckMs === null || maxClickToAckMs <= target.ackMs,
+  };
+}
+
+export function verifyCoordinatorSessionCleared(baseDir) {
+  const sessionPath = NodePath.join(baseDir, "runtime", "desktop-update-session.json");
+  NodeAssert.equal(
+    NodeFS.existsSync(sessionPath),
+    false,
+    `Active update coordinator session file was not cleared after workspace became usable: ${sessionPath}`,
+  );
+}
+
+export function seedLargeSyntheticWorkspace(projectDir, fileCount = 24) {
+  NodeFS.mkdirSync(projectDir, { recursive: true });
+  const notesDir = NodePath.join(projectDir, "experiments");
+  NodeFS.mkdirSync(notesDir, { recursive: true });
+  for (let i = 0; i < fileCount; i += 1) {
+    NodeFS.writeFileSync(
+      NodePath.join(notesDir, `experiment-${String(i + 1).padStart(2, "0")}.md`),
+      `# Synthetic Experiment ${i + 1}\n\nMeasurement batch ${i + 1}: mean=${(1.23 + i * 0.1).toFixed(2)}, n=120.\n`,
+      "utf8",
+    );
+  }
+  return fileCount;
+}
+
 export function qualifyTiming(events, fromVersion, targetVersion) {
   const confirmed = events.filter(
     (event) =>
@@ -138,6 +218,16 @@ export function qualifyTiming(events, fromVersion, targetVersion) {
     launchToReadyMs: ready.launchToReadyMs,
     confirmToReadyMs: ready.confirmToReadyMs,
     settledAfterReadyMs: settled.settledAfterReadyMs,
+    ...(typeof ready.preparedForRestart === "boolean"
+      ? { preparedForRestart: ready.preparedForRestart }
+      : typeof confirmed[0].preparedForRestart === "boolean"
+        ? { preparedForRestart: confirmed[0].preparedForRestart }
+        : {}),
+    ...(typeof ready.clickToAckMs === "number" && Number.isFinite(ready.clickToAckMs)
+      ? { clickToAckMs: ready.clickToAckMs }
+      : typeof confirmed[0].clickToAckMs === "number" && Number.isFinite(confirmed[0].clickToAckMs)
+        ? { clickToAckMs: confirmed[0].clickToAckMs }
+        : {}),
   };
 }
 
@@ -1612,6 +1702,35 @@ async function qualify(options) {
       log: NodePath.join(evidence, `${name}-output.log`),
     });
   try {
+    if (options.scenario === "large-profile-upgrade") {
+      seedLargeSyntheticWorkspace(project, 32);
+    }
+    if (options.scenario === "stale-session-recovery") {
+      const runtimeDir = NodePath.join(profiles.baseDir, "runtime");
+      NodeFS.mkdirSync(runtimeDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(runtimeDir, "desktop-update-session.json"),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          attemptId: "stale-crashed-attempt",
+          fromVersion: source.manifest.version,
+          targetVersion: target.manifest.version,
+          installMode: "click",
+          stage: "installing",
+          reopenAfterInstall: true,
+          visibleProgress: true,
+          preserveQuietRelaunch: false,
+          startedAt: Date.now() - 600_000,
+          stageStartedAt: Date.now() - 600_000,
+          updatedAt: Date.now() - 600_000,
+          expiresAt: Date.now() - 120_000,
+          ownerPid: 999_999,
+          helperPid: 999_998,
+          pendingActivations: [],
+        })}\n`,
+        "utf8",
+      );
+    }
     app = await launch("source-app");
     const { page } = app;
     // The old app must exit; one that survives beside the relaunch is a failed handoff.
@@ -1705,8 +1824,13 @@ async function qualify(options) {
     await waitForUpdateState(
       page,
       (state) =>
-        state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
+        state.status === "downloaded" &&
+        state.downloadedVersion === target.manifest.version &&
+        (options.scenario !== "prepared-upgrade" ||
+          platform === "linux" ||
+          state.preparedForRestart === true),
     );
+    const readyUpdateState = await page.evaluate(() => window.desktopBridge.getUpdateState());
     const macDownload =
       macTransfer &&
       verifyMacUpdateTransfer(macTransfer.mode, target, cachedZip, macTransfer.requests);
@@ -1930,10 +2054,18 @@ async function qualify(options) {
         );
         await page.getByRole("button", { name: /^Update:/ }).click();
         await page.getByRole("button", { name: "Restart now", exact: true }).click();
-        // The restart saves twice: at consent, and again just before shutdown for edits made while
-        // macOS prepares. On macOS (preparation takes seconds) the first save must land while the
-        // app is still preparing; a second edit typed then must be saved by the final save alone.
-        const checksFinalSave = platform === "darwin";
+        // Exercise duplicate launch / activation coordination while the install is in flight.
+        if (options.scenario === "repeated-launch-coordination") {
+          const duplicate = NodeChildProcess.spawn(executable, [], {
+            env: appEnv,
+            stdio: "ignore",
+          });
+          duplicate.unref();
+        }
+        // Cold Squirrel macOS prepares for seconds so we verify a second mid-preparation edit.
+        // Pre-staged releases finish in <10ms and preserve the first unsaved edit directly.
+        const checksFinalSave =
+          platform === "darwin" && readyUpdateState.preparedForRestart !== true;
         const duringPreparation = "Edited while the update prepared.\n";
         if (checksFinalSave) {
           const sentinelPath = NodePath.join(project, "sentinel.txt");
@@ -1980,6 +2112,20 @@ async function qualify(options) {
         );
         updatedPid = timings.processId;
         requireSingleMain(updatedPid, executable, platform);
+        verifyCoordinatorSessionCleared(profiles.baseDir);
+        if (options.scenario === "prepared-upgrade" && platform !== "linux") {
+          NodeAssert.equal(
+            timings.preparedForRestart,
+            true,
+            "Prepared upgrade scenario must report preparedForRestart=true",
+          );
+          if (timings.clickToAckMs !== undefined) {
+            NodeAssert.ok(
+              timings.clickToAckMs <= 100,
+              `Visible ack exceeded 100ms target (${timings.clickToAckMs}ms)`,
+            );
+          }
+        }
         if (platform === "darwin")
           verifySignature(NodePath.resolve(executable, "../../.."), platform);
         NodeAssert.equal(
@@ -2123,6 +2269,10 @@ if (
   NodeAssert.ok(
     [
       "upgrade",
+      "prepared-upgrade",
+      "large-profile-upgrade",
+      "repeated-launch-coordination",
+      "stale-session-recovery",
       "differential-upgrade",
       "ordinary-quit",
       "automatic-quit",

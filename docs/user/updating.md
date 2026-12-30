@@ -24,10 +24,21 @@ when you next open the app. Scient can spend up to 45 seconds checking the
 saved download, then give macOS up to two minutes to prepare it. You can quit
 during this wait. Opening a file or link takes priority over restarting.
 
-Scient can also restart after 30 minutes without activity on your computer.
-Move the pointer or press a key during the 30-second notice to postpone it.
-Scient waits if it detects running or queued work, an active remote session
-or a recent WhatsApp conversation, or if it cannot check the local server.
+Scient can also restart automatically in two idle scenarios when **Automatically install updates** is enabled:
+
+- After **30 minutes without activity on your computer**. Move the pointer or
+  press a key during the 30-second notice to postpone it.
+- After **2 hours of continuous Scient inactivity in the background** (while
+  you work in other apps, or while Scient is hidden, minimized, or running in
+  the tray) once the update is pre-staged for fast activation on supported
+  platforms. Scient rechecks before committing, aborts cleanly if you return to
+  Scient beforehand, and relaunches quietly without stealing focus or popping
+  hidden/minimized windows to the front.
+
+In both cases, Scient waits if it detects running or queued agent work, active
+Compute or terminal commands, pending approvals/questions/prompts, an active
+remote session or recent WhatsApp conversation, or if it cannot verify the
+local server.
 
 If Scient closes another way, for example when the computer shuts down or
 Scient is force-quit, the next time it opens it installs the update it had
@@ -53,6 +64,16 @@ Where the update control sits depends on the sidebar's
 update is ready, and its cards open below it; there is no check-for-updates
 button there, so use **Settings** to check. Without the rail, the control sits at
 the bottom of the sidebar and its cards open above it.
+
+When an update has finished downloading and you return to Scient after at least
+**1 hour away** — or on your next return once the update has been ready for
+**24 hours** — Scient also surfaces a calm inline card (**A new version of
+Scient is ready**) in the sidebar: below the **Update** control when the icon
+rail is on, or above the footer row when it is off, pushing the thread list
+without covering it. The card never appears while local agents, Compute, or
+active editing would be interrupted. Choose **Restart to update** to install
+that exact version, **Release notes** to read what changed, or dismiss the card
+for 24 hours (shared across all Scient windows and restarts).
 
 If a newer release appears before you restart, Scient downloads it in place of
 the older one, and **Update** returns once it is ready. **Restart now**
@@ -80,17 +101,41 @@ Choosing **Restart now** or **Restart to update** can interrupt running agent
 turns and terminal commands, so let them finish first.
 Threads, settings, and project files remain in their existing locations.
 
-On macOS, choosing **Restart now** first saves open workspaces and prepares the
-exact downloaded update with the native installer while Scient and its servers
-keep running. Native verification must finish, and every open workspace
-must save again, before servers stop and the app restarts. During that final save
-and restart, editing is temporarily locked so no new edits can be lost. Windows
-and Linux keep their supported installer paths rather than replacing the running installation early.
+On macOS and Windows, Scient unpacks, natively verifies, and stages downloaded
+updates in the background while throttling under battery power, thermal
+pressure, high CPU/memory usage, active Compute, or low disk space. Background
+staging is completely reversible: it never arms installation on quit, never
+overrides **Automatically install updates: Off**, and lets a newer release
+supersede an older staged one cleanly before you consent.
 
-On every platform, the compact update control shows a spinner after **Restart now**,
-and a note beside it opens by itself: **Preparing update… You can keep working.**,
-then **Saving your work before restarting…**. With the sidebar closed, the note
-appears in the corner instead.
+- **macOS**: When a pre-staged release is verified, choosing **Restart to
+  update** or **Restart now** saves open workspaces and hands off to Scient's
+  signed native update helper, which swaps the verified bundle atomically after
+  Scient exits and relaunches the new version. If background staging was skipped
+  or unavailable, Scient falls back cleanly to the standard native Squirrel
+  preparation path while preserving both consent and final save barriers.
+- **Windows**: Versioned installations launch through a stable top-level
+  launcher (`Scient.exe`) pointing to `releases\app-<version>\`, allowing a
+  verified staged update to activate via an atomic pointer switch instead of a
+  multi-minute installer pass. Existing flat installations migrate seamlessly
+  through the NSIS installer, and any lock, disk-space, permission, or
+  verification issue falls back to the standard NSIS installer. The previous
+  release is retained until the new version reports healthy; rollback never
+  crosses an incompatible database migration.
+
+On every platform, choosing **Restart now** or **Restart to update** immediately
+shows an independent progress window that tracks truthful stages (**Saving your
+work**, **Preparing update**, **Stopping services**, **Installing update**,
+**Starting Scient**, **Restoring workspace**) across both the exiting and
+relaunching apps until your workspace is usable again. If you click **Restart**
+again, click the Dock/Taskbar icon, or open a file or link while an update is
+installing, Scient focuses the progress window and queues the request for the
+updated app instead of opening the old version or starting a duplicate launch.
+An ordinary **Quit** installs silently and stays closed unless you explicitly
+reopen Scient while the install is still running, in which case Scient shows
+progress and reopens once finished. If an installation takes unusually long or
+cannot complete, the progress window offers reassurance and recovery actions
+(**Reopen Scient**, **Open logs**, **Quit**).
 
 If preparation or a workspace save fails, Scient stays open, unlocks editing,
 shows the reason beside the update control for a few seconds, and offers **Retry**.

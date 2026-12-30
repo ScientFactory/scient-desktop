@@ -287,6 +287,7 @@ function layerPool(
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
           syncAppearance: Effect.void,
           // SCIENT-FORK:START — several app windows share one desktop process.
+          setQuietRelaunchMode: () => Effect.void,
           openNewWindow: () => Effect.die("unexpected window create"),
           // SCIENT-FORK:END
         } satisfies DesktopWindow.DesktopWindow["Service"]),

@@ -62,6 +62,8 @@ import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublishe
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
 // SCIENT-FORK:START — startup timing and background running, reported through the analytics path.
 import * as DesktopStartupTiming from "../scient/startupTiming/DesktopStartupTiming.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import type { QuietRelaunchWindowMode } from "../scient/updateCoordination/session.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
@@ -198,6 +200,9 @@ export class DesktopWindow extends Context.Service<
     readonly showConnectingSplash: Effect.Effect<void>;
     readonly handleBackendReady: (httpBaseUrl: URL) => Effect.Effect<void, DesktopWindowError>;
     readonly handleBackendNotReady: Effect.Effect<void>;
+    // SCIENT-FORK:START — preserve hidden/minimized/windowless state on quiet update relaunch.
+    readonly setQuietRelaunchMode: (mode: QuietRelaunchWindowMode | null) => Effect.Effect<void>;
+    // SCIENT-FORK:END
     readonly flushMainWindowBounds: Effect.Effect<void>;
     readonly prepareCaptureReveal: Effect.Effect<void>;
     readonly dispatchMenuAction: (
@@ -641,6 +646,10 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK: only the first automatic window may open quietly. A Dock click
   // or other explicit reveal during startup takes precedence, even before paint.
   let quietLaunch = environment.quietDevLaunch;
+  let quietRelaunchMode: QuietRelaunchWindowMode | null = null;
+  const updateCoordinator = yield* Effect.serviceOption(
+    DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+  );
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
   // SCIENT-FORK: the person asked for a window while running in the background; cleared once shown.
@@ -1676,7 +1685,16 @@ export const make = Effect.gen(function* () {
       if (!quietWindow) window.webContents.setBackgroundThrottling(true);
       if (quietLaunch && quietWindow) {
         quietLaunch = false;
-        window.showInactive();
+        const mode = quietRelaunchMode;
+        quietRelaunchMode = null;
+        if (mode === "hidden") {
+          // Keep painted and hidden without stealing foreground focus.
+        } else if (mode === "minimized") {
+          window.showInactive();
+          window.minimize();
+        } else {
+          window.showInactive();
+        }
       } else {
         deferMaximize = false;
         if (persistedSettings.mainWindowMaximized) window.maximize();
@@ -2023,12 +2041,26 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(restartTiming)) yield* restartTiming.value.backendReady;
       // SCIENT-FORK:START — a startup sub-phase for this launch's startup timing.
       if (Option.isSome(startupTiming)) yield* startupTiming.value.backendReady;
+      if (Option.isSome(updateCoordinator)) {
+        yield* updateCoordinator.value.updateStage("restoring-workspace");
+      }
       // SCIENT-FORK:END
       if (!mainClosedDuringStartup) yield* createMainIfBackendReady;
     }),
     handleBackendNotReady: Ref.set(backendReadyRef, false).pipe(
       Effect.withSpan("desktop.window.handleBackendNotReady"),
     ),
+    setQuietRelaunchMode: Effect.fn("desktop.window.setQuietRelaunchMode")(function* (mode) {
+      quietRelaunchMode = mode;
+      if (mode === null) {
+        quietLaunch = false;
+        return;
+      }
+      quietLaunch = true;
+      if (mode === "windowless") {
+        yield* Ref.set(desktopState.background, true);
+      }
+    }),
     // SCIENT-FORK:START — each app window flushes its own bounds; quitting flushes the main one.
     flushMainWindowBounds: electronWindow.main.pipe(
       Effect.flatMap((main) =>

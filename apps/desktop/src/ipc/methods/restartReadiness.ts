@@ -5,6 +5,8 @@ import * as DesktopRestartTiming from "../../app/DesktopRestartTiming.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as DesktopInstallTiming from "../../scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "../../scient/startupTiming/DesktopStartupTiming.ts";
+import * as DesktopUpdateCoordinator from "../../scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import * as BackgroundUpdatePreparation from "../../scient/updatePreparation/BackgroundUpdatePreparation.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as IpcChannels from "../channels.ts";
 
@@ -83,6 +85,21 @@ export const reportReady = DesktopIpc.makeIpcMethod({
         restartConfirmedAt: Option.isSome(timing) ? yield* timing.value.confirmedAt : undefined,
       });
     }
+    // SCIENT-FORK:START — close the independent update progress surface once workspace is usable,
+    // and confirm the running release healthy to prune verified macOS backups / old Windows releases.
+    const coordinator = yield* Effect.serviceOption(
+      DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+    );
+    if (Option.isSome(coordinator)) {
+      yield* coordinator.value.completeWorkspaceUsable;
+    }
+    const backgroundPrep = yield* Effect.serviceOption(
+      BackgroundUpdatePreparation.BackgroundUpdatePreparation,
+    );
+    if (Option.isSome(backgroundPrep)) {
+      yield* Effect.forkDetach(backgroundPrep.value.confirmRunningVersionHealthy);
+    }
+    // SCIENT-FORK:END
     return restartCompleted;
   }),
 });

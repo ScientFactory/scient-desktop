@@ -159,6 +159,7 @@ function layerDesktopWindow(
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,
+    setQuietRelaunchMode: () => Effect.void,
     openNewWindow: () => Effect.die("unexpected window creation"),
   });
 }

@@ -45,6 +45,10 @@ import {
   getAutomaticUpdates,
   setAutomaticUpdates,
 } from "../scient/automaticUpdates/controller.ts";
+import {
+  reportUserActivity,
+  ScientActivityTracker,
+} from "../scient/automaticUpdates/activityTracker.ts";
 import { installRunningWorkReader, setRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
@@ -102,6 +106,7 @@ import {
 } from "./methods/sshEnvironment.ts";
 import {
   checkForUpdate,
+  dismissUpdateReadyCard,
   downloadUpdate,
   getUpdateState,
   installUpdate,
@@ -190,6 +195,11 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* installRunningWorkReader;
   yield* ipc.handleSync(getAutomaticUpdates);
   yield* ipc.handle(setAutomaticUpdates);
+  yield* ipc.handle(reportUserActivity);
+  const activityTracker = yield* Effect.serviceOption(ScientActivityTracker);
+  if (activityTracker._tag === "Some") {
+    yield* activityTracker.value.register;
+  }
   yield* installAutomaticUpdates;
   yield* ipc.handle(setRunningWork);
   // SCIENT-FORK:END
@@ -335,6 +345,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(downloadUpdate);
   yield* ipc.handle(installUpdate);
   yield* ipc.handle(checkForUpdate);
+  yield* ipc.handle(dismissUpdateReadyCard);
   yield* ipc.handle(getCliCommandState);
   yield* ipc.handle(installCliCommand);
   yield* ipc.handle(uninstallCliCommand);

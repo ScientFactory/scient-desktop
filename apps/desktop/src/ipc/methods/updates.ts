@@ -66,3 +66,15 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
     return yield* updates.check("web-ui");
   }),
 });
+
+// SCIENT-FORK:START — shared 24h dismissal for the inline sidebar update ready card.
+export const dismissUpdateReadyCard = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_DISMISS_READY_CARD_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.updates.dismissReadyCard")(function* (version) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    yield* updates.dismissReadyCard(version);
+  }),
+});
+// SCIENT-FORK:END
