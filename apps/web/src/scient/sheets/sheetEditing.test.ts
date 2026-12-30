@@ -3042,6 +3042,30 @@ describe("typing that was not entered", () => {
     expect(await waits(document, watch)).toBe(false);
   });
 
+  it("does not come back over what took its place, once the store has it", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
+    const document = await open();
+    const full = () => Promise.reject(new DOMException("full", "QuotaExceededError"));
+    const spies = (["begin", "append", "update"] as const).map((write) =>
+      vi.spyOn(sheetDrafts, write).mockImplementation(full),
+    );
+    const entered = document.run(typed("C2", "42"));
+    await Promise.all([entered, document.close()]);
+    spies.forEach((spy) => spy.mockRestore());
+    // The same view opens it again, as after its worker stopped.
+    await show(document);
+    await run(document, undo);
+    await run(document, enter("C2", "73"));
+    await document.save();
+    document["unlock"]?.();
+    vi.stubGlobal("window", newWindow());
+    const next = await open();
+    expect(next.snapshot()).toMatchObject({ dirty: false });
+    await next.save();
+    await next.close();
+    expect(cell("C2")).toContain("<v>73</v>");
+  });
+
   it("leaves no note behind once the store took it after all", async () => {
     disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
     const document = await open();

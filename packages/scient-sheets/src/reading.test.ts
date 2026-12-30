@@ -384,6 +384,11 @@ describe("a pasted column is read as a whole", () => {
     },
   );
 
+  it("percents with thousands parted the other way settle the doubtful ones", () => {
+    expect(stored(column(["1.234,50%", "5.678%"]))).toEqual([12.345, 56.78]);
+    expect(stored(column(["1,234.50%", "5,678%"], germany))).toEqual([12.345, 56.78]);
+  });
+
   it("both decimal signs in one column stay text", () => {
     expect(stored(column(["1.5", "2,5", "7"]))).toEqual(["1.5", "2,5", 7]);
   });

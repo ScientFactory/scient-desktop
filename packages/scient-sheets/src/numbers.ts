@@ -181,7 +181,7 @@ function parseAny(typed: string, context: ReadingContext): Decimals | undefined 
   return parseNumber(
     typed,
     decimal,
-    decimal === region.decimal ? region : { groups: [], groupSize: 3 },
+    decimal === region.decimal ? region : { groups: [region.decimal], groupSize: 3 },
   );
 }
 

@@ -57,7 +57,7 @@ export function replay(
         const box = copyable(session, one.from.sheet, one.from.box, one.pastes.cut);
         if (box) taken.set(one, new TakenCells(session, one.from.sheet, box));
       }
-    const { id: _, outcome, refused: never, pastes, afterEntry, ...asked } = kept;
+    const { id, outcome, refused: never, pastes, afterEntry, ...asked } = kept;
     if (never || (afterEntry && !accepted)) {
       left.push(index);
       if (never) refused.push(refusalOf(asked, never));
@@ -87,7 +87,8 @@ export function replay(
     } else if (command && command.kind !== "size") {
       const now = here ? session.outcome : undefined;
       const same = outcome === undefined ? index >= saved : outcome === now;
-      if (same && now !== undefined) ran.push({ ...command, outcome: now });
+      if (same && now !== undefined)
+        ran.push({ ...command, ...(id === undefined ? {} : { id }), outcome: now });
       if (!same) {
         if (here) session.takeBack();
         here = false;

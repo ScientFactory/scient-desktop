@@ -1117,6 +1117,9 @@ export class SheetDocument {
     if (!(await this.claimed()) || !(await sheetDrafts.begin(this.key, this.owner, draft)))
       return false;
     this.filled = true;
+    // One that was in its note alone is stored now. Left there, it would count as typed after all of these.
+    const noted = draft.commands.filter(({ id }) => id !== undefined && this.entering.delete(id));
+    if (noted.length > 0) this.noteTyping();
     this.right();
     return true;
   }
