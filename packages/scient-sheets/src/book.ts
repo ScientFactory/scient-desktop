@@ -271,6 +271,7 @@ const reasons: Readonly<Record<Obstacle, string>> = {
   merged: "Merged cells would be parted",
   name: "A name in the workbook uses these cells in a way that cannot be moved",
   note: "Notes cannot be moved to another sheet",
+  overlap: "A formula takes a range that holds some of these cells and some of where they go",
   picture: "A picture or chart lies on these cells alone",
   pivotTable: "A pivot table uses this sheet",
   protected: "The file protects this sheet",

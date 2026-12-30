@@ -13,7 +13,15 @@ import {
   withSpan,
 } from "./lines.ts";
 import { sheetPrefix } from "./pointing.ts";
-import { type CellBox, type CellPoint, columnName, lastCol, lastRow, parseBox } from "./refs.ts";
+import {
+  boxName,
+  type CellBox,
+  type CellPoint,
+  columnName,
+  lastCol,
+  lastRow,
+  parseBox,
+} from "./refs.ts";
 
 /** Cells that were cut, and the first cell of where they go. */
 export interface BlockMove {
@@ -66,70 +74,72 @@ function changes({ from, to }: Block, sheet: number, box: CellBox): boolean {
   );
 }
 
-/** Which cells a reference is about from now on. Nothing when others were put in their place. */
+const within = ([start, end]: Span, [first, last]: Span) => first <= start && end <= last;
+
+/**
+ * Which cells a reference is about from now on. Nothing when others were put in their place. These are Excel's rules,
+ * as it was seen to follow them for a thousand blocks.
+ */
 function followed(block: Block, sheet: number, box: CellBox): Cells | undefined {
   const { from, to, by } = block;
-  if (sheet === from.sheet && contains(from.box, box))
-    return { sheet: to.sheet, box: shifted(box, by) };
+  const leaves = sheet === from.sheet;
+  if (leaves && contains(from.box, box)) return { sheet: to.sheet, box: shifted(box, by) };
+  const away = from.sheet !== to.sheet;
+  const arrives = sheet === to.sheet;
+  // What Excel makes of a range that a block moved aslant leaves and lands on follows no rule that could be told.
+  if (leaves && arrives && by.rows !== 0 && by.columns !== 0)
+    if (touches(from.box, box) && touches(to.box, box))
+      throw new CannotMove("overlap", boxName(box));
   let next = box;
-  for (const [axis, across] of [
-    ["row", "column"],
-    ["column", "row"],
-  ] as const) {
-    // Only what takes a range in its whole breadth changes where it begins and ends.
-    const covers = (cells: Cells) => {
-      const [first, last] = spanOf(across, cells.box);
-      const [start, end] = spanOf(across, box);
-      return cells.sheet === sheet && first <= start && end <= last;
-    };
-    const aside = axis === "row" ? by.columns : by.rows;
-    const taken = covers(from) && from.sheet === to.sheet && aside === 0;
-    if (!taken && !covers(to)) continue;
-    const span = spanOf(axis, next);
+  for (const axis of ["row", "column"] as const) {
+    const span = spanOf(axis, box);
     // A whole column stays one, whatever is moved in it.
     if (span[0] === 0 && span[1] === (axis === "row" ? lastRow : lastCol)) continue;
-    const after = movedEnds(
-      span,
-      taken ? spanOf(axis, from.box) : undefined,
-      spanOf(axis, to.box),
-      axis === "row" ? by.rows : by.columns,
-    );
-    if (!after) return undefined;
-    next = withSpan(axis, next, after);
+    // Only what takes a range in its whole breadth changes where it begins and ends.
+    const across = axis === "row" ? "column" : "row";
+    const covers = (cells: Cells) => within(spanOf(across, box), spanOf(across, cells.box));
+    const [shift, aside] = axis === "row" ? [by.rows, by.columns] : [by.columns, by.rows];
+    const source = spanOf(axis, from.box);
+    if (leaves && covers(from) && span.some((end) => within([end, end], source))) {
+      if (away) return { sheet, box: withSpan(axis, box, without(span, source)) };
+      if (aside === 0)
+        return {
+          sheet,
+          box: withSpan(axis, box, taken(span, source, spanOf(axis, to.box), shift)),
+        };
+    }
+    if (!arrives || !covers(to)) continue;
+    if (leaves && touches(from.box, box) && !(covers(from) && aside === 0)) continue;
+    const left = overwritten(spanOf(axis, next), spanOf(axis, to.box));
+    if (!left) return undefined;
+    next = withSpan(axis, next, left);
   }
   return { sheet, box: next };
 }
 
-/**
- * Where a range begins and ends once some of its lines were moved, or others put over them. These are Excel's rules:
- * an end that is moved takes the range along, unless it goes out at the other side, and one that is overwritten is lost.
- */
-function movedEnds(
-  [first, last]: Span,
-  from: Span | undefined,
-  to: Span,
-  by: number,
-): Span | undefined {
-  const start = from !== undefined && from[0] <= first && first <= from[1];
-  const end = from !== undefined && from[0] <= last && last <= from[1];
-  if (start && from) {
+/** What is left of a range when the lines at one of its ends are no longer there. */
+const without = ([first, last]: Span, gone: Span): Span =>
+  gone[0] <= first ? [gone[1] + 1, last] : [first, gone[0] - 1];
+
+/** The same when others are put over them. An end is only lost when these go on beyond the range. */
+function overwritten([first, last]: Span, by: Span): Span | undefined {
+  if (within([first, last], by)) return undefined;
+  const ends = (by[0] < first && first <= by[1]) || (by[0] <= last && last < by[1]);
+  return ends ? without([first, last], by) : [first, last];
+}
+
+/** Where a range begins and ends once the lines at one of its ends were moved, but not all of it. */
+function taken([first, last]: Span, from: Span, to: Span, by: number): Span {
+  if (from[0] <= first) {
     if (by < 0) return [first + by, last];
     if (to[0] > last) return [first, last];
-    if (to[1] < last) return [first + by, last];
-    const left = from[1] + 1;
-    return [to[0] > left ? left : first + by, Math.max(last, to[1])];
+    if (from[0] < first && to[1] < last) return [first + by, last];
+    return [Math.min(from[1] + 1, first + by), Math.max(last, to[1])];
   }
-  if (end && from) {
-    if (by > 0) return [first, last + by];
-    if (to[1] < first) return [first, last];
-    if (to[0] > first) return [first, last + by];
-    const left = from[0] - 1;
-    return [Math.min(first, to[0]), to[1] < left ? left : last + by];
-  }
-  if (to[0] <= first && last <= to[1]) return undefined;
-  if (to[0] <= first && first <= to[1]) return [to[1] + 1, last];
-  if (to[0] <= last && last <= to[1]) return [first, to[0] - 1];
-  return [first, last];
+  if (by > 0) return [first, last + by];
+  if (to[1] < first) return [first, last];
+  if (from[1] > last && to[0] > first) return [first, last + by];
+  return [Math.min(first, to[0]), Math.max(from[0] - 1, last + by)];
 }
 
 /** Whose references these are. */
