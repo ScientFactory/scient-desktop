@@ -1,13 +1,23 @@
-import { revisionItemsOf } from "@docx-editor.dev/core/store";
+import { revisionItemsOf, writeOoxmlPackage } from "@docx-editor.dev/core/store";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { expect, it } from "vite-plus/test";
 
-import { citationXml, runXml } from "../testPeers.ts";
+import { citationXml, runXml, smallFile } from "../testPeers.ts";
 import { attributeOf } from "../word/props.ts";
 import { WORD, type WordElement } from "../word/tree.ts";
 import { type Change, type Effect, OPENING } from "./change.ts";
 import { leftovers } from "./leftovers.ts";
 import { seriesOf } from "./names.ts";
-import { elements, lettersIn, pair, reopened, REVISION, TestWindow, valueOf } from "./testRoom.ts";
+import {
+  elements,
+  lettersIn,
+  pair,
+  reopened,
+  REVISION,
+  TestServer,
+  TestWindow,
+  valueOf,
+} from "./testRoom.ts";
 import { WordTree } from "./tree.ts";
 
 const revisions = ({ pkg }: Pick<TestWindow, "pkg">) =>
@@ -326,30 +336,37 @@ it("tells everyone of a bookmark that moved along with its text", () => {
   expect(apart()).toEqual([]);
 });
 
-it("takes everything of a comment away, also what only newer versions of Word write", () => {
-  const { server, a, go } = pair(["one", "two"]);
+it("ties each UTC timestamp to its comment and removes it only with that comment", () => {
+  // Some producers qualify the relationships with a prefix instead of a default namespace.
+  const files = unzipSync(smallFile(["one", "two"]));
+  const links = "word/_rels/document.xml.rels";
+  files[links] = strToU8(
+    strFromU8(files[links]!)
+      .replaceAll("Relationship", "r:Relationship")
+      .replace("xmlns=", "xmlns:r="),
+  );
+  const server = new TestServer(zipSync(files));
+  const a = new TestWindow(server, "ada");
   a.comment(0, "first");
   a.comment(1, "second");
-  go();
-  const { pkg } = server;
-  const extended = [...pkg.parts].find(([name]) => name.endsWith("commentsExtended.xml"))![1];
-  const rename = (list: string, entry: string) => {
-    const root = extended.root as unknown as WordElement;
-    const children = (root.children as WordElement[]).map((each) => {
-      const id = attributeOf(each, "paraId")!;
-      const durable = { ...each.attributes[0]!, localName: "durableId", value: `d${id}` };
-      const attributes = [...each.attributes, durable];
-      return { ...each, id: `${entry}${id}`, localName: entry, attributes };
-    });
-    return { ...extended, root: { ...root, id: list, localName: list, children } as never };
-  };
-  const parts = new Map(pkg.parts)
-    .set("/word/commentsIds.xml", rename("commentsIds", "commentId"))
-    .set("/word/commentsExtensible.xml", rename("commentsExtensible", "commentExtensible"));
-  const tree = new WordTree({ ...pkg, parts });
+  a.sync();
+  const pkg = reopened(server.pkg);
+  for (const name of ["/word/commentsIds.xml", "/word/commentsExtensible.xml"])
+    expect(server.pkg.parts.get(name)?.contentType).toBe(pkg.parts.get(name)!.contentType);
+  const tree = new WordTree(pkg);
   const [root] = elements(pkg, "comments");
   const first = root!.children[0] as WordElement;
   const id = attributeOf(elements(first, "p")[0]!, "paraId")!;
+  const entryFor = (name: string) =>
+    elements(pkg, name).find((entry) => attributeOf(entry, "paraId") === id)!;
+  const mapping = entryFor("commentId");
+  expect(elements(pkg, "commentId")).toHaveLength(2);
+  const durable = attributeOf(mapping, "durableId");
+  expect(durable).toMatch(/^[0-7][0-9A-F]{7}$/u);
+  const dates = elements(pkg, "commentExtensible");
+  expect(dates).toHaveLength(2);
+  const date = dates.find((each) => attributeOf(each, "durableId") === durable)!;
+  expect(attributeOf(date, "dateUtc")).toBe(REVISION.date);
   const take = (effects: ReadonlyArray<Effect>) => {
     const { open, make } = tree.plan(effects, true);
     make();
@@ -360,10 +377,36 @@ it("takes everything of a comment away, also what only newer versions of Word wr
   for (let more; (more = leftovers(open, tree)).length > 0; open = take(more))
     gone.push(...more.flatMap((each) => (each.kind === "splice" ? each.gone : [])));
   expect(open).toEqual([]);
-  const entry = (extended.root.children as unknown as WordElement[]).find(
-    (each) => attributeOf(each, "paraId") === id,
-  )!;
-  expect(gone.slice(-3)).toEqual([entry.id, `commentId${id}`, `commentExtensible${id}`]);
+  expect(gone.slice(-3)).toEqual([entryFor("commentEx").id, mapping.id, date.id]);
+  expect(elements(tree.pkg, "commentExtensible")).toEqual(dates.filter((each) => each !== date));
+});
+
+it("adds a reply two minutes after a Word comment whose ordinary date is two hours ahead", () => {
+  const { server, a, go } = pair();
+  a.comment(0, "first");
+  go();
+  // Word for Mac wrote local wall time with a Z suffix and true UTC in a separate part.
+  const files = unzipSync(writeOoxmlPackage(server.pkg));
+  const local = "2026-12-24T13:58:00Z";
+  const utc = "2026-12-24T11:58:00Z";
+  const setDate = (path: string, date: string) => {
+    files[path] = strToU8(strFromU8(files[path]!).replace(REVISION.date, date));
+  };
+  setDate("word/comments.xml", local);
+  setDate("word/commentsExtensible.xml", utc);
+  const returned = new TestServer(zipSync(files));
+  const b = new TestWindow(returned, "ben");
+  const parent = attributeOf(elements(returned.pkg, "comment")[0]!, "id")!;
+  expect(b.comment(0, "second", parent)).toBe(true);
+  b.sync();
+  const saved = reopened(returned.pkg);
+  const [first, reply] = elements(saved, "comment");
+  expect(attributeOf(first!, "date")).toBe(local);
+  const times = elements(saved, "commentExtensible");
+  expect(times.map((row) => attributeOf(row, "dateUtc"))).toEqual([utc, REVISION.date]);
+  const paragraph = attributeOf(elements(reply!, "p").at(-1)!, "paraId");
+  const row = elements(saved, "commentId").find((e) => attributeOf(e, "paraId") === paragraph);
+  expect(attributeOf(row!, "durableId")).toBe(attributeOf(times[1]!, "durableId"));
 });
 
 it("brings a header back whole", () => {
