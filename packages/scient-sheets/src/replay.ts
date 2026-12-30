@@ -1,41 +1,43 @@
-import { boxName, boxOf, type CellBox, lastCol, lastRow } from "./refs.ts";
+import { boxName } from "./refs.ts";
 import type { Refusal, SheetCommand, SheetSession } from "./session.ts";
 
+/** A command with what it came to in the cells it wrote, so that carrying it out again can be held against that. */
+export type KeptCommand = SheetCommand & { readonly outcome?: string };
+
 export interface Replayed {
-  /** The commands that were carried out, in order. */
-  readonly ran: readonly SheetCommand[];
+  /** The commands that were carried out, in order, with what they came to. */
+  readonly ran: readonly KeptCommand[];
   /** The places in the list of those that were not. */
   readonly left: readonly number[];
-  readonly refused: readonly Refusal[];
+  /** Why, with the command's place in the list. */
+  readonly refused: readonly (Refusal & { readonly index: number })[];
 }
 
-interface Place {
-  readonly sheet: number;
-  readonly boxes: readonly CellBox[];
-}
 /** A step as it was made. Only one that was made again `here` can be undone here. */
 interface Step {
+  readonly index: number;
   readonly here: boolean;
-  /** Cells that do not hold what they did, because this was refused. */
-  readonly lost?: Place;
-  readonly filled?: Place;
+  readonly cell: string;
 }
 
 /**
- * Carries out commands again. One that is refused now is left out, with its undo, and with what was made from the
- * cells it should have filled. What the first `known` were refused for is not told.
+ * Carries out commands again. One that is refused now, or comes to something else than it did, is left out with its
+ * undo. The first `saved` are in the file already, so one of those has to be known to be the same.
  */
 export function replay(
   session: SheetSession,
-  commands: readonly SheetCommand[],
-  known = 0,
+  commands: readonly KeptCommand[],
+  saved = 0,
 ): Replayed {
-  const ran: SheetCommand[] = [];
+  const ran: KeptCommand[] = [];
   const left: number[] = [];
-  const refused: Refusal[] = [];
+  const refused: (Refusal & { index: number })[] = [];
   const done: Step[] = [];
   let undone: Step[] = [];
+  const lost = () => new Map(done.flatMap((one) => (one.here ? [] : [[one.index, one.cell]])));
+  let before = lost();
   for (const [index, command] of commands.entries()) {
+    if (index === saved) before = lost();
     if (command.kind === "undo" || command.kind === "redo") {
       const [from, to] = command.kind === "undo" ? [done, undone] : [undone, done];
       const step = from.pop();
@@ -47,87 +49,33 @@ export function replay(
       continue;
     }
     const { steps } = session;
-    const { fills } = placesOf(command);
-    const cell = fills.boxes.map(boxName).join(", ");
-    const result = builtOnLost(done, command)
-      ? ({ ok: false, refused: [{ cell, reason: "It was made from a refused edit" }] } as const)
-      : session.run(command);
-    const here = session.steps > steps;
-    if (here) ran.push(command);
-    else left.push(index);
-    if (!result.ok && index >= known) refused.push(...result.refused);
-    done.push({ here, ...(result.ok ? { filled: fills } : { lost: fills }) });
+    const result = session.run(command);
+    const { outcome } = command;
+    let here = session.steps > steps;
+    let cell = result.ok ? "" : (result.refused[0]?.cell ?? "");
+    if (!result.ok) refused.push(...result.refused.map((one) => ({ ...one, index })));
+    else if (command.kind !== "size") {
+      const now = here ? session.outcome : undefined;
+      const same = outcome === undefined ? index >= saved : outcome === now;
+      if (here && same && now !== undefined) ran.push({ ...command, outcome: now });
+      if (!same) {
+        if (here) session.takeBack();
+        here = false;
+        cell = result.box ? boxName(result.box) : "";
+        refused.push({ cell, reason: "It would not be the same edit now", index });
+      }
+    } else if (here) ran.push(command);
+    if (!here) left.push(index);
+    done.push({ index, here, cell });
     undone = [];
   }
+  if (saved >= commands.length) return { ran, left, refused };
+  // The file has a saved edit that is lost here, or was to lose it again: what was done to it since cannot be.
+  const after = lost();
+  for (const [index, cell] of [...before, ...after])
+    if (index < saved && before.has(index) !== after.has(index))
+      refused.push({ cell, reason: "It was saved before, and cannot be undone now", index: saved });
   return { ran, left, refused };
-}
-
-/** Whether a command takes something from cells that a refused one should have filled. */
-function builtOnLost(done: readonly Step[], command: SheetCommand): boolean {
-  if (!done.some((step) => step.lost)) return false;
-  const { reads } = placesOf(command);
-  return (reads?.boxes ?? []).some((box) => {
-    const last = done.findLast(({ lost, filled }) =>
-      lost
-        ? lost.sheet === reads?.sheet && lost.boxes.some((one) => touching(one, box))
-        : filled?.sheet === reads?.sheet && filled?.boxes.some((one) => covers(one, box)),
-    );
-    return last?.lost !== undefined;
-  });
-}
-
-const touching = (a: CellBox, b: CellBox) =>
-  a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
-const covers = (a: CellBox, b: CellBox) =>
-  a.top <= b.top && b.bottom <= a.bottom && a.left <= b.left && b.right <= a.right;
-const everywhere: CellBox = { top: 0, left: 0, bottom: lastRow, right: lastCol };
-
-/** The cells a command writes, and those whose content it goes by. */
-function placesOf(command: SheetCommand): { readonly fills: Place; readonly reads?: Place } {
-  const at = (sheet: number, ...boxes: CellBox[]): Place => ({ sheet, boxes });
-  switch (command.kind) {
-    case "enter":
-      return { fills: at(command.sheet, boxOf(command.at)) };
-    case "paste":
-    case "set": {
-      const { row, col } = command.at;
-      const width = Math.max(1, ...command.rows.map((one) => one.length));
-      const bottom = row + Math.max(1, command.rows.length) - 1;
-      return { fills: at(command.sheet, { top: row, left: col, bottom, right: col + width - 1 }) };
-    }
-    case "fill":
-      return {
-        fills: at(command.sheet, command.to),
-        reads: at(command.sheet, command.from),
-      };
-    case "copy": {
-      const { from, to, was } = command;
-      const { top, left, bottom, right } = from.box;
-      const block = {
-        ...to,
-        bottom: Math.max(to.bottom, to.top + bottom - top),
-        right: Math.max(to.right, to.left + right - left),
-      };
-      return {
-        fills: at(command.sheet, block),
-        ...(was ? {} : { reads: at(from.sheet, from.box) }),
-      };
-    }
-    case "clear":
-      return { fills: at(command.sheet, command.box) };
-    case "replace": {
-      const place = at(command.sheet, command.box ?? everywhere);
-      return { fills: place, reads: place };
-    }
-    case "choose": {
-      const place = at(command.sheet, ...command.boxes);
-      return { fills: place, reads: place };
-    }
-    case "put":
-      return { fills: at(command.sheet, ...command.cells.map((one) => boxOf(one.at))) };
-    default:
-      return { fills: at(0) };
-  }
 }
 
 /** The commands still in force, without what was undone. An undo of something before them has nothing to take back. */

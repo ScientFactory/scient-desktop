@@ -205,6 +205,16 @@ describe("rules in the file", () => {
     expect(book.type("C4", "1/2").ok).toBe(true);
     expect(book.value("C4")).toBe("1/2");
     expect(book.session.dropDown(0, { row: 3, col: 2 })).toEqual(["Control", "Treated", "1/2"]);
+    const kept = open(
+      makeWorkbook({
+        S: `<sheetData><row r="1">${textCell("A1", "=1+2")}${numberCell("B1", 7.349)}${numberCell("C1", 7.35)}</row></sheetData><dataValidations count="1"><dataValidation type="list" showErrorMessage="1" sqref="A2:A9"><formula1>$A$1:$C$1</formula1></dataValidation></dataValidations>`,
+      }),
+    );
+    const choose = (cell: string, text: string, item: number) =>
+      kept.session.run({ kind: "enter", sheet: 0, at: parseCell(cell)!, text, item });
+    expect([choose("A2", "=1+2", 0).ok, choose("A3", "7.349", 1).ok]).toEqual([true, true]);
+    expect(kept.saved("A2").xml).toContain(">=1+2</t>");
+    expect(kept.value("A3")).toBe(7.349);
   });
 
   it("refuse the covered part of a merged cell", () => {

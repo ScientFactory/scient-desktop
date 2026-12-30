@@ -36,11 +36,12 @@ export function sheetEditing(
     edit: ({ command }) => {
       const { session, redrawn } = editing();
       const result = session.run(command);
-      return { ...steps(session), result, layout: result.ok ? redrawn() : undefined };
+      const outcome = result.ok && result.box ? session.outcome : undefined;
+      return { ...steps(session), result, outcome, layout: result.ok ? redrawn() : undefined };
     },
-    replay: ({ commands }) => {
+    replay: ({ commands, saved }) => {
       const { session, redrawn } = editing();
-      const replayed = replay(session, commands);
+      const replayed = replay(session, commands, saved);
       return { ...steps(session), ...replayed, layout: redrawn() };
     },
     carry: (kept) => {
@@ -50,10 +51,10 @@ export function sheetEditing(
       );
       return { ...steps(session), carried, layout: redrawn() };
     },
-    mine: ({ from, commands }) => {
+    mine: ({ from, commands, saved }) => {
       const session = openForEditing(from);
       try {
-        const { refused } = replay(session, commands);
+        const { refused } = replay(session, commands, saved);
         const { value, transfer } = moved(session.save());
         return new Transfer({ ...value, refused }, transfer);
       } finally {

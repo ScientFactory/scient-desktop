@@ -9,6 +9,7 @@ import {
   type Refusal,
   type SaveProblem,
   type SetValue,
+  type KeptCommand,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -231,7 +232,7 @@ export class SheetDocument {
   private engine: Engine | undefined;
   private base: ArrayBuffer;
   private draft: DraftState;
-  private commands: SheetCommand[] = [];
+  private commands: KeptCommand[] = [];
   /** Whether the draft store holds this session, so that an edit only has to be added. */
   private kept = false;
   private keeping: Promise<void> = Promise.resolve();
@@ -410,23 +411,28 @@ export class SheetDocument {
       this.update({ mode: "editing", dirty: false, canUndo: false, canRedo: false });
       return value;
     }
-    const again = await engine.call("replay", { commands: this.commands }, { signal });
     const { saved, revision, outside } = this.draft;
+    const again = await engine.call("replay", { commands: this.commands, saved }, { signal });
     if (again.left.some((index) => index < saved)) {
-      // The file has an edit that is refused now. The later ones can only be brought to the file as it is.
+      // The file has an edit that cannot be made again. The later ones can only be brought to the file as it is.
       const found = {
         base: this.base,
         state: { ...this.draft, changed: true as const },
         commands: this.commands,
       };
+      const live = !this.kept;
+      this.base = this.original;
       this.commands = [];
+      this.kept = false;
       this.draft = { by: this.newId(), revision, saved: 0, locale, year };
-      await this.takeUp(found, !this.kept, "ask");
+      await this.takeUp(found, live, "ask");
       this.update({ mode: "editing" });
       return value;
     }
     const changed = again.left.length > 0;
-    if (changed) this.commands = [...again.ran];
+    // Typed when the workbook was left, it is known only now what an edit comes to.
+    const news = again.ran.some(({ outcome }, index) => outcome !== this.commands[index]?.outcome);
+    this.commands = [...again.ran];
     if (changed && this.commands.length === 0) await this.drop();
     else if (changed) {
       // The save that was sent holds other edits than the first of these.
@@ -443,7 +449,7 @@ export class SheetDocument {
         outside: brought,
       };
       await this.keepAll();
-    } else if (!this.kept) await this.keepAll();
+    } else if (!this.kept || news) await this.keepAll();
     this.noteTyping();
     const [refused] = again.refused;
     this.update({
@@ -576,7 +582,9 @@ export class SheetDocument {
 
   /** The stored edits with what was still being typed after them, as if it had been entered. */
   private async withTyped(draft: SheetDraft, { count, entries }: TypingNote): Promise<SheetDraft> {
-    const has = new Set(draft.commands.slice(count).map((one) => JSON.stringify(one)));
+    const has = new Set(
+      draft.commands.slice(count).map(({ outcome: _, ...one }) => JSON.stringify(one)),
+    );
     const commands = [...draft.commands];
     for (const entry of entries)
       if (!has.has(JSON.stringify(entry))) {
@@ -776,9 +784,9 @@ export class SheetDocument {
       this.keep(command);
       return undefined;
     }
-    const { result, layout, canUndo, canRedo } = reply;
+    const { result, outcome, layout, canUndo, canRedo } = reply;
     if (!result.ok) return result;
-    if (result.box) this.keep(command);
+    if (result.box) this.keep(outcome === undefined ? command : { ...command, outcome });
     if (this.copied && result.box && result.sheet === this.copied.sheet)
       this.copied.changed ||= touching(result.box, this.copied.box);
     this.update({
@@ -887,7 +895,7 @@ export class SheetDocument {
     }
   }
 
-  private keep(command: SheetCommand) {
+  private keep(command: KeptCommand) {
     const index = this.commands.push(command) - 1;
     this.taken = false;
     if ((command.kind === "undo" || command.kind === "redo") && !this.unsaved)
@@ -1059,6 +1067,8 @@ export class SheetDocument {
 
   /** Removes the stored draft. The window remembers it as gone if the store does not take that. */
   private drop(): Promise<void> {
+    // An edit after this needs the whole draft to be stored again.
+    this.kept = false;
     this.keeping = this.keeping
       .then(async () => (await this.claimed()) && sheetDrafts.remove(this.key, this.owner))
       .then(

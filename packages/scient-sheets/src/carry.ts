@@ -3,7 +3,7 @@ import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
 import { change, MergedNames, sameName } from "./merged.ts";
 import { boxCells, boxName, type CellBox, type CellPoint, cellName, inBox } from "./refs.ts";
-import { replay, standing } from "./replay.ts";
+import { type KeptCommand, replay, standing } from "./replay.ts";
 import { pointKey, pointOf } from "./results.ts";
 import {
   type Captured,
@@ -24,7 +24,7 @@ export type Carried = {
   | {
       readonly ok: true;
       /** What was carried out in the changed file. */
-      readonly commands: readonly SheetCommand[];
+      readonly commands: readonly KeptCommand[];
       /** Cells changed in the file as well, which hold what was entered here now. */
       readonly clashes: readonly string[];
       /** Titles near these edits that changed in the file and stay as they are there. They may be about the edits. */
@@ -58,7 +58,7 @@ interface Place {
  * none is written. `before` and `after` are fresh sessions of the version the edits were made on.
  */
 export function carry(
-  commands: readonly SheetCommand[],
+  commands: readonly KeptCommand[],
   saved: number,
   books: {
     readonly before: SheetSession;
@@ -67,8 +67,8 @@ export function carry(
   },
 ): Carried {
   const { before, after, now } = books;
-  replay(before, commands.slice(0, saved));
-  const { refused } = replay(after, commands, saved);
+  replay(before, commands.slice(0, saved), saved);
+  const refused = replay(after, commands, saved).refused.filter(({ index }) => index >= saved);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
@@ -136,7 +136,7 @@ export function carry(
     return { ok: false, refused, cells: [...new Set([...both, ...lost])], changed: [...causes] };
   }
 
-  const ran: SheetCommand[] = [];
+  const ran: KeptCommand[] = [];
   for (const { from, command } of planned) {
     const result = now.run(command);
     if (!result.ok) {
@@ -145,7 +145,7 @@ export function carry(
       const cells = result.refused.map((one) => `${title}!${one.cell}`);
       return { ok: false, refused, cells, changed: [] };
     }
-    if (result.box) ran.push(command);
+    if (result.box) ran.push({ ...command, outcome: now.outcome });
   }
   return { ok: true, refused, commands: ran, clashes, titles };
 }

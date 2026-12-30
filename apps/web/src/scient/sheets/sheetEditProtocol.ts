@@ -3,7 +3,9 @@ import type {
   CellBox,
   CellPoint,
   CellState,
+  KeptCommand,
   Refusal,
+  Replayed,
   SaveProblem,
   SheetCommand,
   SheetNote,
@@ -23,7 +25,7 @@ export type SheetEditSource = {
 /** Edits, the version of the file they were made on, and how many of them that file already has. */
 export type KeptEdits = {
   readonly from: SheetEditSource;
-  readonly commands: readonly SheetCommand[];
+  readonly commands: readonly KeptCommand[];
   readonly saved: number;
 };
 
@@ -38,17 +40,16 @@ export type SheetEditMethods = {
   /** `layout` is the shown sheet's, and is there when something changed. */
   readonly edit: Method<
     { readonly command: SheetCommand },
-    SheetSteps & { readonly result: SheetResult; readonly layout: SheetLayout | undefined }
+    SheetSteps & {
+      readonly result: SheetResult;
+      readonly outcome: string | undefined;
+      readonly layout: SheetLayout | undefined;
+    }
   >;
   /** Carries out edits kept from before again, on the same version of the file. */
   readonly replay: Method<
-    { readonly commands: readonly SheetCommand[] },
-    SheetSteps & {
-      readonly ran: readonly SheetCommand[];
-      readonly left: readonly number[];
-      readonly refused: readonly Refusal[];
-      readonly layout: SheetLayout;
-    }
+    { readonly commands: readonly KeptCommand[]; readonly saved: number },
+    SheetSteps & Replayed & { readonly layout: SheetLayout }
   >;
   /** Brings kept edits to the file that is open now, which changed since they were made. All of them, or none. */
   readonly carry: Method<

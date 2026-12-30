@@ -71,7 +71,7 @@ export function sheetMessage(
     }
     case "refused":
       return {
-        label: m(msg`Not entered: ${{ cell: message.cell }}`),
+        label: m(msg`Not entered: ${{ cell: andMore(message.cell, message.more, m) }}`),
         detail: message.titles?.length
           ? `${message.reason}. ${alsoChanged(message.titles, m)}`
           : message.reason,
@@ -100,9 +100,10 @@ const alsoChanged = (cells: readonly string[], m: MessageResolver) =>
 
 /** The first few of them, and how many more there are. */
 function listed(all: readonly string[], m: MessageResolver): string {
-  const cells = all.slice(0, 5).join(", ");
-  return all.length > 5 ? m(msg`${{ cells }} and ${{ more: all.length - 5 }} more`) : cells;
+  return andMore(all.slice(0, 5).join(", "), all.length - 5, m);
 }
+const andMore = (cells: string, more: number, m: MessageResolver) =>
+  more > 0 ? m(msg`${{ cells }} and ${{ more }} more`) : cells;
 
 const notEntered = (refused: Refusal | undefined, m: MessageResolver) =>
   refused

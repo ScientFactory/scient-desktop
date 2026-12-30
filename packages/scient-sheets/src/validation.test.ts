@@ -36,12 +36,11 @@ const lists: ReadReference = (reference) =>
       ]
     : undefined;
 
-function enter(col: number, input: string, how: { item?: number; value?: CellValue } = {}) {
+function enter(col: number, input: string, value?: CellValue) {
   const rule = ruleAt(rules, { row: 1, col });
   if (!rule) throw new Error("no rule here");
-  const { value, ...item } = how;
   const reading = readTyped(input, context);
-  const entered = value ? { reading: { ...reading, value } } : { input, ...item, reading };
+  const entered = value ? { reading: { ...reading, value } } : { input, reading };
   return checkRule(rule, entered, lists, context);
 }
 
@@ -66,11 +65,10 @@ describe("rules the file sets", () => {
     });
     expect(enter(7, "7")).toMatchObject({ reading: { value: { kind: "number", value: 7 } } });
     expect(enter(7, "123")).toMatchObject({ kind: "refused" });
-    // 7.349 is shown as 7.35: chosen it is meant, typed it is not.
+    // 7.349 is shown as 7.35, but is not what was typed.
     expect(enter(7, "7.35")).toMatchObject({ kind: "refused" });
-    expect(enter(7, "7.35", { item: 3 })).toMatchObject({ reading: { value: { value: 7.349 } } });
     const value = { kind: "number", value: 2.5 } as const;
-    expect(enter(7, "2.50", { value })).toMatchObject({ kind: "ok", reading: { value } });
+    expect(enter(7, "2.50", value)).toMatchObject({ kind: "ok", reading: { value } });
   });
 
   it("limits", () => {

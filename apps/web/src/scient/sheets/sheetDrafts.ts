@@ -1,4 +1,4 @@
-import type { SheetCommand } from "@scientfactory/scient-sheets";
+import type { KeptCommand } from "@scientfactory/scient-sheets";
 import { msg } from "gt-react";
 
 import { createIndexedDbConnection } from "../storage/indexedDbConnection";
@@ -54,7 +54,7 @@ export interface OutsideChanges {
 export interface SheetDraft {
   readonly base: ArrayBuffer;
   readonly state: DraftState;
-  readonly commands: readonly SheetCommand[];
+  readonly commands: readonly KeptCommand[];
 }
 
 export interface ClaimedDraft {
@@ -165,7 +165,7 @@ export const sheetDrafts = {
         last,
         answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
         answer<DraftState | undefined>(states.get(key)),
-        answer<SheetCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
+        answer<KeptCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
       ]);
       return { from, draft: base && state && { base, state: withSends(state), commands } };
     }),
@@ -187,7 +187,7 @@ export const sheetDrafts = {
       list.delete(commandsOf(key));
       for (const [index, command] of commands.entries()) list.put(command, [key, index]);
     }),
-  append: (key: string, owner: string, index: number, command: SheetCommand) =>
+  append: (key: string, owner: string, index: number, command: KeptCommand) =>
     write(key, owner, (transaction) => {
       transaction.objectStore("commands").put(command, [key, index]);
     }),

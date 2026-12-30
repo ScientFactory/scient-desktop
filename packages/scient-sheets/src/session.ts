@@ -64,6 +64,7 @@ import {
   checkRule,
   listValues,
   type ListedValue,
+  listedReading,
   readRules,
   ruleAt,
 } from "./validation.ts";
@@ -241,8 +242,6 @@ const noWaits: Waits = { all: new Map(), stuck: new Set(), doubted: new Set() };
 interface Pending {
   readonly at: CellPoint;
   readonly input?: string;
-  /** Which item of the cell's drop-down was chosen. */
-  readonly item?: number;
   readonly reading: Reading;
   /** The whole style to take, as a filled cell does, instead of the cell's own. */
   readonly style?: number | null;
@@ -417,6 +416,27 @@ export class SheetSession {
     return this.done.length;
   }
 
+  /** What the last step put in its cells, in short. How they look is not part of it. */
+  get outcome(): string {
+    let [a, b] = [0x811c9dc5, 0x9e3779b9];
+    const change = this.done.at(-1);
+    for (const [cell, { value }] of change?.after ?? []) {
+      const text = `${change?.sheet}!${cell} ${contentKey(value)}\n`;
+      for (let index = 0; index < text.length; index++) {
+        const code = text.charCodeAt(index);
+        a = Math.imul(a ^ code, 0x01000193);
+        b = Math.imul(b ^ code, 0x5bd1e995);
+      }
+    }
+    return [a, b].map((part) => (part >>> 0).toString(16)).join("-");
+  }
+
+  /** Undoes the last step as if it was never made. */
+  takeBack(): void {
+    this.step(this.done, this.undone);
+    this.undone.length = 0;
+  }
+
   get canUndo(): boolean {
     return this.done.length > 0;
   }
@@ -455,6 +475,13 @@ export class SheetSession {
     const rule = ruleAt(this.rulesOf(sheet), at);
     if (!rule?.dropDown) return undefined;
     return listValues(rule, this.reader(sheet))?.map((item) => item.shown);
+  }
+
+  /** The cells that this cell's list is kept in. A list written in the rule itself is only text. */
+  private listItems(sheet: number, at: CellPoint) {
+    const rule = ruleAt(this.rulesOf(sheet), at);
+    if (!rule || rule.formula1.startsWith('"')) return undefined;
+    return listValues(rule, this.reader(sheet));
   }
 
   /** Whether what is entered below this column's values stays text. */
@@ -968,9 +995,16 @@ export class SheetSession {
     text,
     item,
   }: Extract<SheetCommand, { readonly kind: "enter" }>): SheetResult {
-    if (item === undefined && text === this.editText(sheet, at))
-      return { ok: true, sheet, box: undefined, notes: [] };
+    const same = { ok: true, sheet, box: undefined, notes: [] } as const;
     const [[current] = []] = this.read(sheet, boxOf(at));
+    const chosen = item === undefined ? undefined : this.listItems(sheet, at)?.[item];
+    // The value behind the item is meant, whatever its characters could be read as.
+    if (chosen?.shown === text) {
+      if (sameContent(valueOf(current), chosen.value)) return same;
+      const reading = { ...listedReading(chosen), others: [] };
+      return this.write(sheet, boxOf(at), [{ at, reading }], new Map());
+    }
+    if (text === this.editText(sheet, at)) return same;
     // Correcting a digit in an identifier leaves it an identifier.
     const identifier = current?.value.kind === "text" && /^\d+$/.test(current.value.value);
     const context = {
@@ -978,8 +1012,7 @@ export class SheetSession {
       ...(identifier ? { identifiers: true } : {}),
       apostrophe: true,
     };
-    const chosen = item === undefined ? {} : { item };
-    const pending = { at, input: text, ...chosen, reading: readTyped(text, context) };
+    const pending = { at, input: text, reading: readTyped(text, context) };
     return this.write(sheet, boxOf(at), [pending], new Map([[at.col, context]]));
   }
 

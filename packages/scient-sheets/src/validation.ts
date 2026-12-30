@@ -110,8 +110,6 @@ export type Verdict =
 /** What goes in a cell. Without `input` nobody typed it, and it is only that very value. */
 interface Entered {
   readonly input?: string;
-  /** The item of the list that was chosen. */
-  readonly item?: number;
   readonly reading: Reading;
 }
 
@@ -122,7 +120,7 @@ interface Entered {
  */
 export function checkRule(
   rule: CellRule,
-  { input, item, reading }: Entered,
+  { input, reading }: Entered,
   read: ReadReference,
   context: ReadingContext,
 ): Verdict {
@@ -163,8 +161,6 @@ export function checkRule(
         return ok;
       return refuse(items.some((one) => one.shown === typed) ? another : allowed);
     }
-    const picked = item === undefined ? undefined : items[item];
-    if (picked?.shown === input) return { kind: "ok", reading: { ...asValue(picked), others: [] } };
     const alike = items.filter((one) => one.shown === typed);
     for (const one of [...alike, ...items]) {
       const readings = one.shown === typed ? [reading, ...reading.others] : [reading];
@@ -173,7 +169,7 @@ export function checkRule(
           ? one
           : readings.find(({ value }) => equal(one.value, value));
       if (meant)
-        return { kind: "ok", reading: { ...asValue(one), value: meant.value, others: [] } };
+        return { kind: "ok", reading: { ...listedReading(one), value: meant.value, others: [] } };
     }
     if (items.some((one) => inOtherCase(one, { kind: "text", value: typed })))
       return { kind: "ok", reading: { ...asText(typed), others: [] } };
@@ -209,7 +205,8 @@ function asText(value: string): ReadingChoice {
   return { as: "text", value: { kind: "text", value }, protect: true, label: value };
 }
 
-function asValue(item: ListedValue): ReadingChoice {
+/** An item as the cell takes it. */
+export function listedReading(item: ListedValue): ReadingChoice {
   if (item.value.kind === "text") return asText(item.value.value);
   return {
     as: item.value.kind === "bool" ? "logical" : "number",

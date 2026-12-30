@@ -2658,25 +2658,38 @@ describe("keeping edits when the file changed", () => {
     expect(cell("B4")).toBe("");
   });
 
+  it("keeps what is typed after all edits before it were left out", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one) }));
+    const document = await open();
+    await run(document, enter("B2", "60"));
+    document["commands"][0] = { ...enter("B2", "61"), outcome: "another" };
+    await document["keepAll"]();
+    await document.close();
+    const again = await open();
+    const { message, dirty } = again.snapshot();
+    expect([message, dirty]).toMatchObject([{ kind: "refused", cell: "B2" }, false]);
+    await run(again, enter("A5", "typed"));
+    await again.close();
+    await (await open()).save();
+    expect(cell("A5")).toContain(">typed<");
+    expect(cell("B2")).toContain(">yes<");
+  });
+
   it("asks when an edit that is in the file is refused now", async () => {
-    const start = [[textCell("A1", "ID"), textCell("B1", "n")], [textCell("A4", "x")]];
-    disk = new Uint8Array(
-      makeWorkbook({
-        Data: sheetOf(
-          start,
-          `<dataValidations count="1"><dataValidation type="whole" allowBlank="1" showErrorMessage="1" sqref="B2:B100"><formula1>0</formula1><formula2>120</formula2></dataValidation></dataValidations>`,
-        ),
-      }),
-    );
+    disk = new Uint8Array(makeWorkbook({ Data: subjects(one, two) }));
     const document = await open();
     await run(document, enter("B2", "60"));
     await document.save();
     await run(document, enter("A5", "later"));
-    // As a version with other rules would find it.
-    document["commands"][0] = enter("B2", "500");
+    // As a version that reads it another way would find it.
+    document["commands"][0] = { ...enter("B2", "61"), outcome: "another" };
     await document["keepAll"]();
     await document.close();
     const asked = await open();
+    expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
+    await asked.close();
+    // The same question again, in a new worker.
+    await show(asked);
     expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
     await asked.close();
     expect(await keep()).toMatchObject({ changed: false });
