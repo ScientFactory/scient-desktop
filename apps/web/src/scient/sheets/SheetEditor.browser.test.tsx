@@ -7,6 +7,7 @@ import { OfficeFilePreview } from "~/components/files/OfficeFilePreview";
 import { randomUUID } from "~/lib/utils";
 import { moveWorkspaceFocus } from "~/lib/workspaceFocus";
 import { openSheet, until } from "../../../test/openSheet";
+import { ownClipboard } from "../../../test/ownClipboard";
 import { render } from "../../../test/render";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
@@ -50,6 +51,7 @@ it("offers the other readings of every column that was pasted, also to the keybo
 });
 
 it("copies what was there, though it is deleted right after", async () => {
+  using _ = ownClipboard();
   await using sheet = await openSheet();
   const { root, grid } = sheet;
   root.focus();
@@ -62,6 +64,7 @@ it("copies what was there, though it is deleted right after", async () => {
 });
 
 it("pastes the blanks that were selected, and a cut column once", async () => {
+  using _ = ownClipboard();
   await using sheet = await openSheet();
   const { root, grid } = sheet;
   const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);

@@ -7,39 +7,45 @@ const markType = "application/x-scient-sheet";
 export interface Clip {
   readonly text: string;
   readonly mark: string;
-  /** The same with everything in it, while that is still being read. */
-  readonly coming?: Promise<Clip>;
+  /** Whether they are still being read. Then there is no text yet, and only their own workbook has them. */
+  readonly coming?: boolean;
 }
 
-/** The copy that is still being read. */
-let last: Clip | undefined;
+/** The copy that is still being read. The clipboard has what was copied before it. */
+let last: { readonly mark: string; away: boolean } | undefined;
 
-/**
- * Copies cells. Their mark is on the clipboard at once, so that it is always the clipboard that tells what was copied
- * last, and the rest follows unless something else was copied since.
- */
-export async function copyCells(within: Document, clip: Clip): Promise<void> {
-  write(within, clip);
-  last = clip;
-  const [since, replaced] = [new AbortController(), new AbortController()];
-  for (const kind of ["copy", "cut"])
-    within.addEventListener(kind, () => replaced.abort(), { capture: true, signal: since.signal });
+/** Copies cells once they are read, unless something else was copied since. */
+export async function copyCells(
+  within: Document,
+  mark: string,
+  whole: Promise<Clip>,
+): Promise<void> {
+  const mine = { mark, away: false };
+  last = mine;
+  const reading = new AbortController();
+  const during = { capture: true, signal: reading.signal };
+  const replaced = () => {
+    if (last === mine) last = undefined;
+  };
+  within.addEventListener("copy", replaced, during);
+  within.addEventListener("cut", replaced, during);
+  // Another program can have copied something meanwhile, which nothing tells.
+  within.defaultView?.addEventListener("blur", () => (mine.away = true), during);
   try {
-    const whole = await clip.coming;
-    since.abort();
-    if (!whole || replaced.signal.aborted) return;
+    const clip = await whole;
+    reading.abort();
     // Without the mark, pasting takes the text for what it says, as from any other program.
-    if (!write(within, whole)) await writeTextToClipboard(whole.text);
+    if (last === mine && !write(within, clip)) await writeTextToClipboard(clip.text);
   } finally {
-    since.abort();
-    if (last === clip) last = undefined;
+    reading.abort();
+    replaced();
   }
 }
 
 /** What a paste brings. */
 export function pasted(data: DataTransfer): Clip {
-  const mark = data.getData(markType);
-  return last && last.mark === mark ? last : { text: data.getData("text/plain"), mark };
+  if (last) return { text: "", mark: last.away ? "" : last.mark, coming: true };
+  return { text: data.getData("text/plain"), mark: data.getData(markType) };
 }
 
 /** Whether it could be written. Only a copy event can carry a type of our own. */

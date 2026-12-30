@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
+import { ownClipboard } from "../../../test/ownClipboard";
 import { type Clip, copyCells, pasted } from "./sheetClipboard";
 
 const field = () => {
@@ -10,7 +11,7 @@ const field = () => {
   return { made, [Symbol.dispose]: () => made.remove() };
 };
 const paste = async (into: HTMLElement) => {
-  const brought = new Promise<Clip | undefined>((resolve) =>
+  const brought = new Promise<Clip>((resolve) =>
     into.addEventListener(
       "paste",
       ({ clipboardData }) => {
@@ -24,20 +25,14 @@ const paste = async (into: HTMLElement) => {
 };
 
 const whole = (text: string): Clip => ({ text, mark: `${text} whole` });
-const clip = (text: string, coming = Promise.resolve(whole(text))) => ({
-  text: "",
-  mark: text,
-  coming,
-});
 
 describe("cells on the clipboard", () => {
   it("carry their mark with nothing selected, and lose it when anything else is copied", async () => {
+    using _ = ownClipboard();
     using into = field();
-    // A browser lets a page copy only on behalf of someone who just pressed something.
-    await userEvent.keyboard("{Shift}");
-    await copyCells(document, clip("1\t2"));
+    await copyCells(document, "", Promise.resolve(whole("1\t2")));
     expect(document.activeElement).toBe(into.made);
-    expect(await paste(into.made)).toEqual({ text: "1\t2", mark: "1\t2 whole" });
+    expect(await paste(into.made)).toEqual(whole("1\t2"));
 
     using other = field();
     other.made.value = "1\t2";
@@ -47,28 +42,31 @@ describe("cells on the clipboard", () => {
   });
 
   it("are those copied last, also while they are still being read", async () => {
+    using _ = ownClipboard();
     using into = field();
-    await userEvent.keyboard("{Shift}");
-    await copyCells(document, clip("old"));
+    await copyCells(document, "", Promise.resolve(whole("old")));
     const [first, last] = [Promise.withResolvers<Clip>(), Promise.withResolvers<Clip>()];
     const copying = [
-      copyCells(document, clip("first", first.promise)),
-      copyCells(document, clip("last", last.promise)),
+      copyCells(document, "first", first.promise),
+      copyCells(document, "last", last.promise),
     ];
-    const meanwhile = await paste(into.made);
-    expect(meanwhile?.mark).toBe("last");
+    expect(await paste(into.made)).toEqual({ text: "", mark: "last", coming: true });
+    // Something may have been copied in the window that was gone to.
+    window.dispatchEvent(new Event("blur"));
+    expect(await paste(into.made)).toEqual({ text: "", mark: "", coming: true });
     first.resolve(whole("first"));
+    await copying[0];
+    expect(await paste(into.made)).toMatchObject({ coming: true });
     last.resolve(whole("last"));
-    expect(await meanwhile?.coming).toEqual(whole("last"));
-    await Promise.all(copying);
+    await copying[1];
     expect(await paste(into.made)).toEqual(whole("last"));
   });
 
   it("give way to anything copied while they are still being read", async () => {
+    using _ = ownClipboard();
     using other = field();
     const slow = Promise.withResolvers<Clip>();
-    await userEvent.keyboard("{Shift}");
-    const copying = copyCells(document, clip("cells", slow.promise));
+    const copying = copyCells(document, "cells", slow.promise);
     other.made.value = "new";
     other.made.select();
     await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");

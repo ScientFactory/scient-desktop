@@ -178,7 +178,7 @@ export default function Spreadsheet(props: {
     return () => {
       controller.abort();
       picking.current?.abort();
-      // SCIENT-FORK: what was asked of the workbook until now is still done.
+      // SCIENT-FORK: the edits and the copy that were asked for until now are still carried out.
       const busy = editing?.busy();
       void editing?.close();
       if (busy) void busy.finally(() => engine.close());
@@ -924,14 +924,16 @@ function SpreadsheetGrid(props: {
         setNotice(readMessages()(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
+      const failed = () => {
+        if (!controller.signal.aborted)
+          setNotice(readMessages()(msg("The selected cells could not be copied.")));
+      };
       // SCIENT-FORK:START — pasted into the same workbook, the cells keep their formulas and looks. Going to another
       // sheet does not stop the copy.
       if (editing) {
         const read = () => engine.call("copy", { sheet, range: clipped });
-        void copyCells(root.ownerDocument, editing.copying(sheet, clipped, cut, read)).catch(() => {
-          if (!controller.signal.aborted)
-            setNotice(readMessages()(msg("The selected cells could not be copied.")));
-        });
+        const { mark, whole } = editing.copying(sheet, clipped, cut, read);
+        void copyCells(root.ownerDocument, mark, whole).catch(failed);
         return;
       }
       // SCIENT-FORK:END
@@ -941,10 +943,7 @@ function SpreadsheetGrid(props: {
           if (text === undefined) throw new Error("No cells");
           return writeTextToClipboard(text);
         })
-        .catch(() => {
-          if (!controller.signal.aborted)
-            setNotice(readMessages()(msg("The selected cells could not be copied.")));
-        });
+        .catch(failed);
     };
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
     const offer = (anchorLeft: number | null) => {

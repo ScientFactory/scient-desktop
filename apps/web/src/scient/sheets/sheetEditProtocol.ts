@@ -2,7 +2,6 @@ import type {
   Carried,
   CellBox,
   CellPoint,
-  CellState,
   KeptCommand,
   Refusal,
   Replayed,
@@ -39,8 +38,16 @@ export type SheetSteps = { readonly canUndo: boolean; readonly canRedo: boolean 
 export type SheetEditMethods = {
   /** `layout` is the shown sheet's, and is there when something changed. */
   readonly edit: Method<
-    { readonly command: SheetCommand },
+    {
+      readonly command: SheetCommand;
+      /** The mark of the copy that it pastes. The cells are taken as they were then. */
+      readonly pastes?: string | undefined;
+      /** Whether it is only meant if what was typed just before it was accepted. */
+      readonly afterEntry?: boolean | undefined;
+    },
     SheetSteps & {
+      /** What was carried out, with all that it takes to do it again. */
+      readonly command: SheetCommand;
       readonly result: SheetResult;
       readonly outcome: string | undefined;
       readonly layout: SheetLayout | undefined;
@@ -74,12 +81,10 @@ export type SheetEditMethods = {
       readonly marked: boolean;
     }
   >;
-  /** What cells hold and how they look, row by row. */
-  readonly snapshot: Method<
-    { readonly sheet: number; readonly box: CellBox },
-    readonly CellState[]
+  /** Remembers cells for pasting them in this workbook, and gives what they came to, to be set in another one. */
+  readonly take: Method<
+    { readonly mark: string; readonly sheet: number; readonly box: CellBox },
+    SheetValues
   >;
-  /** What cells came to, to be set in another workbook. */
-  readonly values: Method<{ readonly sheet: number; readonly box: CellBox }, SheetValues>;
   readonly save: Method<Record<string, never>, SavedBytes>;
 };

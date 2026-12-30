@@ -25,7 +25,12 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 
 import { type Clip, pasted } from "./sheetClipboard";
-import type { CopiedCells, SheetDocument, SheetState } from "./sheetDocument";
+import {
+  type CopiedCells,
+  type SheetDocument,
+  type SheetState,
+  stillCopying,
+} from "./sheetDocument";
 import type { SheetGridHandle } from "./sheetGrid";
 
 /** Typing, pasting and filling, drawn over the cells of the sheet on show. */
@@ -516,9 +521,11 @@ function CellEditor(props: {
             place();
           }}
           onPaste={(event) => {
-            if (typing) return;
+            const clip = pasted(event.clipboardData);
+            if (typing && !clip.coming) return;
             event.preventDefault();
-            void paste(pasted(event.clipboardData));
+            if (typing) setRefused({ at: typing.at, reason: stillCopying.reason });
+            else void paste(clip);
           }}
         />
         {items.length > 0 && !typing ? (

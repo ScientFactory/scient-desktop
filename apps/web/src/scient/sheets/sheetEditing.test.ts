@@ -17,7 +17,7 @@ import { Transfer } from "~/components/files/office/worker-rpc";
 import { officeRevision } from "../office/officeRevision";
 import type { saveOfficeFile } from "../office/saveOfficeFile";
 import type { Clip } from "./sheetClipboard";
-import { type CopiedCells, type Resolve, SheetDocument } from "./sheetDocument";
+import { type Resolve, SheetDocument } from "./sheetDocument";
 import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
 import { sheetMessage } from "./sheetMessages";
@@ -219,21 +219,21 @@ async function unplaced(
 
 /** Nothing was selected to the end of the sheet. */
 const cut = { rows: false, columns: false };
-const copy = (document: SheetDocument, cells: string) =>
-  document.copying(0, box(cells), cut, async () => "shown").coming!;
-/** Pastes at a place, and gives what the cells were taken from too. */
-async function paste(document: SheetDocument, clip: Clip, to: string) {
-  const { top, left } = box(to);
-  let cells: CopiedCells["cells"] | undefined;
-  const result = await document.paste(clip, (text, copied) => {
-    cells = copied?.cells;
-    if (!cells) return { kind: "paste", sheet: 0, at: { row: top, col: left }, rows: [[text]] };
+const copy = (document: SheetDocument, cells: string, read = async () => "shown") =>
+  document.copying(0, box(cells), cut, read);
+/** What a paste finds while a copy is still being read. */
+const coming = (mark: string): Clip => ({ text: "", mark, coming: true });
+const paste = (document: SheetDocument, clip: Clip, to: string) =>
+  document.paste(clip, (text, copied) => {
+    const { top, left } = box(to);
+    const corner = { sheet: 0, at: { row: top, col: left } };
+    if (!copied) return { kind: "paste", ...corner, rows: [[text]] };
+    const { cells } = copied;
     return "rows" in cells
-      ? { kind: "set", sheet: 0, at: { row: top, col: left }, rows: cells.rows }
+      ? { kind: "set", ...corner, rows: cells.rows }
       : { kind: "copy", ...cells, sheet: 0, to: box(to) };
   });
-  return { result, cells };
-}
+const lastKept = (document: SheetDocument) => document["commands"].at(-1);
 
 describe("a draft kept from an earlier window", () => {
   it("is not touched by the late answer to a save from before it", async () => {
@@ -2767,19 +2767,18 @@ describe("cells next to others", () => {
       }),
     );
     const document = await open();
-    const clip = await copy(document, "C1:C1");
+    const clip = await copy(document, "C1:C1").whole;
     const { mark } = clip;
-    expect((await paste(document, { text: "7", mark: "" }, "D1:D1")).cells).toBeUndefined();
-    expect((await paste(document, clip, "E1:E1")).cells).toEqual({
-      from: { sheet: 0, box: box("C1:C1") },
-    });
+    await paste(document, { text: "7", mark: "" }, "D1:D1");
+    await paste(document, clip, "E1:E1");
     await document.save();
     expect(cell("D1")).toContain("<v>7</v>");
     expect(cell("E1")).toContain("<f>C1+1</f>");
     await document.close();
     // Another workbook, or this one opened again, takes the value it had.
     const again = await open();
-    expect((await paste(again, clip, "F1:F1")).cells).toEqual({ rows: [[{ number: 2 }]] });
+    await paste(again, clip, "F1:F1");
+    expect(lastKept(again)).toMatchObject({ kind: "set", rows: [[{ number: 2 }]] });
     for (const damaged of [
       "an older mark",
       mark.slice(0, -2),
@@ -2787,9 +2786,13 @@ describe("cells next to others", () => {
       mark.replace("]]", ']],"refused":{"cell":"F1","reason":"no"}'),
       mark.replace("}]]", ',"text":"2"}]]'),
     ])
-      expect((await paste(again, { text: "2", mark: damaged }, "G1:G1")).result).toMatchObject({
+      expect(await paste(again, { text: "2", mark: damaged }, "G1:G1")).toMatchObject({
         refused: [{}],
       });
+    // Cells of another workbook that are still being read are not known here yet.
+    for (const mark of ["", JSON.stringify({ mark: "other", cut })])
+      expect(await paste(again, coming(mark), "G1:G1")).toMatchObject({ refused: [{}] });
+    expect(again["commands"]).toHaveLength(1);
     await again.close();
   });
 });
@@ -2876,16 +2879,17 @@ describe("steps right after each other", () => {
       }),
     );
     const document = await open();
-    const clip = await copy(document, "A1:B1");
+    const clip = await copy(document, "A1:B1").whole;
     await run(document, enter("B1", "=A1+1.23456"), enter("A1", "7"));
-    const { cells: source } = await paste(document, clip, "A2:B2");
-    if (!source || !("was" in source)) throw new Error("not as they were");
+    await paste(document, clip, "A2:B2");
+    const pasted = lastKept(document);
+    if (pasted?.kind !== "copy" || !pasted.was) throw new Error("not as they were");
     await document.save();
     expect(cell("A2")).toContain("<v>1.23456</v>");
     expect(cell("B2")).toContain("<f>A2*2</f>");
     expect(style("A2")).toContain('numFmtId="2" fontId="1"');
     // Kept and carried out again, it is the same.
-    await run(document, { kind: "copy", ...source, sheet: 0, to: box("A3:B3") });
+    await run(document, { ...pasted, to: box("A3:B3") });
     await document.close();
     const again = await open();
     await again.save();
@@ -2896,73 +2900,103 @@ describe("steps right after each other", () => {
   const values = (row: number) =>
     ["A", "B", "C", "D", "E"].map((col) => /<v>(.*)<\/v>/.exec(cell(`${col}${row}`))?.[1] ?? "");
 
-  it("does what comes after a paste after it, though the paste still waits", async () => {
+  it("does everything in the order it was asked for, without waiting for a copy", async () => {
     disk = new Uint8Array(
       makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),
     );
     const document = await open();
-    const slow = Promise.withResolvers<Clip>();
-    const elsewhere = {
-      text: "",
-      mark: JSON.stringify({ mark: "other", cut }),
-      coming: slow.promise,
-    };
-    const pasting = paste(document, elsewhere, "A2:A2");
+    const unread = () => new Promise<string>(() => {});
+    const clip = coming(copy(document, "A1:B1", unread).mark);
+    const asked = [paste(document, clip, "B1:C1"), paste(document, clip, "D1:E1")];
+    const again = coming(copy(document, "C1:C1", unread).mark);
+    asked.push(paste(document, again, "A2:A2"), document.run(enter("C1", "8")));
+    asked.push(paste(document, again, "B2:B2"), paste(document, again, "C2:C2"));
     const pressed = document.press(undo);
-    const typed = document.run(enter("B2", "5"));
-    const next = copy(document, "A2:B2");
-    slow.resolve({ text: "9", mark: "" });
-    expect((await pasting).result).toMatchObject({ ok: true });
+    asked.push(document.run(enter("D2", "5")));
+    for (const result of await Promise.all(asked)) expect(result).toMatchObject({ ok: true });
     await pressed;
-    expect(await typed).toMatchObject({ ok: true });
-    expect(JSON.parse((await next).mark)).toMatchObject({ rows: [[null, { number: 5 }]] });
     await document.save();
-    expect(values(2)).toEqual(["", "5", "", "", ""]);
-    const failed = { ...elsewhere, coming: Promise.reject(new Error("stopped")) };
-    const refused = paste(document, failed, "A2:B2");
-    const after = document.run(enter("A3", "6"));
-    expect((await refused).result).toMatchObject({ ok: false, refused: [{}] });
-    expect(await after).toMatchObject({ ok: true });
+    expect(values(1)).toEqual(["1", "1", "8", "1", "2"]);
+    expect(values(2)).toEqual(["2", "2", "", "5", ""]);
     await document.close();
   });
 
-  it("pastes what was copied, though that is pasted over and other cells are copied since", async () => {
+  it("does not undo another edit when what was being typed is refused", async () => {
     disk = new Uint8Array(
-      makeWorkbook({ Data: sheetOf([[numberCell("A1", 1), numberCell("B1", 2)]]) }),
+      makeWorkbook({
+        Data: `${sheetOf([[numberCell("A1", 1)]])}<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="B1"><formula1>50</formula1></dataValidation></dataValidations>`,
+      }),
     );
     const document = await open();
-    const copying = document.copying(0, box("A1:B1"), cut, async () => "shown");
-    const pasting = [paste(document, copying, "B1:C1"), paste(document, copying, "D1:E1")];
-    void copy(document, "F1:F1");
-    await Promise.all(pasting);
+    await run(document, enter("A1", "2"));
+    let typing = "99";
+    const stop = document.onEnterTyping(
+      async () => (await document.run(enter("B1", typing)))?.ok ?? false,
+    );
+    await document.press(undo);
+    expect(document["commands"]).toHaveLength(1);
+    typing = "9";
+    await document.press(undo);
+    expect(document["commands"]).toHaveLength(3);
+    stop();
     await document.save();
-    expect(values(1)).toEqual(["1", "1", "2", "1", "2"]);
+    expect(values(1)).toEqual(["2", "", "", "", ""]);
     await document.close();
   });
 
-  it("keeps what waits in its order, though the file is left right after", async () => {
-    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
+  it("keeps what was asked for in its order, though the file is left right after", async () => {
+    disk = new Uint8Array(
+      makeWorkbook({
+        Data: `${sheetOf([[numberCell("A1", 1), "", numberCell("C1", 103)]])}<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="E1"><formula1>50</formula1></dataValidation></dataValidations>`,
+      }),
+    );
     const document = await open();
-    const slow = Promise.withResolvers<Clip>();
-    const unread = async () => Promise.reject(new Error("closed"));
-    const copying = document.copying(0, box("A1:A1"), cut, unread);
-    const asked = [
-      paste(document, { text: "", mark: "other", coming: slow.promise }, "D1:D1"),
-      document.run(enter("A1", "7")),
-      paste(document, copying, "B1:B1"),
-    ];
-    const closed = document.close();
-    slow.resolve({ text: "9", mark: "" });
-    await Promise.all([...asked, closed]);
+    const asked = [paste(document, { text: "9", mark: "" }, "B1:B1")];
+    asked.push(paste(document, coming(copy(document, "B1:B1").mark), "C1:C1"));
+    asked.push(document.run(enter("E1", "99")), document.run(enter("D1", "5")));
+    const busy = document.busy();
+    const left = document.close();
+    asked.push(document.run(enter("D1", "6")));
+    await Promise.all([...asked, busy, left]);
     expect(document.busy()).toBeUndefined();
     const again = await open();
-    const under = again.run(enter("E1", "5"));
-    const left = again.close();
-    await Promise.all([under, again.run(enter("E1", "6")), left]);
-    const last = await open();
-    await last.save();
-    await last.close();
-    expect(values(1)).toEqual(["7", "1", "", "9", "6"]);
+    // What was refused after the file was left is told now.
+    expect(again.snapshot().message).toMatchObject({ kind: "refused", cell: "E1" });
+    await again.save();
+    await again.close();
+    expect(values(1)).toEqual(["1", "9", "9", "6", ""]);
+  });
+
+  it("does not send a save that was still being made when the file was left", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
+    const engine = worker() as { call(...asked: readonly unknown[]): Promise<unknown> };
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const slow = {
+      call: async (method: string, input: unknown, how?: { readonly signal?: AbortSignal }) => {
+        const answer = method === "save" ? held.then(() => engine.call(method, input)) : undefined;
+        const left = new Promise((_, reject) =>
+          how?.signal?.addEventListener("abort", () => reject(new Error("aborted"))),
+        );
+        return answer ? Promise.race([answer, left]) : engine.call(method, input);
+      },
+    } as unknown as Engine;
+    const document = make();
+    await document.open(
+      slow,
+      { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1],
+      new AbortController().signal,
+    );
+    await run(document, enter("A1", "8"));
+    const saving = document.save();
+    await vi.waitFor(() => expect(document.snapshot().saving).toBe(true));
+    await document.close();
+    const again = await open();
+    await run(again, undo);
+    release();
+    await saving;
+    expect(again.snapshot()).toMatchObject({ dirty: false });
+    expect(values(1)[0]).toBe("1");
+    await again.close();
   });
 });
 
