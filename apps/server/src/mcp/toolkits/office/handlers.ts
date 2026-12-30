@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { OfficeStore } from "../../../scient/office/OfficeStore.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import { wordContext } from "./context.ts";
 import { viewWord, inspectionHint } from "./view.ts";
 import { ScientOfficeToolError, ScientOfficeToolkit } from "./tools.ts";
@@ -65,6 +66,16 @@ const scope = Effect.gen(function* () {
     authorityGeneration: binding.authorityGeneration,
     scopeRevision,
   };
+});
+
+/** The person can turn Word editing off for this machine. Reading and inspecting stay. */
+const editingAllowed = Effect.gen(function* () {
+  const { wordEditingEnabled } = yield* (yield* ServerSettingsService).getSettings.pipe(failed);
+  if (!wordEditingEnabled)
+    return yield* new ScientOfficeToolError({
+      message:
+        "This request changed nothing. Word editing is turned off on this machine in Settings → Labs → Word editing. Tell the user, who can turn it on. If you sent it before and got no answer, read the document: the earlier request may have been done.",
+    });
 });
 
 export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
@@ -148,6 +159,7 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     };
   }),
   scient_word_edit: Effect.fn("ScientOfficeToolkit.edit")(function* (input) {
+    yield* editingAllowed;
     const store = yield* OfficeStore;
     const current = yield* scope;
     const { cwd, actor } = current;
@@ -239,6 +251,7 @@ export const ScientOfficeToolkitHandlersLive = ScientOfficeToolkit.toLayer({
     return { ...(inspect && { inspect }), ...(edit === null ? {} : { edit }), ...doneFields(done) };
   }),
   scient_word_undo: Effect.fn("ScientOfficeToolkit.undo")(function* (input) {
+    yield* editingAllowed;
     const store = yield* OfficeStore;
     const { cwd, actor } = yield* scope;
     return doneFields(yield* store.undo({ cwd, path: input.path }, actor, input.edit).pipe(failed));

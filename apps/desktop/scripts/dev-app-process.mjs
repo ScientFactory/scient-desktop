@@ -6,13 +6,18 @@ import * as NodePath from "node:path";
 export const SCIENT_DEV_APP_ENV_FILE_ENV = "SCIENT_DEV_APP_ENV_FILE";
 export const SCIENT_DEV_APP_PID_FILE_ENV = "SCIENT_DEV_APP_PID_FILE";
 
+/**
+ * What a candidate is called, from the folder of its worktree. Worktrees that Scient makes hold the
+ * repository in a folder of its own name, so theirs is the folder above, without its generated end.
+ * The main checkout has no label.
+ */
 export function resolveDevelopmentAppLabel(root) {
-  const directoryName = NodePath.basename(root);
-  const label = directoryName
-    .replace(/^scient-desktop(?:-next)?-?/u, "")
+  const managed = /^(.+)-[0-9a-f]{16}$/u.exec(NodePath.basename(NodePath.dirname(root)))?.[1];
+  const label = (managed ?? NodePath.basename(root))
+    .replace(/^scient-desktop(?:-next)?(?:-|$)/u, "")
     .replace(/-\d{8}$/u, "")
     .trim();
-  return label.length > 0 && label !== directoryName ? label : undefined;
+  return label || undefined;
 }
 
 export function resolveDevelopmentAppDisplayName(environment, root) {

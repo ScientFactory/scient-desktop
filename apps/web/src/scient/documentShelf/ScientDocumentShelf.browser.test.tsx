@@ -166,3 +166,24 @@ describe("an Office document in a parked shelf", () => {
     await expect.element(screen.getByLabelText("File password")).toBeVisible();
   });
 });
+
+it("asks each document's own reader when it is left and shown again", async () => {
+  const logs = { a: [] as string[], b: [] as string[], c: [] as string[] };
+  const view = (path: keyof typeof logs) => (
+    <ScientDocumentShelf>
+      <ShelfItem shelfKey={path}>
+        <Reader path={path} keeps log={logs[path]} />
+      </ShelfItem>
+    </ScientDocumentShelf>
+  );
+  await using screen = await render(view("a"));
+  for (const path of ["b", "c", "a"] as const) {
+    await screen.rerender(view(path));
+    await vi.waitFor(() => expect(logs[path].at(-1)).toMatch(/mount|show/u));
+  }
+  expect(logs).toEqual({
+    a: ["mount", "show", "hide", "show"],
+    b: ["mount", "show", "hide"],
+    c: ["mount", "show", "hide"],
+  });
+});

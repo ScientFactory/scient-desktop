@@ -10,6 +10,7 @@ import {
   findOwnedDevelopmentProcesses,
   makeMacDevelopmentAppLaunchCommand,
   readOwnedDevelopmentAppProcess,
+  resolveDevelopmentAppDisplayName,
   writeMacLaunchEnvironment,
   writeDevelopmentProcessPid,
 } from "./dev-app-process.mjs";
@@ -20,6 +21,21 @@ afterEach(() => {
   for (const root of roots.splice(0)) {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }
+});
+
+describe("the name of a development candidate", () => {
+  it.each([
+    ["/repos/worktrees/scient-desktop-sessions-1228", "Scient (Dev) · sessions-1228"],
+    ["/repos/worktrees/scient-desktop-office-20261230", "Scient (Dev) · office"],
+    ["/repos/worktrees/whatsapp-connections", "Scient (Dev) · whatsapp-connections"],
+    [
+      "/worktrees/ScientFactory/claude-office-excel-202-9c288bdd8efb957a/scient-desktop",
+      "Scient (Dev) · claude-office-excel-202",
+    ],
+    ["/repos/ScientFactory/scient-desktop", "Scient (Dev)"],
+  ])("comes from its worktree: %s", (root, name) => {
+    assert.equal(resolveDevelopmentAppDisplayName({}, root), name);
+  });
 });
 
 describe("macOS development app process ownership", () => {
