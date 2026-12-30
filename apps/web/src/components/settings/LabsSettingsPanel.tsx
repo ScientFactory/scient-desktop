@@ -27,6 +27,7 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 // SCIENT-FORK:START — the sidebar's icon rail, on by default.
 import { SidebarNavRailSettingRow } from "~/scient/sidebar/SidebarNavRailSettingRow";
+import { OfficeEditingSettingRows } from "~/scient/office/OfficeEditingSettingRows";
 // SCIENT-FORK:END
 
 export function LabsSettingsPanel() {
@@ -36,6 +37,7 @@ export function LabsSettingsPanel() {
       <SettingsSection {...subsection("beta")}>
         {/* SCIENT-FORK:START — the sidebar's icon rail, on by default. */}
         <SidebarNavRailSettingRow />
+        <OfficeEditingSettingRows />
         {/* SCIENT-FORK:END */}
         <ThreadGroupsRow />
         <BroadcastModeRow />

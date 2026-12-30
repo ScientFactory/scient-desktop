@@ -7,6 +7,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import { OfficeStore } from "../../../scient/office/OfficeStore.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
@@ -23,6 +24,8 @@ const dependencies = [
   WorkspaceBindingResolver,
   OfficeStore,
 ];
+/** Changing a document also depends on Settings → Labs → Word editing. */
+const editDependencies = [...dependencies, ServerSettingsService];
 const operation = (id: string): OperationDefinition => ({
   id,
   scope: "workspace",
@@ -357,7 +360,7 @@ const ScientWordEditTool = Tool.make("scient_word_edit", {
     ...Done,
   }),
   failure: ScientOfficeToolError,
-  dependencies,
+  dependencies: editDependencies,
 })
   .annotate(Tool.Title, "Edit a Word document")
   .annotate(Tool.Readonly, false)
@@ -371,7 +374,7 @@ const ScientWordUndoTool = Tool.make("scient_word_undo", {
   parameters: Schema.Struct({ path: DocxPath, edit: NonEmpty }),
   success: Schema.Struct(Done),
   failure: ScientOfficeToolError,
-  dependencies,
+  dependencies: editDependencies,
 })
   .annotate(Tool.Title, "Undo edits to a Word document")
   .annotate(Tool.Readonly, false)

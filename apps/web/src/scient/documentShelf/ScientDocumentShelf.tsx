@@ -33,6 +33,8 @@ export interface ShelfPlace {
 const ShelfPlaceContext = createContext<ShelfPlace | null>(null);
 const ShelfHiddenContext = createContext(false);
 const ShelfParkedContext = createContext(false);
+/** Where the view that shows can put controls of its own in the file's header. */
+export const ShelfHeaderContext = createContext<HTMLElement | null>(null);
 
 /**
  * Marks the shelves inside as parked: their panel stays mounted but unseen, as the right panel
@@ -106,6 +108,8 @@ function canvasBytes(element: Element | null) {
  */
 export function ScientDocumentShelf(props: {
   readonly scope?: string;
+  /** A place in the panel's header for the view that shows. */
+  readonly header?: HTMLElement | null;
   readonly className?: string;
   readonly inert?: boolean | undefined;
   readonly children: ReactNode;
@@ -119,20 +123,35 @@ export function ScientDocumentShelf(props: {
     <div className={cn("relative", props.className)} inert={props.inert}>
       {current || parked ? null : props.children}
       {/* Threads sharing a workspace can reuse the editor, but each has its own readers. */}
-      <ShelfViews key={props.scope} current={parked ? null : current} />
+      <ShelfViews
+        key={props.scope}
+        current={parked ? null : current}
+        header={props.header ?? null}
+      />
     </div>
   );
 }
 
-function ShelfViews({ current }: { readonly current: ShelfItemProps | null }) {
+function ShelfViews({
+  current,
+  header,
+}: {
+  readonly current: ShelfItemProps | null;
+  readonly header: HTMLElement | null;
+}) {
   const currentKey = current?.shelfKey ?? null;
   // In the order first shown, never reordered: moving a view's element would lose its scroll.
   const [items, setItems] = useState<readonly Item[]>([]);
   if (current) {
     const index = items.findIndex((item) => item.key === current.shelfKey);
     // A hidden view keeps the props it was last shown with.
+    // The place is made in the update: made here, the React Compiler would keep the first one and
+    // give it to every view, whose readers would then answer for each other.
     if (index === -1)
-      setItems([...items, { key: current.shelfKey, view: current.children, place: createPlace() }]);
+      setItems((all) => [
+        ...all,
+        { key: current.shelfKey, view: current.children, place: createPlace() },
+      ]);
     else if (items[index]!.view !== current.children)
       setItems(items.with(index, { ...items[index]!, view: current.children }));
   }
@@ -174,7 +193,9 @@ function ShelfViews({ current }: { readonly current: ShelfItemProps | null }) {
         aria-hidden={hidden || undefined}
       >
         <ShelfPlaceContext value={item.place}>
-          <ShelfHiddenContext value={hidden}>{item.view}</ShelfHiddenContext>
+          <ShelfHiddenContext value={hidden}>
+            <ShelfHeaderContext value={hidden ? null : header}>{item.view}</ShelfHeaderContext>
+          </ShelfHiddenContext>
         </ShelfPlaceContext>
       </div>
     );

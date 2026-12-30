@@ -1,10 +1,10 @@
 import { DocxEditor, useDocxEditor, useEditorState } from "@docx-editor.dev/react";
 import { AgentDesk, OfficeDocument } from "@scientfactory/scient-office";
-import { WordClient, type WordPanel } from "@scientfactory/scient-office/session";
+import { WordClient, type WordPanel, type WordShelf } from "@scientfactory/scient-office/session";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ComposerCitation, isOfficeCitation } from "@t3tools/contracts/fileCitations";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
+import { cloneElement, type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -16,7 +16,14 @@ import { SideChatCitationContext } from "../chat/sideChatCitation";
 import { OfficeFileContext, openOfficeCitation } from "../office/officeQuote";
 import { fakeTimers, render } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
-import { Hands, useWordNavigation } from "./ScientWordSurface";
+import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import {
+  Hands,
+  pendingWord,
+  useKeptWord,
+  usePendingWord,
+  useWordNavigation,
+} from "./ScientWordSurface";
 import { WordMenus } from "./WordMenus";
 import { wordPassage } from "./wordQuote";
 import { type WordEditor, WordReviewCards } from "./WordReviewCards";
@@ -103,7 +110,13 @@ function Reader() {
   }, [editor]);
   return <span hidden>{times}</span>;
 }
-function Editor({ word }: { readonly word: WordClient }) {
+function Editor({
+  word,
+  onUnsent = nothing,
+}: {
+  readonly word: WordClient;
+  readonly onUnsent?: (isUnsent: boolean) => void;
+}) {
   const navigation = useWordNavigation();
   const { opened, drafts } = useSyncExternalStore(word.subscribe, word.view);
   return opened === null ? null : (
@@ -123,7 +136,7 @@ function Editor({ word }: { readonly word: WordClient }) {
       )}
     >
       <Reader />
-      <WordReviewCards session={opened.session} drafts={drafts} />
+      <WordReviewCards session={opened.session} drafts={drafts} onUnsent={onUnsent} />
     </DocxEditor>
   );
 }
@@ -137,9 +150,15 @@ async function opened(
   wrap = (editor: ReactElement) => editor,
 ) {
   const panels: (WordPanel | null)[] = [];
+  /** What the window would leave if it closed now. */
+  const shelf: { kept: Parameters<WordShelf["keep"]>[1] } = { kept: null };
+  const keep: WordShelf["keep"] = (_, kept) => {
+    shelf.kept = kept;
+    return true;
+  };
   const word = new WordClient({
     color: "#2563eb",
-    shelf: { hold: () => nothing, keep: () => true, left: async () => [] },
+    shelf: { hold: () => nothing, keep, left: async () => [] },
     send: async ({ said = [], panel }) => {
       if (panel !== undefined) panels.push(panel);
       for (const each of said) {
@@ -204,6 +223,7 @@ async function opened(
     give,
     drafts,
     panels,
+    shelf,
     refused: () => word.view().refused,
   };
 }
@@ -1028,11 +1048,21 @@ it.each([
   },
 );
 
+/** Keeps letters waiting for the turn however slow the machine is. The editor gives up after 2 s. */
+function keepHolding() {
+  const { setTimeout: later } = globalThis;
+  return vi
+    .spyOn(globalThis, "setTimeout")
+    .mockImplementation(((run: () => void, ms?: number, ...rest: []) =>
+      ms === 2000 ? 0 : later(run, ms, ...rest)) as typeof setTimeout);
+}
+
 it.each([
   ["before the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["after the next key", "30", "Test End 9 days \u2610 or \u2610"],
   ["on a box", "\u2610", "Test End 30 days \u2610 or \u2612"],
 ])("what one clicks while letters wait is what changes, %s", async (when, what, says) => {
+  using _hold = keepHolding();
   const { screen, placeCaret, words, give, drafts, refused } = await opened({ later: true });
   await using _screen = screen;
   const LINE = "End 30 days";
@@ -1059,6 +1089,7 @@ it.each([
   "a number they changed in part is not replaced as well, turn %s, who %s",
   async (when, how, says, card) => {
     const isLate = when === "late";
+    using _hold = isLate ? undefined : keepHolding();
     const { screen, word, placeCaret, words, give, refused } = await opened(
       isLate ? { busy: true } : { later: true },
     );
@@ -1906,4 +1937,149 @@ it("withdraws the document selection while the Word view is hidden", async () =>
   await vi.waitFor(() => expect(panels.at(-1)?.visible).toBe(true));
   await goTo("Plain line");
   await vi.waitFor(() => expect(panels.at(-1)?.selection).toBeUndefined());
+});
+
+const FILE_OF_ONE = new Uint8Array(1);
+/** A document of its size in the panel, kept as the Word editor keeps it. */
+function Kept({ id, children }: { readonly id: string; readonly children?: ReactElement }) {
+  const [file] = useState(() => new Uint8Array(8));
+  const onUnsent = useKeptWord(id, file);
+  return (
+    <div data-kept={id} style={{ display: "flex", height: 800 }}>
+      {children ? cloneElement(children, { onUnsent } as object) : null}
+    </div>
+  );
+}
+
+it.each(["comment", "reply"])(
+  "keeps an unsent %s however many documents are opened after it",
+  async (kind) => {
+    const go: { to: (id: string) => void } = { to: nothing };
+    function Panel({ editor }: { readonly editor: ReactElement }) {
+      const [id, setId] = useState("one");
+      useEffect(() => void Object.assign(go, { to: setId }), []);
+      return (
+        <ScientDocumentShelf className="flex-1">
+          <ShelfItem shelfKey={id}>
+            <Kept id={id}>{id === "one" ? editor : <span />}</Kept>
+          </ShelfItem>
+        </ScientDocumentShelf>
+      );
+    }
+    const { screen, placeCaret } = await opened({ turn: 1 }, BODY, false, (editor) => (
+      <Panel editor={editor} />
+    ));
+    await using _ = screen;
+    const first = document.querySelector('[data-kept="one"]');
+    placeCaret("Plain line");
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    const field = screen.getByRole("textbox", { name: "Comment", exact: true });
+    await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+    if (kind === "reply") {
+      await field.fill("First");
+      await screen.getByRole("button", { name: "Comment", exact: true }).click();
+      await screen.getByRole("button", { name: "Reply", exact: true }).click();
+    }
+    await field.fill("Check the dose");
+    for (const id of ["two", "three", "four", "five"]) {
+      go.to(id);
+      await vi.waitFor(() => expect(document.querySelector(`[data-kept="${id}"]`)).not.toBeNull());
+    }
+    // The window keeps two others, as before.
+    await vi.waitFor(() => expect(document.querySelector('[data-kept="two"]')).toBeNull());
+    go.to("one");
+    await expect.element(field).toHaveValue("Check the dose");
+    expect(document.querySelector('[data-kept="one"]')).toBe(first);
+    // Given up, it goes like the others.
+    await screen.getByRole("button", { name: "Cancel", exact: true }).click();
+    for (const id of ["six", "seven", "eight", "nine"]) {
+      go.to(id);
+      await vi.waitFor(() => expect(document.querySelector(`[data-kept="${id}"]`)).not.toBeNull());
+    }
+    await vi.waitFor(() => expect(document.querySelector('[data-kept="one"]')).toBeNull());
+  },
+);
+
+it("says again that a document is not saved when its view hides or shows", async () => {
+  const said: boolean[] = [];
+  function Unsaved() {
+    usePendingWord(true, true, (pending) => void said.push(pending));
+    useKeptWord("unsaved", FILE_OF_ONE);
+    return <p>Unsaved</p>;
+  }
+  const view = (id: string) => (
+    <ScientDocumentShelf>
+      <ShelfItem shelfKey={id}>{id === "unsaved" ? <Unsaved /> : <p>Other</p>}</ShelfItem>
+    </ScientDocumentShelf>
+  );
+  await using screen = await render(view("unsaved"), { router: false });
+  await vi.waitFor(() => expect(said).toEqual([true]));
+  const shown = screen.getByText("Unsaved").element();
+  await screen.rerender(view("other"));
+  await vi.waitFor(() => expect(said).toEqual([true, false, true]));
+  await screen.rerender(view("unsaved"));
+  // The same view, not one that was opened anew.
+  expect(screen.getByText("Unsaved").element()).toBe(shown);
+  await vi.waitFor(() => expect(said).toEqual([true, false, true, false, true]));
+});
+
+it.each(["comment", "reply"])("leaves an unsent %s as a draft when its view goes", async (kind) => {
+  /** The panel closes the connection with the view. */
+  function Closing({ editor }: { readonly editor: ReactElement<{ readonly word: WordClient }> }) {
+    const { word } = editor.props;
+    useEffect(() => () => word.close(), [word]);
+    return editor;
+  }
+  const { screen, placeCaret, shelf } = await opened({ turn: 1 }, BODY, false, (editor) => (
+    <Closing editor={editor as ReactElement<{ readonly word: WordClient }>} />
+  ));
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+  const field = screen.getByRole("textbox", { name: "Comment", exact: true });
+  await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+  if (kind === "reply") {
+    await field.fill("First");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+    await screen.getByRole("button", { name: "Reply", exact: true }).click();
+  }
+  await field.fill("Check the dose");
+  await screen.unmount();
+  expect(shelf.kept?.left.drafts.map(({ text }) => text)).toEqual(["Check the dose"]);
+});
+
+it.each(["a comment", "a letter"])("counts %s as not saved while it waits", async (what) => {
+  const { screen, placeCaret, word, give } = await opened({ later: true });
+  await using _ = screen;
+  placeCaret("Plain line");
+  expect(word.view().isWaiting).toBe(false);
+  if (what === "a letter") await userEvent.keyboard("x");
+  else {
+    await userEvent.keyboard("{Shift>}{Home}{/Shift}");
+    await screen.getByRole("button", { name: "Add comment", exact: true }).click();
+    await screen.getByRole("textbox", { name: "Comment", exact: true }).fill("Check the dose");
+    await screen.getByRole("button", { name: "Comment", exact: true }).click();
+  }
+  expect(word.view().isWaiting).toBe(true);
+  // The turn comes, and until the server has it nothing says that it is saved.
+  const said: boolean[] = [];
+  word.subscribe(() => void said.push(word.view().isWaiting || word.view().drafts.length > 0));
+  give();
+  await vi.waitFor(() =>
+    expect(word.view().opened!.session.window!.pending.length).toBeGreaterThan(0),
+  );
+  expect(said).not.toContain(false);
+});
+
+it("lets go of an editor that was left with only a draft, which is in storage", async () => {
+  const { screen, word, placeCaret, shelf } = await opened({ busy: true });
+  await using _ = screen;
+  placeCaret("Plain line");
+  await userEvent.keyboard("x");
+  await vi.waitFor(() => expect(word.view().drafts.length).toBeGreaterThan(0));
+  expect(shelf.kept?.left.drafts.length).toBeGreaterThan(0);
+  expect(pendingWord(word.view())).toEqual({ pending: true, isOurs: false });
+  // The only copy there is, or something on its way, holds it.
+  expect(pendingWord({ ...word.view(), isKept: false }).isOurs).toBe(true);
+  expect(pendingWord({ ...word.view(), isWaiting: true }).isOurs).toBe(true);
 });
