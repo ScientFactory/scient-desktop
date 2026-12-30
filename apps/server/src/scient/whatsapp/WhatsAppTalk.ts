@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../../config.ts";
 import { ServerRuntimeStartup } from "../../serverRuntimeStartup.ts";
 import { AccountsService } from "../accounts/AccountsService.ts";
@@ -111,121 +112,110 @@ export const makeTalkHandoffs = Effect.fn("WhatsAppTalk.handoffs")(function* (
 });
 
 /**
- * Turns Talk on for the owner of a linked number, in their private chat with Scient, or as it was
- * `before` they turned it off. False when no agent can answer yet.
+ * Turns Talk on for the owner of a linked number, in their private chat with Scient. False when no
+ * agent can answer yet. `before` has the switches they had set.
  */
 export const enableForNumber = Effect.fn("WhatsAppTalk.enableForNumber")(function* (
   command: WhatsAppTalk["Service"]["command"],
   caller?: ThreadId,
-  before?: WhatsAppTalkStatus,
+  before?: Pick<TalkState, "notify" | "anywhere" | "memory">,
 ) {
   const { enabled, agents, suggestedThreadId } = yield* command({ action: "setup" });
   if (enabled) return true;
-  const settings = {
-    notify: before?.notify ?? true,
-    anywhere: before?.anywhere ?? true,
-    memory: before?.memory ?? true,
-    maintenance: before?.maintenance ?? false,
-  };
   const agent = agents?.[0];
-  const usual = Effect.gen(function* () {
-    if (!suggestedThreadId && !agent) return false;
-    const on = yield* command(
-      {
-        action: "enable",
-        chat: "self",
-        ...settings,
-        ...(suggestedThreadId
-          ? { threadId: suggestedThreadId }
-          : agent
-            ? {
-                assistant: {
-                  projectId: null,
-                  speed: "balanced",
-                  agentId: agent.id,
-                  model: agent.model,
-                  runtimeMode: "full-access",
-                },
-              }
-            : {}),
-      },
-      caller,
-    );
-    return on.enabled;
-  });
-  if (!before?.chat || !before.threadId) return yield* usual;
-  const { chat, threadId, workspace, conversations } = before;
-  const on = yield* command({ action: "enable", chat, threadId, ...settings }, caller).pipe(
-    Effect.map((status) => status.enabled),
-    // That chat or thread may be gone.
-    Effect.catch(() => usual),
+  if (!suggestedThreadId && !agent) return false;
+  const on = yield* command(
+    {
+      action: "enable",
+      chat: "self",
+      notify: before ? before.notify : true,
+      anywhere: before ? !!before.anywhere : true,
+      memory: before ? !!before.memory : true,
+      ...(suggestedThreadId
+        ? { threadId: suggestedThreadId }
+        : agent
+          ? {
+              assistant: {
+                projectId: null,
+                speed: "balanced",
+                agentId: agent.id,
+                model: agent.model,
+                runtimeMode: "full-access",
+              },
+            }
+          : {}),
+    },
+    caller,
   );
-  if (!on) return false;
-  // So may any of these. The rest still comes back.
-  const again = (input: WhatsAppTalkCommand) => command(input, caller).pipe(Effect.ignore);
-  if (workspace) yield* again({ action: "settings", workspace });
-  for (const row of conversations ?? []) {
-    if (row.linked && row.threadId)
-      yield* again({ action: "connect", chat: row.chat, threadId: row.threadId });
-    const { answers, people, watch } = row;
-    if (answers || people || watch)
-      yield* again({
-        action: "chat",
-        chat: row.chat,
-        ...(answers ? { answers } : {}),
-        ...(people ? { people } : {}),
-        ...(watch ? { watch } : {}),
-      });
-  }
-  return true;
+  return on.enabled;
 });
 
-/** Turns Talk on: when asked, and by itself for a number its owner just linked. */
+/** Turns Talk on: when asked, and by itself for a number its owner just linked or confirmed. */
 export const makeTalkStart = (options: {
-  readonly command: WhatsAppTalk["Service"]["command"];
+  readonly bridge: Pick<Effect.Success<ReturnType<typeof makeBridge>>, "command" | "resume">;
   readonly selfChat: Effect.Effect<string, WhatsAppToolError>;
   readonly link: Pick<NonNullable<WhatsAppAccount["talk"]>, "isNew" | "settleNew" | "selfChat"> &
     Pick<WhatsAppAccount, "status">;
-  readonly home: Pick<TalkHome, "markVerified" | "isOff" | "settingsBefore" | "clearOff">;
+  readonly home: Pick<TalkHome, "isOff" | "stateBefore" | "setOff">;
 }) => {
-  const { command, link, home } = options;
+  const { bridge, link, home } = options;
+  const { command } = bridge;
+  // Turning on and off, by the owner or by itself, one at a time.
+  const turn = Semaphore.makeUnsafe(1).withPermits(1);
   let failures = 0;
   const settle = Effect.suspend(() => {
     failures = 0;
     return link.settleNew;
   });
-  /** False when no agent can answer yet. Linking took the owner's phone, which is proof enough. */
-  const start = Effect.fn("WhatsAppTalk.start")(function* (caller?: ThreadId) {
-    const self = yield* options.selfChat;
-    yield* home.markVerified(self);
-    const on = yield* enableForNumber(command, caller, yield* home.settingsBefore(self));
-    if (on) yield* home.clearOff(self);
-    return on;
-  });
-  const starting = Effect.gen(function* () {
+  const isNew = Effect.gen(function* () {
     return (yield* link.isNew) && !(yield* home.isOff(yield* link.selfChat()));
   }).pipe(Effect.orElseSucceed(() => false));
+  const on = Effect.fn("WhatsAppTalk.start")(function* (caller?: ThreadId) {
+    if (yield* bridge.resume) return true;
+    const before = yield* home.stateBefore(yield* options.selfChat);
+    return yield* enableForNumber(command, caller, before);
+  });
+  /** An owner who turned Talk off turns it on again themselves. */
+  const unlessOff = Effect.gen(function* () {
+    return (yield* home.isOff(yield* options.selfChat)) ? false : yield* on();
+  });
   return {
-    start,
-    /** A new link is about to turn Talk on. Not for an owner who turned it off before. */
-    starting,
+    /** The owner asks for it. False when no agent can answer yet. */
+    start: (caller?: ThreadId) => turn(on(caller)),
+    /** The owner turns it off, also before a new link turned it on. */
+    stop: (caller?: ThreadId) =>
+      turn(
+        Effect.gen(function* () {
+          if ((yield* isNew) && !(yield* command({ action: "inspect" })).enabled)
+            yield* home.setOff(yield* link.selfChat());
+          const status = yield* command({ action: "disable" }, caller);
+          yield* settle;
+          return status;
+        }),
+      ),
+    /** A new link is about to turn Talk on. */
+    starting: isNew,
+    /** Scient's own number was just confirmed: talking is what it is for. */
+    startConfirmed: turn(unlessOff),
     /** The owner's chat, once a new link turned Talk on. */
-    startNew: Effect.gen(function* () {
-      if (!(yield* link.isNew)) return undefined;
-      const { state } = yield* link.status;
-      if (state._tag !== "Linked" || state.connection !== "connected") return undefined;
-      const self = yield* link.selfChat();
-      if ((yield* home.isOff(self)) || (yield* command({ action: "inspect" })).enabled) {
+    startNew: turn(
+      Effect.gen(function* () {
+        if (!(yield* link.isNew)) return undefined;
+        const { state } = yield* link.status;
+        if (state._tag !== "Linked" || state.connection !== "connected") return undefined;
+        const self = yield* link.selfChat();
+        if ((yield* command({ action: "inspect" })).enabled) {
+          yield* settle;
+          return undefined;
+        }
+        const started = yield* unlessOff.pipe(
+          // The connection may only just be up. Stop when it keeps failing.
+          Effect.tapError(() => (++failures < 5 ? Effect.void : settle)),
+        );
         yield* settle;
-        return undefined;
-      }
-      const on = yield* start().pipe(
-        // The connection may only just be up. Stop when it keeps failing.
-        Effect.tapError(() => (++failures < 5 ? Effect.void : settle)),
-      );
-      yield* settle;
-      return on ? self : undefined;
-    }),
+        return started ? self : undefined;
+      }),
+    ),
   };
 };
 
@@ -350,8 +340,8 @@ const make = Effect.gen(function* () {
         ),
       ),
   });
-  const { start, starting, startNew } = makeTalkStart({
-    command: bridge.command,
+  const { start, stop, starting, startNew, startConfirmed } = makeTalkStart({
+    bridge,
     selfChat: transport.selfChat(),
     link: { ...own, status: wa.status },
     home,
@@ -373,17 +363,14 @@ const make = Effect.gen(function* () {
         });
       return yield* bridge.command({ action: "inspect" });
     }
-    if (input.action === "disable") {
-      const self = yield* transport.selfChat().pipe(Effect.orElseSucceed(() => undefined));
-      const before = yield* bridge.command({ action: "inspect" });
-      const status = yield* bridge.command(input, caller);
-      if (self && before.enabled)
-        yield* home.setOff(self, { ...before, threads: [], chats: [] }).pipe(Effect.ignore);
-      return status;
-    }
+    if (input.action === "disable")
+      return yield* stop(caller).pipe(
+        Effect.catchTags({
+          WhatsAppToolError: () =>
+            Effect.fail(new WhatsAppError({ message: "Couldn’t turn off messaging. Try again." })),
+        }),
+      );
     const status = yield* bridge.command(input, caller);
-    if (input.action === "enable")
-      yield* transport.selfChat().pipe(Effect.flatMap(home.clearOff), Effect.ignore);
     return !status.enabled && (yield* starting) ? { ...status, starting: true } : status;
   });
   const scope = yield* Effect.scope;
@@ -399,7 +386,7 @@ const make = Effect.gen(function* () {
   const welcome = Effect.gen(function* () {
     let enabled = false;
     const owner = yield* confirm(() =>
-      start().pipe(
+      startConfirmed.pipe(
         Effect.tap((on) => {
           enabled = on;
           return Effect.void;
@@ -413,7 +400,7 @@ const make = Effect.gen(function* () {
       signature +
         (enabled
           ? "You’re connected. Write to me here, no tag needed. In a group, add me and tag @scient."
-          : "This number is yours now. Finish the setup in Scient, then write to me here."),
+          : "This number is yours now. Turn on Talk to Scient in the app, then write to me here."),
     );
   }).pipe(Effect.ignore);
   const tick = Effect.gen(function* () {
@@ -425,7 +412,12 @@ const make = Effect.gen(function* () {
     }
     yield* Effect.sleep("3 seconds");
   });
+  // Off was saved, then something interrupted turning off.
+  const finishOff = Effect.gen(function* () {
+    if (initial && (yield* home.isOff(initial.self))) yield* bridge.command({ action: "disable" });
+  }).pipe(Effect.ignore);
   yield* startup.awaitCommandReady.pipe(
+    Effect.andThen(finishOff),
     Effect.andThen(tick.pipe(Effect.forever)),
     Effect.forkScoped,
   );

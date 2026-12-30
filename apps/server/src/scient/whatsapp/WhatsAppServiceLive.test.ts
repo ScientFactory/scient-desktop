@@ -824,6 +824,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
     ),
   );
 
+  it.effect("a link scanned just before Scient closed is still new", () =>
+    withService(
+      { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },
+      { unscanned: true },
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WhatsAppService;
+          yield* statusWhere((s) => s._tag === "Linked" && s.connection === "connected");
+          expect(yield* service.talk!.isNew).toBe(true);
+        }),
+    ),
+  );
+
   it.effect("unlinking changes nothing when it can't record that it started", () =>
     withService(
       { "doctor.stdout": LINKED_DOCTOR, "sync.stderr": event("connected"), "sync.hold": "" },

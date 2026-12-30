@@ -340,6 +340,12 @@ function useDeviceLink(
               <p>
                 <T>Then, in that account: Settings → Linked devices → Link a device</T>
               </p>
+              {/* Without the owner's account to confirm it from, the next step says so. */}
+              {ownLinked ? (
+                <p>
+                  <T>After that, Scient answers only you, with full access to this computer.</T>
+                </p>
+              ) : null}
             </>,
           )
         : stepCard(

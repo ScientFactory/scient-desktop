@@ -81,14 +81,28 @@ it.effect(
         assert.equal((yield* again.lookup("phone-a"))?.threadId, thread);
         assert.equal(yield* fs.readFileString(file), "Personal preferences");
         assert.isUndefined(yield* again.lookup("phone-b"));
-        const settings = { enabled: true, notify: false, threads: [], chats: [] };
+        const settings = {
+          storeId: "store",
+          checkpoint: "1",
+          chat: "phone-a",
+          self: "phone-a",
+          since: 1,
+          notify: false,
+          threadId: thread,
+          seen: [],
+          sent: [],
+          jobs: [],
+          answered: [],
+        };
         yield* home.setOff("phone-a", settings);
         assert.isTrue(yield* again.isOff("phone-a"));
-        assert.deepEqual(yield* again.settingsBefore("phone-a"), settings);
+        assert.deepEqual(yield* again.stateBefore("phone-a"), settings);
         assert.isFalse(yield* again.isOff("phone-b"));
+        yield* again.setOff("phone-a");
+        assert.isTrue(yield* home.isOff("phone-a"));
+        assert.isUndefined(yield* home.stateBefore("phone-a"));
         yield* again.clearOff("phone-a");
         assert.isFalse(yield* home.isOff("phone-a"));
-        assert.isUndefined(yield* home.settingsBefore("phone-a"));
         assert.notEqual(yield* again.ensure("phone-b"), id);
         const config = yield* ServerConfig.ServerConfig;
         const managed = path.join(config.baseDir, "projects");

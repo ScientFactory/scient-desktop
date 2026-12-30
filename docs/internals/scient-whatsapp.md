@@ -158,12 +158,12 @@ The environment owns one primary input and an optional @scient shortcut in other
 read and orchestration operate are all required. Linking takes the owner's phone, so it
 is the proof that a number is theirs. A fresh link of the owner's number leaves
 `scient-new` in its store, and `makeTalkStart` then turns Talk on in Message Yourself with
-the usual settings. Accounts linked before that marker existed stay as they were. An
-owner who turns Talk off leaves a `.off` marker beside the home binding, outside the
-store, so linking again doesn't undo it. It holds the settings, which `start` brings back
-one by one, skipping chats and threads that are gone. The `start` command is the switch on the page.
-Older apps still ask for a six-digit code (`test`, then `enable`), which lives in
-memory for five minutes and is needed once per number (`talkHome.verified`).
+the usual settings. Accounts linked before that marker existed stay as they were. Turning Talk off saves its
+routing (`withoutWork`) in an `.off` file beside the home binding, outside the store,
+before it clears `talk.json`. While that file exists nothing but the owner turns Talk on:
+not a new link, a confirmed number or a restart, which finishes an interrupted turn-off.
+The `start` command is the switch on the page. `resume` brings the saved chats back,
+reading from now, or the usual setup does when the home chat or thread is gone.
 Enabling takes a fresh change checkpoint. Removing the link or losing the checkpoint requires
 a new setup. The background loop waits for command readiness before dispatch.
 
@@ -177,7 +177,6 @@ permissions, and `/new` copies the owner's own WhatsApp thread. A settings chang
 outstanding replies, quote routing and unread requests of the other chats.
 Agent sends can target the Scient group. Owner reads wait for in-flight agent
 sends to record their IDs so even a command sent by an agent cannot trigger Talk.
-An older app's setup code binds the input chat to the linked account.
 
 The default assistant requests a null project ID. After provider
 validation, `talkHome.ts` creates a private folder under the server’s projects
@@ -188,7 +187,7 @@ binding under `whatsapp-assistants` survives unlink. Resume checks the saved
 project ID and root, then uses the usual conversation review. The user may
 instead choose a different project or existing conversation.
 
-After verification, the default creates a group with no invitees. Under the
+Choosing **New Scient group** creates one with no invitees. Under the
 creation lock, a read-only search of synced group names picks the first free
 name in the sequence Scient, Scient 2, Scient 3 and so on. This includes shared
 groups. A group missing from the local store can still have the same name.

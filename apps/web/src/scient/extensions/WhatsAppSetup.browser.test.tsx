@@ -247,6 +247,9 @@ describe("WhatsApp setup", () => {
     await section.getByRole("button", { name: "Add Scient's own number" }).click();
     const scient = { environmentId, input: { account: "scient" } };
     expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(scient);
+    // Scient may confirm the number itself, so this is the last step before Talk turns on.
+    await fixture.updateNumber({ _tag: "AwaitingScan", qr: "code", issuedAt: 0 });
+    await expect.element(section.getByText(/with full access to this computer/)).toBeVisible();
 
     // While Scient proves the number itself, there is nothing to do.
     const off = { enabled: false, notify: false, threads: [], chats: [] };

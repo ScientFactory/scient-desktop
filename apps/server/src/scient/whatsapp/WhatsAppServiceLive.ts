@@ -2243,6 +2243,9 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
       if (linked?.session_revoked === true) {
         yield* setState({ _tag: "RemovedByPhone" });
       } else if (linked?.authenticated && account !== undefined) {
+        // Closed after the scan, while the first chats came in: still a new link.
+        if (!scients && (yield* fileSystem.exists(linkingPath)))
+          yield* fileSystem.writeFileString(newLinkPath, "").pipe(Effect.ignore);
         yield* setLinked(account);
         yield* startConnection;
       } else if (linked?.authenticated === false && (yield* fileSystem.exists(linkingPath))) {

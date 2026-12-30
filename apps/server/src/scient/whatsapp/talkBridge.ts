@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- synchronous SHA-256 command keys and unbiased randomInt for a six-digit challenge.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous SHA-256 command keys.
 import { invitationText, privateSignInMessage } from "./signInMessage.ts";
 import { chatKind, makeWhatsAppUsage } from "./usage.ts";
 import * as NodeCrypto from "node:crypto";
@@ -658,6 +658,44 @@ const withoutNumber = (config: TalkState, now: number): TalkState => {
     jobs,
   };
 };
+/** Why a command failed, in words for the settings page. */
+const asLinkError = (error: unknown) =>
+  isLinkError(error)
+    ? error
+    : isToolError(error) && ["invalid-input", "not-connected", "not-linked"].includes(error.code)
+      ? new WhatsAppError({ message: error.message })
+      : new WhatsAppError({
+          message: "Couldn’t update WhatsApp messaging. Check the link and selected conversations.",
+        });
+/** What Talk needs to go on later: its chats and settings, without what was under way. */
+const withoutWork = (config: TalkState): TalkState => {
+  const { incomplete: _incomplete, problem: _problem, reads: _reads, ...kept } = config;
+  return { ...kept, seen: [], sent: [], jobs: [], answered: [], pendingReviews: [] };
+};
+/** Saved chats and settings, reading from `now`: what was written meanwhile is not for Scient. */
+const fromNow = (
+  config: TalkState,
+  start: Pick<TalkState, "storeId" | "checkpoint">,
+  now: number,
+): TalkState => {
+  const { homeSince: _home, anywhereSince: _anywhere, number, ...kept } = config;
+  return {
+    ...kept,
+    ...start,
+    since: now,
+    ...(config.notify ? { notifySince: now, updatesSince: now } : {}),
+    ...(config.maintenance ? { maintenance: { next: now + day } } : {}),
+    ...(number ? { number: number.home ? { home: { ...number.home, since: now } } : {} } : {}),
+    peers: (config.peers ?? []).map((peer) =>
+      peer.linkedAt === undefined ? peer : { ...peer, linkedAt: now },
+    ),
+    rules: (config.rules ?? []).map(({ watched: _watched, watchedIds: _ids, ...rule }) => ({
+      ...rule,
+      at: now,
+      ...(rule.watch ? { watched: now } : {}),
+    })),
+  };
+};
 const fail = (message: string) => Effect.fail(new WhatsAppError({ message }));
 const keyFor = (...parts: string[]) =>
   "wa-" + NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -993,8 +1031,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   let canReview = false;
   const upgrade = Effect.fn("WhatsApp.upgrade")(function* (config: TalkState) {
     if (upgraded) return;
-    // Talk already on for this number means its owner entered the code before markers were kept.
-    yield* options.home.markVerified(config.self);
     yield* options.home.upgrade(config.self);
     upgraded = true;
   });
@@ -1058,20 +1094,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     return Deferred.succeed(cancel, undefined);
   });
   let writeFailed = false;
-  let challenge:
-    | {
-        id: string;
-        code: string;
-        chat: string;
-        self: string;
-        storeId: string;
-        expires: number;
-        attempts: number;
-      }
-    | undefined;
   // One setup until it succeeds, so trying again reuses the group and assistant it made.
   let draft: { readonly id: string; readonly storeId: string; group?: TalkGroup } | undefined;
-  let lastTest = -Infinity;
   let warning: string | undefined;
   let lastActivity = 0;
   let reviewWarning: string | undefined;
@@ -1144,7 +1168,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       state = { ...state, reads: state.reads.map((read) => ({ ...read, stopping: true })) };
     const now = yield* Clock.currentTimeMillis;
     for (const read of state?.reads ?? []) yield* endRead(read, now).pipe(Effect.ignore);
-    challenge = undefined;
     draft = undefined;
     upgraded = false;
     failedJobs.clear();
@@ -1195,9 +1218,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     }
     return yield* fail("Choose Message Yourself or a group with only you in it.");
   });
-
-  const isVerified = (self: string) =>
-    state?.self === self ? Effect.succeed(true) : options.home.verified(self);
 
   const inspect = Effect.fn("WhatsApp.inspect")(function* (input: WhatsAppTalkCommand) {
     const config = state;
@@ -1269,14 +1289,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       anywhere: config?.anywhere ?? false,
       threads: available,
       ...choices,
-      ...(choices
-        ? {
-            verified: yield* transport.selfChat().pipe(
-              Effect.flatMap(isVerified),
-              Effect.orElseSucceed(() => false),
-            ),
-          }
-        : {}),
       ...(page ? { more: page.more } : {}),
       chats: found ?? [
         {
@@ -1436,6 +1448,8 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   const configure = Effect.fn("WhatsApp.configureTalk")(function* (input: WhatsAppTalkCommand) {
     if (input.action === "disable") {
       paused = true;
+      // Written first, so off survives whatever interrupts this.
+      if (state) yield* options.home.setOff(state.self, withoutWork(state));
       yield* clear;
       return;
     }
@@ -1480,63 +1494,13 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       yield* threads.select(input.threadId);
       return yield* save(withConnection(config, chat, name, input.threadId, now));
     }
-    if (input.action !== "test" && input.action !== "enable") return;
+    if (input.action !== "enable") return;
     if (state) yield* followNumber(state);
 
     if (!(yield* connected)) return yield* fail("Connect WhatsApp first.");
-    const now = yield* Clock.currentTimeMillis;
-    if (input.action === "test" && now - lastTest < 15_000)
-      return yield* fail("Wait a few seconds before requesting another code.");
     let resolved = yield* resolveChat(input.chat);
     const { self, chat } = resolved;
-    if (input.action === "test") {
-      challenge = undefined;
-      const { storeId } = yield* transport.checkpoint();
-      const code = String(NodeCrypto.randomInt(100000, 1000000));
-      const id = yield* transport
-        .send(
-          (yield* resolveChat("self")).chat,
-          signature +
-            "Enter " +
-            code +
-            " in Scient to enable this conversation. This code expires in five minutes.",
-        )
-        .pipe(
-          Effect.tapError((error) =>
-            Effect.sync(() => {
-              if (error.code === "send-uncertain") lastTest = now;
-            }),
-          ),
-        );
-      lastTest = yield* Clock.currentTimeMillis;
-      challenge = {
-        id,
-        code,
-        chat,
-        self,
-        storeId,
-        expires: lastTest + maxAge,
-        attempts: 0,
-      };
-      return;
-    }
     const start = yield* transport.checkpoint();
-    if (!(yield* isVerified(self))) {
-      const pending = challenge;
-      if (
-        !pending ||
-        pending.chat !== chat ||
-        pending.self !== self ||
-        pending.expires <= now ||
-        ++pending.attempts > 5
-      )
-        return yield* fail("Send a new test message first.");
-      if (pending.code !== input.code?.trim())
-        return yield* fail("Enter the code you received in WhatsApp.");
-      if (start.storeId !== pending.storeId)
-        return yield* fail("WhatsApp changed. Send a new test message.");
-      yield* options.home.markVerified(self);
-    }
     if (draft?.storeId !== start.storeId)
       draft = { id: NodeCrypto.randomUUID(), storeId: start.storeId };
     const setup = draft;
@@ -1604,10 +1568,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
             ? [homeAsPeer(account, verifiedAt)]
             : []),
         ].filter((peer) => peer.chat !== resolved.chat),
-        sent: [
-          ...kept.sent,
-          ...(challenge ? [{ id: challenge.id, threadId: thread.id }] : []),
-        ].slice(-1024),
       },
       {
         anywhere: input.anywhere ?? false,
@@ -1618,7 +1578,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       verifiedAt,
     );
     yield* save(next);
-    challenge = undefined;
+    yield* options.home.clearOff(self);
     draft = undefined;
     warning = undefined;
     reviewWarning = undefined;
@@ -1626,6 +1586,37 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
     cancel = yield* Deferred.make<void>();
     paused = false;
     if (!previous) yield* usage("enabled", chatKind(resolved.chat));
+  });
+  /**
+   * Talk as it was before its owner turned it off, reading from now. False when there is nothing to
+   * go back to, or its home chat or thread is gone.
+   */
+  const resume = Effect.gen(function* () {
+    if (state) return true;
+    if (!(yield* connected)) return yield* fail("Connect WhatsApp first.");
+    const self = yield* transport.selfChat();
+    const before = yield* options.home.stateBefore(self);
+    if (before?.self !== self) return false;
+    const gone = yield* threads.select(before.threadId).pipe(
+      Effect.as(false),
+      Effect.catchIf(isLinkError, () => Effect.succeed(true)),
+    );
+    if (gone) return false;
+    if (!isOwners(before, before.chat)) {
+      const info = yield* transport.chatInfo?.(before.chat) ?? Effect.undefined;
+      if (info?.unavailable) return false;
+    }
+    const start = yield* transport.checkpoint();
+    const next = fromNow(before, start, yield* Clock.currentTimeMillis);
+    yield* save(next);
+    yield* options.home.clearOff(self);
+    yield* followNumber(next);
+    warning = undefined;
+    reviewWarning = undefined;
+    retryReviewAfter = 0;
+    cancel = yield* Deferred.make<void>();
+    paused = false;
+    return true;
   });
   const command = Effect.fn("WhatsAppTalk.command")(
     function* (input: WhatsAppTalkCommand, caller?: ThreadId) {
@@ -1639,7 +1630,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       if (input.action === "disable") yield* pause;
       if (
         input.action === "share" ||
-        input.action === "test" ||
         input.action === "enable" ||
         input.action === "disable" ||
         input.action === "settings" ||
@@ -1650,22 +1640,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
         yield* lock(configure(input));
       return yield* inspect(input);
     },
-    (effect, input, _caller?: ThreadId) =>
-      effect.pipe(
-        Effect.mapError((error) =>
-          isLinkError(error)
-            ? error
-            : isToolError(error) &&
-                ["invalid-input", "not-connected", "not-linked"].includes(error.code)
-              ? new WhatsAppError({ message: error.message })
-              : new WhatsAppError({
-                  message:
-                    input.action === "test"
-                      ? "Couldn’t confirm the test send. Check your chat before trying again."
-                      : "Couldn’t update WhatsApp messaging. Check the link and selected conversations.",
-                }),
-        ),
-      ),
+    (effect) => effect.pipe(Effect.mapError(asLinkError)),
   );
 
   const sendPart = (chat: string, part: Part, replyTo?: string, guard?: TalkSendGuard) => {
@@ -3467,7 +3442,6 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
       return;
     }
     cached = undefined;
-    challenge = undefined;
     const problem =
       "The Scient group is unavailable. Continue " +
       (config.number ? "here" : "in Message Yourself with @scient") +
@@ -3861,6 +3835,7 @@ export const makeBridge = Effect.fn("WhatsApp.makeBridge")(function* (options: {
   let reviewing = false;
   return {
     command,
+    resume: lock(resume).pipe(Effect.mapError(asLinkError)),
     review: Effect.suspend(() => {
       if (reviewing) return Effect.void;
       reviewing = true;

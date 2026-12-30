@@ -24,7 +24,6 @@ const whatsAppTalkStatusAtom = Atom.family((environmentId: string) =>
 
 const partialAnswers: ReadonlySet<WhatsAppTalkCommand["action"]> = new Set([
   "groups",
-  "test",
   "search",
   "findChats",
   "people",
