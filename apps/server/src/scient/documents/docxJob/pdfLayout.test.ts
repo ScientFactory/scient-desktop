@@ -15,7 +15,7 @@ const layout = (pages: ReadonlyArray<ReadonlyArray<PdfTextItem>>, unembedded: st
     pages,
     fonts: ["AAAAAA+Body"],
     unembeddedFonts: unembedded,
-    producer: "LibreOffice 26.2",
+    producer: "LibreOffice 26.8",
   }) satisfies PdfLayout;
 
 const cover = [item("Title", 50, 800)];

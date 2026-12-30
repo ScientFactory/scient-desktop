@@ -79,6 +79,7 @@ const make = Effect.gen(function* () {
       return unavailable("preview-disabled");
     const platformArch = officePlatformArch(platform, architecture);
     if (platformArch === undefined) return unavailable("unsupported-platform");
+    const asset = OFFICE_TOOLCHAIN.assets[platformArch];
     const receipt = yield* fileSystem
       .readFileString(path.join(officeRoot, "active.json"))
       .pipe(Effect.flatMap(decodeReceipt), Effect.option);
@@ -90,15 +91,14 @@ const make = Effect.gen(function* () {
       !path.isAbsolute(sofficePath) ||
       (provisioning === "pinned-archive" &&
         (relative.startsWith("..") || path.isAbsolute(relative) || relative === "")) ||
-      (provisioning === "pinned-archive" &&
-        receipt.value.archiveSha256 !== OFFICE_TOOLCHAIN.assets[platformArch].sha256)
+      (provisioning === "pinned-archive" && receipt.value.archiveSha256 !== asset.sha256)
     )
       return unavailable("setup-incomplete");
     const info = yield* fileSystem.stat(sofficePath).pipe(Effect.option);
     if (info._tag === "None" || info.value.type !== "File") return unavailable("setup-incomplete");
     if (
       receipt.value.engineVersion !== OFFICE_TOOLCHAIN.version ||
-      receipt.value.buildId !== OFFICE_TOOLCHAIN.buildId
+      receipt.value.buildId !== asset.buildId
     )
       return unavailable("unpinned-engine");
     const printed = yield* probeOfficeVersion({
@@ -111,13 +111,13 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
       Effect.option,
     );
-    if (printed._tag === "None" || !isPinnedOfficeVersion(printed.value))
+    if (printed._tag === "None" || !isPinnedOfficeVersion(printed.value, platformArch))
       return unavailable("unpinned-engine");
     return {
       status: "ready",
       engine: "LibreOffice",
       version: OFFICE_TOOLCHAIN.version,
-      buildId: OFFICE_TOOLCHAIN.buildId,
+      buildId: asset.buildId,
       platformArch,
       provisioning,
       sofficePath,
