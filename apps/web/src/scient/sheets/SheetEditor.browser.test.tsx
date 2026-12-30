@@ -11,6 +11,7 @@ import { ownClipboard } from "../../../test/ownClipboard";
 import { render } from "../../../test/render";
 import { DocumentIdentityContext } from "../documentCache/documentIdentity";
 import { ScientDocumentShelf, ShelfItem } from "../documentShelf/ScientDocumentShelf";
+import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
 import { SheetEditor } from "./SheetEditor";
@@ -136,6 +137,59 @@ it("shows what the cell holds in the formula bar, where it can be typed as well"
   await until(() => expect(cell("B3")?.textContent).toBe("201"));
   expect(grid.active()).toEqual({ row: 3, col: 1 });
   expect(document.activeElement).toBe(inCell);
+});
+
+it("goes on in the formula bar with what was begun in the cell, and types nothing before the cell has answered", async () => {
+  await using sheet = await openSheet();
+  const { root, grid, panel } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const bar = panel.querySelector<HTMLTextAreaElement>("[data-sheet-toolbar] textarea")!;
+  root.focus();
+  grid.select({ row: 2, col: 1 });
+  await until(() => expect(bar.value).toBe("302"));
+  await userEvent.keyboard("7");
+  await userEvent.click(bar);
+  await userEvent.keyboard("{End}8{Enter}");
+  await until(() => expect(cell("B3")?.textContent).toBe("78"));
+
+  grid.select({ row: 2, col: 1 });
+  await userEvent.keyboard("5");
+  await userEvent.click(bar);
+  await userEvent.keyboard("{Backspace}{Enter}");
+  await until(() => expect(cell("B3")?.textContent ?? "").toBe(""));
+
+  grid.select({ row: 0, col: 0 });
+  bar.focus();
+  for (const key of ["Backspace", "b"]) {
+    const press = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    bar.dispatchEvent(press);
+  }
+  expect(bar.readOnly).toBe(true);
+  await until(() => expect(bar.readOnly).toBe(false));
+  expect(bar.value).toBe("101");
+  expect(cell("A1")?.textContent).toBe("101");
+});
+
+it("keeps keys for formatting and finding from the rest of the app", async () => {
+  await using sheet = await openSheet();
+  const field = sheet.root.querySelector("textarea")!;
+  const mac = navigator.platform.startsWith("Mac");
+  const press = (key: string) =>
+    new KeyboardEvent("keydown", {
+      key,
+      metaKey: mac,
+      ctrlKey: !mac,
+      bubbles: true,
+      cancelable: true,
+    });
+  const owned: string[] = [];
+  const listen = (event: KeyboardEvent) => {
+    if (surfaceOwnsShortcut(event)) owned.push(event.key);
+  };
+  window.addEventListener("keydown", listen, true);
+  for (const key of ["b", "i", "u", "f", "k"]) field.dispatchEvent(press(key));
+  window.removeEventListener("keydown", listen, true);
+  expect(owned).toEqual(["b", "i", "u", "f"]);
 });
 
 it("says why nothing was cut", async () => {

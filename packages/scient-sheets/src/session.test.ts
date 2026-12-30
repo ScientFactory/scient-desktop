@@ -653,6 +653,7 @@ describe("formulas", () => {
     for (const text of ["=SEQUENCE(3,2)", "=SORT(UNIQUE(A2:A3))", "=D2:D3"])
       expect(reasons(book.type("M5", text))[0], text).toContain("cannot be saved for Excel yet");
     expect(book.type("M5", "=LAMBDA(x,x^2)(5)").ok).toBe(false);
+    expect(reasons(book.type("M5", "="))).toEqual(["M5: Nothing follows the equals sign"]);
     for (const text of [
       "=SUM(D2:D3)",
       "=SUM(D2:D3)*2",

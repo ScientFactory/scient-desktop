@@ -1005,6 +1005,8 @@ export class SheetSession {
       return this.write(sheet, boxOf(at), [{ at, reading }], new Map());
     }
     if (text === this.editText(sheet, at)) return same;
+    if (text.trim() === "=")
+      return refusal([{ cell: cellName(at), reason: "Nothing follows the equals sign" }]);
     // Correcting a digit in an identifier leaves it an identifier.
     const identifier = current?.value.kind === "text" && /^\d+$/.test(current.value.value);
     const context = {
