@@ -64,6 +64,8 @@ const notConnected = new WhatsAppToolError({
   code: "not-connected",
   message: "Check the WhatsApp link.",
 });
+/** How long Scient's own message may take to prove the number before the owner is asked to write. */
+const WRITTEN_MS = 30_000;
 /** How long a group's place is remembered while reading: joining and leaving are rare. */
 const PLACE_MS = 60_000;
 
@@ -552,14 +554,17 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
 
   // ── Whose number it is ──────────────────────────────────────────────────
 
-  // The owner proves the number is theirs by writing this to it from their own account. A code is
-  // good for one answer, on the link and for the owner it was made for.
+  // The number is the owner's once this arrives from their own account. While that is linked too,
+  // Scient writes it for them; the owner does when WhatsApp won't take it from here. A code is good
+  // for one answer, on the link and for the owner it was made for.
   let proof:
     | {
         readonly account: string;
         readonly from: Link;
         readonly expected: string | undefined;
         readonly code: string;
+        /** When Scient wrote it; false once the owner has to. */
+        readonly written?: number | false;
         readonly problem?: NonNullable<WhatsAppNumber["problem"]>;
       }
     | undefined;
@@ -575,9 +580,10 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       from: [storeId, place],
       expected: use.account,
       code: NodeCrypto.randomBytes(8).toString("hex"),
-      ...(problem ? { problem } : {}),
+      ...(problem ? { problem, written: false as const } : {}),
     };
   });
+  const proofText = (code: string) => `Connect me to Scient ${code}`;
   /** Scient's number for the settings page, with the link to confirm it while that is open. */
   const number = Effect.gen(function* (): Effect.fn.Return<
     WhatsAppNumber | undefined,
@@ -589,11 +595,16 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     if (use.owner) return { account, on: !use.owner.off, owner: accountOf(use.owner.jid) };
     if (proof?.account !== use.jid || proof.expected !== use.account) yield* challenge(use);
     if (!proof) return undefined;
-    const text = encodeURIComponent(`Connect me to Scient ${proof.code}`);
+    const { written } = proof;
+    const byOwner =
+      !use.own ||
+      written === false ||
+      (written !== undefined && (yield* Clock.currentTimeMillis) - written > WRITTEN_MS);
+    const text = encodeURIComponent(proofText(proof.code));
     return {
       account,
       on: false,
-      confirm: `https://wa.me/${account.slice(1)}?text=${text}`,
+      ...(byOwner ? { confirm: `https://wa.me/${account.slice(1)}?text=${text}` } : {}),
       ...(proof.problem ? { problem: proof.problem } : {}),
     };
   }).pipe(Effect.orElseSucceed(() => undefined));
@@ -614,6 +625,11 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     if (!message) {
       // Written while the phone still showed Scient's account: it wrote to itself.
       if (found.length) yield* challenge(use, "same-number");
+      else if (use.own && proof.written === undefined) {
+        proof = { ...proof, written: yield* Clock.currentTimeMillis };
+        const sent = yield* own.sendChat(use.jid, proofText(code)).pipe(Effect.isSuccess);
+        if (!sent) proof = { ...proof, written: false };
+      }
       return undefined;
     }
     const sender = message.senderJid ?? message.chatJid;

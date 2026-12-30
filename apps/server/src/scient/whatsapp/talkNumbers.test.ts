@@ -5,6 +5,7 @@ import {
   type WhatsAppMessage,
 } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { signature } from "./talkDelivery.ts";
 import { makeTalkNumbers } from "./talkNumbers.ts";
@@ -87,10 +88,12 @@ const fixture = Effect.sync(() => {
           ? Effect.fail(broken)
           : Effect.succeed({ name: "Group", unavailable: !groups.includes(chat) }),
       sendChat: (chat: string, text: string, replyTo?: string, guard?: { storeId: string }) =>
-        Effect.sync(() => {
-          data.sent.push({ chat, text, replyTo, ...(guard ? { store: guard.storeId } : {}) });
-          return "sent";
-        }),
+        data.broken
+          ? Effect.fail(broken)
+          : Effect.sync(() => {
+              data.sent.push({ chat, text, replyTo, ...(guard ? { store: guard.storeId } : {}) });
+              return "sent";
+            }),
       typing: (chat: string) => Effect.sync(() => void data.typed.push(chat)),
       sentHere: (_chat: string, id: string) => Effect.succeed(data.byAgent.includes(id)),
     } as unknown as WhatsAppTalkTransport;
@@ -312,8 +315,11 @@ it.effect("takes a number as the owner's only from the owner's own message", () 
     const f = yield* fixture;
     const { transport, number, confirm, setOn } = yield* f.build();
     expect(yield* confirm).toBeUndefined();
-    const shown = yield* number;
-    expect(shown).toMatchObject({ account: "+222", on: false });
+    // WhatsApp won't take the message from this computer, so the owner writes it.
+    f.own.broken = true;
+    expect(yield* number).toEqual({ account: "+222", on: false });
+    expect(yield* confirm).toBeUndefined();
+    expect(yield* number).toMatchObject({ confirm: expect.any(String) });
     const row = (fields: Partial<WhatsAppMessage>) =>
       Effect.map(number, (shown) => {
         const text = new URL(shown!.confirm!).searchParams.get("text")!;
@@ -355,6 +361,31 @@ it.effect("takes a number as the owner's only from the owner's own message", () 
     yield* setOn(true);
     f.own.state = linked("+444");
     expect(yield* transport.direct).toBeUndefined();
-    expect(yield* number).toMatchObject({ on: false, confirm: expect.any(String) });
+    expect(yield* number).toEqual({ account: "+222", on: false });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("proves the number itself while the owner's account is linked", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    const { number, confirm } = yield* f.build();
+    expect(yield* number).toEqual({ account: "+222", on: false });
+    expect(yield* confirm).toBeUndefined();
+    expect(yield* confirm).toBeUndefined();
+    // Written once, and the owner is asked for nothing while it is on its way.
+    expect(f.own.sent.map((m) => m.chat)).toEqual([scient]);
+    expect(yield* number).not.toHaveProperty("confirm");
+    yield* TestClock.adjust("31 seconds");
+    expect(yield* number).toHaveProperty("confirm");
+    f.scient.rows.push({
+      id: "proof",
+      chatJid: owner,
+      senderJid: owner,
+      fromMe: false,
+      timestamp: "2026-12-30T10:00:00.000Z",
+      text: f.own.sent[0]!.text,
+    });
+    expect(yield* confirm).toMatchObject({ jid: owner, proof: "proof" });
+    expect(yield* number).toMatchObject({ on: true, owner: "+111" });
   }).pipe(Effect.scoped),
 );

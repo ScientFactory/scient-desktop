@@ -341,7 +341,10 @@ export const WhatsAppNumber = Schema.Struct({
   on: Schema.Boolean,
   /** Whose number it is, once they confirmed it. */
   owner: Schema.optionalKey(NonEmptyText),
-  /** Until then: a link that opens the owner's message to the number, ready to send. */
+  /**
+   * A link that opens the owner's message to the number, ready to send. Absent while Scient writes
+   * it from the owner's linked account.
+   */
   confirm: Schema.optionalKey(NonEmptyText),
   /** The message came from Scient's own account, or from someone else's than the linked one. */
   problem: Schema.optionalKey(Schema.Literals(["same-number", "other-number"])),

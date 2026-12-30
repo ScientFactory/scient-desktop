@@ -18,7 +18,7 @@ import {
   AtSignIcon,
   MessagesSquareIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import {
@@ -734,8 +734,13 @@ function TalkSetup({
 export function WhatsAppTalkSection({
   environmentId,
   ownLinked,
+  setUp = false,
+  onSetUp,
 }: {
   readonly environmentId: EnvironmentId;
+  /** Opens the setup by itself, unless Talk is on. */
+  readonly setUp?: boolean;
+  readonly onSetUp?: () => void;
   /** False when only Scient's own number is linked: there are no groups to talk in then. */
   readonly ownLinked: boolean;
 }) {
@@ -768,18 +773,23 @@ export function WhatsAppTalkSection({
     if (!partialAnswers.has(input.action)) setTalk(result.value);
     return result.value;
   };
+  const open = async () => {
+    if (await run({ action: "setup" })) setEditing(true);
+  };
+  const startSetup = useEffectEvent((enabled: boolean) => {
+    onSetUp?.();
+    if (!enabled) void open();
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- inspect the linked account once when its settings open
   useEffect(() => {
     if (!permitted || inspected.current === environmentId) return;
     inspected.current = environmentId;
     void send({ environmentId, input: { action: "inspect" } }).then((result) => {
-      if (result._tag === "Success") setTalk(result.value);
-      else setError(whatsAppFailureMessage(result, messages));
+      if (result._tag !== "Success") return setError(whatsAppFailureMessage(result, messages));
+      setTalk(result.value);
+      if (setUp) startSetup(result.value.enabled);
     });
-  }, [environmentId, permitted, send, messages]);
-  const open = async () => {
-    if (await run({ action: "setup" })) setEditing(true);
-  };
+  }, [environmentId, permitted, send, messages, setUp]);
   const conversations = talk?.conversations ?? [];
   const home = conversations.find((c) => c.kind === "home");
   const others = conversations.filter((c) => c.kind !== "home");

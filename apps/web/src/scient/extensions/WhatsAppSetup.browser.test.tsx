@@ -120,22 +120,27 @@ async function setup(initial: WhatsAppLinkState = { _tag: "Unlinked" }) {
 }
 
 describe("WhatsApp setup", () => {
-  it("starts linking only after the person confirms the risks", async () => {
-    await using _fixture = await setup();
+  it("goes from Link straight to the code, and shows nothing else meanwhile", async () => {
+    await using fixture = await setup();
+    await fixture.updateNumber({ _tag: "Unlinked" });
+    const second = page.getByRole("region", { name: "Scient's own number" });
+    await expect.element(second).toBeVisible();
     expect(page.getByRole("region", { name: "Talk to Scient" }).query()).toBeNull();
     await button("Link").click();
-    const warning = page.getByRole("dialog", { name: "Before you link" });
-    await expect.element(warning).toBeVisible();
-    await expect.element(warning.getByText(/temporarily restricted/)).toBeVisible();
-    expect(mocks.startLink).not.toHaveBeenCalled();
-
-    await warning.getByRole("button", { name: "Cancel", exact: true }).click();
-    await expect.element(warning).not.toBeInTheDocument();
-    expect(mocks.startLink).not.toHaveBeenCalled();
-
-    await button("Link").click();
-    await warning.getByRole("button", { name: "Link WhatsApp", exact: true }).click();
     expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(target);
+    await fixture.update({ _tag: "AwaitingScan", qr: "code", issuedAt: 0 });
+    await expect.element(page.getByRole("img", { name: "WhatsApp code" })).toBeInTheDocument();
+    await expect.element(second).not.toBeInTheDocument();
+    await button("Cancel").click();
+    expect(mocks.cancelLink).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
+  it("goes on to the Talk setup after linking, and not when the page opens linked", async () => {
+    await using fixture = await setup({ _tag: "Syncing", messagesSynced: 0 });
+    await fixture.update(linked);
+    const dialog = page.getByRole("dialog", { name: "Talk to Scient" });
+    await expect.element(dialog).toBeVisible();
+    expect(mocks.talk).toHaveBeenCalledWith({ environmentId, input: { action: "setup" } });
   });
 
   it("shows the linked account and confirms before unlinking", async () => {
@@ -160,30 +165,33 @@ describe("WhatsApp setup", () => {
     await fixture.updateNumber({ _tag: "Unlinked" });
     const section = page.getByRole("region", { name: "Scient's own number" });
     await section.getByRole("button", { name: "Set up" }).click();
-    const dialog = page.getByRole("dialog", { name: "Give Scient its own number" });
     expect(mocks.startLink).not.toHaveBeenCalled();
-    await dialog.getByRole("button", { name: "Continue" }).click();
+    await section.getByRole("button", { name: "Continue" }).click();
     const scient = { environmentId, input: { account: "scient" } };
     expect(mocks.startLink).toHaveBeenCalledExactlyOnceWith(scient);
 
+    // While Scient proves the number itself, there is nothing to do.
     const off = { enabled: false, notify: false, threads: [], chats: [] };
+    const account2 = { account: "+15550102000", on: false };
+    mocks.talk.mockResolvedValue({ ...off, number: account2 });
+    await fixture.updateNumber({ ...linked, account: account2.account });
+    await expect.element(section.getByText("Connecting it to you…")).toBeVisible();
     const confirm = "https://wa.me/15550102000?text=Connect";
     mocks.talk.mockResolvedValue({
       ...off,
-      number: { account: "+15550102000", on: false, confirm, problem: "same-number" },
+      number: { ...account2, confirm, problem: "same-number" },
     });
-    await fixture.updateNumber({ ...linked, account: "+15550102000" });
     await expect
-      .element(section.getByRole("img", { name: "Confirm the number" }))
+      .element(section.getByRole("img", { name: "Confirm the number" }), { timeout: 5000 })
       .toBeInTheDocument();
     await expect.element(section.getByText(/That came from Scient's own account/)).toBeVisible();
 
     // The owner's message arrives: the page notices by itself.
     const number = { account: "+15550102000", on: true, owner: account };
-    mocks.talk.mockResolvedValue({ ...off, number });
+    mocks.talk.mockResolvedValue({ ...off, enabled: true, number });
     const answer = section.getByRole("switch", { name: "Answer from this number" });
     await expect.element(answer, { timeout: 5000 }).toBeChecked();
-    mocks.talk.mockResolvedValue({ ...off, number: { ...number, on: false } });
+    mocks.talk.mockResolvedValue({ ...off, enabled: true, number: { ...number, on: false } });
     await answer.click();
     expect(mocks.talk).toHaveBeenCalledWith({
       environmentId,

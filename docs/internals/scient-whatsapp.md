@@ -12,7 +12,7 @@ The only way to work with a person's ordinary WhatsApp is the linked-device prot
 WhatsApp Web and Desktop use. It is unofficial for third parties: WhatsApp's FAQ says unofficial
 apps can get an account banned. Scient therefore:
 
-- tells the user the risk before they link (risk card on the WhatsApp page);
+- explains the risk in the user guide, and warns on the page when Scient runs on another computer;
 - runs the link on the user's own computer, and warns (does not block) when the Scient server
   is on another machine — datacenter IPs are the strongest ban signal in public reports;
 - paces sends, offers no bulk, broadcast or status sending, and sends to one chat per call;
@@ -270,9 +270,11 @@ over; ids settle ties, since WhatsApp's times have whole seconds.
 The owner can give Scient a second WhatsApp account. `WhatsAppServiceLive` runs
 the same account code twice, each with its own store, connection and restriction:
 `<stateDir>/whatsapp` for the owner's and `<stateDir>/whatsapp-scient` for
-Scient's (`WhatsAppService.scient`). The owner proves the number is theirs by
-sending it a random code from their own account, through a `wa.me` link on the
-settings page. The proof (`scient-owner.json`) lives in the store, so it goes when
+Scient's (`WhatsAppService.scient`). The number is the owner's once a random code
+arrives from their own account. While that is linked, Scient sends the code from it.
+When WhatsApp refuses that (error 463, a first message to someone new), nothing
+arrives within 30 seconds, or it isn't linked, the settings page shows a `wa.me` link
+for the owner to send it. The proof (`scient-owner.json`) lives in the store, so it goes when
 the link does. With the owner's account linked too, the code must come from it.
 
 `talkNumbers.ts` shows the bridge one transport over both accounts:
