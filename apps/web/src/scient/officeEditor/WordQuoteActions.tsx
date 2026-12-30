@@ -61,7 +61,16 @@ export function WordQuoteActions({
         visible,
         waitingDrafts: drafts.length,
         pending: isWaiting,
-        ...(anchor && passage && { selection: { ...anchor, text: passage.text } }),
+        ...(anchor &&
+          passage && {
+            selection: {
+              ...anchor,
+              text: passage.text,
+              ...(passage.from.blockId === passage.to.blockId && {
+                model: [passage.from.offset, passage.to.offset] as const,
+              }),
+            },
+          }),
       };
       const next = JSON.stringify(panel);
       if (next === sent) return;
@@ -178,6 +187,7 @@ export function WordQuoteActions({
       capture={capture}
       subscribeSelection={subscribe}
       preserveSelection
+      keepSelectionVisible
       allowPreventedSelectionStart={startsOnPage}
       editorHandlesTab={(target) => startsOnPage(target) && editor.snapshot().editable}
       onCite={(citation, anchor, destination) => {

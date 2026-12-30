@@ -45,6 +45,7 @@ export interface WordPanel {
   readonly selection?: {
     readonly version: string;
     readonly text: string;
+    readonly model?: readonly [number, number];
     readonly from: Point;
     readonly to: Point;
   };

@@ -90,6 +90,17 @@ here, write the rule first.
      older read. A batch of paragraphs and tables stays in the requested order and
      undoes in one step. Inserting before a paragraph keeps its ID and its
      comments with the original words, even if the inserted text is identical.
+   - **Replacing selected text uses the selection itself.** The only visible editor in
+     this conversation and project must still have the same selection, with no typing or drafts
+     waiting. Check the document version, both ends and the exact text again in the agent's turn.
+     Check both editor positions against the paragraph read, since hidden text, optional hyphens
+     and field results count differently. Earlier clients without those positions can still quote.
+     Replace only that range in one body paragraph, even when the same text appears elsewhere.
+     Refuse an ambiguous or unsupported selection. Other edits still use the usual paragraph reads.
+   - **Text replacements preserve Word references.** Keep bookmark markers around a replacement
+     and across a review decision, including when a heading consists of a single word. Refuse the
+     whole command if a replacement would erase a bookmark, a comment thread, a hyperlink or a
+     tagged value. The agent can still replace the text inside one of these objects.
 7. **An agent that asks again gets the same answer.** An answer can get lost. The same command is not
    done twice until it was answered and the agent has read what came of it. That a paragraph is gone it
    knows once it has read all the others. An undo names the edit it takes back, is its own agent's
