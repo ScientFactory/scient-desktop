@@ -42,7 +42,7 @@ import {
   type SheetState,
   stillCopying,
 } from "./sheetDocument";
-import type { SheetGridHandle } from "./sheetGrid";
+import type { SheetGridHandle, SheetRect } from "./sheetGrid";
 
 /** Typing, pasting and filling, drawn over the cells of the sheet on show. */
 export function SheetEditor({ editing }: { readonly editing: SheetDocument }) {
@@ -123,6 +123,7 @@ function CellEditor(props: {
   const bar = useRef<HTMLTextAreaElement>(null);
   const corner = useRef<HTMLDivElement>(null);
   const outline = useRef<HTMLDivElement>(null);
+  const cut = useRef<HTMLDivElement>(null);
   const beside = useRef<HTMLDivElement>(null);
   const arrow = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState<Typing | undefined>(() => {
@@ -234,11 +235,9 @@ function CellEditor(props: {
     );
     const { from, to } = filling.current ?? {};
     const filled = from && to && rect(around(from, to));
-    put(outline.current, filled);
-    if (outline.current && filled) {
-      outline.current.style.width = `${filled.width}px`;
-      outline.current.style.height = `${filled.height}px`;
-    }
+    frame(outline.current, filled);
+    const { cutting } = state;
+    frame(cut.current, cutting?.sheet === sheet ? rect(cutting.box) : undefined);
     put(
       arrow.current,
       cell && { left: Math.min(cell.left + cell.width + 2, view.width - 22), top: cell.top },
@@ -702,6 +701,7 @@ function CellEditor(props: {
       if (!event.repeat) void run({ kind: "clear", sheet, box: grid.range() });
     } else if (event.key === "Escape") {
       setRefused(undefined);
+      editing.uncut();
       editing.dismiss("notes");
     } else if (event.key === "ArrowDown" && event.altKey && items.length > 0) {
       done();
@@ -714,8 +714,7 @@ function CellEditor(props: {
       fillDown();
     } else if (pressed("x")) {
       done();
-      const reason = gt`Cells cannot be cut yet.`;
-      setRefused({ at: grid.active(), reason });
+      if (grid.copy()) editing.cutCopied();
     } else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
       // The field takes it, and typing starts with its input event.
       event.stopImmediatePropagation();
@@ -951,6 +950,12 @@ function CellEditor(props: {
           className="absolute border border-dashed border-[#217346]"
         />
         <div
+          ref={cut}
+          aria-hidden="true"
+          data-cut-cells=""
+          className="absolute border-2 border-dashed border-[#217346]"
+        />
+        <div
           ref={corner}
           aria-hidden="true"
           onPointerDown={fill.start}
@@ -1112,6 +1117,7 @@ function Note(props: {
 }
 
 function moving(command: NonNullable<SheetState["moving"]>, gt: ReturnType<typeof useGT>): string {
+  if (command.kind === "move") return gt`Moving cells…`;
   if (!("axis" in command)) return command.kind === "undo" ? gt`Undoing…` : gt`Redoing…`;
   if (command.axis === "row")
     return command.kind === "insert" ? gt`Inserting rows…` : gt`Deleting rows…`;
@@ -1142,6 +1148,13 @@ function put(element: HTMLElement | null, at: { left: number; top: number } | un
   if (!at) return;
   element.style.left = `${at.left}px`;
   element.style.top = `${at.top}px`;
+}
+
+function frame(element: HTMLElement | null, at: SheetRect | undefined) {
+  put(element, at);
+  if (!element || !at) return;
+  element.style.width = `${at.width}px`;
+  element.style.height = `${at.height}px`;
 }
 
 const around = (a: CellBox, b: CellBox): CellBox => ({

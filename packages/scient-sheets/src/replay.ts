@@ -150,6 +150,8 @@ export function placeOf(command: SheetCommand): string {
       return columnName(command.col);
     case "clear":
       return boxName(command.box);
+    case "move":
+      return boxName(command.box);
     case "insert":
     case "remove":
       return linesName(command);

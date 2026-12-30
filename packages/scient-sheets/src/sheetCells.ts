@@ -1,5 +1,5 @@
 import { type CellPoint, parseCell } from "./refs.ts";
-import { child, children, rootElement, type XmlElement } from "./xml.ts";
+import { child, children, childrenOf, rootElement, type XmlElement } from "./xml.ts";
 
 export interface PlacedCell {
   readonly at: CellPoint;
@@ -19,13 +19,11 @@ export function placedRows(source: string): {
 } {
   const data = child(source, rootElement(source), "sheetData");
   const rows: PlacedRow[] = [];
-  if (!data) return { data, rows };
+  if (!data || source[data.contentStart - 2] === "/") return { data, rows };
   let next = 0;
-  for (const element of children(source, data.contentStart, data.contentEnd)) {
+  for (const element of children(source, data.contentStart)) {
     if (element.name !== "row") continue;
-    const inside = [...children(source, element.contentStart, element.contentEnd)].filter(
-      (one) => one.name === "c",
-    );
+    const inside = childrenOf(source, element).filter((one) => one.name === "c");
     const named = inside.map((cell) => parseCell(cell.attributes.get("r") ?? ""));
     const number = Number(element.attributes.get("r") ?? Number.NaN);
     const row = Number.isInteger(number)

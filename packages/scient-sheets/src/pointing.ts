@@ -28,9 +28,13 @@ export function referenceTo(box: CellBox, sheet?: string): string {
       : box.left === 0 && box.right === lastCol
         ? `${box.top + 1}:${box.bottom + 1}`
         : boxName(box);
-  if (sheet === undefined) return cells;
+  return sheet === undefined ? cells : sheetPrefix(sheet) + cells;
+}
+
+/** How a formula names a sheet before its cells. */
+export function sheetPrefix(sheet: string): string {
   // Without quotes, a sheet called Q1 or R2C2 would be read as a cell.
   const bare =
     /^[A-Z_][A-Z\d_]*$/i.test(sheet) && !/^(?:[A-Z]{1,3}\d+|R\d*C?\d*|C\d*)$/i.test(sheet);
-  return `${bare ? sheet : `'${sheet.replaceAll("'", "''")}'`}!${cells}`;
+  return `${bare ? sheet : `'${sheet.replaceAll("'", "''")}'`}!`;
 }

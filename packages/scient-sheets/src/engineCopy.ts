@@ -92,7 +92,7 @@ export function openEngineCopy(
   const late = [...nodes.values()].filter((node) => node.uses.late);
   const chances = [...nodes.values()].filter((node) => node.uses.chance);
   const random = dependents.reached(chances, () => false, true);
-  let workbook = open(plain.size === 0 ? original.slice() : rebuild(source, plain));
+  let workbook = open(plain.size === 0 ? original.slice() : rebuild(source, plain, true));
   // Results that only follow from another wrong one are right again once that one is kept, so the first tries keep
   // only the formulas wrong by themselves.
   for (let attempt = 0; ; attempt++) {
@@ -151,7 +151,7 @@ export function openEngineCopy(
         );
     }
     workbook.dispose();
-    workbook = open(rebuild(source, parts));
+    workbook = open(rebuild(source, parts, true));
   }
 }
 
@@ -440,7 +440,12 @@ export function formulaElement(source: string, like: XmlElement, text: string): 
   return `<${tag}>${encodeXml(text)}</${tag}>`;
 }
 
-export function rebuild(source: WorkbookPackage, parts: ReadonlyMap<string, string>): Uint8Array {
+export function rebuild(
+  source: WorkbookPackage,
+  parts: ReadonlyMap<string, string>,
+  /** It is only opened again right away, so making it small would take longer than it saves. */
+  passing = false,
+): Uint8Array {
   const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {};
   for (const [name, bytes] of source.parts) {
     const next = parts.get(name);
@@ -453,5 +458,6 @@ export function rebuild(source: WorkbookPackage, parts: ReadonlyMap<string, stri
           : bytes;
   }
   // The time of Excel's own files, so that the same content is always the same file.
-  return zipSync(files, { mtime: "1980-01-01T00:00:00" });
+  const mtime = "1980-01-01T00:00:00";
+  return zipSync(files, passing ? { mtime, level: 0 } : { mtime });
 }

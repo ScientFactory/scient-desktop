@@ -12,7 +12,7 @@ export interface LineChange {
 }
 
 export type Lines = Pick<LineChange, "kind" | "axis" | "at" | "count">;
-type Span = readonly [first: number, last: number];
+export type Span = readonly [first: number, last: number];
 
 /** Where a line that is not deleted goes. */
 export const movedLine = ({ kind, at, count }: Lines, line: number): number =>
@@ -67,7 +67,7 @@ const after = String.raw`(?![\p{L}\p{N}_(.!\\[])`;
 const word = String.raw`[\p{L}_\\][\p{L}\p{N}_.\\]*`;
 const bareSheet = String.raw`(?:\[\d+\])?[\p{L}\p{N}_.]+`;
 /** A text, a reference on a named sheet, a table's brackets, a reference on this sheet, a function or another name. */
-const token = new RegExp(
+export const token = new RegExp(
   String.raw`"(?:[^"]|"")*"|(?<named>(?:'(?<quoted>(?:[^']|'')+)'|(?<bare>${bareSheet}(?::[\p{L}\p{N}_.]+)?))!)(?:(?<there>${range})${after})?|(?<brackets>\[(?:[^[\]']|'.|\[(?:[^[\]']|'.)*\])*\])|(?<![\p{L}\p{N}_.$\\])(?<here>${range})${after}|(?<call>${word})\s*\(|#[A-Z/0]+[!?]|(?<name>${word})`,
   "giu",
 );
@@ -94,6 +94,13 @@ export interface MovedFormula {
 const placed = /^(?:ROW|COLUMN|CELL)$/i;
 const computed = /^(?:INDIRECT|OFFSET|FORMULATEXT)$/i;
 const sized = /^(?:SUMIF|AVERAGEIF)$/i;
+/** What a function needs besides the cells its arguments name: where they are, their size, or cells it works out. */
+export function asks(call: string): "computed" | "placed" | "sized" | undefined {
+  const known = call.replace(/^_xl(?:fn|ws|udf)\.(?:_xlws\.)?/i, "");
+  if (computed.test(known)) return "computed";
+  if (placed.test(known)) return "placed";
+  return sized.test(known) ? "sized" : undefined;
+}
 
 /** What in a workbook keeps rows and columns from being added or deleted. */
 export type Obstacle =
@@ -101,14 +108,22 @@ export type Obstacle =
   | "controls"
   | "end"
   | "filter"
+  | "hidden"
   | "name"
+  | "overlap"
   | "picture"
   | "pivotTable"
+  | "link"
+  | "merged"
+  | "note"
   | "protected"
   | "queryTable"
+  | "range"
   | "rule"
   | "scenarios"
+  | "table"
   | "tableColumn"
+  | "tableRow"
   | "tableRows"
   | "tracked"
   | "unknown"
@@ -131,7 +146,7 @@ export class CannotMove extends Error {
 export function movedFormula(formula: string, change: Lines, place: FormulaPlace): MovedFormula {
   let other = false;
   let names = false;
-  let asks = false;
+  let asking = false;
   const bound = boundNames(formula);
   const move = (text: string) => {
     const moved = movedRange(text, change, place.defined === true);
@@ -161,19 +176,19 @@ export function movedFormula(formula: string, change: Lines, place: FormulaPlace
       return place.own ? move(here) : all;
     }
     if (call !== undefined) {
-      const known = call.replace(/^_xl(?:fn|ws|udf)\.(?:_xlws\.)?/i, "");
-      if (computed.test(known)) other = true;
-      asks ||= placed.test(known);
-      if (sized.test(known)) names = true;
+      const kind = asks(call);
+      other ||= kind === "computed";
+      asking ||= kind === "placed";
+      names ||= kind === "sized";
     } else if (name !== undefined && !/^(?:TRUE|FALSE)$/i.test(name))
       names ||= !bound.has(name.toLowerCase().replace(/^_xlpm\./, ""));
     return all;
   });
-  return { text, other: other || (asks && (place.own || names || text !== formula)), names };
+  return { text, other: other || (asking && (place.own || names || text !== formula)), names };
 }
 
 /** Whether the colon beside it makes it one end of a range, whose other cells are not looked up here. */
-const isEnd = (formula: string, start: number, length: number): boolean =>
+export const isEnd = (formula: string, start: number, length: number): boolean =>
   formula.includes(":") &&
   (/:[\s(]*$/.test(formula.slice(0, start)) || /^[\s)]*:/.test(formula.slice(start + length)));
 
