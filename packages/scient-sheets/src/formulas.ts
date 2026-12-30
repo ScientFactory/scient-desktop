@@ -41,7 +41,7 @@ export interface FormulaUses {
   readonly late: boolean;
 }
 
-interface Shift {
+export interface Shift {
   readonly rows: number;
   readonly columns: number;
 }
@@ -173,23 +173,8 @@ function atLeast({ top, left, bottom, right }: CellBox, like: CellBox): CellBox 
 export const spansSheets = ({ cells }: FormulaUses): boolean =>
   cells.some(({ last }) => last !== undefined);
 
-/** A shared formula's text as it reads in another of its cells. */
-export function shiftFormula(formula: string, moved: Shift): string {
-  return formula
-    .split(/("(?:[^"]|"")*")/)
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(
-            reference,
-            (all: string, _quoted: unknown, _bare: unknown, range: string) =>
-              all.slice(0, all.length - range.length) + shiftRange(range, moved),
-          ),
-    )
-    .join("");
-}
-
-function shiftRange(range: string, { rows, columns }: Shift): string {
+/** The range that far away, going on at the other end of the sheet as Excel does. */
+export function shiftRange(range: string, { rows, columns }: Shift): string {
   if (rows === 0 && columns === 0) return range;
   return range
     .split(":")
@@ -201,11 +186,16 @@ function shiftRange(range: string, { rows, columns }: Shift): string {
           const rowFixed = fixedRow !== "" || (column === "" && fixedColumn !== "");
           const col = column === "" ? undefined : parseBox(`${column}1:${column}1`)?.left;
           const movedColumn =
-            col === undefined || fixedColumn !== "" ? column : columnName(col + columns);
-          const movedRow = row === "" || rowFixed ? row : String(Number(row) + rows);
+            col === undefined || fixedColumn !== ""
+              ? column
+              : columnName(around(col + columns, lastCol));
+          const movedRow =
+            row === "" || rowFixed ? row : String(around(Number(row) - 1 + rows, lastRow) + 1);
           return `${fixedColumn}${movedColumn}${fixedRow}${movedRow}`;
         },
       ),
     )
     .join(":");
 }
+
+const around = (line: number, last: number) => (line + last + 1) % (last + 1);

@@ -245,7 +245,7 @@ function escapeText(text: string): string {
   );
 }
 
-function rawAttributes(source: string, element: XmlElement): [string, string][] {
+export function rawAttributes(source: string, element: XmlElement): [string, string][] {
   const tag = source.slice(element.start, element.contentStart);
   return [...tag.matchAll(/\s([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g)].map(([, name, value]) => [
     name ?? "",
@@ -341,7 +341,7 @@ function widened(source: string, fresh: readonly { readonly at: CellPoint }[]): 
 }
 
 /** Asks Excel to work out every formula when it opens the file. */
-function recalculated(book: string): string {
+export function recalculated(book: string): string {
   const root = rootElement(book);
   const settings = child(book, root, "calcPr");
   const prefix = /^<((?:[^\s/>:]+:)?)/.exec(book.slice(root.start, root.start + 100))?.[1] ?? "";
@@ -362,7 +362,7 @@ function recalculated(book: string): string {
 }
 
 /** Excel's list of the cells with formulas. It calls the file damaged when the list is wrong and makes a missing one. */
-function withoutChain(
+export function withoutChain(
   source: WorkbookPackage,
   parts: Map<string, string>,
 ): [WorkbookPackage, Map<string, string>] {

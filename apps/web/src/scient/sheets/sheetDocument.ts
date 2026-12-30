@@ -9,6 +9,7 @@ import {
   type SaveProblem,
   type SetValue,
   type KeptCommand,
+  type LineChange,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -17,6 +18,7 @@ import {
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
+import type { Selection } from "@betteroffice/xlsx/headless";
 import type { SheetMethods } from "~/components/files/office/sheet-protocol";
 import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
@@ -113,6 +115,8 @@ export interface SheetState {
   /** Whether a cell holds typing that is not entered yet. */
   readonly typing: boolean;
   readonly saving: boolean;
+  /** Rows or columns are being added or deleted, or that is undone. A large workbook takes a while. */
+  readonly moving: LineChange | { readonly kind: "undo" | "redo" } | undefined;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   /** The file changed outside this window, and there are edits it does not have. */
@@ -137,6 +141,7 @@ const opening: SheetState = {
   dirty: false,
   typing: false,
   saving: false,
+  moving: undefined,
   canUndo: false,
   canRedo: false,
   changed: false,
@@ -173,7 +178,7 @@ export interface TypingAside {
   readonly spot: Span;
 }
 
-/** On the way back from the sheet where a formula took cells, to the cell it is in. */
+/** What is typed while the cells it is for are not on show: on the way back to their sheet, or while lines move. */
 export interface ComingBack {
   readonly sheet: number;
   readonly at: CellPoint;
@@ -185,6 +190,8 @@ export interface ComingBack {
     readonly down: number;
     readonly across: number;
   }[];
+  /** Rows or columns move, and the sheet stays. */
+  readonly moved?: { readonly select?: Selection | undefined; readonly refused?: boolean };
 }
 
 interface Unstored {
@@ -902,21 +909,63 @@ export class SheetDocument {
 
   private readonly running = new Set<Promise<unknown>>();
 
-  /** Runs a command from outside the cells, after what is being typed in one. */
-  async press(command: SheetCommand): Promise<void> {
+  /** Runs a command from outside the cells, after what is being typed in one. `select` is for after moved lines. */
+  press(command: SheetCommand, select?: Selection): Promise<SheetResult | undefined> {
     const { turns } = this;
     void this.enterTyping?.();
-    await this.run(command, { afterEntry: this.turns > turns });
+    const afterEntry = this.turns > turns || this.entering.size > 0;
+    return this.run(command, { afterEntry }, select);
+  }
+
+  private movesLines(command: SheetCommand): command is NonNullable<SheetState["moving"]> {
+    if (command.kind === "insert" || command.kind === "remove") return true;
+    if (command.kind !== "undo" && command.kind !== "redo") return false;
+    return this.commands.some(({ kind }) => kind === "insert" || kind === "remove");
+  }
+  /** Until the lines are where they go, what is typed is held for the cells as they are then. */
+  private async movingLines(
+    command: NonNullable<SheetState["moving"]>,
+    ran: Promise<SheetResult | undefined>,
+    select: Selection | undefined,
+  ) {
+    const { grid } = this.state;
+    if (grid) {
+      const { sheet } = grid;
+      this.comingBack = { sheet, at: grid.active(), steps: [], moved: { select } };
+    }
+    this.update({ moving: command });
+    const result = await ran.catch(() => undefined);
+    const { comingBack: back } = this;
+    if (back?.moved) {
+      const here = this.state.grid?.sheet;
+      const to = result?.ok && result.box ? result.sheet : here;
+      const undone = command.kind === "undo" || command.kind === "redo";
+      const { top: row = 0, left: col = 0 } = (result?.ok && result.box) || {};
+      if (undone && to !== undefined && to !== here)
+        this.comingBack = { ...back, sheet: to, at: { row, col } };
+      else if (back.sheet === here)
+        this.comingBack = { ...back, moved: { select, refused: !result?.ok } };
+      else this.comingBack = undefined;
+    }
+    this.update({ moving: undefined });
+    const [refused] = result?.ok === false && command.kind !== "insert" ? result.refused : [];
+    if (refused && command.kind !== "remove")
+      this.update({ message: { kind: "refused", ...refused, more: 0 } });
   }
 
   /** Sent to the worker in the same moment, which carries out everything in the order it was asked for. */
-  run(command: SheetCommand, how: EditHow = {}): Promise<SheetResult | undefined> {
+  run(
+    command: SheetCommand,
+    how: EditHow = {},
+    select?: Selection,
+  ): Promise<SheetResult | undefined> {
     const parting = this.parting && command.kind === "enter";
     if (!this.state.editable && !parting) return Promise.resolve(undefined);
     // The same can be entered twice in a row, so each entry is known by a name.
     const id = command.kind === "enter" ? this.newId() : undefined;
     const run = this.runNow(command, how, ++this.turns, id);
     this.running.add(run);
+    if (this.movesLines(command)) void this.movingLines(command, run, select);
     if (command.kind === "enter" && id !== undefined) {
       this.entering.set(id, command);
       this.noteTyping();

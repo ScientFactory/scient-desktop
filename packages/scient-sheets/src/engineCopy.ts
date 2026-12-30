@@ -3,7 +3,8 @@ import { strToU8, zipSync } from "fflate";
 
 import type { CellValue } from "./choices.ts";
 import { Dependents, type FormulaNode, nodeKey } from "./dependents.ts";
-import { formulaUses, shiftFormula, spansSheets } from "./formulas.ts";
+import { formulaUses, spansSheets } from "./formulas.ts";
+import { shiftFormula } from "./lines.ts";
 import { workbookNames } from "./names.ts";
 import type { WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, cellName, inBox, parseBox } from "./refs.ts";
@@ -166,7 +167,10 @@ function cellsOf({ box }: KnownFormula, sheet: FileSheet): [string, CellPoint][]
 const asksToCalculate = (book: string): boolean =>
   /<(?:\w+:)?calcPr[^>]*\sfullCalcOnLoad\s*=\s*["'](?:1|true)["']/.test(book);
 
-function readNodes(source: WorkbookPackage, sheets: readonly FileSheet[]): Map<string, Node> {
+export function readNodes(
+  source: WorkbookPackage,
+  sheets: readonly FileSheet[],
+): Map<string, Node> {
   const lookup = workbookNames(source);
   const nodes = new Map<string, Node>();
   const recalculated = asksToCalculate(source.text(source.workbookPart));

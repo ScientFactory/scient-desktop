@@ -416,11 +416,12 @@ function SpreadsheetGrid(props: {
     let chartHeight = layout.chartHeight;
     // SCIENT-FORK:START
     let editedCell: CellRange | undefined;
+    let latest = layout;
     let used = layout.used;
     let stale = false; // The cells changed since they were painted.
     // SCIENT-FORK:END
     const sheet = info.activeSheet;
-    const frozen = { rows: info.frozenRows, cols: info.frozenCols };
+    let frozen = { rows: info.frozenRows, cols: info.frozenCols }; // SCIENT-FORK: rows can be added to them
     const headers = { width: 44, height: headerHeight };
     let painted: Painted | undefined;
     let grid: ReturnType<typeof shiftGrid> | undefined;
@@ -452,11 +453,34 @@ function SpreadsheetGrid(props: {
     let readController: AbortController | undefined;
     let revealController: AbortController | undefined;
     const painting = new Set<() => void>(); // SCIENT-FORK: told each time the cells are drawn
-    const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
+    const at = (cell: CellAddr) => selectCell(cell, latest.merges, latest.hidden);
     // SCIENT-FORK: a quote's cells (initialSelection) win over the cell they start at.
     let selection = initialSelection ?? at(initialCell ?? { row: 0, col: 0 });
-    const range = () => coverMerges(normalizeRange(selection), layout.merges);
-    const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
+    // SCIENT-FORK:START — a whole row or column stays that, whatever merged cells reach into it, as in Excel.
+    const range = () => {
+      const { row, col } = selection.focus;
+      const { anchor } = selection;
+      const whole =
+        (anchor.col === lastCell.col && col === 0) || (anchor.row === lastCell.row && row === 0);
+      const plain = normalizeRange(selection);
+      return whole ? plain : coverMerges(plain, latest.merges);
+    };
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — the grid holds whole rows and columns from their far end. The active cell is the first in view.
+    const first = (spans: SheetLayout["hidden"]["rows"]) => (hiddenSpan(0, spans)?.end ?? -1) + 1;
+    const origin = (): CellAddr => {
+      const { anchor, focus } = selection;
+      return {
+        row:
+          anchor.row === lastCell.row && focus.row === 0 ? first(latest.hidden.rows) : anchor.row,
+        col:
+          anchor.col === lastCell.col && focus.col === 0
+            ? first(latest.hidden.columns)
+            : anchor.col,
+      };
+    };
+    // SCIENT-FORK:END
+    const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, latest.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
       raf = requestAnimationFrame(() => {
@@ -624,7 +648,7 @@ function SpreadsheetGrid(props: {
         });
       if (!grid) return;
       for (const tell of painting) tell(); // SCIENT-FORK
-      const anchor = selection.anchor;
+      const anchor = origin(); // SCIENT-FORK
       paintSelection(context, {
         grid,
         ratio,
@@ -633,7 +657,7 @@ function SpreadsheetGrid(props: {
         range: range(),
         active: coverMerges(
           { top: anchor.row, left: anchor.col, bottom: anchor.row, right: anchor.col },
-          layout.merges,
+          latest.merges,
         ),
       });
       paintHeaders(context, { grid, ratio, headers, width, height, selected: range() });
@@ -787,7 +811,7 @@ function SpreadsheetGrid(props: {
         return;
       // SCIENT-FORK:START — a new press withdraws Ask in chat; a Mac's Control+click is a
       // right-click, whose menu keeps or replaces the selection itself.
-      if (quote.current && event.ctrlKey && isMacPlatform(navigator.platform)) return;
+      if ((quote.current || editing) && event.ctrlKey && isMacPlatform(navigator.platform)) return;
       quote.current?.(null);
       // SCIENT-FORK:END
       const track = resizeHit(event);
@@ -809,6 +833,18 @@ function SpreadsheetGrid(props: {
       pressed = header || event.shiftKey ? undefined : found.cell;
       if (found.x < 0 && found.y < 0)
         select({ anchor: { row: lastCell.row, col: lastCell.col }, focus: { row: 0, col: 0 } });
+      // SCIENT-FORK:START — Shift goes on from the lines selected before.
+      else if (event.shiftKey && header === "row")
+        select({
+          anchor: { row: origin().row, col: lastCell.col },
+          focus: { row: found.cell.row, col: 0 },
+        });
+      else if (event.shiftKey && header === "column")
+        select({
+          anchor: { row: lastCell.row, col: origin().col },
+          focus: { row: 0, col: found.cell.col },
+        });
+      // SCIENT-FORK:END
       else if (found.x < 0)
         select({
           anchor: { row: found.cell.row, col: lastCell.col },
@@ -842,13 +878,13 @@ function SpreadsheetGrid(props: {
         );
     };
     const followLink = (selected: CellAddr) => {
-      const merge = layout.merges.find((item) => contains(item, selected));
+      const merge = latest.merges.find((item) => contains(item, selected));
       const cell = merge ? { row: merge.top, col: merge.left } : selected;
       // A keyboard selection can be off the painted frame or ahead of its repaint,
       // so fall back to the sheet's metadata.
       const link =
         painted?.frame.hyperlinks.find((item) => contains(item, cell)) ??
-        layout.hyperlinks.find((item) => contains(item, cell));
+        latest.hyperlinks.find((item) => contains(item, cell));
       if (!link) return;
       const url = safeExternalHyperlink(link);
       const safe = url && externalUrl(url);
@@ -1055,7 +1091,7 @@ function SpreadsheetGrid(props: {
         cols: on ? lastCell.col + 1 : Math.max((used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       };
-      const { merges, hidden } = layout;
+      const { merges, hidden } = latest;
       const action = selectionKeyReducer(
         selection,
         event,
@@ -1116,11 +1152,11 @@ function SpreadsheetGrid(props: {
         name: info.sheetNames[sheet] ?? "",
         root,
         headers,
-        active: () => selection.anchor,
+        active: origin,
         range,
         picked: () => {
           const { top, left, bottom, right } = range();
-          const merged = layout.merges.some(
+          const merged = latest.merges.some(
             (one) =>
               one.top === top && one.left === left && one.bottom === bottom && one.right === right,
           );
@@ -1128,7 +1164,7 @@ function SpreadsheetGrid(props: {
         },
         used: () => used,
         rect: (cells) => {
-          const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));
+          const shown = grid && rangeRect(grid, coverMerges(cells, latest.merges));
           return shown
             ? {
                 left: headers.width + shown.x,
@@ -1142,19 +1178,32 @@ function SpreadsheetGrid(props: {
           const found = hit(event);
           return found && found.x >= 0 && found.y >= 0 ? found.cell : undefined;
         },
+        headingAt: (event) => {
+          const found = hit(event);
+          if (!found || found.x < 0 === found.y < 0) return;
+          return found.x < 0
+            ? { axis: "row", at: found.cell.row }
+            : { axis: "column", at: found.cell.col };
+        },
+        asking: () => (quote.current ? offer : undefined),
         select: (next) => {
           select("anchor" in next ? next : at(next));
-          reveal();
+          // Whole rows and columns begin at the edge, which is no reason to scroll there.
+          const { top, left, bottom, right } = range();
+          const whole =
+            (left === 0 && right === lastCell.col) || (top === 0 && bottom === lastCell.row);
+          if (!whole) reveal();
         },
         step: (down, across) => {
+          const active = origin();
           const from = coverMerges(
             {
-              top: selection.anchor.row,
-              left: selection.anchor.col,
-              bottom: selection.anchor.row,
-              right: selection.anchor.col,
+              top: active.row,
+              left: active.col,
+              bottom: active.row,
+              right: active.col,
             },
-            layout.merges,
+            latest.merges,
           );
           const past = (cell: number, by: number, first: number, end: number, last: number) => {
             if (by === 0) return cell;
@@ -1163,7 +1212,7 @@ function SpreadsheetGrid(props: {
           const skip = (
             cell: number,
             by: number,
-            spans: typeof layout.hidden.rows,
+            spans: typeof latest.hidden.rows,
             last: number,
           ) => {
             const span = by === 0 ? undefined : hiddenSpan(cell, spans);
@@ -1171,18 +1220,20 @@ function SpreadsheetGrid(props: {
               ? Math.max(0, Math.min(last, by > 0 ? span.end + 1 : span.start - 1))
               : cell;
           };
-          const row = past(selection.anchor.row, down, from.top, from.bottom, lastCell.row);
-          const col = past(selection.anchor.col, across, from.left, from.right, lastCell.col);
+          const row = past(active.row, down, from.top, from.bottom, lastCell.row);
+          const col = past(active.col, across, from.left, from.right, lastCell.col);
           select(
             at({
-              row: skip(row, down, layout.hidden.rows, lastCell.row),
-              col: skip(col, across, layout.hidden.columns, lastCell.col),
+              row: skip(row, down, latest.hidden.rows, lastCell.row),
+              col: skip(col, across, latest.hidden.columns, lastCell.col),
             }),
           );
           reveal();
         },
         refresh: (next) => {
+          latest = next;
           ({ info, used, chartWidth, chartHeight } = next);
+          frozen = { rows: info.frozenRows, cols: info.frozenCols };
           stale = true;
           requested = "";
           end = undefined;
@@ -1190,7 +1241,7 @@ function SpreadsheetGrid(props: {
           schedule();
         },
         keepEditing: (cell) => {
-          editedCell = coverMerges(cell, layout.merges);
+          editedCell = coverMerges(cell, latest.merges);
           return () => {
             editedCell = undefined;
           };

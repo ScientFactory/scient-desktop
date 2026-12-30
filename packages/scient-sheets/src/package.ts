@@ -2,6 +2,11 @@ import { strFromU8, unzipSync } from "fflate";
 
 import { child, children, rootElement } from "./xml.ts";
 
+export interface Link {
+  readonly target: string;
+  readonly type: string;
+}
+
 /** A workbook file's parts by name, and where its sheets are. */
 export interface WorkbookPackage {
   readonly parts: ReadonlyMap<string, Uint8Array>;
@@ -12,6 +17,8 @@ export interface WorkbookPackage {
   readonly text: (part: string) => string;
   /** The parts this one links to, by the end of the link's type: "/table". */
   readonly linked: (part: string, type: string) => readonly string[];
+  /** Every link of this part to another one. */
+  readonly links: (part: string) => readonly Link[];
 }
 
 export function openPackage(bytes: Uint8Array): WorkbookPackage {
@@ -31,7 +38,7 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
     const slash = part.lastIndexOf("/");
     const folder = part.slice(0, slash + 1);
     const name = `${folder}_rels/${part.slice(slash + 1)}.rels`;
-    return parts.has(name) ? relationships(text(name), folder) : new Map<string, never>();
+    return parts.has(name) ? relationships(text(name), folder) : new Map<string, Link>();
   };
   const links = linksOf(workbookPart);
   const list = child(source, root, "sheets");
@@ -50,6 +57,7 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
     workbookPart,
     date1904: date1904 === "1" || date1904 === "true",
     text,
+    links: (part) => [...linksOf(part).values()],
     linked: (part, type) =>
       [...linksOf(part).values()].flatMap((link) =>
         link.type.endsWith(type) && parts.has(link.target) ? [link.target] : [],
@@ -57,12 +65,9 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
   };
 }
 
-function relationships(
-  source: string,
-  folder: string,
-): Map<string, { readonly target: string; readonly type: string }> {
+function relationships(source: string, folder: string): Map<string, Link> {
   const root = rootElement(source);
-  const links = new Map<string, { target: string; type: string }>();
+  const links = new Map<string, Link>();
   for (const { attributes } of children(source, root.contentStart, root.contentEnd)) {
     const target = attributes.get("Target") ?? "";
     if (attributes.get("TargetMode") === "External") continue;

@@ -35,7 +35,7 @@ const unknown = new Set(
 const checked = new Set([
   ...unknown,
   ...(
-    "AGGREGATE AVERAGEIF AVERAGEIFS COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "AGGREGATE AVERAGEIF AVERAGEIFS CELL COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
     "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LET LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
     "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT TEXTJOIN VALUE VLOOKUP XLOOKUP XMATCH"
   ).split(" "),
@@ -108,6 +108,9 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
   switch (name) {
     case "AGGREGATE":
       return !args.slice(2, 3).every((one) => ofEach(one, cells));
+    // It knows only some of what this can tell.
+    case "CELL":
+      return result.kind === "error";
     case "COLUMNS":
     case "ROWS":
       return (

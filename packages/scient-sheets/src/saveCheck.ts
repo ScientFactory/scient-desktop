@@ -1,5 +1,6 @@
 import type { CellValue } from "./choices.ts";
-import { type FormulaUses, formulaUses, type NameLookup, shiftFormula } from "./formulas.ts";
+import { type FormulaUses, formulaUses, type NameLookup } from "./formulas.ts";
+import { shiftFormula } from "./lines.ts";
 import { workbookNames } from "./names.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
 import { type CellBox, type CellPoint, columnName, inBox, parseBox, parseCell } from "./refs.ts";
@@ -25,6 +26,8 @@ export function checkSaved(
   written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
   /** Formulas left without a result, for Excel to work out. */
   waiting: ReadonlyMap<number, ReadonlySet<string>> = new Map(),
+  /** Cells that get a result because the file has none for them, as Sheet!A1. */
+  fresh: ReadonlySet<string> = new Set(),
 ): SaveProblem[] {
   const problems: SaveProblem[] = [];
   const report = (part: string, what: string) => {
@@ -105,7 +108,8 @@ export function checkSaved(
     [...written].map(([index, cells]) => [before.sheets[index]?.name ?? "", [...cells.keys()]]),
   );
   for (const { sheet, at } of unexplained(results, sheets))
-    report(sheet, `${at} has another result, though nothing it uses was edited`);
+    if (!fresh.has(`${sheet}!${at}`))
+      report(sheet, `${at} has another result, though nothing it uses was edited`);
   return problems;
 }
 

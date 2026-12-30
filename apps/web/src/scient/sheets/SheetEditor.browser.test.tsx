@@ -449,3 +449,45 @@ it("goes on where it was left once another file was shown", async () => {
   await until(() => expect(editing!.snapshot()).toMatchObject({ dirty: false, canRedo: true }));
   URL.revokeObjectURL(src);
 });
+
+it("adds rows from a heading's menu, takes what is typed meanwhile, and undoes it", async () => {
+  await using sheet = await openSheet();
+  const { root, grid } = sheet;
+  const cell = (name: string) => root.querySelector(`[role="gridcell"][aria-label="${name}"]`);
+  const item = (name: string) =>
+    until(() => {
+      const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      const found = items.find((one) => one.textContent === name);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+  const heading = (row: number) => {
+    const { left, top } = root.getBoundingClientRect();
+    const { top: y, height } = grid.rect({ top: row, left: 0, bottom: row, right: 0 })!;
+    return { clientX: left + 10, clientY: top + y + height / 2, bubbles: true, cancelable: true };
+  };
+  const press = (row: number, shiftKey = false) => {
+    const init = { ...heading(row), shiftKey, pointerId: 1 };
+    root.dispatchEvent(new PointerEvent("pointerdown", init));
+    root.dispatchEvent(new PointerEvent("pointerup", init));
+  };
+  const menu = (row: number) =>
+    root.dispatchEvent(new MouseEvent("contextmenu", { ...heading(row), button: 2 }));
+
+  press(2);
+  expect(grid.active()).toEqual({ row: 2, col: 0 });
+  press(3, true);
+  menu(3);
+  (await item("Insert 2 rows below")).click();
+  await userEvent.keyboard("new{Tab}5{Enter}");
+  await until(() => expect(cell("A5")?.textContent).toBe("new"));
+  await until(() => expect(cell("B5")?.textContent).toBe("5"));
+  expect(cell("A4")?.textContent).toBe("401");
+  expect(cell("A7")?.textContent).toBe("501");
+
+  menu(6);
+  (await item("Delete row")).click();
+  await until(() => expect(cell("A7")?.textContent).toBe("601"));
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await until(() => expect(cell("A7")?.textContent).toBe("501"));
+});

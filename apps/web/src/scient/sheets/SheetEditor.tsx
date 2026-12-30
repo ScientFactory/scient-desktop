@@ -3,6 +3,9 @@ import {
   boxName,
   type CellBox,
   type CellPoint,
+  lastCol,
+  lastRow,
+  type LineChange,
   parseDelimited,
   referenceSpot,
   referenceTo,
@@ -24,9 +27,11 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "~/components/ui/button";
+import { Spinner } from "~/components/ui/spinner";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { readLocalApi } from "~/localApi";
 import { registerShortcutClaim } from "~/scient/keyboard/ownership";
 
 import { type Clip, pasted } from "./sheetClipboard";
@@ -306,16 +311,21 @@ function CellEditor(props: {
   const told = useEffectEvent(async (ran: Promise<SheetResult | undefined>, cell?: CellPoint) => {
     const result = await ran;
     if (result && !result.ok) {
+      // With no reason of its own, it was only left out after something else that was refused.
       const [first] = result.refused;
-      setRefused({
-        at: cell ?? grid.active(),
-        reason: first ? [first.cell, first.reason].filter(Boolean).join(": ") : "",
-      });
+      if (first)
+        setRefused({
+          at: cell ?? grid.active(),
+          reason: [first.cell, first.reason].filter(Boolean).join(": "),
+        });
     } else setRefused(undefined);
     return result;
   });
   const run = useEffectEvent((command: SheetCommand) =>
-    told(editing.run(command), "at" in command ? command.at : undefined),
+    told(
+      editing.run(command),
+      "at" in command && typeof command.at === "object" ? command.at : undefined,
+    ),
   );
   /** Gives what was refused back to its cell. */
   const entered = useEffectEvent(async (at: CellPoint, text: string, ran: Entering) => {
@@ -423,12 +433,7 @@ function CellEditor(props: {
     }
     return true;
   });
-  const choose = useEffectEvent((box: CellBox) =>
-    grid.select({
-      anchor: { row: box.top, col: box.left },
-      focus: { row: box.bottom, col: box.right },
-    }),
-  );
+  const choose = useEffectEvent((box: CellBox) => grid.select(selectionOf(box)));
   const paste = useEffectEvent(async (clip: Clip) => {
     const range = grid.range();
     const ran = editing.paste(clip, (text, copied) => pasting(sheet, range, text, copied));
@@ -437,6 +442,140 @@ function CellEditor(props: {
     const stayed = boxName(grid.range()) === boxName(range) && !input.current?.value;
     if (result?.ok && result.box && stayed) choose(result.box);
   });
+  /** Adds or deletes rows or columns. Those added are selected then, so that typing goes into them. */
+  const move = useEffectEvent((command: LineChange) => {
+    const { kind, axis, at } = command;
+    const range = grid.range();
+    const by = at - (axis === "row" ? range.top : range.left);
+    home.current = undefined;
+    const select = selectionOf(
+      axis === "row"
+        ? { ...range, top: range.top + by, bottom: range.bottom + by }
+        : { ...range, left: range.left + by, right: range.right + by },
+    );
+    void told(editing.press(command, kind === "insert" && by > 0 ? select : undefined));
+  });
+  const lineItems = (range: CellBox) => {
+    const lines = wholeLines(range);
+    if (lines === "all") return [];
+    const rows = range.bottom - range.top + 1;
+    const columns = range.right - range.left + 1;
+    const change = (kind: LineChange["kind"], axis: LineChange["axis"], after = false) => {
+      const [first, count] = axis === "row" ? [range.top, rows] : [range.left, columns];
+      return () => move({ kind, sheet, axis, at: after ? first + count : first, count });
+    };
+    const rowItems = [
+      {
+        id: "rows-above",
+        label: gt`${plural({ rows }, { one: part`Insert row above`, other: part`Insert ${{ rows }} rows above` })}`,
+        run: change("insert", "row"),
+      },
+      {
+        id: "rows-below",
+        label: gt`${plural({ rows }, { one: part`Insert row below`, other: part`Insert ${{ rows }} rows below` })}`,
+        run: change("insert", "row", true),
+      },
+    ];
+    const columnItems = [
+      {
+        id: "columns-before",
+        label: gt`${plural({ columns }, { one: part`Insert column to the left`, other: part`Insert ${{ columns }} columns to the left` })}`,
+        run: change("insert", "column"),
+      },
+      {
+        id: "columns-after",
+        label: gt`${plural({ columns }, { one: part`Insert column to the right`, other: part`Insert ${{ columns }} columns to the right` })}`,
+        run: change("insert", "column", true),
+      },
+    ];
+    const deleteRows = {
+      id: "rows-delete",
+      label: gt`${plural({ rows }, { one: part`Delete row`, other: part`Delete ${{ rows }} rows` })}`,
+      run: change("remove", "row"),
+    };
+    const deleteColumns = {
+      id: "columns-delete",
+      label: gt`${plural({ columns }, { one: part`Delete column`, other: part`Delete ${{ columns }} columns` })}`,
+      run: change("remove", "column"),
+    };
+    const inserts = [
+      ...(lines === "column" ? [] : rowItems),
+      ...(lines === "row" ? [] : columnItems),
+    ];
+    const deletes = [
+      ...(lines === "column" ? [] : [deleteRows]),
+      ...(lines === "row" ? [] : [deleteColumns]),
+    ];
+    return [inserts, deletes].flatMap((group) =>
+      group.map((item, index) => ({ ...item, separatorBefore: index === 0 })),
+    );
+  };
+  /** What a right-click offers for the selected cells. */
+  const offered = useEffectEvent(async (event: MouseEvent) => {
+    const field = input.current;
+    const pointed = event.button === 2 || event.ctrlKey;
+    // The text in a cell has the menu of any other text.
+    if (
+      typing ||
+      (pointed && event.target instanceof Node && layer.current?.contains(event.target))
+    )
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (state.moving) return;
+    if (pointed) {
+      const heading = grid.headingAt(event);
+      const cell = grid.cellAt(event);
+      const range = grid.range();
+      const lines = wholeLines(range);
+      if (heading) {
+        const { axis, at } = heading;
+        const { top: first, bottom: last } = axis === "row" ? range : turned(range);
+        if (lines !== axis || at < first || at > last)
+          grid.select(
+            selectionOf(
+              axis === "row"
+                ? { top: at, left: 0, bottom: at, right: lastCol }
+                : { top: 0, left: at, bottom: lastRow, right: at },
+            ),
+          );
+      } else if (!cell) return;
+      else if (!touching(boxOf(cell), range)) grid.select(cell);
+    }
+    const range = grid.range();
+    const place = grid.rect(boxOf(grid.active()));
+    const { left, top } = root.getBoundingClientRect();
+    const position = pointed
+      ? { x: event.clientX, y: event.clientY }
+      : { x: left + (place?.left ?? 0), y: top + (place?.top ?? 0) + (place?.height ?? 0) };
+    const ask = grid.asking();
+    const items = [
+      ...(ask ? [{ id: "ask", label: gt`Ask in chat`, run: () => ask(event.clientX) }] : []),
+      ...lineItems(range),
+    ];
+    const id = await readLocalApi()?.contextMenu.show(
+      items.map(({ run: _run, ...item }) => item),
+      position,
+      pointed ? "mouse" : "keyboard",
+    );
+    field?.focus({ preventScroll: true });
+    items.find((item) => item.id === id)?.run();
+  });
+  /** The key that adds or deletes the selected rows or columns, as in Excel. */
+  const lineKey = useEffectEvent((event: KeyboardEvent): LineChange | undefined => {
+    if (typing || event.altKey || !(event.ctrlKey || event.metaKey)) return undefined;
+    const keys = resolveEventKeys(event);
+    const insert = keys.has("+") || (event.shiftKey && keys.has("="));
+    if (!insert && !(keys.has("-") && !event.shiftKey)) return undefined;
+    const range = grid.range();
+    const axis = wholeLines(range);
+    if (axis !== "row" && axis !== "column") return undefined;
+    const { top: at, bottom: last } = axis === "row" ? range : turned(range);
+    return { kind: insert ? "insert" : "remove", sheet, axis, at, count: last - at + 1 };
+  });
+  const claimed = useEffectEvent(
+    (event: KeyboardEvent) => forLater(event) || lineKey(event) !== undefined,
+  );
   const fillDown = useEffectEvent(() => {
     const range = grid.range();
     const one = range.top === range.bottom;
@@ -470,6 +609,12 @@ function CellEditor(props: {
       return;
     }
     if (forLater(event)) return done();
+    const lines = lineKey(event);
+    if (lines) {
+      done();
+      if (!event.repeat) move(lines);
+      return;
+    }
     if (!typing && field === bar.current) {
       // Until the workbook has answered, a key here must not do what it does while the cells have the focus.
       if (event.key === "Tab") return;
@@ -556,6 +701,12 @@ function CellEditor(props: {
   });
 
   const press = useEffectEvent((event: PointerEvent) => {
+    if (state.moving) {
+      // The cells are about to be others than those on show.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.target instanceof Node && layer.current?.contains(event.target)) return;
     editing.goingBack(undefined);
     follow();
@@ -595,21 +746,33 @@ function CellEditor(props: {
     if (text !== (typing.how === "over" ? "" : typing.was)) void editing.enterLeft(entry);
   });
 
-  const arrive = useEffectEvent(({ at, entered: first, steps }: ComingBack) => {
-    grid.select(at);
+  const type = useEffectEvent((at: CellPoint, text: string) => {
+    begin({ sheet, at, how: "over" }, text);
+    editing.typed({ kind: "enter", sheet, at, text });
+  });
+  const arrive = useEffectEvent(({ at, entered: first, steps, moved }: ComingBack) => {
+    const held = input.current?.value ?? "";
+    if (moved?.refused) {
+      // It was meant for other cells. The first of it is there to go on with, over nothing yet.
+      const text = steps.find((one) => one.text)?.text ?? held;
+      if (text) type(grid.active(), text);
+      return;
+    }
+    if (!moved) grid.select(at);
+    else if (moved.select) grid.select(moved.select);
     if (first) void entered(at, first.text, first.ran);
     for (const { text, down, across } of steps) {
       const here = grid.active();
-      if (down === 0 && across === 0 && text !== undefined) {
-        begin({ sheet, at: here, how: "over" }, text);
-        editing.typed({ kind: "enter", sheet, at: here, text });
-      } else if (text !== undefined) void enter(here, text);
+      if (down === 0 && across === 0 && text !== undefined) type(here, text);
+      else if (text !== undefined) void enter(here, text);
       grid.step(down, across);
     }
-    input.current?.focus({ preventScroll: true });
+    if (moved && held) type(grid.active(), held);
+    if (!moved || steps.length > 0) input.current?.focus({ preventScroll: true });
   });
   const goOn = useEffectEvent(() => {
     const { aside, comingBack } = editing;
+    if (state.moving) return;
     editing.goingBack(undefined);
     if (comingBack?.sheet === sheet) return arrive(comingBack);
     if (!aside || !typing) return;
@@ -623,6 +786,14 @@ function CellEditor(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- goes on with the formula that was being written on another sheet
   useEffect(() => goOn(), []);
+  const landed = useEffectEvent(() => {
+    const { comingBack } = editing;
+    if (state.moving || !comingBack?.moved || comingBack.sheet !== sheet) return;
+    editing.goingBack(undefined);
+    arrive(comingBack);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/exhaustive-effect-dependencies -- once the workbook has moved its rows or columns, gives the cells what was typed meanwhile
+  useEffect(() => landed(), [state.moving]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the grid's own element, before the grid's native listeners, and places the editor each time the grid paints
   useEffect(() => {
@@ -632,21 +803,26 @@ function CellEditor(props: {
     const onKey = (event: KeyboardEvent) => key(event);
     const onPress = (event: PointerEvent) => press(event);
     const onTwice = (event: MouseEvent) => twice(event);
+    const onMenu = (event: MouseEvent) => void offered(event);
     root.addEventListener("keydown", onKey, { capture: true });
     slot?.addEventListener("keydown", onKey, { capture: true });
     root.addEventListener("pointerdown", onPress, { capture: true });
     root.addEventListener("dblclick", onTwice);
+    root.addEventListener("contextmenu", onMenu, { capture: true });
     root.addEventListener("focus", focus);
     if (root.ownerDocument.activeElement === root) focus();
     const unwatch = grid.watch(() => place());
     const release = editing.onEnterTyping(() => commit());
-    const claims = [root, slot].map((host) => host && registerShortcutClaim(host, forLater));
+    const claims = [root, slot].map(
+      (host) => host && registerShortcutClaim(host, (event) => claimed(event)),
+    );
     return () => {
       for (const drop of claims) drop?.();
       root.removeEventListener("keydown", onKey, { capture: true });
       slot?.removeEventListener("keydown", onKey, { capture: true });
       root.removeEventListener("pointerdown", onPress, { capture: true });
       root.removeEventListener("dblclick", onTwice);
+      root.removeEventListener("contextmenu", onMenu, { capture: true });
       root.removeEventListener("focus", focus);
       unwatch();
       release();
@@ -770,7 +946,7 @@ function CellEditor(props: {
             refused && typing && "border-destructive",
           )}
           onCompositionStart={() => {
-            if (!typing) begin({ sheet, at: grid.active(), how: "over" });
+            if (!typing && !editing.comingBack) begin({ sheet, at: grid.active(), how: "over" });
           }}
           onInput={(event) => {
             took(event.currentTarget);
@@ -804,6 +980,18 @@ function CellEditor(props: {
                   ))}
               </MenuPopup>
             </Menu>
+          </div>
+        ) : null}
+        {state.moving ? (
+          <div className="absolute inset-x-0 top-2 flex justify-center">
+            {/* A small workbook is done before this would show. */}
+            <div
+              role="status"
+              className="flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md transition-opacity delay-400 starting:opacity-0"
+            >
+              <Spinner className="size-3" />
+              {moving(state.moving, gt)}
+            </div>
           </div>
         ) : null}
         {refused || notes ? (
@@ -897,7 +1085,13 @@ function Note(props: {
   );
 }
 
-/** Leaves the cursor alone in the field that has this text already. */
+function moving(command: NonNullable<SheetState["moving"]>, gt: ReturnType<typeof useGT>): string {
+  if (!("axis" in command)) return command.kind === "undo" ? gt`Undoing…` : gt`Redoing…`;
+  if (command.axis === "row")
+    return command.kind === "insert" ? gt`Inserting rows…` : gt`Deleting rows…`;
+  return command.kind === "insert" ? gt`Inserting columns…` : gt`Deleting columns…`;
+}
+
 /** Bold, italic, underline and find, which there are none of yet. In a sheet they must not do something else either. */
 function forLater(event: KeyboardEvent): boolean {
   const command = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
@@ -906,6 +1100,7 @@ function forLater(event: KeyboardEvent): boolean {
   return ["b", "i", "u", "f"].some((key) => keys.has(key));
 }
 
+/** Leaves the cursor alone in the field that has this text already. */
 function write(field: HTMLTextAreaElement | null, text: string) {
   if (!field) return;
   // A formula reads from the left, also when the first letters in it are a Hebrew sheet's.
@@ -928,6 +1123,30 @@ const around = (a: CellBox, b: CellBox): CellBox => ({
   left: Math.min(a.left, b.left),
   bottom: Math.max(a.bottom, b.bottom),
   right: Math.max(a.right, b.right),
+});
+
+/** Whether these are whole rows, whole columns or the whole sheet. */
+function wholeLines({ top, left, bottom, right }: CellBox): "row" | "column" | "all" | undefined {
+  const rows = left === 0 && right === lastCol;
+  const columns = top === 0 && bottom === lastRow;
+  if (rows && columns) return "all";
+  return rows ? "row" : columns ? "column" : undefined;
+}
+/** Selects these cells from the first one. The grid holds whole rows and columns from their far end. */
+function selectionOf(box: CellBox) {
+  const rows = box.left === 0 && box.right === lastCol;
+  const columns = box.top === 0 && box.bottom === lastRow;
+  return {
+    anchor: { row: columns ? lastRow : box.top, col: rows ? lastCol : box.left },
+    focus: { row: columns ? 0 : box.bottom, col: rows ? 0 : box.right },
+  };
+}
+/** The columns in place of the rows. */
+const turned = ({ top, left, bottom, right }: CellBox): CellBox => ({
+  top: left,
+  left: top,
+  bottom: right,
+  right: bottom,
 });
 
 const touching = (a: CellBox, b: CellBox) =>

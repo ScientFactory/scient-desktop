@@ -1,3 +1,4 @@
+import type { SheetBook } from "./book.ts";
 import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
@@ -7,12 +8,12 @@ import { type KeptCommand, placeOf, replay, sinceSaved, standing } from "./repla
 import { pointKey, pointOf } from "./results.ts";
 import {
   type Captured,
+  type CellCommand,
   type CellState,
   type Look,
   type PutCell,
   type Refusal,
   sameContent,
-  type SheetCommand,
   type SheetContents,
   type SheetSession,
 } from "./session.ts";
@@ -55,27 +56,31 @@ interface Place {
 /**
  * Takes edits that are not in the file yet to a newer version of that file. Nothing is read again: each cell gets the
  * very value it had, and only where its sheet, row and column are still the same ones. If any cell has no such place,
- * none is written. `before` and `after` are fresh sessions of the version the edits were made on.
+ * none is written. `before` and `after` are freshly opened from the version the edits were made on.
  */
 export function carry(
   commands: readonly KeptCommand[],
   saved: number,
   books: {
-    readonly before: SheetSession;
-    readonly after: SheetSession;
-    readonly now: SheetSession;
+    readonly before: SheetBook;
+    readonly after: SheetBook;
+    readonly now: SheetBook;
   },
 ): Carried {
-  const { before, after, now } = books;
-  if (replay(before, commands.slice(0, saved), saved).left.length > 0) {
-    // What the file had when these were made is not known, so nothing tells what they changed.
-    const cells = sinceSaved(commands, saved).map((command) => {
+  const known = replay(books.before, commands.slice(0, saved), saved).left.length === 0;
+  const before = books.before.session;
+  const since = sinceSaved(commands, saved);
+  // What the file had when these were made is not known, so nothing tells what they changed. Or they moved rows or
+  // columns, and which lines of the changed file these are is not sure.
+  if (!known || since.some(({ kind }) => kind === "insert" || kind === "remove")) {
+    const cells = since.map((command) => {
       const title = "sheet" in command ? before.sheets[command.sheet]?.name : undefined;
       return `${title ?? ""}!${placeOf(command)}`;
     });
     return { ok: false, refused: [], cells: [...new Set(cells)], changed: [] };
   }
-  const { refused, left } = replay(after, commands);
+  const { refused, left } = replay(books.after, commands);
+  const [after, now] = [books.after.session, books.now.session];
   const missing = new Set(left);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
@@ -90,7 +95,7 @@ export function carry(
   const causes = new Set<string>();
   const clashes: string[] = [];
   const titles: string[] = [];
-  const planned: { readonly from: number; readonly command: SheetCommand }[] = [];
+  const planned: { readonly from: number; readonly command: CellCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
     const title = before.sheets[from]?.name ?? "";
@@ -149,14 +154,14 @@ export function carry(
 
   const ran: KeptCommand[] = [];
   for (const { from, command } of planned) {
-    const result = now.run(command);
+    const result = books.now.run(command);
     if (!result.ok) {
-      for (const _ of ran) now.run({ kind: "undo" });
+      for (const _ of ran) books.now.run({ kind: "undo" });
       const title = before.sheets[from]?.name ?? "";
       const cells = result.refused.map((one) => `${title}!${one.cell}`);
       return { ok: false, refused, cells, changed: [] };
     }
-    if (result.box) ran.push({ ...command, outcome: now.outcome });
+    if (result.box) ran.push({ ...command, outcome: books.now.outcome });
   }
   return { ok: true, refused, commands: ran, clashes, titles };
 }

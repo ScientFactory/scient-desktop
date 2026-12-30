@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
-import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
+import { parseBox, parseCell, regionFromLocale, SheetBook, type SheetCommand } from "./index.ts";
 import { type KeptCommand, placeOf, replay, unsavedAfter } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
@@ -24,7 +24,7 @@ const book = (amount: number, limit = "120") =>
     Other: `<sheetData><row r="1">${textCell("A1", "x")}</row></sheetData>`,
   });
 const open = (bytes: Uint8Array) =>
-  new SheetSession(openWorkbook, bytes, { region: regionFromLocale("en-US"), year: 2026 });
+  new SheetBook(openWorkbook, bytes, { region: regionFromLocale("en-US"), year: 2026 });
 const at = (name: string) => parseCell(name) ?? { row: 0, col: 0 };
 const enter = (cell: string, text: string): SheetCommand => ({
   kind: "enter",
@@ -52,13 +52,13 @@ describe("edits kept from an earlier window", () => {
     const again = open(book(30));
     expect(replay(again, commands)).toMatchObject({ ran: commands, left: [], refused: [] });
     for (const one of [session, again]) {
-      expect(one.editText(0, at("A3"))).toBe("00013");
-      expect(one.editText(0, at("B3"))).toBe("9");
+      expect(one.session.editText(0, at("A3"))).toBe("00013");
+      expect(one.session.editText(0, at("B3"))).toBe("9");
     }
     expect(again.save()).toEqual(session.save());
     again.run({ kind: "undo" });
     again.run({ kind: "undo" });
-    expect(again.editText(0, at("A3"))).toBe("");
+    expect(again.session.editText(0, at("A3"))).toBe("");
     expect(again.edited).toBe(false);
   });
 
@@ -71,8 +71,8 @@ describe("edits kept from an earlier window", () => {
   };
   const undo: SheetCommand = { kind: "undo" };
   const redo: SheetCommand = { kind: "redo" };
-  const texts = (session: SheetSession, ...cells: string[]) =>
-    cells.map((cell) => session.editText(0, at(cell)));
+  const texts = (session: SheetBook, ...cells: string[]) =>
+    cells.map((cell) => session.session.editText(0, at(cell)));
 
   it("leave out what comes to something else now, with its undo and what was made from it", () => {
     const copy = (from: string, to: string): SheetCommand => {
@@ -154,12 +154,16 @@ describe("edits kept from an earlier window", () => {
     const other = { ...second("E1", "90"), outcome: "then" };
     const session = chart();
     const { ran } = replay(session, [second("B1", "8"), second("A1", "7"), undo, other, undo]);
-    expect(session.editText(1, at("B1"))).toBe("8");
+    expect(session.session.editText(1, at("B1"))).toBe("8");
     expect(session.canRedo).toBe(true);
     const again = chart();
     expect(replay(again, ran).left).toEqual([]);
     again.run(redo);
-    expect(["A1", "B1", "E1"].map((cell) => again.editText(1, at(cell)))).toEqual(["", "8", ""]);
+    expect(["A1", "B1", "E1"].map((cell) => again.session.editText(1, at(cell)))).toEqual([
+      "",
+      "8",
+      "",
+    ]);
     // So many cells are only known until something is done to them. That was so for the worker, too.
     const many: KeptCommand = {
       kind: "copy",
