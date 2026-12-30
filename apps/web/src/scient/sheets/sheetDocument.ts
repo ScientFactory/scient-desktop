@@ -12,6 +12,7 @@ import {
   type SheetNote,
   type SheetResult,
   standing,
+  unknownOutcome,
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
@@ -572,7 +573,10 @@ export class SheetDocument {
       if (!unsaved || resolve === "discard") {
         this.before = namesOf(state, this.before);
         await this.drop();
+        const never = firstOf(found.commands.flatMap(({ refused }) => refused ?? []));
         if (this.leftover) this.update({ message: { kind: "leftover" } });
+        else if (never && resolve !== "discard")
+          this.update({ message: { kind: "refused", ...never } });
         if (this.filled) return;
         // Let go of with the edits it came after.
         if (resolve === "discard") typed = undefined;
@@ -589,7 +593,9 @@ export class SheetDocument {
   /** The stored edits with what was still being typed after them, as if it had been entered. */
   private async withTyped(draft: SheetDraft, { count, entries }: TypingNote): Promise<SheetDraft> {
     const has = new Set(
-      draft.commands.slice(count).map(({ outcome: _, ...one }) => JSON.stringify(one)),
+      draft.commands
+        .slice(count)
+        .map(({ outcome: _, refused: _refused, ...one }) => JSON.stringify(one)),
     );
     const commands = [...draft.commands];
     for (const entry of entries)
@@ -782,7 +788,7 @@ export class SheetDocument {
     if (known && command.kind === "undo" && !this.state.canUndo) return undefined;
     if (known && command.kind === "redo" && !this.state.canRedo) return undefined;
     let failure: string | undefined;
-    const before = this.engine ? undefined : Promise.allSettled(this.running);
+    const before = [...this.running];
     const reply = await this.engine?.call("edit", { command, ...how }).catch((cause: unknown) => {
       failure = textOf(cause);
     });
@@ -790,14 +796,16 @@ export class SheetDocument {
       if (!this.closed)
         return { ok: false, refused: [{ cell: "", reason: failure ?? "" }], count: 1 };
       // The file was left with something still being typed: it is there when the file is opened again.
-      await before;
-      this.keep(command);
+      await Promise.allSettled(before);
+      // The worker had the cells that it pastes. They can be others now.
+      this.keep(how.pastes === undefined ? command : { ...command, outcome: unknownOutcome });
       return undefined;
     }
     const { result, outcome, layout, canUndo, canRedo } = reply;
     if (!result.ok) {
-      // Nobody is there to be told. With an outcome that it cannot have, it is refused again on opening the file.
-      if (this.closed && result.refused.length > 0) this.keep({ ...command, outcome: "" });
+      // Nobody is there to be told, until the file is opened again.
+      const [refused] = result.refused;
+      if (this.closed && refused) this.keep({ ...command, refused });
       return result;
     }
     const done = reply.command;
@@ -830,12 +838,30 @@ export class SheetDocument {
     });
   }
 
-  /** A row or column the grid gave another size. */
-  readonly sized = (command: SheetCommand | undefined) => {
-    if (!command || !this.state.editable) return;
-    this.keep(command);
-    this.update({ canUndo: true, canRedo: false });
-  };
+  /** Gives a row or column another size. That is a step like any other, also once the sheet or the file is left. */
+  resize(to: SheetMethods["resize"]["input"]): Promise<SheetMethods["resize"]["output"]> {
+    if (!this.engine) return Promise.reject(new Error("The workbook is closed"));
+    const sized = this.engine.call("resize", to);
+    const run = this.sizing(to, sized);
+    this.running.add(run);
+    void run.finally(() => this.running.delete(run));
+    return sized;
+  }
+  private async sizing(
+    { sheet, axis, index }: SheetMethods["resize"]["input"],
+    sized: Promise<SheetMethods["resize"]["output"]>,
+  ): Promise<void> {
+    if (!this.state.editable) return;
+    const before = [...this.running];
+    const reply = await sized.catch(() => undefined);
+    if (reply?.command) this.keep(reply.command);
+    // An undo that was asked for after it is its own.
+    else if (!reply && this.closed) {
+      await Promise.allSettled(before);
+      this.keep({ kind: "size", sheet, axis, index, size: 0, outcome: unknownOutcome });
+    }
+    if (!this.closed && reply?.command) this.update({ canUndo: true, canRedo: false });
+  }
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
   async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
@@ -864,7 +890,7 @@ export class SheetDocument {
   ): { readonly mark: string; readonly whole: Promise<Clip> } {
     const mark = this.newId();
     this.copied = { mark, sheet, box, cut };
-    const taken = this.engine?.call("take", { mark, sheet, box }).catch(() => undefined);
+    const taken = this.engine?.call("take", { mark, sheet, box, cut }).catch(() => undefined);
     const whole = Promise.all([read(), taken]).then(([text, values]) => {
       if (text === undefined) throw new Error("No cells");
       return { text, mark: JSON.stringify({ mark, cut, ...values }) };
@@ -1173,13 +1199,16 @@ export class SheetDocument {
       }
       while (this.running.size > 0) await Promise.all(this.running);
       const count = this.commands.length;
-      const outcome = await this.engine.call("save", {}, { signal: this.leaving.signal });
+      const { signal } = this.leaving;
+      const outcome = await this.engine.call("save", {}, { signal });
       if (!outcome.ok) {
         this.stopped(outcome.problems);
         return;
       }
       const { bytes } = outcome;
       const revision = await officeRevision(bytes);
+      // From here on it is noted as sent, for whoever opens the file next.
+      signal.throwIfAborted();
       const sends = this.draft.sends;
       this.attempt = { bytes, revision, mutationId: this.newId(), count, before: sends };
       await this.send();
@@ -1453,7 +1482,8 @@ export class SheetDocument {
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
     // With a save still unanswered, the file may have what was undone since.
-    if (!this.unsaved && !this.attempt && !this.draft.sends?.length) {
+    const untold = this.commands.some((command) => command.refused);
+    if (!this.unsaved && !untold && !this.attempt && !this.draft.sends?.length) {
       this.kept = false;
       return this.drop();
     }

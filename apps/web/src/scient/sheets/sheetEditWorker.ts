@@ -15,6 +15,7 @@ import { attempt } from "~/components/files/office/sheet-cells";
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
 import { Transfer } from "~/components/files/office/worker-rpc";
 
+import type { Cut } from "./sheetMark";
 import type { KeptEdits, SheetEditMethods, SheetEditSource } from "./sheetEditProtocol";
 
 export function openForEditing({ original, locale, year }: SheetEditSource): SheetSession {
@@ -104,8 +105,11 @@ export function sheetEditing(
         marked: session.isMarked(sheet, at.col),
       };
     },
-    take: ({ mark, sheet, box }) => {
+    take: ({ mark, sheet, box: selected, cut }) => {
       const { session } = editing();
+      copied = undefined;
+      const box = copyable(session.workbook, sheet, selected, cut);
+      if (!box) throw new Error("Too many cells to copy");
       const cells = boxCells(box) > 20_000 ? undefined : session.snapshot(sheet, box);
       copied = { mark, sheet, box, cells, changed: false };
       return session.values(sheet, box);
@@ -115,6 +119,23 @@ export function sheetEditing(
 }
 
 const copyAgain = { cell: "", reason: "Copy these cells again" };
+/** The cells that a copy takes: rows or columns selected to the end of the sheet are cut to what is in use by now. */
+export function copyable(
+  workbook: SheetSession["workbook"],
+  sheet: number,
+  box: CellBox,
+  cut: Cut,
+): CellBox | undefined {
+  const used = workbook.selectionData(sheet, 0, 0, "usedRange").usedRange;
+  const { bottom, right } = used ?? { bottom: 0, right: 0 };
+  const cells = {
+    ...box,
+    ...(cut.rows && { bottom: Math.min(box.bottom, Math.max(box.top, bottom)) }),
+    ...(cut.columns && { right: Math.min(box.right, Math.max(box.left, right)) }),
+  };
+  return boxCells(cells) > 200_000 ? undefined : cells;
+}
+
 /** The cells that were copied last. */
 interface Taken {
   readonly mark: string;
@@ -126,8 +147,9 @@ interface Taken {
   changed: boolean;
 }
 /** A paste of cells as they were copied. Undefined when that is not known any more. */
-function withCells(command: SheetCommand, mark: string, copied: Taken | undefined) {
-  if (command.kind !== "copy" || copied?.mark !== mark) return undefined;
+function withCells(asked: SheetCommand, mark: string, copied: Taken | undefined) {
+  if (asked.kind !== "copy" || copied?.mark !== mark) return undefined;
+  const command = { ...asked, from: { sheet: copied.sheet, box: copied.box } };
   if (!copied.changed) return command;
   return copied.cells && { ...command, was: copied.cells };
 }

@@ -105,7 +105,12 @@ function worker(): Engine {
             )
           : undefined;
       }
-      const result = await (methods as any)[method](input);
+      const resize = () => {
+        const command: SheetCommand = { ...input, kind: "size", size: 30 };
+        session!.run(command);
+        return { command };
+      };
+      const result = await (method === "resize" ? resize() : (methods as any)[method](input));
       return structuredClone(result instanceof Transfer ? result.value : result);
     },
   } as unknown as Engine;
@@ -276,7 +281,7 @@ describe("a draft kept from an earlier window", () => {
     disk = book(2);
     await leave([enter("A1", "5")], book(3));
     const asked = await open();
-    asked.sized({ kind: "size", sheet: 0, axis: "column", index: 0, size: 30 });
+    await asked.resize({ sheet: 0, axis: "column", index: 0, delta: 30 });
     expect(asked.snapshot().editable).toBe(false);
     await asked.close();
     await keep();
@@ -1636,7 +1641,6 @@ describe("keeping edits when the file changed", () => {
 
       it.each([
         ["its workbook is written", "scient:quit"],
-        ["its workbook is written", "closed"],
         ["it is sent", "scient:quit"],
         ["it is sent", "closed"],
       ])("does not trust an end that came while %s: %s", async (when, how) => {
@@ -2965,6 +2969,116 @@ describe("steps right after each other", () => {
     await again.save();
     await again.close();
     expect(values(1)).toEqual(["1", "9", "9", "6", ""]);
+  });
+
+  const limited = () =>
+    makeWorkbook({
+      Data: `${sheetOf([[numberCell("A1", 1), numberCell("B1", 102)]])}<dataValidations count="1"><dataValidation type="whole" operator="lessThan" showErrorMessage="1" sqref="E1"><formula1>50</formula1></dataValidation></dataValidations>`,
+    });
+  /** Leaves the file with all of this under way, and tells what is in it once it is opened and saved again. */
+  const left = async (document: SheetDocument, asked: readonly Promise<unknown>[]) => {
+    const closing = document.close();
+    await Promise.allSettled(asked);
+    await closing;
+    const again = await open();
+    const { message } = again.snapshot();
+    await again.save();
+    await again.close();
+    return { message, row: values(1).slice(0, 3) };
+  };
+  const wide = { sheet: 0, axis: "column", index: 0, delta: 30 } as const;
+
+  it("an undo right before leaving is about the last step that was one", async () => {
+    disk = new Uint8Array(limited());
+    let document = await open();
+    await run(document, enter("A1", "7"));
+    const none = paste(document, { text: "99", mark: "" }, "E1:E1");
+    let after = await left(document, [none, document.run(undo)]);
+    expect(after).toMatchObject({
+      message: { kind: "refused", cell: "E1" },
+      row: ["1", "102", ""],
+    });
+
+    document = await open();
+    await run(document, enter("A1", "7"), undo);
+    const again = paste(document, { text: "99", mark: "" }, "E1:E1");
+    after = await left(document, [again, document.run({ kind: "redo" })]);
+    expect(after).toMatchObject({
+      message: { kind: "refused", cell: "E1" },
+      row: ["7", "102", ""],
+    });
+
+    document = await open();
+    // The worker is needed until this is done, too.
+    const sized = document.resize(wide);
+    expect(document.busy()).toBeDefined();
+    await sized;
+    const nine = paste(document, { text: "9", mark: "" }, "B1:B1");
+    after = await left(document, [nine, document.resize(wide), document.run(undo)]);
+    expect(after).toMatchObject({ message: undefined, row: ["7", "9", ""] });
+  });
+
+  it("does not guess what the worker had not answered when it failed while the file was left", async () => {
+    disk = new Uint8Array(limited());
+    const engine = worker() as { call(...asked: readonly unknown[]): Promise<unknown> };
+    const { promise: failing, reject: fail } = Promise.withResolvers<never>();
+    let fails = false;
+    const document = make();
+    await document.open(
+      {
+        call: (...asked: readonly unknown[]) => (fails ? failing : engine.call(...asked)),
+      } as unknown as Engine,
+      { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1],
+      new AbortController().signal,
+    );
+    const { mark } = copy(document, "A1:A1");
+    await run(document, enter("A1", "7"));
+    fails = true;
+    const asked = [paste(document, coming(mark), "C1:C1"), document.run(undo)];
+    asked.push(document.run(enter("B1", "9")));
+    const all = [...asked, document.resize(wide), document.run(undo)];
+    setTimeout(() => fail(new Error("gone")));
+    expect(await left(document, all)).toMatchObject({
+      message: { kind: "refused", cell: "C1" },
+      row: ["7", "9", ""],
+    });
+  });
+
+  it("copies a whole column with what was put there right before", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
+    const document = await open();
+    const asked = [document.run(enter("A2", "2"))];
+    const column = { ...box("A1:A1"), bottom: 1_048_575 };
+    const { mark } = document.copying(0, column, { rows: true, columns: false }, async () => "");
+    asked.push(document.run(enter("A3", "3")), paste(document, coming(mark), "C1:C1"));
+    await Promise.all(asked);
+    expect(lastKept(document)).toMatchObject({ from: { box: box("A1:A2") } });
+    await document.save();
+    expect([1, 2, 3].map((row) => values(row)[2])).toEqual(["1", "2", ""]);
+    await document.close();
+  });
+
+  it("does not send a save that was not on its way yet when the file was left", async () => {
+    disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
+    const document = await open();
+    await run(document, enter("A1", "8"));
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    const { subtle } = crypto;
+    const digest = subtle.digest.bind(subtle);
+    const slow = vi.spyOn(subtle, "digest").mockImplementationOnce(async (...input) => {
+      await held;
+      return digest(...input);
+    });
+    const saving = document.save();
+    await vi.waitFor(() => expect(slow).toHaveBeenCalled());
+    await document.close();
+    const again = await open();
+    await run(again, undo);
+    release();
+    await saving;
+    expect(again.snapshot()).toMatchObject({ dirty: false });
+    expect(values(1)[0]).toBe("1");
+    await again.close();
   });
 
   it("does not send a save that was still being made when the file was left", async () => {

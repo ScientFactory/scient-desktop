@@ -159,7 +159,7 @@ export function carry(
 
 /** The columns marked as text since the save, by sheet. */
 function columnsMarked(
-  commands: readonly SheetCommand[],
+  commands: readonly KeptCommand[],
   saved: number,
 ): ReadonlyMap<number, ReadonlySet<number>> {
   const old = new Set(standing(commands.slice(0, saved)));

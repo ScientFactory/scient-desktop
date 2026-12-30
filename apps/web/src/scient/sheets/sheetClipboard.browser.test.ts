@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { ownClipboard } from "../../../test/ownClipboard";
@@ -74,5 +74,26 @@ describe("cells on the clipboard", () => {
     slow.resolve(whole("cells"));
     await copying;
     expect(await paste(other.made)).toEqual({ text: "new", mark: "" });
+  });
+
+  it("give way also while only their text can be written, and say so when not even that can", async () => {
+    using _ = ownClipboard();
+    using other = field();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockReturnValue(held);
+    const works = document.execCommand;
+    document.execCommand = () => false;
+    const copying = copyCells(document, "cells", Promise.resolve(whole("cells")));
+    await expect.poll(() => write.mock.calls).toEqual([["cells"]]);
+    expect(await paste(other.made)).toEqual({ text: "", mark: "cells", coming: true });
+    document.execCommand = works;
+    other.made.value = "new";
+    other.made.select();
+    await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
+    expect(await paste(other.made)).toEqual({ text: "new", mark: "" });
+    release();
+    await copying;
+    document.execCommand = () => false;
+    await expect(copyCells(document, "", Promise.resolve(whole("")))).rejects.toThrow();
   });
 });

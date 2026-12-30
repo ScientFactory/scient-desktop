@@ -1,8 +1,15 @@
 import { boxName, type CellBox, cellName, columnName } from "./refs.ts";
 import type { Refusal, SheetCommand, SheetSession } from "./session.ts";
 
-/** A command with what it came to in the cells it wrote, so that carrying it out again can be held against that. */
-export type KeptCommand = SheetCommand & { readonly outcome?: string };
+/** A command with what became of it. */
+export type KeptCommand = SheetCommand & {
+  /** What it came to in the cells it wrote, so that carrying it out again can be held against that. */
+  readonly outcome?: string;
+  /** It was refused with nobody there to be told. It is no step, so an undo after it is about the one before. */
+  readonly refused?: Refusal;
+};
+/** The outcome of a command that got no answer. What it would have done is not known, so it is not done again. */
+export const unknownOutcome = "";
 
 export interface Replayed {
   /** The commands that were carried out, in order, with what they came to. */
@@ -28,6 +35,11 @@ export function replay(
   const done: boolean[] = [];
   let undone: boolean[] = [];
   for (const [index, command] of commands.entries()) {
+    if (command.refused) {
+      left.push(index);
+      refused.push(refusalOf(command, command.refused));
+      continue;
+    }
     if (command.kind === "undo" || command.kind === "redo") {
       const [from, to] = command.kind === "undo" ? [done, undone] : [undone, done];
       const here = from.pop();
@@ -38,16 +50,20 @@ export function replay(
       } else left.push(index);
       continue;
     }
+    const { outcome } = command;
+    if (outcome === unknownOutcome) {
+      left.push(index);
+      if (command.kind !== "size") refused.push({ cell: placeOf(command), reason: unfinished });
+      done.push(false);
+      undone = [];
+      continue;
+    }
     const { steps } = session;
     const result = session.run(command);
-    const { outcome } = command;
     let here = session.steps > steps;
     if (!result.ok) {
       // One cell that is refused leaves out all that came with it.
-      const [first] = result.refused;
-      const cell = placeOf(command);
-      const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
-      refused.push({ cell, reason: reason.filter(Boolean).join(": ") });
+      refused.push(refusalOf(command, result.refused[0]));
     } else if (command.kind !== "size") {
       const now = here ? session.outcome : undefined;
       const same = outcome === undefined ? index >= saved : outcome === now;
@@ -63,6 +79,13 @@ export function replay(
     undone = [];
   }
   return { ran, left, refused };
+}
+
+const unfinished = "This was not finished when the workbook was closed";
+function refusalOf(command: SheetCommand, first: Refusal | undefined): Refusal {
+  const cell = placeOf(command);
+  const reason = [first?.cell === cell ? "" : first?.cell, first?.reason];
+  return { cell, reason: reason.filter(Boolean).join(": ") };
 }
 
 /** The cells a command is about, as they are called on their sheet. */
@@ -111,7 +134,7 @@ const blockAt = (top: number, left: number, rows: number, columns: number): Cell
 });
 
 /** The commands that were done or undone after the first `saved`. Sizes are not saved. */
-export function sinceSaved(commands: readonly SheetCommand[], saved: number): SheetCommand[] {
+export function sinceSaved(commands: readonly KeptCommand[], saved: number): SheetCommand[] {
   const now = new Set(standing(commands));
   const before = new Set(standing(commands.slice(0, saved)));
   return [
@@ -121,11 +144,12 @@ export function sinceSaved(commands: readonly SheetCommand[], saved: number): Sh
 }
 
 /** The commands still in force, without what was undone. An undo of something before them has nothing to take back. */
-export function standing(commands: readonly SheetCommand[]): SheetCommand[] {
+export function standing(commands: readonly KeptCommand[]): SheetCommand[] {
   const done: SheetCommand[] = [];
   let undone: SheetCommand[] = [];
   for (const command of commands)
-    if (command.kind === "undo") {
+    if (command.refused) continue;
+    else if (command.kind === "undo") {
       const last = done.pop();
       if (last) undone.push(last);
     } else if (command.kind === "redo") {
@@ -139,8 +163,8 @@ export function standing(commands: readonly SheetCommand[]): SheetCommand[] {
 }
 
 /** Whether the commands after the first `saved` leave the workbook other than those did. Sizes are not saved. */
-export function unsavedAfter(commands: readonly SheetCommand[], saved: number): boolean {
-  const inForce = (list: readonly SheetCommand[]) =>
+export function unsavedAfter(commands: readonly KeptCommand[], saved: number): boolean {
+  const inForce = (list: readonly KeptCommand[]) =>
     standing(list).filter((command) => command.kind !== "size");
   const [now, before] = [inForce(commands), inForce(commands.slice(0, saved))];
   return now.length !== before.length || now.some((command, index) => command !== before[index]);

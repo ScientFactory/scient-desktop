@@ -24,8 +24,9 @@ export async function copyCells(
   last = mine;
   const reading = new AbortController();
   const during = { capture: true, signal: reading.signal };
+  let writing = false;
   const replaced = () => {
-    if (last === mine) last = undefined;
+    if (last === mine && !writing) last = undefined;
   };
   within.addEventListener("copy", replaced, during);
   within.addEventListener("cut", replaced, during);
@@ -33,10 +34,14 @@ export async function copyCells(
   within.defaultView?.addEventListener("blur", () => (mine.away = true), during);
   try {
     const clip = await whole;
-    reading.abort();
+    if (last !== mine) return;
+    writing = true;
+    const written = write(within, clip);
+    writing = false;
     // Without the mark, pasting takes the text for what it says, as from any other program.
-    if (last === mine && !write(within, clip)) await writeTextToClipboard(clip.text);
+    if (!written && !(await writeTextToClipboard(clip.text))) throw new Error("Nothing to write");
   } finally {
+    writing = false;
     reading.abort();
     replaced();
   }

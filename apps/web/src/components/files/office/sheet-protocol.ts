@@ -7,6 +7,7 @@ import type { Method } from "./worker-rpc";
 // SCIENT-FORK:START
 import type { SheetCommand } from "@scientfactory/scient-sheets";
 import type { SheetEditMethods, SheetEditSource } from "~/scient/sheets/sheetEditProtocol";
+import type { Cut } from "~/scient/sheets/sheetMark";
 // SCIENT-FORK:END
 
 // What the Excel preview's window and its workbook worker say to each other. The window keeps the selection, the
@@ -112,5 +113,9 @@ export type SheetMethods = {
     readonly (readonly string[])[]
   >;
   /** The cells as they show, as tab-separated text to paste; undefined when they cannot be read. */
-  readonly copy: Method<{ readonly sheet: number; readonly range: CellRange }, string | undefined>;
+  readonly copy: Method<
+    // SCIENT-FORK: `cut` tells what was selected to the end of the sheet, for a workbook that is being edited.
+    { readonly sheet: number; readonly range: CellRange; readonly cut?: Cut | undefined },
+    string | undefined
+  >;
 } & SheetEditMethods; // SCIENT-FORK

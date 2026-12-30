@@ -77,12 +77,14 @@ it("pastes the blanks that were selected, and a cut column once", async () => {
   await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
   await until(() => expect(cell("B2")?.textContent).toBe("6001"));
   expect(cell("B3")?.textContent).toBe("");
-  // The sheet's 60 rows, though the selection has room for them twice.
+  // The sheet's 60 rows and the one just put below, though the selection has room for them twice.
+  select(60, 0, 60, 0);
+  await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
   select(0, 0, 1_048_575, 0);
   await userEvent.keyboard("{ControlOrMeta>}c{/ControlOrMeta}");
-  select(0, 2, 119, 2);
+  select(0, 2, 139, 2);
   await userEvent.keyboard("{ControlOrMeta>}v{/ControlOrMeta}");
-  await until(() => expect(grid.range()).toEqual({ top: 0, left: 2, bottom: 59, right: 2 }));
+  await until(() => expect(grid.range()).toEqual({ top: 0, left: 2, bottom: 60, right: 2 }));
 });
 
 it("writes down what is typed with every key, until it is entered or given up", async () => {

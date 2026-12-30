@@ -49,6 +49,8 @@ export function makeWorkbook(
       `${head}<worksheet xmlns="${main}" xmlns:r="${office}">${sheets[name]}</worksheet>`;
   return zipSync(
     Object.fromEntries(Object.entries(parts).map(([name, source]) => [name, strToU8(source)])),
+    // The same workbook is the same file, whenever it is made.
+    { mtime: "2026-01-02T03:04:06" },
   );
 }
 

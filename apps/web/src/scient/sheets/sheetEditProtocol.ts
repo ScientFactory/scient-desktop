@@ -14,6 +14,8 @@ import type {
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
 import type { Method } from "~/components/files/office/worker-rpc";
 
+import type { Cut } from "./sheetMark";
+
 /** The file to edit, and how the person writes numbers and dates. */
 export type SheetEditSource = {
   readonly original: ArrayBuffer;
@@ -83,7 +85,7 @@ export type SheetEditMethods = {
   >;
   /** Remembers cells for pasting them in this workbook, and gives what they came to, to be set in another one. */
   readonly take: Method<
-    { readonly mark: string; readonly sheet: number; readonly box: CellBox },
+    { readonly mark: string; readonly sheet: number; readonly box: CellBox; readonly cut: Cut },
     SheetValues
   >;
   readonly save: Method<Record<string, never>, SavedBytes>;

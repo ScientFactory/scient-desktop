@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { type KeptCommand, placeOf, replay } from "./replay.ts";
+import { type KeptCommand, placeOf, replay, unknownOutcome, unsavedAfter } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -99,6 +99,25 @@ describe("edits kept from an earlier window", () => {
     expect(texts(session, "A5", "B4", "C3", "C4", "C5")).toEqual(["kept", "9", "", "", "9"]);
     // Kept as they are now, they are all carried out.
     expect(replay(open(book(30, "50")), ran)).toEqual({ ran, left: [], refused: [] });
+  });
+
+  it("are no step when they were refused, and are one with an undo when nothing is known of them", () => {
+    const [seven] = recorded([enter("B3", "7")]);
+    const late = enter("B4", "8");
+    const none: KeptCommand = { ...late, refused: { cell: "B4", reason: "Too much" } };
+    const lost: KeptCommand = { ...late, outcome: unknownOutcome };
+    for (const [commands, text, reason] of [
+      [[seven!, none, undo], "", "Too much"],
+      [[seven!, undo, none, redo], "7", "Too much"],
+      [[seven!, lost, undo], "7", expect.stringContaining("not finished")],
+    ] as const) {
+      const session = open(book(30));
+      const { left, refused } = replay(session, commands);
+      expect(refused).toEqual([{ cell: "B4", reason }]);
+      expect(left).toContain(commands.findIndex((one) => one === none || one === lost));
+      expect(texts(session, "B3", "B4")).toEqual([text, ""]);
+      expect(unsavedAfter(commands, 0)).toBe(text === "7");
+    }
   });
 
   it("are named by the cells they go to", () => {

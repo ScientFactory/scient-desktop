@@ -19,7 +19,7 @@ import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
 // SCIENT-FORK:START
 import type { SheetCommand, SheetSession } from "@scientfactory/scient-sheets";
-import { openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
+import { copyable, openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
 // SCIENT-FORK:END
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
@@ -200,7 +200,10 @@ serveWorker<SheetMethods>({
   },
   // Copies the cells as they show, which is what a reader expects to paste, not the formulas behind them.
   copy: (input) => {
-    const cells = read(required(), input.sheet, input.range);
+    const { sheet, cut } = input;
+    // SCIENT-FORK: an edit that was still under way in the window can have put more cells in use.
+    const range = cut ? copyable(required().workbook, sheet, input.range, cut) : input.range;
+    const cells = range && read(required(), sheet, range);
 
     if (!cells) return undefined;
 

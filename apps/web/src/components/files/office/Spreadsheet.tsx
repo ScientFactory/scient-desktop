@@ -862,18 +862,18 @@ function SpreadsheetGrid(props: {
         if (track.delta === 0) return;
         resizingPending = true;
         setNotice(readMessages()(msg("Resizing preview...")));
-        void engine
-          .call(
-            "resize",
-            { sheet, axis: track.axis, index: track.index, delta: track.delta },
-            { signal: controller.signal },
-          )
+        // SCIENT-FORK:START — while editing it is a step like any other, also when the sheet is left right after.
+        const size = { sheet, axis: track.axis, index: track.index, delta: track.delta };
+        const sized = editing
+          ? editing.resize(size)
+          : engine.call("resize", size, { signal: controller.signal });
+        // SCIENT-FORK:END
+        void sized
           .then((nextLayout) => {
             if (controller.signal.aborted) return;
             info = nextLayout.info;
             chartWidth = nextLayout.chartWidth;
             chartHeight = nextLayout.chartHeight;
-            editing?.sized(nextLayout.command); // SCIENT-FORK
             painted?.frame.bitmap.close();
             painted = undefined;
             grid = undefined;
@@ -931,8 +931,8 @@ function SpreadsheetGrid(props: {
       // SCIENT-FORK:START — pasted into the same workbook, the cells keep their formulas and looks. Going to another
       // sheet does not stop the copy.
       if (editing) {
-        const read = () => engine.call("copy", { sheet, range: clipped });
-        const { mark, whole } = editing.copying(sheet, clipped, cut, read);
+        const read = () => engine.call("copy", { sheet, range: selected, cut });
+        const { mark, whole } = editing.copying(sheet, selected, cut, read);
         void copyCells(root.ownerDocument, mark, whole).catch(failed);
         return;
       }
