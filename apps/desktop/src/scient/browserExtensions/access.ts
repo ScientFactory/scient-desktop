@@ -15,6 +15,7 @@ export interface Asker {
 const NAMED: Readonly<Record<string, string>> = {
   cookies: "cookies",
   contextMenus: "contextMenus",
+  identity: "identity",
   notifications: "notifications",
   webNavigation: "webNavigation",
 };

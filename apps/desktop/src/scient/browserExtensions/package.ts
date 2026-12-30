@@ -8,6 +8,7 @@ import * as NodeStreamPromises from "node:stream/promises";
 import * as Yauzl from "yauzl";
 
 import type { OpenedCrx } from "./crx.ts";
+import { separateStorageAreas, SYNC_PREFIX } from "./storageAreas.ts";
 import { compareVersions } from "./store.ts";
 
 /** Past any extension people use; a package that claims more is refused before it is unpacked. */
@@ -204,11 +205,12 @@ function packageName(manifest: Manifest, files: ReadonlyMap<string, Buffer>): st
 
 /**
  * Runs first in an extension's scripts on web pages and in its own pages, where no preload of
- * Scient's does: `chrome.storage.sync` and `.managed` are the local area, `chrome.extension` exists.
+ * Scient's does: `chrome.storage.sync` and `.managed` are there, and so is `chrome.extension`.
  * An offscreen document gets no camera or microphone: asking stops Electron whole
  * (`VerifyMediaAccessPermission` in its `electron_extension_host_delegate.cc`).
  */
-const PAGE_SCRIPT = `(() => {
+const PAGE_SCRIPT = `(${separateStorageAreas.toString()})(${JSON.stringify(SYNC_PREFIX)});
+(() => {
   for (const api of [globalThis.chrome, globalThis.browser]) {
     if (!api) continue;
     const give = (owner, name, value) => {
@@ -217,8 +219,6 @@ const PAGE_SCRIPT = `(() => {
       } catch {}
     };
     if (!api.extension) give(api, "extension", { inIncognitoContext: false });
-    const storage = api.storage;
-    if (storage && storage.local) for (const area of ["sync", "managed"]) give(storage, area, storage.local);
   }
   const media = globalThis.navigator && navigator.mediaDevices;
   const runtime = globalThis.chrome && chrome.runtime;

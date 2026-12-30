@@ -28,7 +28,10 @@ toolbar buttons in `apps/web/src/scient/browserExtensions/`.
 - An extension's own pages open in small windows of their own, not as Scient tabs: its options
   page, and a link from its popup or page to another page of its own. Its links to web pages open
   as tabs of the same profile. `windows.getAll` lists those windows as `popup` and Scient's as
-  `normal`, and keeps to the kinds asked for. An extension has twenty such windows at most, so a
+  `normal`, and keeps to the kinds asked for. A popup an extension asks for on a web page
+  (`windows.create` with `type: "popup"`, as Mendeley's sign-in does) is such a window too, goes on
+  to any web page, and has the site's address in its title, as it has no address bar. Asked for
+  any other way, a web page opens as a tab. An extension has twenty such windows at most, so a
   page that opens itself as it loads stops; a window whose page never came closes.
 - In a narrow panel the toolbar shows the extension buttons that fit, whole; the rest are hidden
   until the panel is wider, and take no key meanwhile. The address keeps 80 px and the menu stays
@@ -96,7 +99,7 @@ rules by the manifest (`access.ts`):
   Chrome, and a pattern that names no port takes every port.
 - `webNavigation`, `contextMenus` and `notifications` need their permission, for calls and events.
 - A page hears events only while it is the main page of its window and of that extension. A window
-  of an extension goes on only to that extension's pages.
+  of an extension goes on only to that extension's pages, unless it is a popup for a web page.
 - `tabs.update` sends a tab only to a web page, and an extension's window only to its own pages.
   A popup set to any other address (`action.setPopup`) counts as no popup.
 
@@ -105,7 +108,9 @@ A refused call answers nothing: the library logs the error in the extension's co
 
 Electron gives an extension the optional permissions and sites of its manifest from the moment it
 loads, so "has" means named in the manifest, as needed or as optional. `permissions.contains` and
-`getAll` say so, and `remove` answers false, because nothing is taken back.
+`getAll` say so, and `remove` answers false, because nothing is taken back. `nativeMessaging` as an
+optional permission is the exception: it is never granted. `getAll` also names the sites its content
+scripts run on, as Chrome does.
 
 Electron's own APIs (`scripting`, `tabs.sendMessage`, `declarativeNetRequest`, storage) check for
 themselves.
@@ -124,8 +129,10 @@ Unpacking changes three things, all so the extension finds what Chrome would giv
 preload of Scient's runs:
 
 - A page script (`scient-page.js`) goes first in each of its content script entries. It gives
-  `chrome.storage.sync` and `.managed` the local area, as the library does in the extension's own
-  pages, and adds `chrome.extension`.
+  `chrome.storage.sync` and `.managed`, as the preload does in the extension's own pages, and adds
+  `chrome.extension`. Synced settings are kept in the local area under a prefix that area does not
+  show (`storageAreas.ts`). The two are apart, as in Chrome: LibKey Nomad moves a setting from one
+  to the other, and lost it while they were one. Nothing is managed.
 - An extension that can add scripts to pages later (`scripting`) gets the page script in every
   page, because those scripts share its world.
 - Each of its HTML pages starts with the page script: pages it shows inside a web page get no
@@ -147,8 +154,17 @@ In extension pages and workers the preload also:
 - keeps each API of `chrome` in its place (not configurable, still writable). Whenever another
   extension loads, Chromium gives every open page and worker its own `chrome.tabs` again, which
   knows nothing of Scient's tabs or of the checks above; it can't replace a property kept so;
-- gives an API the manifest requires and Electron lacks (`identity`, `tabGroups`) an object whose
-  events never fire and whose calls fail, so a worker that listens to it as it starts still runs;
+- gives an API the manifest requires and Electron lacks (`tabGroups`) an object whose events never
+  fire and whose calls fail, so a worker that listens to it as it starts still runs. Of `identity`,
+  `getRedirectURL` and `launchWebAuthFlow` work: the sign-in has a window of its own until the site
+  sends it to the extension's `chromiumapp.org` address, which is never loaded. Of `sidePanel`, the
+  calls that only set it up do nothing and succeed;
+- tells a worker once that its extension was installed or updated (`runtime.onInstalled`), which
+  Electron never does. The version that last ran is kept beside the session's data
+  (`ranVersions.ts`);
+- answers `connectNative` and `sendNativeMessage` as Chrome does when the desktop app is not there,
+  and `chrome.privacy` with settings nobody can change. The library leaves both without an answer,
+  and Bitwarden waits for them;
 - keeps the listeners of the library's events itself, and gives the library one that calls them.
   The library's own throw at `hasListener` (Zotero asks as it starts, before it sets its icon),
   go on calling a listener that was removed, and call one twice that was added twice.
@@ -212,13 +228,13 @@ removes stops updating and keeps running.
 | ------------------------------------------------------ | ----------------------------------------------------------------------- |
 | Manifest V2 extensions                                 | Refused.                                                                |
 | Keyboard shortcuts of an extension (`chrome.commands`) | Never fire.                                                             |
-| Native messaging (password managers' desktop apps)     | Not available: the library's version leaves desktop apps running.       |
+| Native messaging (password managers' desktop apps)     | Answers "not found": the library's version leaves desktop apps running. |
+| `identity.getAuthToken`                                | Fails: it is for a person signed in to Chrome itself.                   |
 | Camera and microphone in an offscreen document         | Refused; recorders that list devices there see none.                    |
 | An API Electron lacks that the manifest requires       | Exists and fails when called; with a callback, the callback runs empty. |
 | `fontSettings.getFontList`                             | Answers the six font families every page has.                           |
 | An extension's items in the page's right-click menu    | Not shown.                                                              |
 | `webRequest.onHeadersReceived`                         | Never fires for extensions.                                             |
 | An extension's page shown inside a web page            | Has Electron's own APIs and storage, not the library's (tabs, windows). |
-| `storage.onChanged` for `sync`                         | Reports the area as `local`.                                            |
 | Accounts' new-password check, in a profile with any on | Asks the person instead.                                                |
 | Side panel, tab groups, sync between computers         | Chrome only.                                                            |

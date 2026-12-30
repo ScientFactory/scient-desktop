@@ -48,6 +48,9 @@ function coversAddress(pattern: string, address: URL): boolean {
   );
 }
 
+/** What Scient's page script is called in a package: `installPackage` picks a name not taken. */
+const PAGE_SCRIPT_NAME = /^(scient-)+page\.js$/;
+
 const list = (manifest: Manifest, key: string) => {
   const value = manifest[key];
   return Array.isArray(value)
@@ -57,11 +60,12 @@ const list = (manifest: Manifest, key: string) => {
 /**
  * What the manifest names, as needed or as optional: Electron gives an extension both from the
  * moment it loads. Chrome would ask the person for the optional ones; adding the extension is that
- * answer here.
+ * answer here, but not for desktop apps, which Scient doesn't connect: Bitwarden talks to its own as
+ * soon as it may.
  */
 export const permissionsOf = (manifest: Manifest) => [
   ...list(manifest, "permissions"),
-  ...list(manifest, "optional_permissions"),
+  ...list(manifest, "optional_permissions").filter((name) => name !== "nativeMessaging"),
 ];
 const hostsOf = (manifest: Manifest) => [
   ...list(manifest, "host_permissions"),
@@ -74,10 +78,22 @@ export function reaches(manifest: Manifest, address: string): boolean {
   return url !== null && hostsOf(manifest).some((host) => coversAddress(host, url));
 }
 
-/** What it has, as `chrome.permissions.getAll` answers. */
+/** The sites its own scripts run on; an entry with nothing but Scient's page script is not its own. */
+const scriptedHostsOf = (manifest: Manifest) =>
+  (Array.isArray(manifest.content_scripts) ? (manifest.content_scripts as Manifest[]) : [])
+    .filter((entry) => {
+      const js = list(entry, "js");
+      return js.length !== 1 || !PAGE_SCRIPT_NAME.test(js[0]!);
+    })
+    .flatMap((entry) => list(entry, "matches"));
+
+/**
+ * What it has, as `chrome.permissions.getAll` answers. Chrome names the sites its scripts run on
+ * too, and LibKey Nomad asks for access it has when they are missing.
+ */
 export const grantsOf = (manifest: Manifest) => ({
   permissions: permissionsOf(manifest),
-  origins: hostsOf(manifest),
+  origins: [...new Set([...hostsOf(manifest), ...scriptedHostsOf(manifest)])],
 });
 
 /** Whether an extension may have what it asks for while running: only what its manifest names. */

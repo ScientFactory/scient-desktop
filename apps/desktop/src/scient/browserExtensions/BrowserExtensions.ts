@@ -14,6 +14,7 @@ import {
   removeFolder,
   type InstalledPackage,
 } from "./package.ts";
+import { forgetRan } from "./ranVersions.ts";
 import { RECOMMENDED_EXTENSIONS } from "./recommended.ts";
 import { makeExtensionState, type ExtensionProfile, type ExtensionStatus } from "./state.ts";
 import {
@@ -265,6 +266,7 @@ export function makeBrowserExtensions(options: BrowserExtensionsOptions) {
     }
     for (const folder of settingsFolders(session, id)) await removeFolder(folder);
     await session.clearStorageData({ origin: `chrome-extension://${id}` });
+    forgetRan(session, id);
   };
 
   /**

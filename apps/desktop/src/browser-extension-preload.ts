@@ -2,11 +2,20 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import { BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL } from "./ipc/channels.ts";
+import { separateStorageAreas, SYNC_PREFIX } from "./scient/browserExtensions/storageAreas.ts";
 import { makeStorePageApi, STORE_ORIGIN } from "./scient/browserExtensions/storePage.ts";
 
 /** A toolbar icon as pictures, sent the way the library sends one. Its name is checked there. */
 const sendIcon = (id: string, details: object) =>
   ipcRenderer.invoke("crx-msg", id, "browserAction.setIcon", details).then(() => undefined);
+/** `chrome.identity.launchWebAuthFlow`, answered in `chromeApi.ts`. */
+const signIn = (id: string, details: unknown): Promise<unknown> =>
+  ipcRenderer.invoke("crx-msg", id, "identity.launchWebAuthFlow", details);
+/** Why this worker's extension is new here, told once. */
+const askInstalled = (id: string): Promise<unknown> =>
+  process.type === "service-worker"
+    ? ipcRenderer.invoke("crx-msg", id, "runtime.onInstalled")
+    : Promise.resolve(undefined);
 /** Scient's account of a tab, at once: a message's listeners run as it arrives. `false`: no tab. */
 const senderTab = (id: unknown): object | false | null =>
   ipcRenderer.sendSync(BROWSER_EXTENSIONS_SENDER_TAB_CHANNEL, id) as object | false | null;
@@ -19,9 +28,15 @@ if (ownPage && process.contextIsolated) {
   // Required, not imported: only here, and in this order.
   require("./scient/browserExtensions/preloadFirst.ts");
   require("electron-chrome-extensions/preload");
+  contextBridge.executeInMainWorld({ func: separateStorageAreas, args: [SYNC_PREFIX] });
   contextBridge.executeInMainWorld({
-    args: [sendIcon, senderTab],
-    func: (send: typeof sendIcon, tabOf: typeof senderTab) => {
+    args: [sendIcon, senderTab, signIn, askInstalled],
+    func: (
+      send: typeof sendIcon,
+      tabOf: typeof senderTab,
+      authorize: typeof signIn,
+      whyInstalled: typeof askInstalled,
+    ) => {
       type Pixels = ImageData | Record<string, ImageData>;
       type Icon = { imageData?: Pixels | null; path?: unknown };
       type Button = { setIcon?: (icon: Icon, done?: () => void) => unknown };
@@ -61,6 +76,29 @@ if (ownPage && process.contextIsolated) {
             fontId,
             displayName: fontId,
           })),
+        // Nobody is signed in to the browser itself: Chrome says so with empty fields.
+        "identity.getProfileUserInfo": () => ({ email: "", id: "" }),
+      };
+      const settled = (_: unknown, done?: unknown) => {
+        if (typeof done !== "function") return Promise.resolve();
+        queueMicrotask(done as () => void);
+      };
+      // The parts of an API that Scient has, for one Electron lacks as a whole.
+      const parts: Record<string, (...given: unknown[]) => unknown> = {
+        "identity.getRedirectURL": (path) =>
+          `https://${chrome.runtime?.id}.chromiumapp.org/${typeof path === "string" ? path.replace(/^\//, "") : ""}`,
+        // There is no side panel to open, but an extension may say when it wants none, and does as it
+        // starts: Bitwarden gets no further when that fails.
+        "sidePanel.setOptions": settled,
+        "sidePanel.setPanelBehavior": settled,
+        "identity.launchWebAuthFlow": (details, done) => {
+          const answer = authorize(String(chrome.runtime?.id), details);
+          if (typeof done !== "function") return answer;
+          void answer.then(
+            (url) => (done as (url?: unknown) => void)(url),
+            () => (done as () => void)(),
+          );
+        },
       };
       // Permissions that name no API of their own.
       const none =
@@ -85,10 +123,128 @@ if (ownPage && process.contextIsolated) {
           {},
           {
             get: (_, key) =>
-              typeof key !== "string" ? undefined : /^on[A-Z]/.test(key) ? event : call(key),
+              typeof key !== "string"
+                ? undefined
+                : /^on[A-Z]/.test(key)
+                  ? event
+                  : (parts[`${name}.${key}`] ?? call(key)),
           },
         );
         Object.defineProperty(chrome, name, { value: api, configurable: true, enumerable: true });
+      }
+      // The library's browser settings never answer, and Bitwarden's popup waits for one. None can be
+      // changed from here; Chrome's own password and form filling is not in this browser.
+      const values: Record<string, unknown> = {
+        networkPredictionEnabled: true,
+        hyperlinkAuditingEnabled: true,
+        webRTCIPHandlingPolicy: "default",
+      };
+      for (const group of Object.values(chrome.privacy ?? {}))
+        for (const [name, setting] of Object.entries(group as Record<string, object>))
+          Object.assign(setting, {
+            get: (_: unknown, done?: unknown) => {
+              const answer = { value: values[name] ?? false, levelOfControl: "not_controllable" };
+              if (typeof done !== "function") return Promise.resolve(answer);
+              queueMicrotask(() => (done as (answer: object) => void)(answer));
+            },
+            set: settled,
+            clear: settled,
+            onChange: event,
+          });
+      // Electron never says that an extension was installed or updated. Many set themselves up then:
+      // Bitwarden turns on its menu in login fields, others add theirs or open a first page.
+      if (chrome.runtime) {
+        const waiting = new Set<(details: unknown) => void>();
+        let news: unknown;
+        const tell = (listener: (details: unknown) => void) => {
+          try {
+            listener(news);
+          } catch (error) {
+            reportError(error);
+          }
+        };
+        Object.defineProperty(chrome.runtime, "onInstalled", {
+          value: {
+            addListener(listener: (details: unknown) => void) {
+              if (typeof listener !== "function" || waiting.has(listener)) return;
+              waiting.add(listener);
+              // A worker still loading its modules listens a little late.
+              if (news) queueMicrotask(() => tell(listener));
+            },
+            removeListener: (listener: (details: unknown) => void) => void waiting.delete(listener),
+            hasListener: (listener: (details: unknown) => void) => waiting.has(listener),
+            hasListeners: () => waiting.size > 0,
+          },
+          configurable: true,
+          enumerable: true,
+        });
+        whyInstalled(String(chrome.runtime.id)).then(
+          (details) => {
+            if (!details) return;
+            news = details;
+            for (const listener of Array.from(waiting)) tell(listener);
+          },
+          () => undefined,
+        );
+      }
+      // No desktop app is ever there, and Chrome tells an extension so at once. The library's port
+      // would stay open without a word, and Bitwarden waits for one before it lets a person in.
+      const { runtime } = chrome;
+      if (typeof runtime?.connectNative === "function") {
+        const message = "Specified native messaging host not found.";
+        /** `lastError` is there while the caller hears of it, and only then. */
+        const failing = (tell: () => void) => {
+          const before = Object.getOwnPropertyDescriptor(runtime, "lastError");
+          Object.defineProperty(runtime, "lastError", { value: { message }, configurable: true });
+          try {
+            tell();
+          } finally {
+            if (before) Object.defineProperty(runtime, "lastError", before);
+            else delete runtime.lastError;
+          }
+        };
+        runtime.connectNative = () => {
+          const waiting = new Set<(port: object) => void>();
+          let open = true;
+          const port = {
+            name: "",
+            error: { message },
+            onMessage: event,
+            onDisconnect: {
+              addListener: (listener: (port: object) => void) => void waiting.add(listener),
+              removeListener: (listener: (port: object) => void) => void waiting.delete(listener),
+              hasListener: (listener: (port: object) => void) => waiting.has(listener),
+              hasListeners: () => waiting.size > 0,
+            },
+            postMessage() {
+              if (!open) throw new Error("Attempting to use a disconnected port object");
+            },
+            disconnect() {
+              open = false;
+              waiting.clear();
+            },
+          };
+          // oxlint-disable-next-line effecttsgo/global-timers -- An extension's page has no Effect.
+          setTimeout(() => {
+            if (!open) return;
+            open = false;
+            for (const listener of Array.from(waiting))
+              failing(() => {
+                try {
+                  listener(port);
+                } catch (error) {
+                  reportError(error);
+                }
+              });
+          });
+          return port;
+        };
+        runtime.sendNativeMessage = (...given: unknown[]) => {
+          const done = given.at(-1);
+          if (typeof done !== "function") return Promise.reject(new Error(message));
+          // oxlint-disable-next-line effecttsgo/global-timers -- An extension's page has no Effect.
+          setTimeout(() => failing(() => (done as () => void)()));
+        };
       }
       // The library's events throw when asked whether a listener is theirs (Zotero asks as it
       // starts), never drop one that was removed, and take the same one twice. Each event keeps

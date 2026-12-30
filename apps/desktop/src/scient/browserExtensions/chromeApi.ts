@@ -2,6 +2,8 @@
  * The only file that knows `electron-chrome-extensions`; its private parts are named in `Internals`.
  * The library's own list of tabs and windows is replaced by views of Scient's, never a copy.
  */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The last part of a folder's path.
+import * as NodePath from "node:path";
 import * as Electron from "electron";
 
 import type { DesktopBrowserExtensionAction } from "@t3tools/contracts/scient/desktopBrowserExtensions";
@@ -24,11 +26,14 @@ import {
   type Asker,
 } from "./access.ts";
 import { grantsOf, mayHave } from "./permissions.ts";
+import { newlyInstalled, noteRan, type Installed } from "./ranVersions.ts";
 import { inExtensionPage, setRequestRules, writeRulesExtension } from "./requestRules.ts";
 import { matchesWindowQuery, splitWindowQuery, type WindowQuery } from "./tabQuery.ts";
 
 type Handler = (event: ExtensionEvent, ...args: never[]) => unknown;
 interface ExtensionEvent {
+  readonly type: "frame" | "service-worker";
+  readonly sender: Electron.WebContents | Electron.ServiceWorkerMain;
   readonly extension: Electron.Extension;
 }
 interface MessageEvent {
@@ -131,6 +136,8 @@ const NEW_TAB_MS = 10_000;
 const POPUP_CLOSE_MS = 250;
 /** A popup not shown by then won't be; the next press opens a new one. */
 const POPUP_LOAD_MS = 3_000;
+/** A sign-in without the person that has not come back by then won't. */
+const SILENT_SIGN_IN_MS = 60_000;
 /** An extension's own windows at once. A page that opens itself as it loads would never stop. */
 const OWN_WINDOWS = 20;
 const isWebPage = (url: string) => /^https?:\/\//i.test(url);
@@ -220,7 +227,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     ElectronChromeExtensions.prototype as unknown as { prependPreload: () => Promise<void> }
   ).prependPreload = async () => {};
 
-  /** Windows the extensions opened for their own pages, each from a tab. */
+  /** Windows the extensions opened for their own pages, or as popups for a web page, each from a tab. */
   const ownWindows = new Map<
     Electron.BrowserWindow,
     { readonly extensionId: string; readonly tabId: string | undefined }
@@ -247,13 +254,14 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   };
   /**
    * A page of an extension's own opens web pages as tabs beside the one it came from, and its own
-   * pages in windows of their own. In place it goes on only to other pages of that extension.
+   * pages in windows of their own. In place it goes on only to other pages of that extension; a
+   * popup it opened for a web page (`web`) goes on to any, as a sign-in does.
    */
   const follow = (
     page: Electron.WebContents,
     extensionId: string,
     tabId: string | undefined,
-    onOpen?: () => void,
+    { onOpen, web = false }: { onOpen?: () => void; web?: boolean } = {},
   ) => {
     const open = (url: string) => {
       const tab = tabs().find((each) => each.tabId === tabId) ?? currentTab();
@@ -269,7 +277,7 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       return { action: "deny" };
     });
     page.on("will-navigate", (event) => {
-      if (ownPage(extensionId, event.url)) return;
+      if (ownPage(extensionId, event.url) || (web && isWebPage(event.url))) return;
       event.preventDefault();
       open(event.url);
     });
@@ -278,27 +286,44 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
   const openOwnWindow = async (
     extension: Electron.Extension,
     url: string,
-    size?: { width?: number; height?: number },
+    size?: { width?: number; height?: number; show?: boolean },
     from = currentTab(),
   ) => {
     const open = [...ownWindows.values()].filter(({ extensionId }) => extensionId === extension.id);
     if (open.length >= OWN_WINDOWS) throw new Error("The extension has too many windows open");
     const parent = from?.window;
+    const web = !ownPage(extension.id, url);
     const window = new Electron.BrowserWindow({
       width: size?.width ?? 800,
       height: size?.height ?? 600,
+      show: size?.show ?? true,
       title: extension.name,
       autoHideMenuBar: true,
       webPreferences: { session, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
+    const { id } = window;
     ownWindows.set(window, { extensionId: extension.id, tabId: from?.tabId });
     const close = () => window.destroy();
     parent?.once("closed", close);
     window.once("closed", () => {
       ownWindows.delete(window);
       parent?.off("closed", close);
+      router.broadcastEvent("windows.onRemoved", id);
     });
-    follow(window.webContents, extension.id, from?.tabId);
+    follow(window.webContents, extension.id, from?.tabId, { web });
+    if (web) {
+      // It has no address bar: the title says whose page this is, not only what the page says.
+      window.on("page-title-updated", (event, title) => {
+        event.preventDefault();
+        window.setTitle(`${URL.parse(window.webContents.getURL())?.host ?? ""} – ${title}`);
+      });
+      // The extension follows the sign-in by `tabs.onUpdated`, from its first page on.
+      announce(window.webContents);
+      window.loadURL(url).catch((error: { code?: string }) => {
+        if (error.code !== "ERR_ABORTED" && !window.isDestroyed()) window.destroy();
+      });
+      return window;
+    }
     try {
       await window.loadURL(url);
     } catch (error) {
@@ -307,6 +332,44 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       throw error;
     }
     return window;
+  };
+
+  /**
+   * `chrome.identity.launchWebAuthFlow`: a sign-in in a window of its own, until the site sends it
+   * back to the address Chrome keeps for the extension. That address is never loaded; it is the
+   * answer. Without the person (`interactive: false`) nothing shows, and a page that stays is a no.
+   */
+  const signIn = async (
+    extension: Electron.Extension,
+    { url, interactive = false }: { url?: string; interactive?: boolean } = {},
+  ) => {
+    if (typeof url !== "string" || !isWebPage(url)) throw new Error("The sign-in has no web page");
+    const window = await openOwnWindow(extension, url, {
+      width: 500,
+      height: 700,
+      show: interactive,
+    });
+    const page = window.webContents;
+    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const back = `https://${extension.id}.chromiumapp.org`;
+    const arrive = (event: { readonly url: string; preventDefault: () => void }) => {
+      if (URL.parse(event.url)?.origin !== back) return;
+      event.preventDefault();
+      resolve(event.url);
+    };
+    page.on("will-redirect", arrive);
+    page.on("will-navigate", arrive);
+    window.once("closed", () => reject(new Error("The user did not approve access.")));
+    const refuse = () => reject(new Error("User interaction required."));
+    if (!interactive) page.once("did-finish-load", refuse);
+    // oxlint-disable-next-line effecttsgo/global-timers -- The extension's call runs outside Effect.
+    const timer = interactive ? undefined : setTimeout(refuse, SILENT_SIGN_IN_MS);
+    try {
+      return await promise;
+    } finally {
+      clearTimeout(timer);
+      if (!window.isDestroyed()) window.destroy();
+    }
   };
 
   /** Scient opens the tab through its own path; the answer is the page that then appears. */
@@ -423,6 +486,22 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     return ownPage(extensionId, url) ? url : undefined;
   };
 
+  const known = new WeakSet<Electron.WebContents>();
+  /** Tells extensions of a tab, from now until it is gone. */
+  const announce = (guest: Electron.WebContents) => {
+    if (known.has(guest)) return;
+    known.add(guest);
+    store.emit("tab-added", guest);
+    const { id } = guest;
+    guest.on("did-navigate", () => leave(guest));
+    // A page that failed to load took the place of the one before it; a load that was stopped
+    // did not.
+    guest.on("did-fail-load", () => leave(guest));
+    guest.once("destroyed", () => {
+      store.emit("tab-removed", id);
+      for (const tabs of used.values()) tabs.delete(id);
+    });
+  };
   /** The tabs each extension was used on, with the site each showed then. */
   const used = new Map<string, Map<number, string>>();
   const use = (
@@ -451,6 +530,8 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     usedOn: used.get(id) ?? new Map(),
   });
 
+  /** Added or updated by the load that is starting them, and not told yet. */
+  const installed = new Map<string, Installed>();
   const ownWindow = (id: number) => [...ownWindows.keys()].find((window) => window.id === id);
   const handlers: Record<string, Handler> = {
     "tabs.query": (event, query: WindowQuery & { url?: unknown; title?: unknown } = {}) => {
@@ -514,12 +595,17 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
         .filter(({ type }) => query?.windowTypes?.includes(type) ?? true),
     "windows.create": async (
       { extension },
-      details: { url?: string | string[]; width?: number; height?: number } = {},
+      details: { url?: string | string[]; type?: string; width?: number; height?: number } = {},
     ) => {
       const url = new URL([details.url ?? ""].flat()[0] ?? "", extension.url).href;
-      if (!url.startsWith(extension.url)) {
-        const [, window] = await openTab(extension, url);
-        return api.windows.createWindowDetails(window);
+      const popup = details.type === "popup" && isWebPage(url);
+      if (!url.startsWith(extension.url) && !popup) {
+        const [page, window] = await openTab(extension, url);
+        // Chrome's new window has the new tab alone; this one has the person's others too.
+        return {
+          ...api.windows.createWindowDetails(window),
+          tabs: [api.tabs.getTabDetails(page)],
+        };
       }
       return api.windows.createWindowDetails(await openOwnWindow(extension, url, details));
     },
@@ -529,6 +615,12 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       return window && api.windows.createWindowDetails(window);
     },
     "windows.remove": (_event, id: number) => ownWindow(id)?.destroy(),
+    // Its worker asks once each time it starts, and is told once.
+    "runtime.onInstalled": ({ extension }) => {
+      const news = installed.get(extension.id);
+      installed.delete(extension.id);
+      return news;
+    },
     "runtime.openOptionsPage": async ({ extension }) => {
       const { options_ui: ui, options_page: page } = extension.manifest as {
         options_ui?: { page?: string };
@@ -537,6 +629,16 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       const path = ui?.page ?? page;
       if (!path) throw new Error("The extension has no options page");
       await openTab(extension, path);
+    },
+    "identity.launchWebAuthFlow": async ({ extension, type, sender }, details) => {
+      // A worker with nothing to do is stopped after half a minute; a person takes longer.
+      const busy =
+        type === "service-worker" ? (sender as Electron.ServiceWorkerMain).startTask() : undefined;
+      try {
+        return await signIn(extension, details);
+      } finally {
+        busy?.end();
+      }
     },
     // What Electron gives: all its manifest names, for as long as it is loaded.
     "permissions.contains": ({ extension }, asked: object = {}) =>
@@ -605,30 +707,16 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
     const from = opening;
     const window = popup.browserWindow;
     if (!window) return;
-    follow(window.webContents, popup.extensionId, from.tabId, () => window.close());
+    follow(window.webContents, popup.extensionId, from.tabId, { onOpen: () => window.close() });
     window.once("closed", () => {
       closed = { id: popup.extensionId, tabId: from.tabId, at: performance.now() };
     });
   });
 
-  const known = new WeakSet<Electron.WebContents>();
   let activeId: number | undefined;
   let lastId: number | undefined;
   const sync = () => {
-    for (const { guest } of tabs()) {
-      if (known.has(guest)) continue;
-      known.add(guest);
-      store.emit("tab-added", guest);
-      const { id } = guest;
-      guest.on("did-navigate", () => leave(guest));
-      // A page that failed to load took the place of the one before it; a load that was stopped
-      // did not.
-      guest.on("did-fail-load", () => leave(guest));
-      guest.once("destroyed", () => {
-        store.emit("tab-removed", id);
-        for (const tabs of used.values()) tabs.delete(id);
-      });
-    }
+    for (const { guest } of tabs()) announce(guest);
     const window = lastWindow();
     const active = window && activeIn(window);
     if (window?.id !== lastId) router.broadcastEvent("windows.onFocusChanged", window?.id ?? -1);
@@ -710,12 +798,20 @@ export async function makeChromeApi(session: Electron.Session, host: ChromeApiHo
       if (session.extensions.getExtension(id)) return;
       if (added().length === 0) begin();
       await tryRequests();
+      // Known before it loads: its worker asks as it starts. A copy's folder is named by its version.
+      const version = NodePath.basename(folder);
+      const news = newlyInstalled(session, id, version);
+      if (news) installed.set(id, news);
       try {
         const loaded = await session.extensions.loadExtension(folder);
-        if (loaded.id === id) return;
+        if (loaded.id === id) {
+          if (news) noteRan(session, id, version);
+          return;
+        }
         session.extensions.removeExtension(loaded.id);
         throw new Error("The package has another identity");
       } catch (error) {
+        installed.delete(id);
         if (added().length === 0) end();
         throw error;
       }

@@ -12,7 +12,7 @@ import { makeBrowserExtensions } from "./BrowserExtensions.ts";
 import type { ChromeApi } from "./chromeApi.ts";
 import { openCrx } from "./crx.ts";
 import { installPackage, preparedManifest, removeFolder } from "./package.ts";
-import { mayHave } from "./permissions.ts";
+import { grantsOf, mayHave } from "./permissions.ts";
 import { compareVersions, storeVersions } from "./store.ts";
 
 /** A zip as small as one can be: files stored as they are, or deflated and said to be of some size. */
@@ -523,10 +523,24 @@ it("reads the store's offers by id, and grants only what a manifest names", asyn
   };
   expect(mayHave(asks, { permissions: ["tabs"], origins: ["https://a.test/*"] })).toBe(true);
   expect(mayHave(asks, { permissions: ["history"] })).toBe(false);
+  // Desktop apps are never connected, so an extension that only may ask for them is told no.
+  expect(
+    mayHave({ optional_permissions: ["nativeMessaging"] }, { permissions: ["nativeMessaging"] }),
+  ).toBe(false);
   expect(mayHave(asks, { origins: ["file:///*"] })).toBe(false);
   const narrow = { host_permissions: ["https://*.example.com/*"] };
   expect(mayHave(narrow, { origins: ["https://www.example.com/*"] })).toBe(true);
   expect(mayHave(narrow, { origins: ["https://example.com.evil.test/*"] })).toBe(false);
+  // Chrome names the sites an extension's scripts run on too, never those of Scient's page script.
+  const sites = (scripts: ReadonlyArray<object>) =>
+    grantsOf({ host_permissions: ["<all_urls>"], content_scripts: scripts }).origins;
+  expect(
+    sites([
+      { matches: ["https://other.test/*"], js: ["scient-page.js"] },
+      { matches: ["http://*/*", "https://*/*"], js: ["scient-page.js", "content.js"] },
+      { matches: ["file:///*", "https://*/*"], css: ["page.css"] },
+    ]),
+  ).toEqual(["<all_urls>", "http://*/*", "https://*/*", "file:///*"]);
   // Every site is every web site, not the browser's own pages.
   const all = { host_permissions: ["<all_urls>"] };
   expect(mayHave(all, { origins: ["https://a.test/*", "*://*/*"] })).toBe(true);
