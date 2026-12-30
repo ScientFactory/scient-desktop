@@ -46,6 +46,9 @@ NodeTest.test(
       "pnpm-lock.yaml",
       "package.json",
       ".github/workflows/ci.yml",
+      ".github/scripts/ci-gate-inputs.mjs",
+      "vite.config.ts",
+      "vite.package.config.ts",
     ]) {
       NodeAssert.equal(needsWindowsOverleaf([path]), true, path);
     }

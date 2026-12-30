@@ -49,6 +49,9 @@ NodeTest.test("every macOS platform test file and the sign-in smoke select the j
     "pnpm-lock.yaml",
     ".github/workflows/ci.yml",
     ".github/scripts/overleaf-platform-tests.cjs",
+    ".github/scripts/ci-gate-inputs.mjs",
+    "vite.config.ts",
+    "vite.package.config.ts",
   ])
     NodeAssert.equal(needsMacOverleaf([path]), true, path);
 });
