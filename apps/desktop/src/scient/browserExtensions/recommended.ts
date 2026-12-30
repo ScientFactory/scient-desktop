@@ -9,4 +9,9 @@ export const RECOMMENDED_EXTENSIONS: ReadonlyArray<{ readonly id: string; readon
     { id: "ekhagklcjbdpajgpjgmbionohlpdbjgc", name: "Zotero Connector" },
     { id: "iplffkdpngmdjhlpjmppncnlhomiipha", name: "Unpaywall" },
     { id: "ldipcbpaocekfooobnbcddclnhejkcpn", name: "Google Scholar Button" },
+    { id: "dahenjhkoodjbpjheillcadbppiidmhp", name: "Google Scholar PDF Reader" },
+    { id: "lkoeejijapdihgbegpljiehpnlkadljb", name: "LibKey Nomad" },
+    { id: "dagcmkpagjlhakfdhnbomgmjdpkdklff", name: "Mendeley Web Importer" },
+    { id: "aapbdbdomjkkjkaonfhkkikfgjllcleb", name: "Google Translate" },
+    { id: "oldceeleldhonbafppcapldpdifcinji", name: "LanguageTool" },
   ];
