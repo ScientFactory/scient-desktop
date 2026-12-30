@@ -3,6 +3,8 @@
  * `wacli sync --follow` while linked. Linking, cancelling and unlinking are serialized; the link
  * and the connection run as fibers of this layer. See docs/internals/scient-whatsapp.md.
  */
+// oxlint-disable effecttsgo/node-builtin-import -- fingerprints of private texts need a real hash.
+import * as NodeCrypto from "node:crypto";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   type WhatsAppGroup,
@@ -153,6 +155,10 @@ const decodeSavedRestriction = Schema.decodeUnknownEffect(SavedRestriction);
 const TalkSent = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeTalkSent = Schema.decodeUnknownEffect(TalkSent);
 const encodeTalkSent = Schema.encodeEffect(TalkSent);
+const Unconfirmed = Schema.Struct({ hash: Schema.String, at: Schema.Number });
+const SavedUnconfirmed = Schema.fromJsonString(Schema.Array(Unconfirmed));
+const decodeUnconfirmed = Schema.decodeUnknownEffect(SavedUnconfirmed);
+const encodeUnconfirmed = Schema.encodeEffect(SavedUnconfirmed);
 
 type Services =
   | WacliInstall
@@ -1016,25 +1022,71 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   });
 
   /**
-   * Texts of recent sends WhatsApp never confirmed, with when: a message whose id never came
-   * back can't be remembered by id, so an owner message with the same text isn't taken as one.
+   * Fingerprints of texts sent without WhatsApp's confirmation, with when: a message whose id never
+   * came back can't be remembered by id, so an owner message with the same text isn't taken as one.
+   * Saved before the send, so neither a restart nor an unlink forgets it.
    */
-  const unconfirmedSends = yield* Ref.make<
-    ReadonlyArray<{ readonly text: string; readonly at: number }>
-  >([]);
-  const rememberUnconfirmed = (text: string) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      Ref.update(unconfirmedSends, (known) =>
-        [
-          ...known.filter((entry) => now - entry.at < UNCONFIRMED_KEEP_MS),
-          { text: text.trim(), at: now },
-        ].slice(-TALK_SENT_KEEP),
+  const unconfirmedPath = path.join(whatsappDir, "talk-unconfirmed.json");
+  const unconfirmedSends = yield* Ref.make<ReadonlyArray<typeof Unconfirmed.Type> | undefined>(
+    undefined,
+  );
+  const unconfirmedLock = yield* Semaphore.make(1);
+  const fingerprint = (text: string) =>
+    NodeCrypto.createHash("sha256").update(text.trim()).digest("hex");
+  const loadUnconfirmed = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    const known =
+      (yield* Ref.get(unconfirmedSends)) ??
+      (yield* fileSystem.readFileString(unconfirmedPath).pipe(
+        Effect.flatMap(decodeUnconfirmed),
+        Effect.orElseSucceed((): ReadonlyArray<typeof Unconfirmed.Type> => []),
+      ));
+    return known.filter((entry) => now - entry.at < UNCONFIRMED_KEEP_MS);
+  });
+  const changeUnconfirmed = (
+    change: (
+      known: ReadonlyArray<typeof Unconfirmed.Type>,
+    ) => ReadonlyArray<typeof Unconfirmed.Type>,
+  ) =>
+    unconfirmedLock.withPermits(1)(
+      Effect.gen(function* () {
+        const next = change(yield* loadUnconfirmed).slice(-TALK_SENT_KEEP);
+        yield* Ref.set(unconfirmedSends, next);
+        const temporary = `${unconfirmedPath}.tmp`;
+        yield* fileSystem.writeFileString(temporary, yield* encodeUnconfirmed(next), {
+          mode: 0o600,
+        });
+        yield* fileSystem.rename(temporary, unconfirmedPath);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("whatsapp: could not save unconfirmed sends", { cause }),
+        ),
       ),
     );
   const isUnconfirmed = (text: string) =>
-    Effect.zipWith(Clock.currentTimeMillis, Ref.get(unconfirmedSends), (now, known) =>
-      known.some((entry) => now - entry.at < UNCONFIRMED_KEEP_MS && entry.text === text.trim()),
+    unconfirmedLock.withPermits(1)(
+      Effect.map(loadUnconfirmed, (known) => {
+        const hash = fingerprint(text);
+        return known.some((entry) => entry.hash === hash);
+      }),
     );
+
+  /** Keeps a text's fingerprint from before its send until WhatsApp's answer is certain. */
+  const untilConfirmed = <A, R>(text: string, send: Effect.Effect<A, WhatsAppToolError, R>) =>
+    text.trim() === ""
+      ? send
+      : Effect.gen(function* () {
+          const entry = { hash: fingerprint(text), at: yield* Clock.currentTimeMillis };
+          const forget = changeUnconfirmed((known) => {
+            const index = known.findIndex((row) => row.hash === entry.hash && row.at === entry.at);
+            return known.filter((_, i) => i !== index);
+          });
+          yield* changeUnconfirmed((known) => [...known, entry]);
+          return yield* send.pipe(
+            Effect.tap(() => forget),
+            Effect.tapError((error) => (error.code === "send-uncertain" ? Effect.void : forget)),
+          );
+        });
 
   // Sync paces its own socket requests, but loses that clock on restart. Keep the
   // minimum interval on both sides of commands that take over the connection.
@@ -1093,18 +1145,12 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
   const delegateSend = Effect.fn("WhatsApp.delegateSend")(function* (
     input: Dispatch & { readonly text: string },
   ) {
-    const result = yield* Effect.gen(function* () {
+    const send = Effect.gen(function* () {
       const reply = yield* dispatch(input);
       if (!reply.id?.trim()) return yield* sendUncertainError();
       return { messageId: reply.id, to: reply.to ?? input.to };
-    }).pipe(
-      Effect.tapError((error) =>
-        error.code === "send-uncertain" && input.text.trim() !== ""
-          ? rememberUnconfirmed(input.text)
-          : Effect.void,
-      ),
-    );
-    return result;
+    });
+    return yield* untilConfirmed(input.text, send);
   });
 
   /**
@@ -1764,55 +1810,53 @@ const makeAccount = Effect.fn("WhatsApp.account")(function* (
           message: "Couldn't confirm the forward request. Check WhatsApp before retrying.",
         });
         return yield* pauseSync(
-          Effect.gen(function* () {
-            const latest = yield* verify;
-            if (
-              latest.text !== original.text ||
-              latest.edited !== original.edited ||
-              latest.mediaType !== original.mediaType
-            )
-              return yield* invalidAction("The message changed. Read it again first.");
-            const output = yield* runWacli({
-              ...cmd,
-              timeout: PROBE_TIMEOUT,
-              maxStdoutBytes: MAX_STDOUT_BYTES,
-            }).pipe(
-              Effect.ensuring(recordDispatch),
-              Effect.mapError(() => uncertain),
-            );
-            const result = envelopeOf(output);
-            if (!result?.success || output.exitCode !== 0) {
-              const error = result?.error ?? "";
+          untilConfirmed(
+            original.text,
+            Effect.gen(function* () {
+              const latest = yield* verify;
               if (
-                /cannot be forwarded|only text messages|already deleted|message has (?:incomplete|no) media (?:MIME )?metadata|is deleted|was deleted for me|media forwarding to channels/iu.test(
-                  error,
-                )
+                latest.text !== original.text ||
+                latest.edited !== original.edited ||
+                latest.mediaType !== original.mediaType
               )
-                return yield* invalidAction("WhatsApp can't forward this message.");
-              if (/\b463\b/u.test(error)) return yield* sendFailure(error, to);
-              return yield* uncertain;
-            }
-            const data = Option.getOrUndefined(mutationReply(result.data));
-            if (
-              !data?.id.trim() ||
-              // wacli may resolve a dialled number to its registered account.
-              // Groups and LIDs stay exact.
-              (data.to !== to &&
-                !(
-                  to.endsWith("@s.whatsapp.net") && /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(data.to)
-                )) ||
-              !data.forwarded ||
-              data.source !== id
-            )
-              return yield* uncertain;
-            yield* rememberTalkSent(data.id);
-            return { messageId: data.id, to: data.to };
-          }).pipe(
-            Effect.tapError((error) =>
-              error.code === "send-uncertain" && original.text.trim() !== ""
-                ? rememberUnconfirmed(original.text)
-                : Effect.void,
-            ),
+                return yield* invalidAction("The message changed. Read it again first.");
+              const output = yield* runWacli({
+                ...cmd,
+                timeout: PROBE_TIMEOUT,
+                maxStdoutBytes: MAX_STDOUT_BYTES,
+              }).pipe(
+                Effect.ensuring(recordDispatch),
+                Effect.mapError(() => uncertain),
+              );
+              const result = envelopeOf(output);
+              if (!result?.success || output.exitCode !== 0) {
+                const error = result?.error ?? "";
+                if (
+                  /cannot be forwarded|only text messages|already deleted|message has (?:incomplete|no) media (?:MIME )?metadata|is deleted|was deleted for me|media forwarding to channels/iu.test(
+                    error,
+                  )
+                )
+                  return yield* invalidAction("WhatsApp can't forward this message.");
+                if (/\b463\b/u.test(error)) return yield* sendFailure(error, to);
+                return yield* uncertain;
+              }
+              const data = Option.getOrUndefined(mutationReply(result.data));
+              if (
+                !data?.id.trim() ||
+                // wacli may resolve a dialled number to its registered account.
+                // Groups and LIDs stay exact.
+                (data.to !== to &&
+                  !(
+                    to.endsWith("@s.whatsapp.net") &&
+                    /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(data.to)
+                  )) ||
+                !data.forwarded ||
+                data.source !== id
+              )
+                return yield* uncertain;
+              yield* rememberTalkSent(data.id);
+              return { messageId: data.id, to: data.to };
+            }),
           ),
         );
       }),

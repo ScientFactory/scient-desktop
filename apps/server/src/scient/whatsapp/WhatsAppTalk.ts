@@ -153,6 +153,11 @@ const make = Effect.gen(function* () {
   const chatsOf = (account: Pick<typeof wa, "listChats">, query: string) =>
     account.listChats({ ...(query.trim() ? { query: query.trim() } : {}), limit: 30 });
   const isLinked = Effect.map(wa.status, ({ state }) => state._tag === "Linked");
+  /** Also while WhatsApp restricts the account: the link is still there. */
+  const isKept = Effect.map(
+    wa.status,
+    ({ state }) => state._tag === "Linked" || state._tag === "Restricted",
+  );
   const bridge = yield* makeBridge({
     ...(yield* makeTalkHandoffs(privateSignIns, ({ threadId, runId }) =>
       paperJobStatus({ threadId, runId }).pipe(Effect.provideContext(context)),
@@ -162,6 +167,7 @@ const make = Effect.gen(function* () {
       const direct = (yield* transport.direct) !== undefined;
       const self = yield* transport.selfChat();
       const mine = (yield* isLinked) || !direct ? yield* chatsOf(wa, query) : [];
+      const owner = direct && scient ? yield* scient.owner : undefined;
       const others = direct && scient ? yield* chatsOf(scient, query) : [];
       const link = (yield* scient?.status ?? Effect.undefined)?.state;
       const scients =
@@ -169,12 +175,15 @@ const make = Effect.gen(function* () {
       const found = [
         ...mine.map((chat) =>
           chat.jid === self
-            ? { ...chat, id: direct ? "own:" + self : "self", name: "Message Yourself" }
+            ? { ...chat, id: direct ? self : "self", name: "Message Yourself" }
             : { ...chat, id: chat.jid },
         ),
         ...others
           .filter(
-            (chat) => chat.jid !== self && !mine.some((m) => m.jid === chat.jid && isGroup(m.jid)),
+            (chat) =>
+              chat.jid !== self &&
+              !owner?.also.includes(chat.jid) &&
+              !mine.some((m) => m.jid === chat.jid && isGroup(m.jid)),
           )
           .map((chat) => ({ ...chat, id: isGroup(chat.jid) ? chat.jid : "scient:" + chat.jid })),
       ];
@@ -229,7 +238,7 @@ const make = Effect.gen(function* () {
     yield* home.markVerified(owner.jid);
     const { enabled } = yield* bridge.command({ action: "inspect" });
     yield* transport.sendChat(
-      owner.jid,
+      "scient:" + owner.jid,
       signature +
         (enabled
           ? "You’re connected. Write to me here, no tag needed."
@@ -259,7 +268,7 @@ const make = Effect.gen(function* () {
     disable,
     release: Effect.fn("WhatsAppTalk.release")(function* (account) {
       // Talk waits for a number of Scient's own, even while the owner has it switched off.
-      const other = account ? isLinked : Effect.map(number, (found) => !!found?.owner);
+      const other = account ? isKept : Effect.map(number, (found) => !!found?.owner);
       if (!(yield* other)) yield* disable;
     }),
   });

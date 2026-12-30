@@ -277,30 +277,34 @@ the link does. With the owner's account linked too, the code must come from it.
 
 `talkNumbers.ts` shows the bridge one transport over both accounts:
 
-- The owner's chat with Scient's number is their private chat, in the place of
-  Message Yourself (`self`). It needs no tag. Sign-in links, approvals and private
-  notes go there.
+- A direct chat with Scient's number is `scient:<JID>`. The owner's own takes the
+  place of Message Yourself as their private chat: it needs no tag, and sign-in
+  links, approvals and alerts go there. Its store may name them by several JIDs.
+- Every other chat keeps its JID, Message Yourself included, whether the number is
+  on or off. Nothing saved is ever renamed, so nothing can end up in another chat.
 - Both accounts see a shared group. The owner's reads it, because it has the
   history; Scient's reads only groups the owner isn't in. Scient's account answers
   wherever it is a member, the owner's everywhere else, with the signature.
-- `own:<JID>` is Message Yourself and `scient:<JID>` someone else's chat with
-  Scient's number. Other chats keep their JID.
 - One checkpoint holds both feeds, and either account can go away while the other
   goes on. Scient's feed starts where the proof was asked for, so a message sent
-  right after it isn't missed. A code is good for one answer.
+  right after it isn't missed. A code is good for one answer. Switched on again, it
+  starts from then: what was written meanwhile is not for Scient.
 - Messages from Scient's number are never requests. Neither is what an agent sent
   from the owner's number to Scient's (`sentHere`), or an agent could approve its
-  own request. The ids of sent messages therefore outlive an unlink.
+  own request. The ids of sent messages therefore outlive an unlink, and so do
+  fingerprints of texts whose send was never confirmed (`talk-unconfirmed.json`).
 - A tag of Scient's contact reads as `@scient`.
 
-`withNumber` makes the private chat home, with home's thread. An earlier home
-group keeps answering every message, in a thread of its own, since others may be
-added to it; `withoutNumber` puts it back. Settings of Message Yourself and of
-the private chat swap names with the number, so neither ever applies to the other.
+`withNumber` makes the private chat home and `withoutNumber` puts back what was home.
+Each chat keeps its own thread, settings and pending answers throughout. An earlier
+home group goes on answering every message; others may be added to it, so the
+private chat gets a new thread instead of the group's. After an earlier Message
+Yourself it goes on in the same thread, which only the owner reads. Switched off,
+answers still owed to the private chat go to Message Yourself, and an open approval
+is asked there again. Answers owed to other people wait for the number.
 The switch keeps the link and only stops its use. An account that is away keeps
 its place in the checkpoint; the owner's direct chats never move to Scient's
-account. Typing is shown from
-Scient's number alone.
+account. Typing is shown from Scient's number alone.
 
 `talk.json` stores routing, chat names, checkpoints, run IDs and delivery
 receipts. It contains no codes or message bodies. WhatsApp message keys

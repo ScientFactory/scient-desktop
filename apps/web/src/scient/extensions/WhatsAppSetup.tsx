@@ -653,7 +653,11 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
         </DetailSection>
       ) : null}
       {status?.state._tag === "Linked" || numberOn ? (
-        <WhatsAppTalkSection key={`${environmentId}:${numberOn}`} environmentId={environmentId} />
+        <WhatsAppTalkSection
+          key={`${environmentId}:${numberOn}`}
+          environmentId={environmentId}
+          ownLinked={status?.state._tag === "Linked"}
+        />
       ) : null}
       {canWrite && status ? (
         <ScientNumberSection

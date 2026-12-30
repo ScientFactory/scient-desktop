@@ -178,7 +178,7 @@ async function setup(
     stack.use(
       await render(
         <RegistryContext value={registry}>
-          <WhatsAppTalkSection environmentId={environmentId} />
+          <WhatsAppTalkSection environmentId={environmentId} ownLinked />
         </RegistryContext>,
       ),
     );

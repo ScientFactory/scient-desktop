@@ -14,6 +14,7 @@ import type { NumberOwner, WhatsAppService } from "./WhatsAppService.ts";
 const owner = "111@s.whatsapp.net";
 const scient = "222@s.whatsapp.net";
 const scientLid = "9222@lid";
+const direct = "scient:" + owner;
 const dana = "333@s.whatsapp.net";
 const shared = "1-1@g.us";
 const mine = "1-2@g.us";
@@ -27,6 +28,7 @@ const confirmed: NumberOwner = {
   since: 0,
   from: ["scient", "scient0"],
 };
+const broken = new WhatsAppToolError({ code: "failed", message: "unreadable" });
 const linked = (account: string): WhatsAppLinkState => ({
   _tag: "Linked",
   account,
@@ -48,18 +50,32 @@ const fixture = Effect.sync(() => {
       }>,
       typed: [] as string[],
       byAgent: [] as string[],
+      /** Every call to wacli fails. */
+      broken: false,
+      /** Checkpoints count the messages before them. */
+      numbered: false,
     };
     const talk = {
-      checkpoint: () => Effect.sync(() => ({ storeId: data.store, checkpoint: data.store + "0" })),
-      changes: (since: string) =>
-        since.startsWith(data.store)
-          ? Effect.succeed({
+      checkpoint: () =>
+        data.broken
+          ? Effect.fail(broken)
+          : Effect.sync(() => ({
               storeId: data.store,
-              checkpoint: data.store + data.messages.length,
-              hasMore: false,
-              changes: data.messages.map(({ chat, id, at }) => ({ chat, id, at })),
-            })
-          : Effect.fail(new WhatsAppToolError({ code: "invalid-input", message: "foreign" })),
+              checkpoint: data.store + (data.numbered ? data.messages.length : 0),
+            })),
+      changes: (since: string) =>
+        data.broken
+          ? Effect.fail(broken)
+          : since.startsWith(data.store)
+            ? Effect.succeed({
+                storeId: data.store,
+                checkpoint: data.store + data.messages.length,
+                hasMore: false,
+                changes: data.messages
+                  .slice(data.numbered ? Number(since.slice(data.store.length)) : 0)
+                  .map(({ chat, id, at }) => ({ chat, id, at })),
+              })
+            : Effect.fail(new WhatsAppToolError({ code: "invalid-input", message: "foreign" })),
       selfChat: () => Effect.succeed(self),
       message: (chat: string, id: string) =>
         Effect.succeed(data.messages.find((m) => m.chat === chat && m.id === id)),
@@ -67,7 +83,9 @@ const fixture = Effect.sync(() => {
       person: (jid: string) =>
         Effect.succeed({ jid, name: "", also: jid === scient ? [scientLid] : [] }),
       chatInfo: (chat: string) =>
-        Effect.succeed({ name: "Group", unavailable: !groups.includes(chat) }),
+        data.broken
+          ? Effect.fail(broken)
+          : Effect.succeed({ name: "Group", unavailable: !groups.includes(chat) }),
       sendChat: (chat: string, text: string, replyTo?: string, guard?: { storeId: string }) =>
         Effect.sync(() => {
           data.sent.push({ chat, text, replyTo, ...(guard ? { store: guard.storeId } : {}) });
@@ -141,9 +159,9 @@ it.effect("reads each chat once and answers from the number that is in it", () =
     expect(page.changes.map((c) => [c.chat, c.id])).toEqual([
       [shared, "both"],
       [shared, "echo"],
-      ["own:" + owner, "note"],
-      [owner, "direct"],
-      [owner, "agent"],
+      [owner, "note"],
+      [direct, "direct"],
+      [direct, "agent"],
       ["scient:" + dana, "guest"],
       [theirs, "far"],
     ]);
@@ -151,14 +169,14 @@ it.effect("reads each chat once and answers from the number that is in it", () =
     // Tagging Scient's contact is a tag. Its own answers, and what an agent sent for the owner, are nothing.
     expect(yield* read(shared, "both")).toMatchObject({ text: "@scient look" });
     expect(yield* read(shared, "echo")).toBeUndefined();
-    expect(yield* read(owner, "agent")).toBeUndefined();
-    expect(yield* read(owner, "direct")).toMatchObject({ chat: owner, text: "hello" });
+    expect(yield* read(direct, "agent")).toBeUndefined();
+    expect(yield* read(direct, "direct")).toMatchObject({ chat: direct, text: "hello" });
     expect(yield* read("scient:" + dana, "guest")).toMatchObject({ from: dana });
 
     const guard = { self: owner, storeId: "own", start: Effect.void };
     yield* transport.sendChat(shared, signature + "one", "both", guard);
     yield* transport.sendChat(shared, signature + "two", "older");
-    yield* transport.sendChat(owner, signature + "three");
+    yield* transport.sendChat(direct, signature + "three");
     yield* transport.sendChat("scient:" + dana, signature + "four");
     yield* transport.sendChat(mine, signature + "five", undefined, guard);
     expect(f.scient.sent).toEqual([
@@ -187,8 +205,8 @@ it.effect("misses nothing while one account is away, and never uses it for the o
     const { transport } = yield* f.build();
     const first = yield* transport.changes("own0");
     expect(first.changes.map((c) => c.id)).toEqual(["proof", "quick"]);
-    expect(yield* transport.message(owner, "proof")).toBeUndefined();
-    expect(yield* transport.message(owner, "quick")).toMatchObject({ text: "right after" });
+    expect(yield* transport.message(direct, "proof")).toBeUndefined();
+    expect(yield* transport.message(direct, "quick")).toMatchObject({ text: "right after" });
     f.own.state = { _tag: "Restricted", account: "+111" };
     f.own.messages.push({ chat: dana, id: "waiting", at: 1, text: "@scient hi" });
     const away = yield* transport.changes(first.checkpoint);
@@ -202,7 +220,9 @@ it.effect("misses nothing while one account is away, and never uses it for the o
     f.saved.owner = { ...confirmed, also: ["1111@lid"] };
     f.scient.messages.push({ chat: "1111@lid", id: "lid", at: 1, text: "hello" });
     yield* transport.changes(back.checkpoint);
-    expect(yield* transport.message(owner, "lid")).toMatchObject({ chat: owner });
+    expect(yield* transport.message(direct, "lid")).toMatchObject({ chat: direct });
+    // Whichever name the latest message came under, the others are still found.
+    expect(yield* transport.message(direct, "quick")).toMatchObject({ text: "right after" });
   }).pipe(Effect.scoped),
 );
 
@@ -222,6 +242,61 @@ it.effect("goes on with the account that is left", () =>
     // Off, with nothing else linked, Talk waits rather than ends.
     f.saved.owner = { ...confirmed, off: true };
     expect((yield* transport.status).state).toMatchObject({ connection: "offline" });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("leaves what was written while Scient's number was off", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.scient.numbered = true;
+    f.saved.owner = confirmed;
+    // With and without a look at WhatsApp in between.
+    for (const look of [true, false]) {
+      const { transport, setOn } = yield* f.build();
+      const on = yield* transport.changes("own0");
+      yield* setOn(false);
+      f.scient.messages.push({ chat: dana, id: "off" + look, at: 1, text: "hi", from: dana });
+      const off = look ? yield* transport.changes(on.checkpoint) : on;
+      yield* setOn(true);
+      f.scient.messages.push({ chat: dana, id: "on" + look, at: 1, text: "hi", from: dana });
+      const found = (yield* transport.changes(off.checkpoint)).changes.map((c) => c.id);
+      expect(found).toEqual(["on" + look]);
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reads and answers on one account while the other can't be read", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.saved.owner = confirmed;
+    const { transport } = yield* f.build();
+    const first = yield* transport.changes("own0");
+    f.own.broken = true;
+    f.scient.messages.push(
+      { chat: theirs, id: "far", at: 1, text: "@scient hi" },
+      { chat: owner, id: "hello", at: 1, text: "hello" },
+    );
+    const page = yield* transport.changes(first.checkpoint);
+    expect(page.changes.map((c) => c.id)).toEqual(["far", "hello"]);
+    expect(yield* transport.message(theirs, "far", true)).toMatchObject({ id: "far" });
+    f.scient.broken = true;
+    expect(yield* Effect.flip(transport.changes(page.checkpoint))).toBe(broken);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("writes to the owner it has now, never to the one before", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    f.saved.owner = { ...confirmed, also: ["1111@lid"] };
+    f.scient.messages.push({ chat: "1111@lid", id: "old", at: 1, text: "hello" });
+    const { transport } = yield* f.build();
+    yield* transport.changes("own0");
+    f.own.state = linked("+444");
+    const next = "444@s.whatsapp.net";
+    f.saved.owner = { ...confirmed, jid: next, chat: next };
+    yield* transport.sendChat("scient:" + next, "welcome");
+    expect(f.scient.sent.map((m) => m.chat)).toEqual([next]);
+    expect(yield* transport.message("scient:" + next, "old")).toBeUndefined();
   }).pipe(Effect.scoped),
 );
 

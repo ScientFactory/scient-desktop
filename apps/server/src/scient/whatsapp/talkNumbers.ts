@@ -1,6 +1,6 @@
 /**
- * One Talk transport over the owner's account and Scient's own number. `self` is the owner's chat
- * with Scient; `own:` and `scient:` name chats only one of them has. See docs/internals/scient-whatsapp.md.
+ * One Talk transport over the owner's account and Scient's own number. A direct chat with Scient's
+ * number is `scient:<JID>`, the owner's included. See docs/internals/scient-whatsapp.md.
  */
 // oxlint-disable effecttsgo/node-builtin-import -- an unguessable code that proves who owns the number.
 import * as NodeCrypto from "node:crypto";
@@ -19,6 +19,7 @@ import * as Scope from "effect/Scope";
 import { signature } from "./talkDelivery.ts";
 import {
   bareChat,
+  isScientsChat,
   talkMention,
   type TalkChanges,
   type TalkMessage,
@@ -37,6 +38,8 @@ const Checkpoint = Schema.fromJsonString(
     id: Schema.String,
     own: Schema.optionalKey(Schema.Tuple([Schema.String, Schema.String])),
     scient: Schema.optionalKey(Schema.Tuple([Schema.String, Schema.String])),
+    /** Where `scient` began. Another place means the number was off in between. */
+    began: Schema.optionalKey(Schema.String),
   }),
 );
 type Checkpoint = typeof Checkpoint.Type;
@@ -56,7 +59,6 @@ export interface TalkNumbers extends WhatsAppTalkTransport {
 const jidOf = (account: string | undefined) =>
   account && /^\+\d+$/u.test(account) ? `${account.slice(1)}@s.whatsapp.net` : undefined;
 const accountOf = (jid: string) => `+${jid.split("@")[0]}`;
-const isToolError = Schema.is(WhatsAppToolError);
 const isGroup = (chat: string) => chat.endsWith("@g.us");
 const notConnected = new WhatsAppToolError({
   code: "not-connected",
@@ -135,26 +137,32 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     const now = yield* Clock.currentTimeMillis;
     const known = read.get(chat);
     if (known && now - known.at < PLACE_MS) return known.own;
-    const result = yield* inGroup(own, chat);
+    // Scient's account answers while the owner's can't tell. Read by both, a message counts once.
+    const result = yield* inGroup(own, chat).pipe(Effect.orElseSucceed(() => undefined));
+    if (result === undefined) return known?.own ?? false;
     read.set(chat, { at: now, own: result });
     return result;
   });
 
-  // The store may know the owner by another JID than their phone's, and change its mind.
-  let privateChat: string | undefined;
-  /** The account to read a chat with, or to answer in it with, and the chat's JID there. */
+  /** The account to read a chat with, or to answer in it with, and the chat's JIDs there. */
   const locate = Effect.fn("WhatsApp.locate")(function* (chat: string, answer: boolean) {
     const use = yield* accounts;
-    const bare = bareChat(chat);
-    const at = (side: Side) => ({ use, side, chat: bare, talk: side === "own" ? own : scient! });
-    if (chat !== bare) {
-      const side: Side = chat.startsWith("own:") ? "own" : "scient";
-      if (side === "scient" && !use.scient) return yield* notConnected;
-      return at(side);
+    const at = (side: Side) => ({
+      use,
+      side,
+      chat: bareChat(chat),
+      jids: [bareChat(chat)] as ReadonlyArray<string>,
+      talk: side === "own" ? own : scient!,
+    });
+    if (isScientsChat(chat)) {
+      if (!use.scient) return yield* notConnected;
+      const { jid, chat: first, also } = use.scient.owner;
+      // The store may name the owner by any of theirs, and change its mind.
+      return bareChat(chat) === jid
+        ? { ...at("scient"), chat: first, jids: [...new Set([first, jid, ...also])] }
+        : at("scient");
     }
     if (!use.scient) return at("own");
-    if (chat === use.scient.owner.jid)
-      return { ...at("scient"), chat: privateChat ?? use.scient.owner.chat };
     if (answer && isGroup(chat))
       return at(
         (yield* inGroup(use.scient.talk, chat).pipe(Effect.orElseSucceed(() => !use.own)))
@@ -168,20 +176,36 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     chat: string,
     run: (at: Located) => Effect.Effect<A, WhatsAppToolError>,
   ): Effect.Effect<A, WhatsAppToolError> => Effect.flatMap(locate(chat, false), run);
+  /** The first of a chat's JIDs that has what is asked for, or why the last one didn't. */
+  const firstOf = <A>(
+    at: Located,
+    run: (chat: string) => Effect.Effect<A, WhatsAppToolError>,
+  ): Effect.Effect<A, WhatsAppToolError> =>
+    at.jids
+      .slice(1)
+      .reduce((found, jid) => found.pipe(Effect.catch(() => run(jid))), run(at.jids[0]!));
+  /** The messages under all of a chat's JIDs, oldest first. */
+  const allOf = <A>(
+    at: Located,
+    time: (row: A) => number,
+    run: (chat: string) => Effect.Effect<ReadonlyArray<A>, WhatsAppToolError> | undefined,
+  ) =>
+    at.jids.length === 1
+      ? (run(at.chat) ?? Effect.succeed([]))
+      : Effect.forEach(at.jids, (jid) => run(jid) ?? Effect.succeed([])).pipe(
+          Effect.map((found) => found.flat().toSorted((a, b) => time(a) - time(b))),
+        );
+  const timeOf = (row: WhatsAppMessage) => Date.parse(row.timestamp);
 
   /** A chat of one account under the name the bridge uses, or undefined when the other has it. */
   const named = Effect.fn("WhatsApp.named")(function* (use: Accounts, side: Side, chat: string) {
     if (!use.scient) return chat;
-    const { owner } = use.scient;
     if (side === "scient") {
-      if (chat === owner.jid || owner.also.includes(chat)) {
-        privateChat = chat;
-        return owner.jid;
-      }
+      const { owner } = use.scient;
+      if (chat === owner.jid || owner.also.includes(chat)) return "scient:" + owner.jid;
       if (!isGroup(chat)) return "scient:" + chat;
       return (yield* ownReads(use, chat)) ? undefined : chat;
     }
-    if (chat === owner.jid) return "own:" + chat;
     return (yield* namesOf(use)).includes(chat) ? undefined : chat;
   });
 
@@ -251,7 +275,12 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     links = {
       id: (same && (links?.id ?? ownStore)) || first.storeId,
       ...(mine ? { own: [mine.storeId, mine.checkpoint] as const } : {}),
-      ...(others ? { scient: [others.storeId, others.checkpoint] as const } : {}),
+      ...(others && use.scient
+        ? {
+            scient: [others.storeId, others.checkpoint] as const,
+            began: use.scient.owner.from[1],
+          }
+        : {}),
     };
     return { storeId: links.id, checkpoint: encodeCheckpoint(links) };
   });
@@ -269,47 +298,57 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       }
       const before: Checkpoint = parsed ?? { id: ownStore ?? "", own: [ownStore ?? "", since] };
       /** Reads one account on from the first place it still knows, else from now. */
-      const feed = Effect.fn("WhatsApp.numberFeed")(function* (
-        side: Side,
-        talk: WhatsAppTalkTransport,
-        places: ReadonlyArray<Link | undefined>,
-      ) {
-        for (const place of places) {
-          if (!place) continue;
-          const page = yield* talk
-            .changes(
-              place[1],
-              mentions && {
-                since: mentions.since,
-                // The owner's private chat is on Scient's account, where every message counts.
-                chat: use.scient && mentions.chat === mentions.self ? "" : mentions.chat,
-                self: use.scient ? "" : mentions.self,
-                everyone: new Set([...(mentions.everyone ?? [])].map(bareChat)),
-              },
-            )
-            .pipe(
-              Effect.catch((error) =>
-                Effect.succeed(error.code === "invalid-input" ? undefined : error),
-              ),
-            );
-          if (!page) continue;
-          // One account's trouble doesn't hold the other back. It is read from here next time.
-          if (isToolError(page)) return { link: place, changes: [], known: true, error: page };
-          const found: Array<TalkChanges["changes"][number]> = [];
-          for (const change of page.changes) {
-            const chat = yield* named(use, side, change.chat);
-            if (chat !== undefined) found.push({ ...change, chat });
+      const feed = Effect.fn("WhatsApp.numberFeed")(
+        function* (
+          side: Side,
+          talk: WhatsAppTalkTransport,
+          places: ReadonlyArray<Link | undefined>,
+        ) {
+          for (const place of places) {
+            if (!place) continue;
+            const page = yield* talk
+              .changes(
+                place[1],
+                mentions && {
+                  ...mentions,
+                  everyone: new Set([...(mentions.everyone ?? [])].map(bareChat)),
+                },
+              )
+              .pipe(
+                Effect.catchIf(
+                  (error) => error.code === "invalid-input",
+                  () => Effect.undefined,
+                ),
+              );
+            if (!page) continue;
+            const found: Array<TalkChanges["changes"][number]> = [];
+            for (const change of page.changes) {
+              const chat = yield* named(use, side, change.chat);
+              if (chat !== undefined) found.push({ ...change, chat });
+            }
+            const link: Link = [page.storeId, page.checkpoint];
+            return { ...page, link, changes: found, known: true };
           }
-          const link: Link = [page.storeId, page.checkpoint];
-          return { ...page, link, changes: found, known: true };
-        }
-        const now = yield* talk.checkpoint();
-        const link: Link = [now.storeId, now.checkpoint];
-        return { link, changes: [], known: false };
-      });
+          const now = yield* talk.checkpoint();
+          const link: Link = [now.storeId, now.checkpoint];
+          return { link, changes: [], known: false };
+        },
+        (effect, _side, _talk, places) =>
+          // One account's trouble doesn't hold the other back. It is read from here next time.
+          effect.pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ link: places.find(Boolean), changes: [], known: true, error }),
+            ),
+          ),
+      );
       const mine = use.own ? yield* feed("own", own, [before.own]) : undefined;
+      const began = use.scient?.owner.from;
       const others = use.scient
-        ? yield* feed("scient", use.scient.talk, [before.scient, use.scient.owner.from])
+        ? yield* feed("scient", use.scient.talk, [
+            // What was written while the number was off is not for Scient.
+            before.began === began![1] ? before.scient : undefined,
+            began,
+          ])
         : undefined;
       // An account that is away keeps its place, so nothing is missed when it is back.
       const away = {
@@ -331,6 +370,9 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
         id: before.id || (ownLink ?? scientLink)![0],
         ...(ownLink ? { own: ownLink } : {}),
         ...(scientLink ? { scient: scientLink } : {}),
+        ...(scientLink && (began?.[1] ?? before.began) !== undefined
+          ? { began: began?.[1] ?? before.began! }
+          : {}),
       };
       return {
         storeId: links.id,
@@ -351,16 +393,23 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       : guard.storeId === links.id && links[at.side]
         ? Effect.succeed({ ...guard, storeId: links[at.side]![0] })
         : Effect.fail(notConnected);
-  /** A quote needs the message in that chat on the account that answers, which can have changed. */
-  const quotable = (at: Located, replyTo: string | undefined) =>
-    !replyTo || !links || !second
-      ? Effect.succeed(replyTo)
-      : (at.side === "own" ? wa : second)
-          .listMessages({ chat: at.chat, id: replyTo, limit: 1 })
-          .pipe(
-            Effect.map((found) => (found.length ? replyTo : undefined)),
-            Effect.orElseSucceed(() => undefined),
-          );
+  /**
+   * Where an answer goes, and what it quotes. A quote needs the message in that chat on the account
+   * that answers, which can have changed.
+   */
+  const quoting = Effect.fn("WhatsApp.quoting")(function* (
+    at: Located,
+    replyTo: string | undefined,
+  ) {
+    if (!replyTo || !links || !second) return { chat: at.chat, replyTo };
+    for (const chat of at.jids) {
+      const found = yield* (at.side === "own" ? wa : second)
+        .listMessages({ chat, id: replyTo, limit: 1 })
+        .pipe(Effect.orElseSucceed(() => []));
+      if (found.length) return { chat, replyTo };
+    }
+    return { chat: at.chat, replyTo: undefined };
+  });
   /** Scient needs no signature under its own name. */
   const unsigned = (at: Located, text: string) =>
     at.side === "scient" && text.startsWith(signature.trimEnd())
@@ -399,9 +448,13 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       ),
     message: (chat, id, mention, allowUnprefixed, others) =>
       reading(chat, (at) =>
-        Effect.flatMap(at.talk.message(at.chat, id, mention, allowUnprefixed, others), (found) =>
-          accept(at, chat, found),
-        ),
+        Effect.gen(function* () {
+          for (const jid of at.jids) {
+            const found = yield* at.talk.message(jid, id, mention, allowUnprefixed, others);
+            if (found) return yield* accept({ ...at, chat: jid }, chat, found);
+          }
+          return undefined;
+        }),
       ),
     person: (jid) =>
       Effect.flatMap(accounts, (use) => {
@@ -410,11 +463,17 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
         return talk.person?.(bare) ?? Effect.succeed({ jid: bare, name: "", also: [] });
       }),
     quote: (request, allowUnprefixed) =>
-      reading(request.chat, (at) => at.talk.quote({ ...request, chat: at.chat }, allowUnprefixed)),
+      reading(request.chat, (at) =>
+        firstOf(at, (chat) => at.talk.quote({ ...request, chat }, allowUnprefixed)),
+      ),
     recent: (chat, after, mention) =>
       reading(chat, (at) =>
         Effect.gen(function* () {
-          const found = yield* at.talk.recent?.(at.chat, after, mention) ?? Effect.succeed([]);
+          const found = yield* allOf(
+            at,
+            (message: TalkMessage) => message.at,
+            (jid) => at.talk.recent?.(jid, after, mention),
+          );
           const kept = yield* Effect.forEach(found, (message) => accept(at, chat, message));
           return kept.filter((message) => message !== undefined);
         }),
@@ -422,14 +481,15 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
     conversation: (chat, before, limit) =>
       reading(chat, (at) =>
         Effect.flatMap(
-          at.talk.conversation?.(at.chat, before, limit) ?? Effect.succeed([]),
-          (found) => rows(at, found),
+          allOf(at, timeOf, (jid) => at.talk.conversation?.(jid, before, limit)),
+          (found) => rows(at, found.slice(-limit)),
         ),
       ),
     since: (chat, after, limit) =>
       reading(chat, (at) =>
-        Effect.flatMap(at.talk.since?.(at.chat, after, limit) ?? Effect.succeed([]), (found) =>
-          rows(at, found),
+        Effect.flatMap(
+          allOf(at, timeOf, (jid) => at.talk.since?.(jid, after, limit)),
+          (found) => rows(at, found.slice(0, limit)),
         ),
       ),
     onlyOwner: (chat) => own.onlyOwner?.(chat) ?? Effect.succeed(false),
@@ -443,22 +503,25 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       ),
     chatInfo: (chat) =>
       reading(chat, (at) =>
-        chat.startsWith("own:")
+        chat === at.use.scient?.owner.jid
           ? Effect.succeed({ name: "Message Yourself", unavailable: false })
           : (at.talk.chatInfo?.(at.chat) ?? Effect.succeed({ name: "", unavailable: false })),
       ),
     download: (chat, id, mention, allowUnprefixed, others) =>
-      reading(chat, (at) => at.talk.download(at.chat, id, mention, allowUnprefixed, others)),
+      reading(chat, (at) =>
+        firstOf(at, (jid) => at.talk.download(jid, id, mention, allowUnprefixed, others)),
+      ),
     send: (chat, text, replyTo) =>
       Effect.flatMap(locate(chat, true), (at) =>
         at.talk.send(at.chat, unsigned(at, text), replyTo),
       ),
     sendChat: Effect.fn("WhatsApp.numbersSend")(function* (chat, text, replyTo, guard) {
       const at = yield* locate(chat, true);
+      const to = yield* quoting(at, replyTo);
       return yield* at.talk.sendChat(
-        at.chat,
+        to.chat,
         unsigned(at, text),
-        yield* quotable(at, replyTo),
+        to.replyTo,
         yield* guarded(at, guard),
       );
     }),
@@ -466,11 +529,12 @@ export const makeTalkNumbers = Effect.fn("WhatsApp.makeTalkNumbers")(function* (
       function* (chat, file, caption, replyTo, guard, options) {
         const at = yield* locate(chat, true);
         if (!at.talk.sendFile) return yield* notConnected;
+        const to = yield* quoting(at, replyTo);
         return yield* at.talk.sendFile(
-          at.chat,
+          to.chat,
           file,
           unsigned(at, caption),
-          yield* quotable(at, replyTo),
+          to.replyTo,
           yield* guarded(at, guard),
           options,
         );

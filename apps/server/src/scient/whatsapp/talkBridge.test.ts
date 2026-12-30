@@ -1132,36 +1132,102 @@ it.effect("keeps requests, scheduled results and one self thread when chats move
   }),
 );
 
-it.effect("keeps what the owner set for Message Yourself and for Scient's chat apart", () =>
+const scients = "scient:" + self;
+
+it.effect("keeps every chat's thread and settings while Scient's number goes on and off", () =>
   Effect.gen(function* () {
     const f = yield* fixture;
     yield* f.setupGroup;
+    const connect = (chat: string, id: string) =>
+      f.bridge.command({ action: "connect", chat, threadId: ThreadId.make(id) });
     const watch = (id: string) =>
-      ({ action: "chat", chat: self, watch: ThreadId.make(id) }) as const;
-    yield* f.bridge.command({ action: "connect", chat: self, threadId: ThreadId.make("b") });
-    yield* f.bridge.command(watch("notes"));
+      f.bridge.command({ action: "chat", chat: "self", watch: ThreadId.make(id) });
+    const turn = (on: boolean) => {
+      f.data.direct = on;
+      return f.bridge.tick;
+    };
+    const threads = () =>
+      Object.fromEntries(
+        [f.data.saved!, ...f.data.saved!.peers!].map((row) => [row.chat, row.threadId]),
+      );
+    yield* connect(self, "b");
+    yield* watch("notes");
     yield* f.bridge.command({ action: "chat", chat: group, answers: "helpful" });
-    const before = f.data.saved!;
-    f.data.direct = true;
-    yield* f.bridge.tick;
-    expect(f.data.saved).toMatchObject({
-      chat: self,
-      threadId: "a",
-      peers: [{ chat: "own:" + self, threadId: "b" }],
-    });
-    yield* f.bridge.command(watch("direct"));
-    f.data.direct = false;
-    yield* f.bridge.tick;
-    expect(f.data.saved).toMatchObject({ chat: group, threadId: "a", peers: before.peers! });
-    const rules = (chat: string) => f.data.saved?.rules?.find((r) => r.chat === chat);
-    expect(rules(self)?.watch).toBe("notes");
-    expect(rules(group)?.answers).toBe("helpful");
+    yield* turn(true);
+    // Others may read the group, so the private chat never takes over its thread.
+    const own = f.data.saved!.threadId;
+    expect(threads()).toEqual({ [scients]: own, [group]: "a", [self]: "b" });
+    expect(["a", "b"]).not.toContain(own);
+    // What the owner changes meanwhile stays with its chat, whichever is home.
+    yield* connect("self", "private");
+    yield* connect(self, "d");
+    yield* watch("direct");
+    yield* turn(false);
+    expect(f.data.saved).toMatchObject({ chat: group, groupName: "Chat " + group });
+    expect(threads()).toEqual({ [scients]: "private", [group]: "a", [self]: "d" });
+    const rule = (chat: string) => f.data.saved?.rules?.find((r) => r.chat === chat);
+    expect(rule(self)?.watch).toBe("notes");
+    expect(rule(group)?.answers).toBe("helpful");
     const { conversations } = yield* f.bridge.command({ action: "inspect" });
     expect(conversations?.map((c) => c.chat)).toEqual([group, "self"]);
+    f.add("not while it is off", { chat: scients, at: 5000 });
+    yield* f.bridge.tick;
+    expect(f.calls).toEqual([]);
+    yield* turn(true);
+    expect(threads()).toEqual({ [scients]: "private", [group]: "a", [self]: "d" });
+    expect(rule(scients)?.watch).toBe("direct");
+  }),
+);
+
+it.effect("returns Message Yourself with the thread it was connected to meanwhile", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
     f.data.direct = true;
     yield* f.bridge.tick;
-    expect(rules(self)?.watch).toBe("direct");
-    expect(rules("own:" + self)?.watch).toBe("notes");
+    // Only the owner reads either chat, so the one with Scient's number goes on in the thread.
+    expect(f.data.saved).toMatchObject({ chat: scients, threadId: "a" });
+    yield* f.bridge.command({ action: "connect", chat: self, threadId: ThreadId.make("b") });
+    f.data.direct = false;
+    yield* f.bridge.tick;
+    expect(f.data.saved).toMatchObject({ chat: self, threadId: "b" });
+  }),
+);
+
+it.effect("answers each request in the chat it came from when Scient's number is turned on", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* f.setup();
+    f.add("@scient before", { chat: self });
+    yield* f.bridge.tick;
+    f.data.direct = true;
+    yield* f.bridge.tick;
+    f.add("after", { chat: scients, at: 5000 });
+    yield* f.bridge.tick;
+    f.data.ready = true;
+    yield* f.bridge.tick;
+    expect(f.sent.slice(1).map((m) => m.chat)).toEqual([self, scients]);
+    // Switched off, the owner still gets what they asked there, and what it waits on.
+    f.data.ready = false;
+    f.add("later", { chat: scients, at: 6000 });
+    yield* f.bridge.tick;
+    const { runId, threadId } = f.data.saved!.jobs[0]!;
+    f.data.request = approval();
+    f.data.shell = shell(threadId, {
+      activeRunId: runId,
+      pendingRuntimeRequest: { id: "ask" } as OrchestrationV2ThreadShell["pendingRuntimeRequest"],
+    });
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: scients });
+    f.data.direct = false;
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: self, text: expect.stringContaining("npm test") });
+    f.data.request = undefined;
+    f.data.shell = shell(threadId);
+    f.data.ready = true;
+    yield* f.bridge.tick;
+    expect(f.sent.at(-1)).toMatchObject({ chat: self, reply: undefined });
+    expect(f.data.saved?.jobs).toEqual([]);
   }),
 );
 
@@ -1174,9 +1240,7 @@ it.effect("moves home to Scient's own number and back, answering without tags in
     yield* f.bridge.tick;
     f.data.direct = true;
     yield* f.bridge.tick;
-    // The private chat takes home's thread. The group, where others may read, opens its own.
-    expect(f.data.saved).toMatchObject({ chat: self, threadId: "a", peers: [] });
-    f.add("hello", { chat: self, at: 5000 });
+    f.add("hello", { chat: scients, at: 5000 });
     f.add("still here", { chat: group, at: 5000 });
     f.add("me too", { chat: "scient:" + dana, from: dana, at: 5000 });
     yield* f.bridge.tick;
@@ -1185,10 +1249,12 @@ it.effect("moves home to Scient's own number and back, answering without tags in
       "hello",
       expect.stringMatching(/^still here/u),
     ]);
-    expect(f.calls[1]!.threadId).toBe("a");
-    expect(f.calls[2]!.threadId).not.toBe("a");
+    expect(f.calls[1]!.threadId).not.toBe("a");
+    expect(f.calls[2]!.threadId).toBe("a");
     // Someone writing to Scient's number is heard once the owner lets them, without a tag.
     yield* f.bridge.command({ action: "chat", chat: "scient:" + dana, people: "everyone" });
+    const { conversations } = yield* f.bridge.command({ action: "inspect" });
+    expect(conversations?.find((c) => c.chat === "scient:" + dana)?.answers).toBe("always");
     yield* TestClock.adjust("10 seconds");
     f.add("and now?", { chat: "scient:" + dana, from: dana, at: 12_000 });
     yield* f.bridge.tick;

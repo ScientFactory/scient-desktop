@@ -117,7 +117,7 @@ function TalkSetup({
   const [groups, setGroups] = useState<readonly Choice[]>([]);
   // With a number of its own, Scient already has a private chat with the owner.
   const direct = talk.number?.on === true;
-  const [chat, setChat] = useState(talk.chat ?? (direct ? "self" : "new"));
+  const [chat, setChat] = useState(ownLinked ? (talk.chat ?? (direct ? "self" : "new")) : "self");
   const [anywhere, setAnywhere] = useState(!!talk.anywhere || !talk.enabled);
   const [notify, setNotify] = useState(!talk.enabled || talk.notify);
   const [code, setCode] = useState("");
@@ -724,11 +724,11 @@ function TalkSetup({
 
 export function WhatsAppTalkSection({
   environmentId,
-  ownLinked = true,
+  ownLinked,
 }: {
   readonly environmentId: EnvironmentId;
   /** False when only Scient's own number is linked: there are no groups to talk in then. */
-  readonly ownLinked?: boolean;
+  readonly ownLinked: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();

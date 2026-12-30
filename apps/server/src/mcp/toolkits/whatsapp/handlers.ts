@@ -191,7 +191,7 @@ const connections = (status: WhatsAppTalkStatus) => ({
       ...(row.threadId ? { threadId: row.threadId } : {}),
       ...(thread ? { thread: `${thread.title} (${thread.project})` } : {}),
       connected: row.linked === true,
-      answers: row.chat.startsWith("scient:") ? "always" : (row.answers ?? "mention"),
+      answers: row.answers ?? "mention",
       people: row.people === "everyone" ? row.people : (row.people ?? []).map(({ jid }) => jid),
       ...(row.watch ? { followedBy: row.watch } : {}),
     };

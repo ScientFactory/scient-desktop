@@ -109,17 +109,18 @@ numbers usually don't work. One phone can hold both accounts.
    camera and send the message it prepares. This proves the number is yours.
 
 Your chat with Scient's number is now your private chat with it. No tag needed.
-Approvals and alerts arrive there. An earlier Scient group keeps working without
-tags, now in a thread of its own, and from your number until you add Scient's to
-it. Message Yourself is
-then a chat like any other: tag `@scient` there, with **@scient anywhere** on.
+Approvals and alerts arrive there. An earlier Scient group keeps its thread and
+works without tags as before, from your number until you add Scient's to it.
+Message Yourself is then a chat like any other: tag `@scient` there.
 
 - Add Scient's number to a group and it answers there as itself, also when you
   tag its contact. Everywhere else it answers from your number, marked as Scient.
 - People can write to Scient's number directly. Nobody gets an answer until you
   let them: choose **Connect a chat**, pick their chat **with Scient's number**,
   and set **Who can ask**.
-- Turn the switch off to have all answers come from your number again.
+- Turn the switch off to have all answers come from your number again. Every chat
+  keeps its thread and settings. What people write to Scient's number while it is
+  off stays unanswered.
 
 WhatsApp can end a link when the phone hasn't used the account for about 14
 days. Open Scient's account on your phone now and then.

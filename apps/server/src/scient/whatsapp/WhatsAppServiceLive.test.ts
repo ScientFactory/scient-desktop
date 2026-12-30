@@ -1993,6 +1993,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("WhatsAppServic
           expect(commands.some((command) => command.includes("Scient ·"))).toBe(false);
           yield* service.unlink;
           expect(NodeFS.existsSync(outbox)).toBe(false);
+          // What may still arrive is known without the link and after a restart, but not its words.
+          expect(yield* talk.sentHere(DM, "LOST", "lost words")).toBe(true);
+          const saved = NodeFS.readFileSync(
+            NodePath.join(NodePath.dirname(storeDir), "talk-unconfirmed.json"),
+            "utf8",
+          );
+          expect(JSON.parse(saved)).toHaveLength(3);
+          expect(saved).not.toContain("lost");
         }),
     ),
   );

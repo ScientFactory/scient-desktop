@@ -330,8 +330,8 @@ export const talkMention =
   /(?<!\S)[\u200e\u200f]*(?:\(@scient\)|\*@scient\*|@scient)[\u200e\u200f]*(?=$|[\s,:;!?…]|\.(?![\p{L}\p{N}]))/iu;
 const PERSON_JID = /^\d+@(?:s\.whatsapp\.net|lid)$/u;
 /** A chat's JID without the account the bridge may name it by. See talkNumbers.ts. */
-export const bareChat = (chat: string) => chat.replace(/^(?:own|scient):/u, "");
-/** Someone else's direct chat with Scient's own number: everything there is for Scient. */
+export const bareChat = (chat: string) => chat.replace(/^scient:/u, "");
+/** A direct chat with Scient's own number: everything there is for Scient. */
 export const isScientsChat = (chat: string) => chat.startsWith("scient:");
 export const canMentionIn = (chat: string) => {
   const jid = bareChat(chat);
