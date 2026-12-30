@@ -14,6 +14,8 @@ export function referenceSpot(text: string, { start, end }: Span): Span | undefi
   if (!text.startsWith("=") || start === 0) return undefined;
   // What is quoted, a text or a sheet's name, counts as a letter.
   const before = text.slice(0, start).replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, "x");
+  // Between these brackets stands a table's column, whatever its name looks like.
+  if (before.lastIndexOf("[") > before.lastIndexOf("]")) return undefined;
   if (/["']/.test(before) || !/[=(,;{+\-*/^&<>:]\s*$/.test(before)) return undefined;
   return /^[\p{L}\p{N}_.$("'[!]/u.test(text.slice(end)) ? undefined : { start, end };
 }

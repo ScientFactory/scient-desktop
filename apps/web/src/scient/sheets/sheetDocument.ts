@@ -173,6 +173,20 @@ export interface TypingAside {
   readonly spot: Span;
 }
 
+/** On the way back from the sheet where a formula took cells, to the cell it is in. */
+export interface ComingBack {
+  readonly sheet: number;
+  readonly at: CellPoint;
+  /** What was entered there, if anything. */
+  readonly entered?: { readonly text: string; readonly ran: Promise<SheetResult | undefined> };
+  /** Where Enter and Tab went from there, and what was typed before each after the first. */
+  readonly steps: readonly {
+    readonly text?: string;
+    readonly down: number;
+    readonly across: number;
+  }[];
+}
+
 interface Unstored {
   readonly owner: string;
   /** Lists it took the place of. The store may have the last that it could take. */
@@ -352,6 +366,20 @@ export class SheetDocument {
    * here until something is typed in the editor that goes on with it.
    */
   aside: TypingAside | undefined;
+  /** Until its sheet is on show again, nothing typed is for the cells that still are. */
+  comingBack: ComingBack | undefined;
+  goingBack(now: ComingBack | undefined) {
+    this.comingBack = now;
+  }
+  comeBack(to: ComingBack) {
+    this.comingBack = to;
+    this.navigate?.(to.sheet, {
+      top: to.at.row,
+      left: to.at.col,
+      bottom: to.at.row,
+      right: to.at.col,
+    });
+  }
   /** Whether it goes on there. If the workbook closes instead, it has to be entered. */
   setAside(typing: TypingAside): boolean {
     if (!this.switching || this.parting || !this.state.editable) return false;
@@ -377,9 +405,6 @@ export class SheetDocument {
   /** `navigate` shows another sheet, with these cells selected. */
   onNavigate(navigate: (sheet: number, box: CellBox) => void) {
     this.navigate = navigate;
-  }
-  goTo(sheet: number, box: CellBox) {
-    this.navigate?.(sheet, box);
   }
 
   /** The draft of an earlier version of the file, untouched until someone says what to do with it. */

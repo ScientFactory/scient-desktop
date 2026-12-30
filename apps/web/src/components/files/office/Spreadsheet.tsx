@@ -900,7 +900,7 @@ function SpreadsheetGrid(props: {
       // While editing, only a right-click asks: the next cells must stay free to type in.
       if (dragged && !editing) offer(event.clientX);
       // SCIENT-FORK:END
-      const start = editedCell ? undefined : pressed; // SCIENT-FORK: pointing for a formula follows no link
+      const start = editing?.snapshot().typing ? undefined : pressed; // SCIENT-FORK: pointing for a formula follows no link
       pressed = undefined;
       const found = hit(event);
       if (!found || !start || found.cell.row !== start.row || found.cell.col !== start.col) return;

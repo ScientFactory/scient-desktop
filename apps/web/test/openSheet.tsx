@@ -90,5 +90,7 @@ export async function openSheet(
     await until(() => expect(canvas.clientWidth).toBe(root.clientWidth));
   };
   const dispose = cleanup.move();
-  return { root, grid, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
+  /** The grid on show now, which is another one for each sheet. */
+  const shown = () => sheet!.snapshot().grid!;
+  return { root, grid, shown, panel, resize, [Symbol.asyncDispose]: () => dispose.disposeAsync() };
 }
