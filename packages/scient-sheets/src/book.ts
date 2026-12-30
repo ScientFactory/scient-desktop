@@ -1,6 +1,7 @@
 import type { OpenWorkbook } from "./engineCopy.ts";
 import { CannotMove, isDeleted, type LineChange, movedLine, type Obstacle } from "./lines.ts";
 import { contains, type FileChange, shifted } from "./blocks.ts";
+import { type ChartNote, chartNotes } from "./charts.ts";
 import { moveBlock } from "./moveBlock.ts";
 import { fits, moveLines } from "./moveLines.ts";
 import { openPackage } from "./package.ts";
@@ -212,6 +213,10 @@ export class SheetBook {
   }
   get edited(): boolean {
     return this.now.edited || this.index > 0;
+  }
+  /** The charts on this sheet that do not show what their cells hold. */
+  charts(sheet: number): readonly ChartNote[] {
+    return chartNotes(this.workbook, this.now.charts[sheet]);
   }
   save(): SaveOutcome {
     return this.now.save();

@@ -19831,6 +19831,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Ta bort rad", "other": ["Ta bort ", ["rows"], " rader"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Ta bort kolumn", "other": ["Ta bort ", ["columns"], " kolumner"] }]],
   "a7d42302b242090e": ["Formelfält, cell ", ["cell"]],
+  "e622474244095d91": "Visar äldre värden, inte cellernas",
+  "0d937b701f23bfa1": "Ritas inte rätt så länge en cell i området är tom eller innehåller text",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],

@@ -2,7 +2,15 @@ import * as Schema from "effect/Schema";
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
-import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react"; // SCIENT-FORK
+import {
+  type ReactNode,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react"; // SCIENT-FORK
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -67,6 +75,7 @@ type Opened = {
   engine: Client;
   tabs: readonly SheetTab[];
   layout: SheetLayout;
+  editable?: boolean; // SCIENT-FORK
   target?: CellAddr | undefined;
   selection?: Selection | undefined;
   focusGrid?: boolean | undefined;
@@ -74,6 +83,7 @@ type Opened = {
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
   original?: ArrayBuffer | undefined; // SCIENT-FORK: the file as it is, to edit it.
+  limited?: ReactNode; // SCIENT-FORK: said unless the file is open for editing, and so whole.
   view: WorkbookView;
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
@@ -276,6 +286,7 @@ export default function Spreadsheet(props: {
     // SCIENT-FORK: sheetSaveKeys.
     <div className="flex min-h-0 flex-1 flex-col" {...sheetSaveKeys(editing)}>
       {editing && host ? <host.Toolbar editing={editing} /> : null} {/* SCIENT-FORK */}
+      {opened.editable ? null : props.limited} {/* SCIENT-FORK */}
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
@@ -1164,8 +1175,10 @@ function SpreadsheetGrid(props: {
           return merged ? { top, left, bottom: top, right: left } : { top, left, bottom, right };
         },
         used: () => used,
-        rect: (cells) => {
-          const shown = grid && rangeRect(grid, coverMerges(cells, latest.merges));
+        charts: () => latest.charts,
+        rect: (cells, exactly) => {
+          const box = exactly ? cells : coverMerges(cells, latest.merges);
+          const shown = grid && rangeRect(grid, box);
           return shown
             ? {
                 left: headers.width + shown.x,

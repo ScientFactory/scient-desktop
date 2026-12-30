@@ -21228,6 +21228,8 @@
   "70eb1f196513318a": [["rows", "plural", { "one": "Usuń wiersz", "few": ["Usuń ", ["rows"], " wiersze"], "many": ["Usuń ", ["rows"], " wierszy"], "other": ["Usuń ", ["rows"], " wiersza"] }]],
   "99b47d9528ea0bd8": [["columns", "plural", { "one": "Usuń kolumnę", "few": ["Usuń ", ["columns"], " kolumny"], "many": ["Usuń ", ["columns"], " kolumn"], "other": ["Usuń ", ["columns"], " kolumny"] }]],
   "a7d42302b242090e": ["Pasek formuły, komórka ", ["cell"]],
+  "e622474244095d91": "Pokazuje starsze wartości, a nie te z komórek",
+  "0d937b701f23bfa1": "Nie jest poprawnie rysowany, dopóki komórka z jego zakresu jest pusta lub zawiera tekst",
   "4dca34c5ee5dd509": ["Cell ", ["cell"]],
   "9b420c76b8873283": "Choose a value",
   "6bbac12cd91fb4fe": ["Excel will calculate ", ["cell"]],
