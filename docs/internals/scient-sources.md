@@ -4255,7 +4255,8 @@ the source as it is, reports it as stale with `olderCopy` and asks to sync
 Zotero. An equal date in a database read before is a change when its version
 moved, since Zotero does not date every change (a renamed tag). Dates come from
 different computers' clocks and can mislead, so the person may take that copy
-(**Use Zotero's copy**, `olderCopy` in the request, for named sources only); the
+(**Use Zotero's copy**, `olderCopy` in the request, for named sources only, and
+not offered to agents); the
 usual merge then applies, and edits made here are kept.
 
 The note has its own rule, because the text here is a conversion of Zotero's

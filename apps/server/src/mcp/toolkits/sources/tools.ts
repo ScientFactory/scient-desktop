@@ -1129,11 +1129,6 @@ const ScientSourcesZoteroRefreshTool = Tool.make("scient_sources_zotero_refresh"
     connection: Schema.optionalKey(ZoteroConnectionInput),
     useZotero: Schema.optionalKey(ZoteroRefreshFields),
     keepLocal: Schema.optionalKey(ZoteroRefreshFields),
-    olderCopy: Schema.optionalKey(
-      Schema.Boolean.annotate({
-        description: "With sourceIds, if the user agrees: take a copy reported as olderCopy.",
-      }),
-    ),
   }),
   success: Schema.Struct({
     connection: ZoteroConnection,
