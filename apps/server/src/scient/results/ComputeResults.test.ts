@@ -88,16 +88,21 @@ it.live.each([
   );
   return Effect.gen(function* () {
     const results = yield* ComputeResults;
+    if (test.staged) {
+      // What an agent's own run of the file reads: the attempt on disk, which keeps only its
+      // message. The first read that finds it can come before the publication is announced.
+      const stored = yield* results
+        .runPublication({ projectId: PROJECT, root: process.cwd() } as never, {
+          sessionId,
+          executionId,
+          scriptPath: "analysis.py",
+        })
+        .pipe(Effect.repeat({ until: (read) => read._tag === "failed" }));
+      expect(freshRunCall(stored)).toEqual(test.says);
+    }
     const outcome = yield* results.publication(PROJECT, sessionId, executionId);
     expect(outcome._tag).toBe("failed");
     expect(freshRunCall(outcome)).toEqual(test.says);
-    if (!test.staged) return;
-    // What an agent's own run of the file reads: the attempt on disk, which keeps only its message.
-    const stored = yield* results.runPublication(
-      { projectId: PROJECT, root: process.cwd() } as never,
-      { sessionId, executionId, scriptPath: "analysis.py" },
-    );
-    expect(freshRunCall(stored)).toEqual(test.says);
   }).pipe(
     Effect.provide(
       layer.pipe(Layer.provide(compute), Layer.provide(config), Layer.provide(NodeServices.layer)),
