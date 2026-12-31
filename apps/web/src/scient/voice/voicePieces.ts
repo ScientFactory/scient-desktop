@@ -271,9 +271,14 @@ export class VoicePieces {
     return this.slots.reduce((sum, slot) => sum + slot.durationMs, 0);
   }
 
-  /** What the pieces transcribed so far say, in order. */
+  /** Recover only an unbroken prefix. Later text must follow a missing piece on Retry. */
   get heard(): string {
-    return joinVoicePieces(this.slots.map((slot) => slot.text ?? ""));
+    const prefix: string[] = [];
+    for (const slot of this.slots) {
+      if (slot.text === null) break;
+      prefix.push(slot.text);
+    }
+    return joinVoicePieces(prefix);
   }
 
   /** Whether audio without a transcript is left that may hold speech. */
@@ -284,7 +289,10 @@ export class VoicePieces {
   /** Takes the text heard so far, so a later retry adds only what was missing. */
   takeHeard(): string {
     const { heard } = this;
-    for (const slot of this.slots) if (slot.text !== null) slot.text = "";
+    for (const slot of this.slots) {
+      if (slot.text === null) break;
+      slot.text = "";
+    }
     return heard;
   }
 

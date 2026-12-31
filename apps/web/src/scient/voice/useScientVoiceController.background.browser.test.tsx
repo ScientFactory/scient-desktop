@@ -25,7 +25,11 @@ import {
   type VoiceDraftOrigin,
 } from "./voiceDraftDelivery.ts";
 import { resetVoiceProcessingForTests } from "./voiceProcessing.ts";
-import { resetVoiceRecordingForTests } from "./voiceRecording.ts";
+import {
+  commitVoiceRecording,
+  readVoiceRecording,
+  resetVoiceRecordingForTests,
+} from "./voiceRecording.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
 
 const recorder = vi.hoisted(() => ({
@@ -195,6 +199,7 @@ describe("committed composer dictation outlives navigation", () => {
       onTranscript: local,
       environmentId: LOCAL,
       correctionEnabled: !!correctionClient,
+      correctionStillEnabled: () => !!correctionClient,
       ...(correctionClient ? { correctionClient } : {}),
     });
     useLayoutEffect(() => {
@@ -470,6 +475,27 @@ describe("committed composer dictation outlives navigation", () => {
     expect(storedPrompt(THREAD_A)).toBe("dictated words");
   });
 
+  it("honors disabling cleanup after navigating away from an active recording", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const correct = vi.fn();
+    correctionClient = { correct };
+    mountComposer(_fixture, THREAD_A);
+    await show(_fixture, THREAD_A);
+    await record(_fixture);
+    unmountComposer(_fixture, THREAD_A);
+    await show(_fixture, THREAD_B);
+    correctionClient = undefined;
+    let done!: Promise<void>;
+    await act(async () => {
+      done = commitVoiceRecording(readVoiceRecording()!.id, false);
+    });
+    await transcribe(done);
+    expect(correct).not.toHaveBeenCalled();
+    expect(storedPrompt(THREAD_A)).toBe("dictated words");
+  });
+
   it("leaving during correction keeps correcting and delivers once", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -692,13 +718,15 @@ describe("committed composer dictation outlives navigation", () => {
           await _fixture.root0.rerender(<Probe _fixture={_fixture} origin={originFor(target)} />),
       );
     await showInOneComposer(THREAD_A);
-    await record(_fixture);
     const { startedRecording } = _fixture.control;
+    // Release immediately after permission resolves, inside the double-click guard.
+    await act(() => _fixture.control.activate());
     await showInOneComposer(THREAD_B);
     let done!: Promise<void>;
     await act(async () => {
       done = startedRecording.stop();
     });
+    expect(readVoiceRecording()).toBeNull();
     await transcribe(done);
     expect(storedPrompt(THREAD_A)).toBe("dictated words");
     expect(storedPrompt(THREAD_B)).toBe("");

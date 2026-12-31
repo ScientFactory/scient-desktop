@@ -13,24 +13,27 @@ const PAGE = `
   <form id="field"><textarea id="own"></textarea><button id="own-button">x</button></form>
   <p id="page">text</p><input id="other"><button id="button">x</button><a id="link" href="#">x</a>`;
 
-it.each([
-  ["#own", true],
-  ["#page", true],
-  // A focused control keeps Enter, also one beside the field.
-  ["#own-button", false],
-  ["#button", false],
-  ["#link", false],
-  ["#other", false],
-])("takes Enter from %s: %s", (selector, taken) => {
-  using view = build(PAGE);
-  expect(dictationTakesEnter(view.find(selector), view.find("#field"))).toBe(taken);
-});
+const DIALOG = '<div role="dialog">Open<form id="inside"></form></div>';
 
-it("leaves Enter to an open dialog, unless the field is in it", () => {
-  using view = build(`${PAGE}<div role="dialog">Open<form id="inside"></form></div>`);
-  expect(dictationTakesEnter(document.body, view.find("#field"))).toBe(false);
-  expect(dictationTakesEnter(document.body, view.find("#inside"))).toBe(true);
-});
+it.each([
+  ["#own", "#field", "", true],
+  ["#page", "#field", "", true],
+  // A focused control keeps Enter, also one beside the field.
+  ["#own-button", "#field", "", false],
+  ["#button", "#field", "", false],
+  ["#link", "#field", "", false],
+  ["#other", "#field", "", false],
+  // A dialog keeps Enter unless it contains the recording field.
+  ["body", "#field", DIALOG, false],
+  ["body", "#inside", DIALOG, true],
+] as const)(
+  "takes Enter from %s for %s with overlay '%s': %s",
+  (selector, field, overlay, taken) => {
+    using view = build(PAGE + overlay);
+    const target = selector === "body" ? document.body : view.find(selector);
+    expect(dictationTakesEnter(target, view.find(field))).toBe(taken);
+  },
+);
 
 it("knows when the person types in another editor", () => {
   using view = build(PAGE);

@@ -4,7 +4,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useEffect, useState } from "react";
 
-import { useClientSettings } from "../../hooks/useSettings.ts";
+import { getClientSettings, useClientSettings } from "../../hooks/useSettings.ts";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { readDictationWords } from "../transcription/readDictationWords";
@@ -78,6 +78,7 @@ export function useDictationSetup({
       correctionClient,
       // The chat's computer corrects transcripts.
       correctionEnabled: correctionEnabled && !environmentUnavailable,
+      correctionStillEnabled: () => getClientSettings().voiceTranscriptCorrectionEnabled,
       languagePreference,
       ...(environmentId && !environmentUnavailable
         ? {

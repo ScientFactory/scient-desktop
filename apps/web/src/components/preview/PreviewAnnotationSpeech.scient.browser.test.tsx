@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const guest = vi.hoisted(() => ({
   states: [] as unknown[],
@@ -94,7 +94,7 @@ it("adds a dictated comment after what was typed meanwhile", async () => {
   passDoubleClick();
   await send("stop", "Move this");
   await vi.waitFor(() => expect(last().phase).toBe("idle"));
-  expect(drafts()).toEqual([{ text: "Move this dictated words", cursor: 24 }]);
+  expect(drafts()).toEqual([{ append: "dictated words" }]);
 });
 
 it("keeps a failed recording through a sign-in, then retries it", async () => {
@@ -121,7 +121,24 @@ it("keeps a failed recording through a sign-in, then retries it", async () => {
   );
   await vi.waitFor(() => expect(last().errorAction).toBe("retry"));
   await send("start");
-  await vi.waitFor(() => expect(drafts()).toEqual([{ text: "dictated words", cursor: 14 }]));
+  await vi.waitFor(() => expect(drafts()).toEqual([{ append: "dictated words" }]));
+  expect(testMicrophone.start).toHaveBeenCalledOnce();
+});
+
+it("keeps Retry explicit while a recording with no recognized words is retained", async () => {
+  await using _view = await open();
+  using _time = fakeTimers();
+  testTranscriber.transcribe.mockResolvedValueOnce({ text: "" });
+  await send("start");
+  passDoubleClick();
+  await send("stop");
+  await vi.waitFor(() => expect(last().errorAction).toBe("retry"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(3000);
+  });
+  expect(last().errorAction).toBe("retry");
+  await send("start");
+  await vi.waitFor(() => expect(drafts()).toEqual([{ append: "dictated words" }]));
   expect(testMicrophone.start).toHaveBeenCalledOnce();
 });
 

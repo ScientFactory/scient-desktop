@@ -34,13 +34,14 @@ dictation disable each other's microphone.
 Insert and Send commit the recorder's final flush, the language and correction
 settings, and the environment-scoped draft target. The window-level processing
 job keeps running after navigation and can deliver only to the draft that
-started it. Send submits through that draft's still-mounted composer. If the
+started it. While processing a fresh recording, the user can queue or undo Send for that job.
+Retries only insert. Send submits through that draft's still-mounted composer. If the
 composer is gone, the transcript is saved to the draft for review. Citation
 comments, question answers and other fields end their dictation when the control unmounts. A form
 submitted during a recording waits for the text; cancel and failure drop that wait.
 
-The browser's annotation box lives in the preview guest, which only relays trusted gestures and
-draws state. Main sends its events to the window that shows the page. Recording stays in that
+The browser's annotation box lives in the preview guest, which relays trusted gestures and
+appends the transcript to the current field value so late keystrokes survive. Main sends its events to the window that shows the page. Recording stays in that
 window's renderer (`useAnnotationDictation.ts`).
 
 T3's `useTextFieldSpeech` and `PreviewAnnotationSpeech` choose Scient's implementation once, by
@@ -51,11 +52,12 @@ T3's `useTextFieldSpeech` and `PreviewAnnotationSpeech` choose Scient's implemen
 The worklet's audio is cut into pieces of at most 175 seconds, under the 180 that `voice.dictate`
 accepts. After two minutes the first pause of half a second ends a piece. Without one, the cut falls
 after the quietest moment of the last 15 seconds. Pieces never overlap, so no words repeat. Finished
-pieces wait as Blobs, which Chromium can move out of memory. Nothing is transcribed before Stop, so
-cancelling still means that nothing was sent.
+pieces wait as Blobs, which Chromium can move out of memory. Only a supported local model previews speech during capture.
+Remote transcription starts after an explicit commit. Microphone loss or a rejected final flush
+keeps available audio for Retry and cancels any pending submission.
 
 The texts are joined in order. A failure keeps the audio of the pieces that failed and the text of
-the others; Retry sends only what is missing. An empty transcript for a piece in which the recorder
+the others. Recover text takes the contiguous prefix and Retry requests only missing audio. An empty transcript for a piece in which the recorder
 heard speech counts as a failure rather than as silence.
 
 Models that do not stream, including the Hebrew ivrit.ai ones, use context across the whole
@@ -69,6 +71,7 @@ and only when the server's stream accepts a model ID. It is a ProseMirror decora
 the document, so it cannot be sent, copied or saved. A failure ends the preview and leaves the
 recording alone. ChatGPT, cloud engines and Apple Speech transcribe after Stop.
 
-Provider correction receives transcript text and an optional language
+Before requesting provider correction, the job rechecks the current cleanup preference even if the
+original editor has closed. Provider correction receives transcript text and an optional language
 preference. The original transcript remains available while correction runs
 and is delivered if correction fails.

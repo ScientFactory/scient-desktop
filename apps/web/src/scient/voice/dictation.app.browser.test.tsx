@@ -32,12 +32,13 @@ vi.mock(
 );
 
 const engine = vi.hoisted(() => ({
+  off: false,
   transcribe: vi.fn(),
   live: undefined as ((text: { committed: string; tentative: string }) => void) | undefined,
 }));
 const microphone = vi.hoisted(() => ({
   open: 0,
-  options: undefined as unknown,
+  options: undefined as VoiceRecorderOptions | undefined,
 }));
 vi.mock("./voiceRecorder.ts", () => ({
   createVoiceRecorder: (options: VoiceRecorderOptions) => {
@@ -69,9 +70,9 @@ vi.mock("./useDictationSetup.ts", () => {
   return {
     useDictationReady: () => true,
     useDictationSetup: () => ({
-      engine: "chatgpt",
+      engine: engine.off ? "off" : "chatgpt",
       client: null,
-      available: true,
+      available: !engine.off,
       disconnected: false,
       controller: {
         client: null,
@@ -161,10 +162,12 @@ it("dictates into the thread it started in, without ever sending by itself", asy
   await editor.click();
   await userEvent.keyboard("{Escape}");
   await expect.element(stopAway).toBeVisible();
+  engine.off = true;
   await page.getByRole("button", { name: "Return to Thread alpha" }).click();
   await expect.element(insert).toBeVisible();
   await expect.element(stopAway).not.toBeInTheDocument();
 
+  engine.off = false;
   // Stopped from a third thread, it lands in the first and says so.
   await show("beta");
   await stopAway.click();
@@ -184,8 +187,19 @@ it("dictates into the thread it started in, without ever sending by itself", asy
   await page.getByRole("button", { name: "Retry" }).click();
   await expect.element(editor).toHaveTextContent(`${draft} dictated last`);
   expect(sent()).toEqual([]);
+  // A click during transcription queues a send for the final words. Undo reverses it.
+  const delayed = Promise.withResolvers<{ text: string }>();
+  engine.transcribe.mockReturnValueOnce(delayed.promise);
   await record();
+  await insert.click();
+  await expect.element(send).toHaveAttribute("aria-pressed", "false");
   await send.click();
+  await expect.element(send).toHaveAttribute("aria-pressed", "true");
+  await send.click();
+  await expect.element(send).toHaveAttribute("aria-pressed", "false");
+  await send.click();
+  expect(sent()).toEqual([]);
+  delayed.resolve({ text: "dictated last" });
   await vi.waitFor(() => expect(sent()).toHaveLength(1));
   expect(JSON.stringify(sent())).toContain(`${draft} dictated last dictated last`);
 
@@ -197,4 +211,17 @@ it("dictates into the thread it started in, without ever sending by itself", asy
   await page.getByRole("button", { name: "Cancel recording (Esc)" }).click();
   await expect.element(mic).toBeVisible();
   expect(engine.transcribe).toHaveBeenCalledTimes(7);
+
+  // Losing the microphone even during the double-click guard stops capture. Only Retry
+  // authorizes transcription of what we kept, and it never sends a message.
+  await mic.click();
+  await expect.element(insert).toBeVisible();
+  microphone.options!.onTrackEnded!();
+  await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(microphone.open).toBe(0);
+  expect(engine.transcribe).toHaveBeenCalledTimes(7);
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.element(editor).toHaveTextContent("dictated last");
+  expect(engine.transcribe).toHaveBeenCalledTimes(8);
+  expect(sent()).toHaveLength(1);
 });

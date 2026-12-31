@@ -78,11 +78,16 @@ export interface VoiceJobInput {
   readonly clip: Promise<VoiceWavClip | null>;
   /** The pieces cut before the last one, or a failed recording with the text already heard. */
   readonly pieces?: VoicePieces;
+  /** Capture stopped without a user commit. Keep the audio for explicit retry only. */
+  readonly interrupted?: boolean;
   readonly send: boolean;
+  /** Only a fresh composer recording can be sent while transcription is in progress. */
+  readonly canQueueSend?: boolean;
   readonly voiceBridge: VoiceJobTranscriber;
   readonly engineClass: VoiceEngineClass;
   readonly correction: {
     readonly corrector: VoiceTranscriptCorrectionClient;
+    readonly stillEnabled?: () => boolean;
     readonly environmentId: EnvironmentId;
   } | null;
   readonly language: VoiceTranscriptionLanguage | undefined;
@@ -99,6 +104,7 @@ export interface VoiceJobInput {
 interface VoiceJob {
   readonly id: string;
   readonly input: VoiceJobInput;
+  send: boolean;
   readonly abortController: AbortController;
   waiting: boolean;
   phase: VoiceJobPhase;
@@ -118,6 +124,7 @@ interface VoiceJob {
 }
 
 export interface VoiceJobView {
+  readonly sendWhenReady: boolean | null;
   readonly waiting: boolean;
   readonly id: string;
   readonly phase: VoiceJobPhase;
@@ -189,6 +196,7 @@ function publishJobs(): void {
         id: job.id,
         phase: job.phase,
         waiting: job.waiting,
+        sendWhenReady: job.input.canQueueSend ? job.send : null,
         ownerKey: job.input.ownerKey,
         origin: job.input.origin ?? null,
       });
@@ -358,7 +366,7 @@ function complete(
       }
       d.observe("transcribed", { ...d.fields, elapsedMs: elapsed(d.start) });
     }
-    job.input.deliver(text, job.input.send);
+    job.input.deliver(text, job.send);
   } catch (error) {
     record(job, {
       name: "voice.transcription.failed",
@@ -398,11 +406,16 @@ async function run(job: VoiceJob): Promise<void> {
       languageMode: input.language ? "explicit" : "automatic",
     },
   });
-  const clip = await input.clip.catch(() => null);
+  let interrupted = input.interrupted;
+  const clip = await input.clip.catch(() => {
+    // A failed flush may have lost the tail. Never send just the preceding pieces.
+    interrupted = true;
+    return null;
+  });
   if (!job.active) return;
   const pieces = input.pieces ?? new VoicePieces();
   if (clip) pieces.addClip(clip);
-  if (pieces.count === 0) {
+  if (interrupted || pieces.count === 0) {
     if (settle(job)) {
       record(job, {
         name: "voice.transcription.failed",
@@ -414,7 +427,10 @@ async function run(job: VoiceJob): Promise<void> {
           durationMs: performance.now() - job.startedAt,
         },
       });
-      input.fail(emptyTranscriptMessage(input.messages), "no-speech");
+      if (interrupted) {
+        if (pieces.count > 0) keepFailedVoiceRecording(job, pieces);
+        input.fail(input.messages(msg("Voice recording was interrupted.")), "other");
+      } else input.fail(emptyTranscriptMessage(input.messages), "no-speech");
     }
     return;
   }
@@ -520,7 +536,8 @@ async function run(job: VoiceJob): Promise<void> {
       input.fail(emptyTranscriptMessage(input.messages), "no-speech");
       return;
     }
-    if (!input.correction) {
+    // The original controller may be unmounted and its settings stale.
+    if (!input.correction || input.correction.stillEnabled?.() === false) {
       complete(job, text, startedAt, audioDurationMs);
       return;
     }
@@ -579,6 +596,7 @@ export function startVoiceJob(input: VoiceJobInput): {
   const job: VoiceJob = {
     id: randomUUID(),
     input,
+    send: input.send,
     phase: "transcribing",
     waiting: false,
     abortController: new AbortController(),
@@ -593,6 +611,16 @@ export function startVoiceJob(input: VoiceJobInput): {
   discardFailedVoiceRecording(input.ownerKey);
   publishJobs();
   return { id: job.id, done: run(job) };
+}
+
+/** A click is for this job only. Retry and the next dictation never inherit it. */
+export function setVoiceJobSend(id: string, send: boolean): void {
+  const job = jobsById.get(id);
+  if (!job?.active || !job.input.canQueueSend || job.input.ownerKey !== job.recordingOwnerKey)
+    return;
+  job.send = send;
+  if (job.input.measure) job.input.measure.fields.autoSend = send;
+  publishJobs();
 }
 
 /** Cancels one job's own host request and correction; never a global cancel. */

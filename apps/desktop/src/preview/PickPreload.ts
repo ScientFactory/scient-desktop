@@ -979,8 +979,17 @@ function startAnnotation(
     comment.readOnly = state.freezesEditor;
     if (state.draft) {
       voiceSubmissionReady = pendingVoiceSubmission !== null;
-      comment.value = state.draft.text;
-      comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
+      // SCIENT-FORK:START — a renderer snapshot can predate the latest keystrokes.
+      if ("append" in state.draft) {
+        const words = state.draft.append.trim();
+        if (words)
+          comment.value += (comment.value && !/\s$/u.test(comment.value) ? " " : "") + words;
+        comment.setSelectionRange(comment.value.length, comment.value.length);
+      } else {
+        comment.value = state.draft.text;
+        comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
+      }
+      // SCIENT-FORK:END
       resizeComment();
     }
     const recording = state.phase === "recording";

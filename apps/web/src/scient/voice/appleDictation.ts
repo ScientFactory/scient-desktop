@@ -37,7 +37,8 @@ export const appleTranscriber: VoiceJobTranscriber = {
     // The packaged app pins `navigator.language` to en-US, so "auto" asks macOS.
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     const prepared = await bridge.prepare(
-      resolveAppleSpeechLocale(readAppleSpeechLocales(), language ?? "auto", system) ??
+      language ??
+        resolveAppleSpeechLocale(readAppleSpeechLocales(), "auto", system) ??
         navigator.language,
     );
     signal?.throwIfAborted();

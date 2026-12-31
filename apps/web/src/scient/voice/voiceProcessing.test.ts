@@ -1,3 +1,4 @@
+import { VoicePieces } from "./voicePieces";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -89,6 +90,22 @@ it.each(["local-whisper", "chatgpt"] as const)(
     expect(deliver).toHaveBeenCalledWith("C# and שלום.", false);
   },
 );
+
+it("keeps earlier pieces for explicit retry when a final flush fails during Send", async () => {
+  const transcribe = vi.fn();
+  const pieces = new VoicePieces(clip);
+  const f = fixture({
+    pieces,
+    send: true,
+    voiceBridge: { transcribe },
+    clip: Promise.reject(new Error("lost final audio")),
+  });
+  await startVoiceJob(f.input).done;
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(f.deliver).not.toHaveBeenCalled();
+  expect(f.fail).toHaveBeenCalledWith("[catalog] Voice recording was interrupted.", "other");
+  expect(readFailedVoiceRecording(f.input.ownerKey)?.pieces).toBe(pieces);
+});
 
 describe("voice job analytics lifecycle", () => {
   it("closes cancellation during the final audio flush as preparing, without starting the engine", async () => {

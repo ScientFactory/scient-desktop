@@ -64,24 +64,30 @@ async function recording(options: Parameters<typeof createVoiceRecorder>[0] = {}
 }
 
 describe("voice recorder", () => {
-  it("keeps the frame that arrives while the final flush runs", async () => {
-    using fixture = await recording();
-    FakeWorklet.current.samples(240);
-    const stopping = fixture.recorder.stop();
-    expect(media.stop).not.toHaveBeenCalled();
-    FakeWorklet.current.samples(120);
-    FakeWorklet.current.flushed();
-    expect((await stopping)?.durationMs).toBe(15);
-    expect(media.stop).toHaveBeenCalledOnce();
-  });
-
-  it("finishes without an answer to the flush", async () => {
-    using fixture = await recording();
-    FakeWorklet.current.samples(240);
-    const stopping = fixture.recorder.stop();
-    await vi.advanceTimersByTimeAsync(500);
-    expect((await stopping)?.durationMs).toBe(10);
-  });
+  it.each(["acknowledged", "timeout", "closed port"])(
+    "keeps captured frames and releases the microphone on flush: %s",
+    async (finish) => {
+      const pieces: CutVoicePiece[] = [];
+      using fixture = await recording({ onPiece: (piece) => pieces.push(piece) });
+      FakeWorklet.current.samples(240);
+      if (finish === "closed port")
+        FakeWorklet.current.port.postMessage.mockImplementationOnce(() => {
+          throw new Error("closed");
+        });
+      const stopping = fixture.recorder.stop();
+      expect(media.stop).not.toHaveBeenCalled();
+      FakeWorklet.current.samples(120);
+      if (finish === "closed port") {
+        await expect(stopping).rejects.toThrow("flush failed");
+        expect(pieces[0]?.samples.length).toBe(360);
+      } else {
+        if (finish === "acknowledged") FakeWorklet.current.flushed();
+        else await vi.advanceTimersByTimeAsync(500);
+        expect((await stopping)?.durationMs).toBe(15);
+      }
+      expect(media.stop).toHaveBeenCalledOnce();
+    },
+  );
 
   it("returns nothing for a recording that is cancelled, and records again after it", async () => {
     using fixture = await recording();

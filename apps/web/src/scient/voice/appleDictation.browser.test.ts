@@ -29,12 +29,16 @@ it("transcribes on this Mac in the language macOS prepared", async () => {
   expect(sent.pcm.byteLength / 4 / 16_000).toBeCloseTo(1, 1);
 });
 
-it("says which repair an unsupported language needs", async () => {
-  using _apple = appleSpeech({ ok: false, code: "unsupported-locale" });
-  const failure = await appleTranscriber.transcribe(request).then(
-    () => null,
-    (error: unknown) => error,
-  );
+it("offers Settings when macOS rejects the requested language without substituting another", async () => {
+  using apple = appleSpeech({ ok: false, code: "unsupported-locale" });
+  const failure = await appleTranscriber
+    .transcribe({ audioBase64: oneSecond, language: "he" } as never)
+    .then(
+      () => null,
+      (error: unknown) => error,
+    );
+  expect(apple.bridge.prepare).toHaveBeenCalledWith("he");
+  expect(apple.bridge.transcribe).not.toHaveBeenCalled();
   expect(voiceErrorKind(failure)).toBe("settings");
 });
 

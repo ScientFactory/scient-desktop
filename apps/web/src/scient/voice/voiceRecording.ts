@@ -90,6 +90,8 @@ function resetActivity(): void {
 }
 
 function addLevel(level: number): void {
+  // A background window can go minutes without an animation frame.
+  if (pendingLevels.length >= VOICE_WAVEFORM_LEVEL_COUNT) pendingLevels.shift();
   pendingLevels.push(level);
   levelsFrame ??= requestAnimationFrame(() => {
     levelsFrame = null;
@@ -157,8 +159,8 @@ export function claimVoiceRecording(input: {
     live: null,
     recorder: createVoiceRecorder({
       onTrackEnded: () => {
-        const { measure } = recording;
-        measure?.observe("interrupted", { ...measure.fields, reason: "track-ended" });
+        if (active === recording && recording.view.phase === "recording")
+          void finishRecording(recording, "interrupted");
       },
       onLevel: (level) => {
         if (active === recording) addLevel(level);
@@ -240,11 +242,24 @@ export const isRecordingFor = (ownerKey: string | null) =>
  * Ends the recording and hands it to a job. The final flush starts and the job is registered in
  * this task, so leaving right after the click cannot drop the dictation.
  */
-export function commitVoiceRecording(id: string, send: boolean): Promise<void> {
+export function commitVoiceRecording(
+  id: string,
+  send: boolean,
+  source: "press" | "release" = "press",
+): Promise<void> {
   const recording = active;
   if (!recording || recording.view.id !== id || recording.view.phase !== "recording")
     return Promise.resolve();
-  if (performance.now() - recording.view.startedAt < ARM_DELAY_MS) return Promise.resolve();
+  if (source === "press" && performance.now() - recording.view.startedAt < ARM_DELAY_MS)
+    return Promise.resolve();
+  return finishRecording(recording, send ? "send" : "insert");
+}
+
+function finishRecording(
+  recording: VoiceRecording,
+  intent: "send" | "insert" | "interrupted",
+): Promise<void> {
+  const send = intent === "send";
   const { config, measure, transcriber, engineClass, pieces, view: ended } = recording;
   const { origin } = config;
   const clip = recording.recorder.stop();
@@ -253,12 +268,15 @@ export function commitVoiceRecording(id: string, send: boolean): Promise<void> {
     measure.start = performance.now();
     measure.fields.autoSend = send;
     measure.fields.correction = config.correctionField;
-    measure.observe("committed", { ...measure.fields, elapsedMs: elapsed(ended.startedAt) });
+    if (intent === "interrupted")
+      measure.observe("interrupted", { ...measure.fields, reason: "track-ended" });
+    else measure.observe("committed", { ...measure.fields, elapsedMs: elapsed(ended.startedAt) });
   }
   return commitVoiceAudio({
     ownerKey: ended.ownerKey,
     config: { ...config, origin },
     clip,
+    interrupted: intent === "interrupted",
     pieces,
     send,
     measure,
@@ -274,6 +292,8 @@ export function commitVoiceAudio(input: {
   readonly clip: VoiceJobInput["clip"];
   readonly pieces: VoicePieces;
   readonly send: boolean;
+  readonly interrupted?: boolean;
+  readonly retry?: boolean;
   readonly measure: Dictation | undefined;
   readonly transcriber: VoiceJobTranscriber;
   readonly engineClass: VoiceJobInput["engineClass"];
@@ -285,6 +305,8 @@ export function commitVoiceAudio(input: {
     ownerKey,
     origin,
     clip: input.clip,
+    interrupted: input.interrupted ?? false,
+    canQueueSend: !!origin && !input.interrupted && !input.retry,
     pieces: input.pieces,
     send: input.send,
     voiceBridge: input.transcriber,

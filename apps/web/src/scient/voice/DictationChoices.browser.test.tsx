@@ -82,14 +82,22 @@ const pick = async (name: string) => {
   await page.getByRole("option", { name }).click();
 };
 
-it("switches to the picked local model at once", async () => {
-  await using _view = await open({});
-  await pick("Model B");
-  await expect.element(menu).toHaveTextContent("Model B");
-  expect(getClientSettings()).toMatchObject({
-    voiceDictationEngine: "local",
-    voiceCatalogModelId: "catalog/b",
-  });
+it.each([
+  ["Model B", "local"],
+  ["Apple Speech", "apple"],
+] as const)("selects %s immediately from the available on-device engines", async (name, engine) => {
+  const apple = engine === "apple";
+  await using _view = await open({ apple });
+  await menu.click();
+  await expect.element(page.getByRole("option", { name: "Model A" })).toBeVisible();
+  await expect.element(page.getByRole("option", DOWNLOAD)).not.toBeInTheDocument();
+  const appleOption = page.getByRole("option", { name: "Apple Speech" });
+  if (apple) await expect.element(appleOption).toBeVisible();
+  else await expect.element(appleOption).not.toBeInTheDocument();
+  await page.getByRole("option", { name }).click();
+  await expect.element(menu).toHaveTextContent(name);
+  expect(chosenDictationEngine(getClientSettings())).toBe(engine);
+  if (!apple) expect(getClientSettings().voiceCatalogModelId).toBe("catalog/b");
 });
 
 it("leads to Speech models without changing the engine while none is installed", async () => {
@@ -100,22 +108,6 @@ it("leads to Speech models without changing the engine while none is installed",
   await expect.element(page.getByRole("region", { name: "Speech models" })).toHaveFocus();
   await expect.element(menu).toHaveTextContent("Automatic");
   expect(getClientSettings().voiceDictationEngine).toBe("auto");
-});
-
-it("lists Apple Speech where this Mac has it, and nowhere else", async () => {
-  {
-    await using _view = await open({});
-    await menu.click();
-    await expect.element(page.getByRole("option", { name: "Model A" })).toBeVisible();
-    await expect
-      .element(page.getByRole("option", { name: "Apple Speech" }))
-      .not.toBeInTheDocument();
-    await expect.element(page.getByRole("option", DOWNLOAD)).not.toBeInTheDocument();
-  }
-  await using _view = await open({ apple: true });
-  await pick("Apple Speech");
-  expect(chosenDictationEngine(getClientSettings())).toBe("apple");
-  await expect.element(menu).toHaveTextContent("Apple Speech");
 });
 
 it("offers the sign-in ChatGPT needs, and keeps the engine until it works", async () => {

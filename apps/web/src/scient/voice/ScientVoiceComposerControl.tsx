@@ -23,6 +23,7 @@ import {
   Loader2Icon,
   MicIcon,
   SlidersHorizontalIcon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -509,7 +510,7 @@ export function ScientVoiceComposerControl({
       bindRecording: () => controller.startedRecording,
     },
   });
-  const hidden = (!setup.available && !busy) || engine === "off" || readyModelBecameUnavailable;
+  const hidden = !busy && (!setup.available || engine === "off" || readyModelBecameUnavailable);
   useScientAnalyticsView(
     hidden
       ? null
@@ -656,7 +657,18 @@ export function VoiceControlView({
           </div>
         </TooltipProvider>
       ) : (
-        <div data-scient-voice-actions="true" className={actionsClassName}>
+        <div
+          data-scient-voice-actions="true"
+          className={cn(
+            actionsClassName,
+            controller.phase === "correcting" && "w-auto sm:w-auto",
+            // Keep Cancel clear of the Insert target while a second click may still arrive.
+            canSend &&
+              controller.sendWhenReady != null &&
+              controller.phase === "transcribing" &&
+              "justify-between",
+          )}
+        >
           {controller.phase === "correcting" ? (
             <Button onClick={controller.useOriginal} size="xs" variant="ghost-muted">
               <T>Use original</T>
@@ -675,6 +687,18 @@ export function VoiceControlView({
               <XIcon />
             </Button>
           )}
+          {canSend && controller.sendWhenReady != null ? (
+            <Button
+              aria-label={gt`Transcribe and send`}
+              aria-pressed={controller.sendWhenReady}
+              title={controller.sendWhenReady ? gt`Undo` : gt`Transcribe and send`}
+              onClick={() => controller.setSendWhenReady(!controller.sendWhenReady)}
+              size="icon-sm"
+              variant="round-primary"
+            >
+              {controller.sendWhenReady ? <Undo2Icon /> : <ArrowUpIcon />}
+            </Button>
+          ) : null}
         </div>
       )}
     </div>

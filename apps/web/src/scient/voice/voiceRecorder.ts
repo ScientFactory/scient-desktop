@@ -95,10 +95,9 @@ export function createVoiceRecorder(options: VoiceRecorderOptions = {}): VoiceRe
     });
   };
 
-  const teardown = async (ended: VoiceAudioSession, flushFinalFrame: boolean): Promise<void> => {
+  const teardown = async (ended: VoiceAudioSession): Promise<void> => {
     const { worklet } = ended;
     if (worklet) {
-      if (flushFinalFrame) await flushWorklet(worklet);
       if (ended.messageHandler) worklet.port.removeEventListener("message", ended.messageHandler);
       ended.messageHandler = null;
       worklet.port.close();
@@ -120,12 +119,28 @@ export function createVoiceRecorder(options: VoiceRecorderOptions = {}): VoiceRe
     if (finalizing) return finalizing;
     generation += 1;
     const run = (async () => {
-      if (session) await teardown(session, keepAudio);
+      const ended = session;
+      let flushFailed = false;
+      if (ended) {
+        if (keepAudio && ended.worklet) {
+          try {
+            await flushWorklet(ended.worklet);
+          } catch {
+            // A closed worklet port must never strand the microphone or authorize a partial Send.
+            flushFailed = true;
+          }
+        }
+        await teardown(ended);
+      }
       for (const resolve of flushResolvers.values()) resolve();
       const recorded = cutter;
       cutter = null;
       status = "idle";
       const last = keepAudio ? recorded?.finish() : null;
+      if (flushFailed) {
+        if (last) options.onPiece?.(last, sampleRate);
+        throw new Error("Voice worklet flush failed");
+      }
       return last ? encodeVoicePiece(last, sampleRate) : null;
     })().finally(() => {
       finalizing = null;
@@ -188,8 +203,12 @@ export function createVoiceRecorder(options: VoiceRecorderOptions = {}): VoiceRe
       );
       if (context.state === "suspended") await context.resume();
       if (!isCurrent() || session !== opened) {
-        await teardown(opened, false);
+        await teardown(opened);
         return false;
+      }
+      if (stream.getAudioTracks?.().some((track) => track.readyState === "ended")) {
+        await teardown(opened);
+        return isCurrent() ? failed("no-microphone") : false;
       }
       const pieces = new VoicePieceCutter(rate, (piece) => options.onPiece?.(piece, rate));
       cutter = pieces;
@@ -220,7 +239,7 @@ export function createVoiceRecorder(options: VoiceRecorderOptions = {}): VoiceRe
       status = "recording";
       return true;
     } catch {
-      await teardown(opened, false);
+      await teardown(opened);
       if (!isCurrent()) return false;
       cutter = null;
       return failed("unknown");

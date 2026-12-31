@@ -11,7 +11,9 @@ resulting transcript text before Scient inserts or sends it.
 3. Allow microphone access if asked.
 4. While recording, choose cancel, insert the transcript, or transcribe and
    send. `Esc` cancels. `Enter`, the shortcut or a second press of the
-   microphone inserts. Only **Transcribe and send** sends.
+   microphone inserts. Only **Transcribe and send** sends. You can choose it
+   while Scient is transcribing and undo that choice before the text is ready.
+   Retry always inserts the text for review.
 
 There is no fixed length. In a long recording Scient looks for a pause every
 two to three minutes, transcribes the parts in order after you stop, and joins
@@ -104,8 +106,13 @@ The message beside the microphone offers what fixes the problem: **Sign in**,
 for a moment and leaves the draft unchanged.
 
 When only part of a long recording fails, **Retry** sends just the missing
-parts. **Recover text** inserts the parts that worked, and the copy button copies
-them. Scient never changes your clipboard by itself.
+parts. **Recover text** inserts the words up to the first missing part. You can
+also copy those words. Retry keeps later words in order and avoids repeating
+anything you already recovered. Scient never changes your clipboard by itself.
+
+If the microphone disconnects, Scient stops recording. When audio is available,
+**Retry** transcribes what was captured. Review the ending before sending, since
+the interruption may have cut it short.
 
 Scient keeps the recording until you retry it, start another one, discard the
 draft or close the app. In a new chat, retry before you send the first message.

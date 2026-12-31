@@ -442,7 +442,11 @@ it("keeps a dictated comment open for typing, and Enter only finishes the record
   const canvas = root.querySelector("canvas")!;
   const button = (label: string) =>
     [...root.querySelectorAll("button")].find((each) => each.ariaLabel === label)!;
-  const show = (phase: string, errorAction: string | null = null) => {
+  const show = (
+    phase: string,
+    errorAction: string | null = null,
+    draft: { append: string } | null = null,
+  ) => {
     const busy = phase === "recording" || phase === "transcribing";
     const state = {
       tabId: "tab-1",
@@ -456,7 +460,7 @@ it("keeps a dictated comment open for typing, and Enter only finishes the record
       shortcutLabel: null,
       freezesEditor: false,
       blocksSubmission: busy,
-      draft: null,
+      draft,
     };
     for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? [])
       listener({}, state);
@@ -497,6 +501,11 @@ it("keeps a dictated comment open for typing, and Enter only finishes the record
   );
   expect(voiceActions()).toEqual(["stop"]);
   show("transcribing");
+  // The renderer only saw "Move this". More typing preceded its reply.
+  comment.value = "Move this arrow";
+  show("transcribing", null, { append: "to the left" });
+  expect(comment.value).toBe("Move this arrow to the left");
+  expect(comment.selectionStart).toBe(comment.value.length);
   show("idle");
   expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
 

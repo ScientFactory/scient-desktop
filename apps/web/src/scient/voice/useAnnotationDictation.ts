@@ -10,20 +10,13 @@ import { useRawRecordingActive } from "../../speech/voiceInputSession";
 import { FIELD_DICTATION_PHASES, isDictating, NO_SPEECH_NOTE_MS } from "./dictationPhases";
 import { useDictationReady, useDictationSetup } from "./useDictationSetup";
 import { useScientVoiceController } from "./useScientVoiceController";
-import { buildVoiceDraftReplacement } from "./voiceComposerInsert";
 import { useVoiceRecordingLevels } from "./voiceRecording";
-
-interface DraftSelection {
-  readonly start: number;
-  readonly end: number;
-}
 
 export function useAnnotationDictation(input: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly ownerKey: string;
-  readonly readDraft: () => { readonly text: string };
-  readonly commitDraft: (next: string, selection: DraftSelection) => void;
+  readonly appendTranscript: (text: string) => void;
 }) {
   const gt = useGT();
   const setup = useDictationSetup(input);
@@ -35,10 +28,7 @@ export function useAnnotationDictation(input: {
     // The guest relays its own keys; Enter in this window belongs to this window.
     escapeHandledByShortcut: true,
     takesEnter: () => false,
-    onTranscript: (transcript) => {
-      const { replacement } = buildVoiceDraftReplacement(input.readDraft().text, transcript);
-      input.commitDraft(replacement, { start: replacement.length, end: replacement.length });
-    },
+    onTranscript: input.appendTranscript,
   });
   const { errorKind, retry } = controller;
   const level = useVoiceRecordingLevels(controller.recordingId).at(-1) ?? 0;
@@ -46,10 +36,10 @@ export function useAnnotationDictation(input: {
   const clearError = useEffectEvent(controller.clearError);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer clears the "no speech" note
   useEffect(() => {
-    if (errorKind !== "no-speech") return;
+    if (errorKind !== "no-speech" || retry) return;
     const timer = window.setTimeout(clearError, NO_SPEECH_NOTE_MS);
     return () => window.clearTimeout(timer);
-  }, [errorKind]);
+  }, [errorKind, retry]);
 
   // The guest has no room to choose a model, so one that went missing sends people to Settings.
   const needsModel = controller.phase === "setup-prompt";
@@ -83,7 +73,9 @@ export function useAnnotationDictation(input: {
     settingsPath: signInNeeded
       ? ("/settings/providers" as const)
       : ("/settings/transcription" as const),
-    start: useStableCallback(() => (retry ?? controller.activate)()),
+    start: useStableCallback(() =>
+      (state.errorAction === "retry" && retry ? retry : controller.activate)(),
+    ),
     stop: useStableCallback(() => controller.stop(false)),
     cancel: useStableCallback(() => {
       if (error !== null && !needsModel) controller.discardFailure();

@@ -6,6 +6,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewAnnotationVoiceEvent,
+  DesktopPreviewAnnotationVoiceState,
 } from "@t3tools/contracts/ipc";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
@@ -79,6 +80,8 @@ export function PreviewAnnotationSpeech({
       text: draft.current.text,
       selection: { start: draft.current.cursor, end: draft.current.selectionEnd },
     }),
+    // SCIENT-FORK: only the guest knows what was typed while this update was in flight.
+    appendTranscript: (append: string) => void publish(current.current.voiceState, { append }),
     commitDraft: (next, selection) => {
       draft.current = { text: next, cursor: selection.start, selectionEnd: selection.end };
       void publish(current.current.voiceState, { text: next, cursor: selection.start });
@@ -119,7 +122,7 @@ export function PreviewAnnotationSpeech({
     current.current = { speech, voiceState };
   });
   const publish = useStableCallback(
-    async (voice: typeof voiceState, nextDraft: { text: string; cursor: number } | null) => {
+    async (voice: typeof voiceState, nextDraft: DesktopPreviewAnnotationVoiceState["draft"]) => {
       try {
         await previewBridge?.annotationVoice.update({ ...voice, draft: nextDraft });
       } catch (error) {

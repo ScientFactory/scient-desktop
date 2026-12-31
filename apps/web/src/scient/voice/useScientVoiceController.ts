@@ -24,6 +24,7 @@ import {
   discardFailedVoiceRecording,
   finishVoiceJobWithOriginal,
   setVoiceJobError,
+  setVoiceJobSend,
   readFailedVoiceRecording,
   takeHeardVoiceText,
   useFailedVoiceRecording,
@@ -68,6 +69,7 @@ interface VoiceControllerOptions {
   readonly requestMicrophoneAccess?: VoiceSetupClient["requestMicrophoneAccess"];
   readonly correctionClient?: VoiceTranscriptCorrectionClient | null;
   readonly correctionEnabled?: boolean;
+  readonly correctionStillEnabled?: () => boolean;
   readonly languagePreference?: VoiceLanguagePreference;
   /**
    * Who transcribes. ChatGPT needs `chatGpt`, a provider signed in to ChatGPT. `auto` offers
@@ -135,6 +137,8 @@ export interface ScientVoiceController {
   /** Whose dictation this control shows: its draft's, or its own field's. */
   readonly ownerKey: string;
   readonly waitingForWorker: boolean;
+  readonly sendWhenReady: boolean | null;
+  readonly setSendWhenReady: (send: boolean) => void;
   /** This control's recording; its levels and time are read by this id. */
   readonly recordingId: string | null;
   /** `performance.now()` when the microphone opened. */
@@ -235,6 +239,7 @@ export function useScientVoiceController({
   requestMicrophoneAccess: requestMicrophoneAccessOption,
   correctionClient = null,
   correctionEnabled = false,
+  correctionStillEnabled,
   languagePreference = "auto",
   engine = "local",
   loadVocabulary,
@@ -340,7 +345,13 @@ export function useScientVoiceController({
           },
           fail: (message, kind) => setVoiceJobError(localOwnerKey, message, kind),
         },
-    correction: correctionRequested ? { corrector: correctionClient, environmentId } : null,
+    correction: correctionRequested
+      ? {
+          corrector: correctionClient,
+          environmentId,
+          ...(correctionStillEnabled ? { stillEnabled: correctionStillEnabled } : {}),
+        }
+      : null,
     correctionField: correctionRequested
       ? "unknown"
       : correctionEnabled
@@ -694,6 +705,7 @@ export function useScientVoiceController({
       ownerKey,
       config,
       clip: Promise.resolve(null),
+      retry: true,
       pieces,
       send: false,
       measure,
@@ -791,6 +803,10 @@ export function useScientVoiceController({
     phase,
     ownerKey,
     waitingForWorker: job?.waiting ?? false,
+    sendWhenReady: job?.sendWhenReady ?? null,
+    setSendWhenReady: (send) => {
+      if (job) setVoiceJobSend(job.id, send);
+    },
     recordingId: ownRecording?.id ?? null,
     startedAt: ownRecording?.startedAt ?? 0,
     busyElsewhere: recording !== null && !ownRecording,
@@ -818,7 +834,7 @@ export function useScientVoiceController({
       stop: () =>
         startedRecordingIdRef.current === null
           ? Promise.resolve()
-          : commitVoiceRecording(startedRecordingIdRef.current, false),
+          : commitVoiceRecording(startedRecordingIdRef.current, false, "release"),
       cancel: () => {
         if (startedRecordingIdRef.current === null) void cancel();
         else void cancelVoiceRecording(startedRecordingIdRef.current);

@@ -57,30 +57,55 @@ function expectNothingLost(pieces: readonly CutVoicePiece[], samples: Float32Arr
 }
 
 describe("cutting a long recording", () => {
-  it("leaves a dictation of up to three minutes in one piece unless it pauses late", () => {
-    expect(cut(recording(["speech", 60], ["pause", 2], ["speech", 50]))).toHaveLength(1);
-    expect(cut(recording(["speech", 170]))).toHaveLength(1);
-  });
-
-  it("cuts at the first pause after two minutes", () => {
-    const samples = recording(
-      ["speech", 90],
-      ["pause", 1],
-      ["speech", 40],
-      ["pause", 1],
-      ["speech", 60],
-    );
-    const pieces = cut(samples);
-    expect(pieces.map((piece) => piece.end)).toEqual([131_500, samples.length]);
-    expectNothingLost(pieces, samples);
-  });
-
-  it("cuts unbroken speech at its quietest moment before the limit", () => {
-    const samples = recording(["speech", 168], ["pause", 0.02], ["speech", 100]);
-    const pieces = cut(samples);
-    expect(pieces[0]!.end).toBe(168_020);
-    expectNothingLost(pieces, samples);
-  });
+  it.each([
+    [
+      "early pause",
+      [
+        ["speech", 60],
+        ["pause", 2],
+        ["speech", 50],
+      ],
+      [],
+    ],
+    ["shorter than the limit", [["speech", 170]], []],
+    [
+      "first late pause",
+      [
+        ["speech", 90],
+        ["pause", 1],
+        ["speech", 40],
+        ["pause", 1],
+        ["speech", 60],
+      ],
+      [131_500],
+    ],
+    [
+      "quietest moment before the limit",
+      [
+        ["speech", 168],
+        ["pause", 0.02],
+        ["speech", 100],
+      ],
+      [168_020],
+    ],
+    [
+      "ending too short for a separate request",
+      [
+        ["speech", 125],
+        ["pause", 0.5],
+        ["speech", 0.3],
+      ],
+      [],
+    ],
+  ] as const)(
+    "cuts at the expected boundaries without losing samples: %s",
+    (_name, parts, cuts) => {
+      const samples = recording(...parts);
+      const pieces = cut(samples);
+      expect(pieces.map((piece) => piece.end)).toEqual([...cuts, samples.length]);
+      expectNothingLost(pieces, samples);
+    },
+  );
 
   it("keeps every sample of an hour, whatever size the audio arrives in", () => {
     const samples = recording(
@@ -100,13 +125,6 @@ describe("cutting a long recording", () => {
     expectNothingLost(streamed, samples);
     for (const piece of whole)
       expect(piece.samples.length / RATE).toBeLessThanOrEqual(VOICE_PIECE_MAX_SECONDS);
-  });
-
-  it("joins an ending too short to transcribe to the piece before it", () => {
-    const samples = recording(["speech", 125], ["pause", 0.5], ["speech", 0.3]);
-    const pieces = cut(samples);
-    expect(pieces).toHaveLength(1);
-    expectNothingLost(pieces, samples);
   });
 
   it("keeps the longest piece within one request", () => {
@@ -197,13 +215,22 @@ describe("transcribing pieces", () => {
     expect(pieces.canRetry).toBe(false);
   });
 
-  it("hands over the heard text once, so a retry adds only the rest", async () => {
-    const pieces = piecesOf(3);
-    await pieces.transcribe(engine({ 2: fail("offline") }), live()).catch(() => undefined);
-    expect(pieces.takeHeard()).toBe("p1");
-    expect(pieces.heard).toBe("");
-    await expect(pieces.transcribe(engine(), live())).resolves.toBe("p2 p3");
-  });
+  it.each([
+    [1, [2, 3]],
+    [3, [2]],
+  ] as const)(
+    "recovers only the prefix and retries missing pieces with %i workers",
+    async (concurrency, requests) => {
+      const pieces = piecesOf(3);
+      const failing = engine({ 2: fail("offline") }, concurrency);
+      await expect(pieces.transcribe(failing, live())).rejects.toThrow("offline");
+      expect(pieces.takeHeard()).toBe("p1");
+      expect(pieces.heard).toBe("");
+      const retry = engine();
+      await expect(pieces.transcribe(retry, live())).resolves.toBe("p2 p3");
+      expect(retry.requests).toEqual(requests);
+    },
+  );
 
   it("treats an empty transcript for speech as a failure, and for noise as nothing said", async () => {
     await expect(piecesOf(3).transcribe(engine({ 2: () => " " }), live())).rejects.toBeInstanceOf(
