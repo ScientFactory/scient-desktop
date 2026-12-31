@@ -78,31 +78,3 @@ export function boxOf({ row, col }: CellPoint): CellBox {
 export function boxCells(box: CellBox): number {
   return (box.bottom - box.top + 1) * (box.right - box.left + 1);
 }
-
-/** Cells one under another as one range, so that a pasted column is formatted at once. */
-export function columnRuns(cells: readonly CellPoint[]): CellBox[] {
-  const runs: CellBox[] = [];
-  const sorted = cells.toSorted((a, b) => a.col - b.col || a.row - b.row);
-  for (const at of sorted) {
-    const last = runs.at(-1);
-    if (last && last.left === at.col && last.bottom === at.row - 1)
-      runs[runs.length - 1] = { ...last, bottom: at.row };
-    else runs.push(boxOf(at));
-  }
-  return runs;
-}
-
-/** Boxes that hold exactly these cells, as few as columns next to each other allow. */
-export function boxesOf(cells: readonly CellPoint[]): CellBox[] {
-  const boxes: CellBox[] = [];
-  const open = new Map<string, number>();
-  for (const run of columnRuns(cells)) {
-    const rows = `${run.top} ${run.bottom}`;
-    const index = open.get(rows);
-    const last = index === undefined ? undefined : boxes[index];
-    if (index !== undefined && last?.right === run.left - 1)
-      boxes[index] = { ...last, right: run.right };
-    else open.set(rows, boxes.push(run) - 1);
-  }
-  return boxes;
-}

@@ -45,7 +45,6 @@ import {
   boxOf,
   type CellBox,
   cellName,
-  columnRuns,
   type CellPoint,
   inBox,
   lastCol,
@@ -162,15 +161,6 @@ export type SheetCommand =
       readonly box: CellBox;
       readonly change: LookChange | LookToggle;
     }
-  /** Gives exactly these cells looks that were settled before, whatever hides them. */
-  | {
-      readonly kind: "dress";
-      readonly sheet: number;
-      readonly looks: readonly {
-        readonly boxes: readonly CellBox[];
-        readonly change: Omit<LookChange, "decimals">;
-      }[];
-    }
   /** Takes another of the readings a note offered, for the cells the note is about and no others. */
   | {
       readonly kind: "choose";
@@ -275,16 +265,16 @@ export interface Written {
   readonly style: number | null;
   /** Only the style is new. What the cell holds, down to the font of single words, is the file's. */
   readonly styleOnly?: boolean;
-  /** Which of the session's writes brought the value. Giving the cell another look leaves it as it is. */
-  readonly entry?: number;
-  /** What its number format was before what was typed brought another. Typing over it goes by this one. */
-  readonly typed?: TypedOver | undefined;
+  /** It is here for a look alone. An empty one is no part of what the sheet uses. */
+  readonly dressed?: boolean | undefined;
+  /** Its number format was chosen, not made by what was typed, so typing over it keeps it. */
+  readonly chosen?: boolean | undefined;
 }
+
+/** What typing over a cell goes by, where what it holds brought its number format. */
 interface TypedOver {
   readonly format: NumberFormat;
   readonly quote: boolean;
-  /** All of its style then. Undefined once it got another look since. */
-  readonly style?: CellStyle;
 }
 
 /** Formulas left without a result, by sheet and cell, with their text. */
@@ -311,7 +301,8 @@ interface Pending {
   readonly reading: Reading;
   /** The whole style to take, as a filled cell does, instead of the cell's own. */
   readonly style?: number | null;
-  readonly typed?: TypedOver | undefined;
+  /** Whether the number format of that style was chosen. */
+  readonly chosen?: boolean | undefined;
   /** Settled before: a rule of the file may refuse it but not read it another way. */
   readonly put?: boolean;
   readonly look?: Look | undefined;
@@ -378,26 +369,6 @@ interface CellStyle {
   readonly format: NumberFormat;
 }
 
-const asBefore = (style: CellStyle): TypedOver => ({
-  format: style.format,
-  quote: style.captured.quotePrefix ?? false,
-  style,
-});
-
-/** What to remember of a cell's number format, if this style gives it another. */
-function overtyped(
-  before: TypedOver,
-  wanted: number | null | Omit<FreshStyle, "cells">,
-): TypedOver | undefined {
-  if (typeof wanted !== "object" || wanted === null)
-    // It goes back to what it was, or stays as typing made it.
-    return before.style?.index === wanted ? undefined : before;
-  const { numberFormat, quotePrefix = false } = wanted.format;
-  return sameFormat(numberFormat, before.format) && quotePrefix === before.quote
-    ? undefined
-    : before;
-}
-
 /** Whether text has the color of all text: none of its own, or the first one of the theme. */
 const isOrdinary = (color: Captured["font"]["color"]) =>
   !color ||
@@ -411,6 +382,10 @@ interface FreshStyle {
   readonly key: string;
   readonly base: CellStyle;
   readonly format: Captured;
+  /** It came whole with the value, so typing over it keeps it. */
+  readonly whole?: boolean;
+  /** It is for a cell with a look given here: what typing over it goes by, or null if that is its own format. */
+  readonly over?: TypedOver | null;
   readonly cells: CellPoint[];
 }
 
@@ -418,6 +393,8 @@ interface FreshStyle {
 export interface CellState {
   readonly value: CellValue;
   readonly look: Captured;
+  /** Its number format was chosen. */
+  readonly chosen?: boolean;
 }
 
 /** Settled values, row by row, or the first cell that cannot be given. */
@@ -454,6 +431,13 @@ export class SheetSession {
   private readonly undone: Change[] = [];
   private readonly written = new Map<string, Written>();
   private readonly styles = new Map<string, number | null>();
+  /** Styles this session made by reading input, with the style the cell had. Typing again starts from that one. */
+  private readonly madeFrom = new Map<number, number | null>();
+  private readonly captured = new Map<number | null, CellStyle>();
+  /** The same for styles made by giving such a cell another look, which no cell had before. */
+  private readonly underneath = new Map<number, TypedOver>();
+  /** The last row in use on each sheet as the file was opened. */
+  private readonly openedTo: readonly number[];
   private readonly rules = new Map<number, readonly CellRule[]>();
   private readonly locks = new Map<number, SheetLocks>();
   private readonly rich = new Map<number, ReadonlySet<string>>();
@@ -510,6 +494,9 @@ export class SheetSession {
     if (empty.length > 0) this.workOut();
     if (options.stale && options.stale.size > 0) this.settle(options.stale);
     for (const one of options.sizes ?? []) this.applySize(one);
+    this.openedTo = this.workbook
+      .sheetInfo()
+      .sheetIds.map((_, sheet) => this.usedBox(sheet)?.bottom ?? -1);
   }
 
   /** Puts the results of these formulas in the file, so that it is whole before anything is edited. */
@@ -582,8 +569,6 @@ export class SheetSession {
         return this.markText(command.sheet, command.col);
       case "format":
         return this.format(command.sheet, command.box, command.change);
-      case "dress":
-        return this.dress(command);
       case "choose":
         return this.choose(command.sheet, command.boxes, command.to);
       case "put":
@@ -672,7 +657,7 @@ export class SheetSession {
 
   /** Whether what is entered below this column's values stays text. */
   isMarked(sheet: number, col: number): boolean {
-    const bottom = this.filledTo(sheet).row;
+    const bottom = this.usedTo(sheet);
     const text = (row: number) =>
       row >= 0 && formatKind(this.styleAt(sheet, { row, col }).format) === "text";
     // The cells a mark was put on ahead of the values count as used.
@@ -712,12 +697,6 @@ export class SheetSession {
     return rich.has(pointKey(at)) ? "rich" : "file";
   }
 
-  /** Which write the cell has its value from. The same commands on the same file give the same answer. */
-  entry(sheet: number, at: CellPoint): number | undefined {
-    return this.written.get(`${sheet}!${cellName(at)}`)?.entry;
-  }
-  private entries = 0;
-
   states(sheet: number, cells: readonly CellPoint[]): ReadonlyMap<string, CellState> {
     const states = new Map<string, CellState>();
     for (const run of columnRuns(cells)) {
@@ -734,6 +713,7 @@ export class SheetSession {
     return this.points(sheet, box).map(({ at, cell }) => ({
       value: valueOf(cell),
       look: styles(at).captured,
+      ...(this.isChosen(sheet, at) ? { chosen: true } : {}),
     }));
   }
 
@@ -1378,7 +1358,11 @@ export class SheetSession {
       ]);
     const source = this.read(sheet, from);
     const styles = this.stylesIn(sheet, from);
-    const like = this.lookingLike(sheet, styles, sheet, to);
+    const like = this.lookingLike(
+      (at) => ({ ...styles(at), chosen: this.isChosen(sheet, at) }),
+      sheet,
+      to,
+    );
     const pending: Pending[] = [];
     const moves: Move[] = [];
     const lines = down ? from.right - from.left + 1 : from.bottom - from.top + 1;
@@ -1438,10 +1422,11 @@ export class SheetSession {
     const source = was ? [] : this.read(from.sheet, from.box);
     const styles = this.stylesIn(from.sheet, from.box);
     const like = this.lookingLike(
-      from.sheet,
       (at) => {
         const old = place(at);
-        return old ? { captured: old.look } : styles(at);
+        return old
+          ? { captured: old.look, chosen: old.chosen }
+          : { ...styles(at), chosen: this.isChosen(from.sheet, at) };
       },
       sheet,
       box,
@@ -1463,20 +1448,19 @@ export class SheetSession {
 
   /** The looks of copied cells. Where a sheet is protected, they do not lock the cells that take input. */
   private lookingLike(
-    origin: number,
-    source: (at: CellPoint) => Pick<CellStyle, "captured"> & Partial<CellStyle>,
+    source: (
+      at: CellPoint,
+    ) => Pick<CellStyle, "captured"> & Partial<CellStyle> & Pick<Pending, "chosen">,
     sheet: number,
     to: CellBox,
-  ): (from: CellPoint, at: CellPoint) => Pick<Pending, "style" | "look"> {
+  ): (from: CellPoint, at: CellPoint) => Pick<Pending, "style" | "look" | "chosen"> {
     const own = this.locksOf(sheet)?.guarded ? this.stylesIn(sheet, to) : undefined;
     return (from, at) => {
-      const { index, captured } = source(from);
+      const { index, captured, chosen } = source(from);
       const protection = own?.(at).captured.protection;
       const locks = protection?.locked === false && captured.protection?.locked !== false;
-      if (locks) return { look: { whole: { ...captured, protection } } };
-      return index === undefined
-        ? { look: { whole: captured } }
-        : { style: index, typed: this.typedAt(origin, from) };
+      if (locks) return { look: { whole: { ...captured, protection } }, chosen };
+      return index === undefined ? { look: { whole: captured }, chosen } : { style: index, chosen };
     };
   }
 
@@ -1570,7 +1554,7 @@ export class SheetSession {
   }
 
   private markText(sheet: number, col: number): SheetResult {
-    const bottom = Math.min(this.filledTo(sheet).row + markedAhead, lastRow);
+    const bottom = Math.min(Math.max(this.usedTo(sheet), 0) + markedAhead, lastRow);
     const box = { top: 0, left: col, bottom, right: col };
     const styles = this.stylesIn(sheet, box);
     const runs: (CellBox & { readonly style: CellStyle })[] = [];
@@ -1610,6 +1594,7 @@ export class SheetSession {
             value: valueOf(cells[row]?.[0]),
             styleOnly: true,
           }),
+          dressed: undefined,
           style: marked({ row, col }).index,
         });
     this.remember({ sheet, box, after, readings: new Map(), stepped });
@@ -1701,19 +1686,7 @@ export class SheetSession {
     const boxes = this.shownRows(sheet, box);
     const ops = this.lookOps(sheet, boxes, change);
     if (change.decimals) ops.push(...this.decimalOps(sheet, boxes, change.decimals));
-    return this.giveLook(sheet, boxes, ops, Boolean(change.numberFormat ?? change.decimals));
-  }
-
-  private dress({ sheet, looks }: Extract<SheetCommand, { kind: "dress" }>): SheetResult {
-    const boxes = looks.flatMap((one) => one.boxes);
-    const [first] = boxes;
-    if (first && this.locksOf(sheet)?.guarded)
-      return refusal([
-        { cell: boxName(first), reason: "The file protects this sheet", why: "locked" },
-      ]);
-    const ops = looks.flatMap((one) => this.lookOps(sheet, one.boxes, one.change));
-    const format = looks.some(({ change }) => change.numberFormat !== undefined);
-    return this.giveLook(sheet, boxes, ops, format);
+    return this.giveLook(sheet, boxes, ops, change.numberFormat !== undefined);
   }
 
   private lookOps(sheet: number, boxes: readonly CellBox[], change: LookChange): object[] {
@@ -1736,7 +1709,7 @@ export class SheetSession {
     sheet: number,
     boxes: readonly CellBox[],
     ops: object[],
-    format = false,
+    setsFormat: boolean,
   ): SheetResult {
     const none: SheetResult = { ok: true, sheet, box: undefined, notes: [] };
     if (ops.length === 0) return none;
@@ -1746,23 +1719,30 @@ export class SheetSession {
       for (const { top: row, left: col } of this.blocks(one)) styles({ row, col });
       return styles;
     });
-    if (!this.apply(ops)) return none;
+    const stepped = this.apply(ops);
     const after = new Map<string, Written>();
     for (const [index, one] of boxes.entries()) {
       const styles = this.stylesIn(sheet, one);
       for (const { at, cell } of this.points(sheet, one)) {
-        const style = styles(at).index;
-        if (style === before[index]?.(at).index) continue;
+        const was = before[index]?.(at);
+        const { index: style, format } = styles(at);
+        if (!was) continue;
+        const over = this.typedOver(sheet, at, was);
+        // A format that typing had made is chosen from now on, though it looks the same.
+        if (style === was.index && !(setsFormat && over)) continue;
+        const chosen = !over || setsFormat || !sameFormat(format, was.format);
+        if (!chosen && style !== null) this.goBy(style, over);
         const name = cellName(at);
         const own = this.written.get(`${sheet}!${name}`);
-        // Only a look that is about the number itself settles its format.
-        const was = format ? undefined : own?.typed;
-        const typed = was && { format: was.format, quote: was.quote };
-        after.set(name, { ...(own ?? { value: valueOf(cell), styleOnly: true }), style, typed });
+        // One that was emptied and had no look is as unused as one nobody touched.
+        const dressed = !own || own.dressed || (own.value.kind === "empty" && !own.style);
+        const kept = own ?? { value: valueOf(cell), styleOnly: true };
+        after.set(name, { ...kept, style, chosen, dressed });
       }
     }
+    if (!stepped && after.size === 0) return none;
     const box = around(boxes.flatMap(cornersOf));
-    this.remember({ sheet, box, after, readings: new Map(), stepped: true });
+    this.remember({ sheet, box, after, readings: new Map(), stepped });
     return { ok: true, sheet, box, notes: [] };
   }
 
@@ -1860,8 +1840,13 @@ export class SheetSession {
     return { ok: true as const, sheet, box: undefined, notes: [] };
   }
 
-  private step(from: Change[], to: Change[]): SheetResult {
+  private forget(): void {
+    this.lowest.clear();
     this.extents.clear();
+  }
+
+  private step(from: Change[], to: Change[]): SheetResult {
+    this.forget();
     const change = from.pop();
     if (!change) return { ok: true, sheet: 0, box: undefined, notes: [] };
     const back = from === this.done;
@@ -1916,7 +1901,7 @@ export class SheetSession {
   private special: readonly KnownFormula[] | undefined;
 
   private remember(change: Omit<Change, "before" | "waited">, waits = this.waits): void {
-    this.extents.clear();
+    this.forget();
     const before = new Map<string, Written | undefined>();
     for (const [cell, written] of change.after) {
       const key = `${change.sheet}!${cell}`;
@@ -2016,19 +2001,18 @@ export class SheetSession {
 
     const readings = new Map<string, { at: CellPoint; reading: Reading }>();
     const fresh = new Map<string, FreshStyle>();
-    const typedOver = new Map<string, TypedOver | undefined>();
-    const placed = cells.map(({ at, reading, style: given, typed: brought, put, look }) => {
-      const current = styles(at);
-      const before = look ? undefined : this.typedAt(sheet, at);
+    const chosen = new Set<string>();
+    const placed = cells.map(({ at, reading, style: given, chosen: brought, put, look }) => {
       const wanted =
         put || look
-          ? this.styleWith(current, look)
+          ? this.styleWith(styles(at), look)
           : given === undefined
-            ? this.styleFor(current, reading, before)
+            ? this.styleFor(sheet, at, styles(at), reading)
             : given;
-      if (given !== undefined) typedOver.set(cellName(at), brought);
-      else if (!look || "format" in look)
-        typedOver.set(cellName(at), overtyped(before ?? asBefore(current), wanted));
+      // Typing leaves a chosen format chosen for as long as it does not bring one of its own.
+      const typed = !put && !look && given === undefined;
+      if (typed ? wanted === styles(at).index && this.isChosen(sheet, at) : brought)
+        chosen.add(cellName(at));
       if (reading.others.length > 0) readings.set(cellName(at), { at, reading });
       if (typeof wanted !== "object" || wanted === null) return { at, reading, style: wanted };
       const known = fresh.get(wanted.key);
@@ -2084,22 +2068,29 @@ export class SheetSession {
     for (const [
       key,
       {
+        base,
+        whole,
+        over,
         cells: [first],
       },
     ] of fresh) {
       if (!first) continue;
       const made = this.styleAt(sheet, first).index;
       this.styles.set(key, made);
+      if (over !== undefined) {
+        if (made !== null && over) this.goBy(made, over);
+        continue;
+      }
+      if (made !== null && !whole) this.madeFrom.set(made, base.index);
+      this.captured.set(base.index, base);
     }
-    const entry = ++this.entries;
     const after = new Map(
       placed.map(({ at, reading, style, key }): [string, Written] => [
         cellName(at),
         {
-          entry,
           value: reading.value,
           style: key === undefined ? style : (this.styles.get(key) ?? null),
-          typed: typedOver.get(cellName(at)),
+          ...(chosen.has(cellName(at)) ? { chosen: true } : {}),
         },
       ]),
     );
@@ -2189,21 +2180,27 @@ export class SheetSession {
 
   /** The cell's style with the reading's format and text mark, or how to make it. Nothing else about it changes. */
   private styleFor(
+    sheet: number,
+    at: CellPoint,
     current: CellStyle,
     reading: ReadingChoice,
-    typed: TypedOver | undefined,
   ): number | null | Omit<FreshStyle, "cells"> {
     if (reading.value.kind === "empty") return current.index;
-    if (typed && !typed.style) {
-      const format = reading.format ?? typed.format;
-      const quote =
-        reading.value.kind === "text" && reading.protect === true && formatKind(format) !== "text";
-      return this.styleWith(current, { format, quote });
+    const quoted = reading.value.kind === "text" && reading.protect === true;
+    const over = this.typedOver(sheet, at, current);
+    if (over && !this.madeFrom.has(current.index ?? -1)) {
+      const format = reading.format ?? over.format;
+      const quote = quoted && formatKind(format) !== "text";
+      const wanted = this.styleWith(current, { format, quote });
+      const own = sameFormat(format, over.format) && quote === over.quote;
+      if (typeof wanted === "object" && wanted !== null)
+        return { ...wanted, over: own ? null : over };
+      if (wanted !== null && !own) this.goBy(wanted, over);
+      return wanted;
     }
-    const base = typed?.style ?? current;
+    const base = over ? this.unmade(current) : current;
     const format = reading.format ?? base.format;
-    const quote =
-      reading.value.kind === "text" && reading.protect === true && formatKind(format) !== "text";
+    const quote = quoted && formatKind(format) !== "text";
     if (sameFormat(format, base.format) && quote === (base.captured.quotePrefix ?? false))
       return base.index;
     const key = JSON.stringify([base.index, format, quote]);
@@ -2229,16 +2226,33 @@ export class SheetSession {
     if (same) return base.index;
     const key = JSON.stringify(["put", whole ? null : base.index, format]);
     const known = this.styles.get(key);
-    return known !== undefined ? known : { key, base, format };
+    return known !== undefined ? known : { key, base, format, whole };
   }
 
-  private typedAt(sheet: number, at: CellPoint): TypedOver | undefined {
-    return this.written.get(`${sheet}!${cellName(at)}`)?.typed;
+  /** The style a cell had before reading its input gave it a format. */
+  private unmade(style: CellStyle): CellStyle {
+    if (style.index === null || !this.madeFrom.has(style.index)) return style;
+    return this.captured.get(this.madeFrom.get(style.index) ?? null) ?? style;
   }
 
-  /** The number format that typing in a cell goes by. */
+  /** What typing over a cell goes by, unless that is the format it shows. */
+  private typedOver(sheet: number, at: CellPoint, style: CellStyle): TypedOver | undefined {
+    if (style.index === null || this.isChosen(sheet, at)) return undefined;
+    if (!this.madeFrom.has(style.index)) return this.underneath.get(style.index);
+    const { format, captured } = this.unmade(style);
+    return { format, quote: captured.quotePrefix ?? false };
+  }
+
   private typedFormat(sheet: number, at: CellPoint, style: CellStyle): NumberFormat {
-    return this.typedAt(sheet, at)?.format ?? style.format;
+    return this.typedOver(sheet, at, style)?.format ?? style.format;
+  }
+
+  private goBy(style: number, over: TypedOver): void {
+    if (!this.madeFrom.has(style)) this.underneath.set(style, over);
+  }
+
+  private isChosen(sheet: number, at: CellPoint): boolean {
+    return this.written.get(`${sheet}!${cellName(at)}`)?.chosen ?? false;
   }
 
   private context(sheet: number, at: CellPoint): ReadingContext {
@@ -2266,7 +2280,7 @@ export class SheetSession {
     const marked =
       formatKind(own) === "general" &&
       ((isText(at.row - 1) && isText(at.row - 2)) ||
-        (at.row > this.filledTo(sheet).row && this.isMarked(sheet, at.col)));
+        (at.row > Math.max(this.usedTo(sheet), 0) && this.isMarked(sheet, at.col)));
     return {
       region: this.region,
       date1904: this.source.date1904,
@@ -2346,6 +2360,24 @@ export class SheetSession {
   private blockRows(box: CellBox): number {
     return Math.max(1, Math.floor(blockCells / (box.right - box.left + 1)));
   }
+
+  /** The last row in use. Rows where only a look was given here do not count: nothing goes on below those. */
+  private usedTo(sheet: number): number {
+    const known = this.lowest.get(sheet);
+    if (known !== undefined) return known;
+    let hasLooks = false;
+    let bottom = this.openedTo[sheet] ?? -1;
+    for (const at of this.touched.get(sheet) ?? []) {
+      const own = this.written.get(`${sheet}!${cellName(at)}`);
+      if (own?.dressed) hasLooks = true;
+      else if (own && (own.value.kind !== "empty" || own.style)) bottom = Math.max(bottom, at.row);
+    }
+    if (!hasLooks) bottom = this.usedBox(sheet)?.bottom ?? -1;
+    this.lowest.set(sheet, bottom);
+    return bottom;
+  }
+  /** Forgotten at each step. */
+  private readonly lowest = new Map<number, number>();
 
   private usedBox(sheet: number): CellBox | undefined {
     return this.workbook.selectionData(sheet, 0, 0, "usedRange").usedRange ?? undefined;
@@ -2464,6 +2496,19 @@ const cornersOf = (box: CellBox): readonly CellPoint[] => [
 
 function rangeOf(box: CellBox) {
   return { start: { row: box.top, col: box.left }, end: { row: box.bottom, col: box.right } };
+}
+
+/** Cells one under another as one range, so that a pasted column is formatted at once. */
+function columnRuns(cells: readonly CellPoint[]): CellBox[] {
+  const runs: CellBox[] = [];
+  const sorted = cells.toSorted((a, b) => a.col - b.col || a.row - b.row);
+  for (const at of sorted) {
+    const last = runs.at(-1);
+    if (last && last.left === at.col && last.bottom === at.row - 1)
+      runs[runs.length - 1] = { ...last, bottom: at.row };
+    else runs.push(boxOf(at));
+  }
+  return runs;
 }
 
 function blockBox(at: CellPoint, rows: number, columns: number): CellBox | undefined {

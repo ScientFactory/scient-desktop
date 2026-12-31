@@ -1,7 +1,6 @@
 import { custom, formatKind, type FormatKind, type NumberFormat } from "./formats.ts";
 import type { CellPoint } from "./refs.ts";
 import type { Region } from "./region.ts";
-import type { Captured } from "./session.ts";
 
 /** What to change of how cells look. What is left out stays, and null takes back what was set. */
 export interface LookChange {
@@ -151,97 +150,3 @@ function sectionWithDecimals(section: string, codes: string, by: 1 | -1, shown: 
 
 const places = (number: string, count: number) =>
   count === 0 ? number : `${number}.${"0".repeat(Math.min(count, mostDecimals))}`;
-
-/** What of a cell's look `LookChange` can change, each as something to compare. */
-const traits = {
-  bold: ({ font }) => font.bold ?? false,
-  italic: ({ font }) => font.italic ?? false,
-  underline: ({ font }) => (font.underline ? (font.underline_style ?? true) : false),
-  textColor: ({ font }) => colorOf(font.color),
-  fillColor: ({ fill }) =>
-    fill === "None" ? null : "Solid" in fill ? colorOf(fill.Solid) : JSON.stringify(fill),
-  align: ({ alignment }) => (alignment.h === "General" ? null : (alignment.h ?? null)),
-  numberFormat: ({ numberFormat }) => JSON.stringify(numberFormat ?? { kind: "builtin", id: 0 }),
-} satisfies Record<string, (look: Captured) => string | boolean | null>;
-export type Trait = keyof typeof traits;
-const isTrait = (name: string): name is Trait => name in traits;
-
-/** The hex of a color, null for none, or what else the file says, which cannot be set. */
-function colorOf(color: Captured["font"]["color"]): string | null {
-  if (!color) return null;
-  return typeof color === "object" && "Rgb" in color
-    ? color.Rgb.toLowerCase()
-    : JSON.stringify(color);
-}
-
-export const sameTrait = (a: Captured, b: Captured, trait: Trait) =>
-  traits[trait](a) === traits[trait](b);
-export const traitsOf = (change: LookChange): Trait[] => Object.keys(change).filter(isTrait);
-
-/** Whether a cell looks as this change makes it. */
-export function hasLook(look: Captured, change: LookChange): boolean {
-  const { bold, italic, underline, textColor, fillColor, align, numberFormat } = change;
-  const is = (trait: Trait, wanted: string | boolean | null | undefined) =>
-    wanted === undefined || traits[trait](look) === wanted;
-  return (
-    is("bold", bold) &&
-    is("italic", italic) &&
-    is("underline", underline) &&
-    is("textColor", textColor && textColor.toLowerCase()) &&
-    is("fillColor", fillColor && fillColor.toLowerCase()) &&
-    (align === undefined || alignments.get(traits.align(look)) === align) &&
-    is("numberFormat", numberFormat && JSON.stringify(numberFormat))
-  );
-}
-
-/** What to change to get from one look to another. Undefined where that takes more than `LookChange` can. */
-export function changeBetween(
-  was: Captured,
-  is: Captured,
-): Omit<LookChange, "decimals"> | undefined {
-  if (restOf(was) !== restOf(is)) return undefined;
-  const differs = (trait: Trait) => !sameTrait(was, is, trait);
-  const underline = traits.underline(is);
-  const [textColor, fillColor] = [traits.textColor(is), traits.fillColor(is)];
-  const align = alignments.get(traits.align(is));
-  const format = is.numberFormat;
-  const settable = (color: string | null) => color === null || /^#[0-9a-f]{6}$/.test(color);
-  if (differs("underline") && typeof underline === "string") return undefined;
-  if (differs("textColor") && !settable(textColor)) return undefined;
-  if (differs("fillColor") && !settable(fillColor)) return undefined;
-  if (differs("align") && align === undefined) return undefined;
-  if (differs("numberFormat") && format.kind === "builtin" && !named.has(format.id))
-    return undefined;
-  return {
-    ...(differs("bold") ? { bold: traits.bold(is) } : {}),
-    ...(differs("italic") ? { italic: traits.italic(is) } : {}),
-    ...(differs("underline") ? { underline: underline === true } : {}),
-    ...(differs("textColor") ? { textColor } : {}),
-    ...(differs("fillColor") ? { fillColor } : {}),
-    ...(differs("align") && align !== undefined ? { align } : {}),
-    ...(differs("numberFormat") ? { numberFormat: format } : {}),
-  };
-}
-const alignments = new Map<string | null, Align | null>([
-  [null, null],
-  ["Left", "left"],
-  ["Center", "center"],
-  ["Right", "right"],
-]);
-
-const restOf = (look: Captured) =>
-  JSON.stringify({
-    ...look,
-    font: {
-      ...look.font,
-      bold: false,
-      italic: false,
-      underline: false,
-      underline_style: undefined,
-      color: null,
-    },
-    fill: null,
-    alignment: { ...look.alignment, h: null },
-    numberFormat: null,
-    quotePrefix: look.quotePrefix ?? false,
-  });

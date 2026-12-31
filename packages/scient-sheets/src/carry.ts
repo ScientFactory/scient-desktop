@@ -1,19 +1,10 @@
 import { changesFile } from "./blocks.ts";
 import type { SheetBook } from "./book.ts";
-import { changeBetween, hasLook, sameTrait, traitsOf } from "./cellLook.ts";
-import { general, type NumberFormat, sameFormat, textFormat } from "./formats.ts";
+import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
 import { Headings, lastBefore, type Placed } from "./headings.ts";
 import { change, MergedNames, sameName } from "./merged.ts";
-import {
-  boxCells,
-  boxesOf,
-  boxName,
-  type CellBox,
-  type CellPoint,
-  cellName,
-  inBox,
-} from "./refs.ts";
+import { boxCells, boxName, type CellBox, type CellPoint, cellName, inBox } from "./refs.ts";
 import { type KeptCommand, placeOf, replay, sinceSaved, standing } from "./replay.ts";
 import { pointKey, pointOf } from "./results.ts";
 import {
@@ -55,14 +46,7 @@ interface Edit {
   readonly was: CellState;
   readonly is: CellState;
   readonly look: Look | undefined;
-  /** What else of its look changed, to be changed there without touching the rest. */
-  readonly change?: Change;
-  /** Whether it got a value. Otherwise only its look changed, and its value is the file's. */
-  readonly entered: boolean;
-  /** Its column was marked as text, and it is not. */
-  readonly unmarked: boolean;
 }
-type Change = NonNullable<ReturnType<typeof changeBetween>>;
 
 /** One sheet of one of the workbooks. */
 interface Place {
@@ -88,8 +72,8 @@ export function carry(
   const before = books.before.session;
   const since = sinceSaved(commands, saved);
   // What the file had when these were made is not known, so nothing tells what they changed. Or they moved rows or
-  // columns, and which lines of the changed file these are is not sure.
-  if (!known || since.some(changesFile)) {
+  // columns, and which lines of the changed file these are is not sure. Looks are not brought to one yet.
+  if (!known || since.some((one) => one.kind === "format" || changesFile(one))) {
     const cells = since.map((command) => {
       const title = "sheet" in command ? before.sheets[command.sheet]?.name : undefined;
       return `${title ?? ""}!${placeOf(command)}`;
@@ -112,12 +96,6 @@ export function carry(
   const causes = new Set<string>();
   const clashes: string[] = [];
   const titles: string[] = [];
-  const dressed: {
-    readonly from: number;
-    readonly to: number;
-    readonly looked: readonly { readonly at: CellPoint; readonly change: Change }[];
-    readonly cells: readonly PutCell[];
-  }[] = [];
   const planned: { readonly from: number; readonly command: CellCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
@@ -157,53 +135,16 @@ export function carry(
       to,
       edits.map((edit) => edit.at),
     );
-    const has = (at: CellPoint) => there.get(cellName(at));
-    const cells: PutCell[] = [];
-    const looked: { readonly at: CellPoint; readonly change: Change }[] = [];
-    for (const { at, is, look, entered, change = {}, unmarked } of edits) {
-      const now = has(at);
-      const there = now && sameContent(now.value, is.value) && sameLook(now.look, is.look, look);
-      const written = entered && !there;
-      if (written) {
-        const own = { format: formatOf(is.look), quote: quoteOf(is.look) };
-        cells.push({ at, value: is.value, look: look ?? (unmarked ? own : undefined) });
-      }
-      // The mark on its column must not reach it there either.
-      const spared =
-        unmarked &&
-        !written &&
-        !change.numberFormat &&
-        now &&
-        sameFormat(formatOf(now.look), general);
-      const all = spared ? { ...change, numberFormat: general } : change;
-      if (Object.keys(all).length > 0) looked.push({ at, change: all });
-    }
+    const cells = edits.flatMap(({ at, is, look }): PutCell[] => {
+      const has = there.get(cellName(at));
+      if (has && sameContent(has.value, is.value) && sameLook(has.look, is.look, look)) return [];
+      return [{ at, value: is.value, look }];
+    });
     for (const at of heads.titles(cells.map((cell) => cell.at)))
       titles.push(`${now.sheets[to]?.name ?? ""}!${cellName(at)}`);
     for (const col of columns)
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
-    // Last, for a mark or a value can bring a number format of its own.
-    const looks = new Map<string, { change: Change; cells: CellPoint[] }>();
-    for (const { at, change } of looked) {
-      const key = JSON.stringify(change);
-      const known = looks.get(key);
-      if (known) known.cells.push(at);
-      else looks.set(key, { change, cells: [at] });
-    }
-    if (looks.size > 0)
-      planned.push({
-        from,
-        command: {
-          kind: "dress",
-          sheet: to,
-          looks: [...looks.values()].map((one) => ({
-            boxes: boxesOf(one.cells),
-            change: one.change,
-          })),
-        },
-      });
-    dressed.push({ from, to, looked, cells });
   }
   if (lost.length > 0) {
     const cells = new Set(lost);
@@ -213,42 +154,15 @@ export function carry(
   }
 
   const ran: KeptCommand[] = [];
-  const takeBack = () => {
-    for (const _ of ran) books.now.run({ kind: "undo" });
-  };
   for (const { from, command } of planned) {
     const result = books.now.run(command);
     if (!result.ok) {
-      takeBack();
+      for (const _ of ran) books.now.run({ kind: "undo" });
       const title = before.sheets[from]?.name ?? "";
       const cells = result.refused.map((one) => `${title}!${one.cell}`);
       return { ok: false, refused, cells, changed: [] };
     }
     if (result.box) ran.push({ ...command, outcome: books.now.outcome });
-  }
-  // It must have come out as it was here.
-  const other = dressed.flatMap(({ from, to, looked, cells }) => {
-    const states = now.states(
-      to,
-      [...looked, ...cells].map(({ at }) => at),
-    );
-    const has = (at: CellPoint) => states.get(cellName(at))?.look;
-    const wrong = [
-      ...looked.filter(({ at, change }) => {
-        const look = has(at);
-        return !look || !hasLook(look, change);
-      }),
-      ...cells.filter(({ at, look }) => {
-        const now = has(at);
-        const format = look && ("whole" in look ? formatOf(look.whole) : look.format);
-        return format && !(now && sameFormat(formatOf(now), format));
-      }),
-    ];
-    return wrong.map(({ at }) => `${before.sheets[from]?.name ?? ""}!${cellName(at)}`);
-  });
-  if (other.length > 0) {
-    takeBack();
-    return { ok: false, refused, cells: other, changed: [] };
   }
   return { ok: true, refused, commands: ran, clashes, titles };
 }
@@ -285,39 +199,18 @@ function editsOf(
   for (const [cell, at] of cells) {
     const [was, is] = [old?.get(cell), next?.get(cell)];
     if (!was || !is) continue;
-    const same = sameContent(was.value, is.value);
-    const entry = after.entry(sheet, at);
-    // Only what someone entered is theirs to bring. A result that came out otherwise follows from the rest, and what
-    // was there before, entered again, changes nothing. What was entered before the save is in the file, and may have
-    // been changed there since.
-    const anew = entry !== before.entry(sheet, at);
-    const entered = anew && (!same || numberLook(was.look, is.look) !== undefined);
-    const change = changeBetween(was.look, is.look);
-    // The mark on its column did not reach it, or was taken from it again.
-    const unmarked = marked.has(at.col) && !sameFormat(formatOf(is.look), textFormat);
-    if (!entered) {
-      if (change && Object.keys(change).length === 0 && !unmarked) continue;
-      // The mark on its column gives it this look.
-      if (marked.has(at.col) && onlyMarked(was.look, is.look)) continue;
-      if (change) edits.push({ at, was, is, look: undefined, change, entered, unmarked });
-      else stuck.push(at);
-      continue;
-    }
-    // Bringing back words in several fonts takes more than a value.
-    if (after.origin(sheet, at) === "rich") {
-      stuck.push(at);
-      continue;
-    }
-    const { numberFormat: _, ...rest } = change ?? {};
-    edits.push({
-      at,
-      was,
-      is,
-      entered,
-      unmarked,
-      look: change ? numberLook(was.look, is.look) : lookSince(was.look, is.look),
-      ...(Object.keys(rest).length > 0 ? { change: rest } : {}),
-    });
+    const look = lookSince(was.look, is.look);
+    const origin = after.origin(sheet, at);
+    // With only a look of its own, another value is a result that followed from the rest.
+    const followed = origin !== "entered" && before.origin(sheet, at) !== "entered";
+    const same = followed || sameContent(was.value, is.value);
+    if (same && !look) continue;
+    if (origin === "entered") edits.push({ at, was, is, look });
+    // The mark on its column gives it this look.
+    else if (same && marked.has(at.col)) continue;
+    // Taking back a mark or bringing back words in several fonts takes more than a value.
+    else if (same || origin === "rich") stuck.push(at);
+    else edits.push({ at, was, is, look });
   }
   return { edits, stuck };
 }
@@ -327,15 +220,8 @@ const quoteOf = (look: Captured) => look.quotePrefix ?? false;
 const restOf = (look: Captured) =>
   JSON.stringify({ ...look, numberFormat: null, quotePrefix: false });
 
-const onlyMarked = (was: Captured, is: Captured) =>
-  restOf(was) === restOf(is) &&
-  sameFormat(formatOf(was), general) &&
-  sameFormat(formatOf(is), textFormat);
-
 function lookSince(was: Captured, is: Captured): Look | undefined {
-  return restOf(was) === restOf(is) ? numberLook(was, is) : { whole: is };
-}
-function numberLook(was: Captured, is: Captured): Look | undefined {
+  if (restOf(was) !== restOf(is)) return { whole: is };
   const [format, quote] = [formatOf(is), quoteOf(is)];
   return sameFormat(formatOf(was), format) && quoteOf(was) === quote
     ? undefined
@@ -460,17 +346,10 @@ class Comparison {
     );
     const misplaced: { at: CellPoint; because: CellPoint }[] = [];
     const changed: CellPoint[] = [];
-    for (const [index, { at, was, is, look, change = {}, entered }] of edits.entries()) {
+    for (const [index, { at, was, look }] of edits.entries()) {
       const row = rows.get(at.row);
       const has = states.get(cellName(at));
-      const held = has && sameContent(has.value, was.value);
-      const same = held && (!entered || sameLook(has.look, was.look, look));
-      // Someone gave it another look of the kind it got here.
-      const overlaps =
-        has &&
-        traitsOf(change).some(
-          (trait) => !sameTrait(has.look, was.look, trait) && !sameTrait(has.look, is.look, trait),
-        );
+      const same = has && sameContent(has.value, was.value) && sameLook(has.look, was.look, look);
       const went = [old, next].some(({ columns }) => {
         const content = columns.get(at.col)?.get(at.row);
         return content !== undefined && wandered(old, next, at.col).has(content);
@@ -482,7 +361,7 @@ class Comparison {
       if (because) misplaced.push({ at, because });
       // Another value may be this row's new one, or another row's.
       else if (!same && (!row?.named || went)) misplaced.push({ at, because: at });
-      else if (overlaps || (!same && entered)) changed.push(at);
+      else if (!same) changed.push(at);
     }
     return { misplaced, changed, headings };
   }
