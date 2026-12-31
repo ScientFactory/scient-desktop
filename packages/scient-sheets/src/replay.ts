@@ -154,6 +154,7 @@ export function placeOf(command: SheetCommand): string {
     case "markText":
       return columnName(command.col);
     case "clear":
+    case "format":
       return boxName(command.box);
     case "move":
       return boxName(command.box);

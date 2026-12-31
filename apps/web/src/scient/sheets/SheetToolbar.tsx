@@ -10,8 +10,9 @@ import { FileNotice } from "../fileSurfaces/FileNotice";
 import { sheetMessage } from "./sheetMessages";
 import type { SheetDocument } from "./sheetDocument";
 import { SheetEditContext } from "./sheetEditContext";
+import { SheetFormatTools } from "./SheetFormatTools";
 
-/** Undo, the text mark for a column, the selected cell's formula and Save, with whatever stands in the way of saving. */
+/** Undo, the look of the selected cells, the text mark for a column, the selected cell's formula and Save, with whatever stands in the way of saving. */
 export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
   const state = useSyncExternalStore(editing.subscribe, editing.snapshot);
   const host = use(SheetEditContext);
@@ -63,7 +64,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
           event.preventDefault();
           grid?.root.focus({ preventScroll: true });
         }}
-        className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2"
+        className="@container/sheet-tools flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2"
       >
         <FileSurfaceAction
           label={gt`Undo`}
@@ -81,6 +82,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         >
           <Redo2Icon />
         </FileSurfaceAction>
+        <SheetFormatTools editing={editing} />
         <FileSurfaceAction
           label={gt`Keep this column as text`}
           pressed={state.marked}

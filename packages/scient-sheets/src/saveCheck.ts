@@ -197,14 +197,17 @@ function compareCells(
   for (const [row, attributes] of old.rows)
     if ((now.rows.get(row) ?? "") !== attributes) report(name, `Row ${row} lost its settings`);
   for (const [at, cell] of old.cells) {
-    if (written.has(at)) continue;
+    const own = written.get(at);
+    // With only another look, it must hold what it did, just like a cell nobody touched.
+    if (own && !(own.styleOnly && own.dressed)) continue;
     const same = now.cells.get(at);
     if (!same) {
       if (cell.value !== undefined || cell.formula !== undefined || cell.style !== "0")
         report(name, `${at} is missing`);
       continue;
     }
-    if (same.style !== cell.style) report(name, `${at} has another format`);
+    if (own ? Number(same.style) !== (own.style ?? 0) : same.style !== cell.style)
+      report(name, `${at} has another format`);
     if (same.formula !== cell.formula && !ownText(old, at, cell, same))
       report(name, `${at} has another formula`);
     if (same.rest !== cell.rest) report(name, `${at} lost its settings`);
@@ -223,9 +226,11 @@ function compareCells(
   for (const [at, cell] of now.cells)
     if (!old.cells.has(at) && !written.has(at) && (cell.value ?? cell.formula) !== undefined)
       report(name, `${at} was empty`);
-  for (const [at, { value, style, styleOnly }] of written) {
+  for (const [at, { value, style, styleOnly, dressed }] of written) {
     const cell = now.cells.get(at);
     const before = old.cells.get(at);
+    if (dressed && styleOnly && before) continue;
+    // Keep the existing check for a column marked as text, including its shared and array formulas.
     const kept =
       styleOnly &&
       (before === undefined || cell === undefined

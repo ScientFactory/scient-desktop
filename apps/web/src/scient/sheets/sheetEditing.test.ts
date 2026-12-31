@@ -1103,6 +1103,17 @@ describe("keeping edits when the file changed", () => {
       // Twice in a row, and the store still has the first of them.
       document = await again(document);
       expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
+      Object.assign(document.snapshot().grid ?? {}, {
+        sheet: 0,
+        active: () => at("A1"),
+        range: () => box("A1:Z20001"),
+        refresh: () => {},
+      });
+      await document.format({ bold: true });
+      expect(document.snapshot().message).toMatchObject({
+        kind: "unkept",
+        also: { kind: "unformatted", cell: "A1:Z20001" },
+      });
       works();
       await run(document, enter("B14", "8"));
       await until(() => expect(document.snapshot().message).toBeUndefined());
@@ -2881,6 +2892,7 @@ describe("keeping edits when the file changed", () => {
       // Also in a new worker, the file is shown as it is.
       for (const _ of [1, 2]) {
         expect(asked.snapshot()).toMatchObject({ changed: true, editable: false });
+        Object.assign(asked.snapshot().grid ?? {}, { active: () => at("C2") });
         expect(await asked.inspect(0, at("C2"), "select")).toMatchObject({ text: now });
         await asked.close();
         await show(asked);
