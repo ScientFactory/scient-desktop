@@ -12942,7 +12942,8 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     "opens a run for the background work Claude reports as it resumes only with a reply (%s)",
     (wake) =>
       Effect.gen(function* () {
-        // Claude sends these before the turn that opened it has attached.
+        // SCIENT-FORK:START — onOpen queues frames before the reader starts. Wait for the
+        // last one to be processed before attaching the user turn, even on a slow reader.
         const h = yield* makeClaudeHarness({
           query: {
             onOpen: (_input, claude) =>
@@ -12950,20 +12951,27 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
                 F.taskNotification({ taskId: "task-lost-agent", status: "stopped" }),
                 F.init(),
                 F.rateLimit({ status: "allowed", rateLimitType: "five_hour" }),
-                ...(wake === "a reply"
-                  ? [wakeAssistant, wakeResult]
-                  : [
-                      F.result({
-                        result: "",
-                        numTurns: 0,
-                        origin: { kind: "task-notification" },
-                        terminalReason: null,
-                      }),
-                    ]),
+                ...(wake === "a reply" ? [wakeAssistant] : []),
               ]),
           },
         });
-        yield* h.startTurn("The server restarted.", { nativeThreadHasTurns: true });
+        const input = yield* h.buildTurnInput("The server restarted.", {
+          nativeThreadHasTurns: true,
+        });
+        yield* h.runtime.startTurn({
+          ...input,
+          onPromptOffer: h.claude.emitAndWait(
+            wake === "a reply"
+              ? wakeResult
+              : F.result({
+                  result: "",
+                  numTurns: 0,
+                  origin: { kind: "task-notification" },
+                  terminalReason: null,
+                }),
+          ),
+        });
+        // SCIENT-FORK:END
         yield* h.finishTurn("Resumed.");
         assert.lengthOf(h.continuationRequests, wake === "a reply" ? 1 : 0);
         assert.equal(yield* h.hasPendingBackgroundWork, wake === "a reply");
