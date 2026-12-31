@@ -131,6 +131,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Opens another draft and preserves the existing draft. */
       freshDraft?: boolean;
+      // SCIENT-FORK: A collection can occupy an otherwise empty draft.
+      freshDraftIf?: (draft: DraftThreadState) => boolean;
       /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
       environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
@@ -388,7 +390,20 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (!options?.freshDraft && emptyStoredDraftThread) {
+    // SCIENT-FORK:START — apply the same reuse policy to stored and currently open drafts.
+    const reusableActiveDraft =
+      latestActiveDraftThread &&
+      currentRouteTarget?.kind === "draft" &&
+      latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
+      // An open group draft stays that group's draft; an ordinary draft does not become one.
+      latestActiveDraftThread.group?.id === group?.id &&
+      latestActiveDraftThread.promotedTo == null &&
+      !hasContent(currentRouteTarget.draftId);
+    const candidate =
+      emptyStoredDraftThread ?? (reusableActiveDraft ? latestActiveDraftThread : null);
+    const freshDraft = options?.freshDraft || (candidate && options?.freshDraftIf?.(candidate));
+    // SCIENT-FORK:END
+    if (!freshDraft && emptyStoredDraftThread) {
       // SCIENT-FORK:START — a reused draft sheds any section remembered by
       // "New thread in section"; that path remembers it again afterward.
       forgetSectionForNewThread(emptyStoredDraftThread.threadId);
@@ -479,16 +494,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       })();
     }
 
-    if (
-      !options?.freshDraft &&
-      latestActiveDraftThread &&
-      currentRouteTarget?.kind === "draft" &&
-      latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
-      // An open group draft stays that group's draft; an ordinary draft does not become one.
-      latestActiveDraftThread.group?.id === group?.id &&
-      latestActiveDraftThread.promotedTo == null &&
-      !hasContent(currentRouteTarget.draftId)
-    ) {
+    if (!freshDraft && reusableActiveDraft) {
       if (
         hasBranchOption ||
         hasWorktreePathOption ||
@@ -521,7 +527,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       const initialEnvMode = options?.envMode ?? defaultEnvMode?.envMode ?? "local";
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
-        ...(options?.freshDraft ? { preservePreviousDraft: true } : {}),
+        ...(freshDraft ? { preservePreviousDraft: true } : {}),
         createdAt,
         branch: options?.branch ?? null,
         worktreePath: options?.worktreePath ?? null,

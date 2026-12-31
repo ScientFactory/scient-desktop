@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -15,6 +15,9 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { createNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { openWholeLibrary } from "~/scient/sources/librarySourceRequest";
+import { useRightPanelStore, selectThreadRightPanelState } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -202,4 +205,49 @@ it("returns an otherwise empty Scratch workspace to Start and imports a local ZI
     zipPath: "/tmp/My course.zip",
     startingPoint: "blank",
   });
+});
+
+it("starts a chat without a project after visiting the Library", async () => {
+  await page.viewport(1360, 850);
+  const scratchId = ProjectId.make("project-scratch");
+  const root = "/workspace/scratch";
+  using _environment = installFakeEnvironment([], {
+    extraProjects: [{ id: scratchId, title: "scratch" }],
+    scratchWorkspaceRoot: root,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _scratch = answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+    Effect.succeed({ projectId: scratchId }),
+  );
+  const projectDraft = DraftId.make("draft-other-project");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), projectDraft);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${projectDraft}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const chat = page.getByTestId("sidebar-new-without-project");
+  await expect.element(chat).toBeVisible();
+  const start = createNewThreadHandler(router);
+  const library = await start(scopeProjectRef(ENVIRONMENT_ID, scratchId));
+  if (!library) throw new Error("Missing Library draft");
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, library.threadId);
+  openWholeLibrary({ threadRef, root });
+  await router.navigate({ to: "/draft/$draftId", params: { draftId: projectDraft } });
+  await expect.element(chat).toBeVisible();
+  await chat.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).not.toBe(`/draft/${projectDraft}`));
+  const chatPath = router.state.location.pathname;
+  expect(chatPath).not.toBe(`/draft/${library.draftId}`);
+  await expectProjectAboveComposer("No project");
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({ isOpen: true, maximized: true, activeSurfaceId: "scient:sources" });
+  // An ordinary empty chat should still be reused.
+  await router.navigate({ to: "/draft/$draftId", params: { draftId: projectDraft } });
+  await chat.click();
+  await vi.waitFor(() => expect(router.state.location.pathname).toBe(chatPath));
 });
