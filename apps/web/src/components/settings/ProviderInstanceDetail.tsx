@@ -3,6 +3,20 @@ import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLi
 import { ProviderAppUpdateButton } from "~/scient/desktopUpdate/ProviderAppUpdateButton";
 import { ScientAgentComputerControlPermissionsRow } from "~/scient/computerControl/ComputerControlPermissions";
 import { ProviderConnectionDialog } from "~/scient/providerConnection/ProviderConnectionDialog";
+import {
+  ProviderCardContext,
+  needsProviderCardRepair,
+  resolveProviderSettingsHeaderAction,
+} from "~/scient/providerConnection/providerCard";
+import {
+  isActiveProviderRuntimeOperation,
+  isActiveProviderConnectionOperation,
+} from "~/scient/providerConnection/providerConnectionPresentation";
+import { isProviderInstallActive } from "@t3tools/client-runtime/provider-install";
+import { isProviderSignInActive } from "@t3tools/client-runtime/provider-sign-in";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { ProviderRuntimeDiagnosticsDetails } from "~/scient/providerConnection/ProviderRuntimeDiagnostics";
 import { ProviderRuntimeSection } from "~/scient/providerConnection/ProviderRuntimeSection";
 import { ProviderFailureInfo } from "~/scient/providerConnection/ProviderFailureInfo";
 import { ProviderSettingsLifecycleAction } from "~/scient/providerConnection/ProviderSettingsLifecycleAction";
@@ -34,6 +48,7 @@ import {
   withProviderEnabled,
   withProviderEnvironment,
   missingProviderProgram,
+  readProviderConfigText, // SCIENT-FORK
   signInKeyText,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { providerModelsForDisplay } from "@t3tools/client-runtime/provider-models";
@@ -60,7 +75,7 @@ import {
   LogInIcon,
   MoreVertical,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"; // SCIENT-FORK
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -281,10 +296,60 @@ export function ProviderInstanceDetail({
   const [connection, setConnection] = useState<{
     action: ProviderManagedRuntimeAction | undefined;
   } | null>(null);
-  const managed = provider?.connection?.runtime?.source === "scient_managed";
+  const runtime = provider?.connection?.runtime;
+  // Managed ChatGPT settings already own Codex installation and update controls.
+  const managed = !managedRuntime && runtime?.source === "scient_managed";
+  const [header, setHeader] = useState<HTMLDivElement | null>(null);
+  const launch = useRef<HTMLDetailsElement>(null);
+  const assisted =
+    !readOnly && provider && provider.availability !== "unavailable" ? provider : null;
+  const action = assisted ? resolveProviderSettingsHeaderAction(assisted) : null;
+  const consolidated = Boolean(
+    assisted?.enabled &&
+    !managedRuntime &&
+    (assisted.connection || canManageProviderAccount(assisted)),
+  );
+  const [planning, setPlanning] = useState(false);
+  const target = consolidated && provider?.setup ? { environmentId, input: { instanceId } } : null;
+  const nativeInstall = useEnvironmentQuery(
+    target ? serverEnvironment.providerInstallState(target) : null,
+    m,
+  );
+  const nativeAuth = useEnvironmentQuery(
+    target ? serverEnvironment.providerAuthState(target) : null,
+    m,
+  );
+  const runtimeActive = isActiveProviderRuntimeOperation(runtime?.operation);
+  const nativeInstalling = !runtimeActive && isProviderInstallActive(nativeInstall.data);
+  const nativeSigningIn =
+    !isActiveProviderConnectionOperation(provider?.connection?.operation) &&
+    isProviderSignInActive(nativeAuth.data);
+  const repair = consolidated && assisted && needsProviderCardRepair(assisted);
+  const maintenance =
+    managed && assisted && !assisted.probePending && assisted.enabled
+      ? runtime.actions.filter((item) => item === "repair" || item === "remove")
+      : [];
+  const presentation = useProviderSettingsLifecyclePresentation(environmentId, provider, name);
+  const busy = presentation.busy || isUpdating || planning || nativeInstalling || nativeSigningIn;
+  const menuActions = [...programActions];
+  if (consolidated) {
+    menuActions.unshift({
+      label: gt`Manage ${{ provider: name }}`,
+      disabled: planning || nativeInstalling || nativeSigningIn,
+      run: () => setConnection({ action: undefined }),
+    });
+    for (const item of maintenance) {
+      if (item === "repair" && repair) continue;
+      menuActions.push({
+        label: item === "repair" ? gt`Repair ${{ provider: name }}` : gt`Remove downloaded runtime`,
+        destructive: item === "remove",
+        disabled: busy,
+        run: () => setConnection({ action: item }),
+      });
+    }
+  }
   const advisory = managedVersionAdvisory(version.advisory, managed);
   const canRunUpdate = !managed && run !== null && onRunUpdate !== undefined;
-  const presentation = useProviderSettingsLifecyclePresentation(environmentId, provider, name);
   const failed = presentation.kind === "failed";
   const endpoint =
     enabled && provider?.auth.status === "authenticated"
@@ -293,18 +358,19 @@ export function ProviderInstanceDetail({
   // SCIENT-FORK:END
 
   const strongAdvisory = view.hasCompatibilityWarning || isReinstall;
-  // The account rows below offer the install or the sign-in.
+  // SCIENT-FORK:START — a normal first install is not a launch failure.
+  const hasCommand = readProviderConfigText(instance.config, "binaryPath") !== null;
+  // SCIENT-FORK:END
   const fixedByAccountRow =
     !readOnly &&
     provider !== undefined &&
     (provider.installed
       ? provider.auth.status === "unauthenticated" && canManageProviderAccount(provider)
-      : provider.setup?.canInstall === true);
+      : !hasCommand && provider.setup?.canInstall === true); // SCIENT-FORK
   // SCIENT-FORK:START — a missing default program is a setup step. Keep custom commands actionable.
   const needsAttention =
     (tone === "warning" || tone === "danger") && !fixedByAccountRow && !isReinstall && !progress;
   const missing = needsAttention ? missingProviderProgram(provider, instance.config, m) : null;
-  const runtime = provider?.connection?.runtime;
   const canInstall = provider?.setup?.canInstall || runtime?.actions.includes("install");
   // An unprepared registry agent has a known version. A missing runner reports an error.
   const unpreparedAgent =
@@ -327,6 +393,12 @@ export function ProviderInstanceDetail({
       ? missing
       : null;
   const showsProblem = needsAttention && !awaitingInstall;
+  const revealLaunch =
+    !provider?.installed && (hasCommand || (showsProblem && Boolean(missing?.detail)));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the native disclosure for a new problem without closing it when a probe succeeds.
+  useLayoutEffect(() => {
+    if (revealLaunch && launch.current) launch.current.open = true;
+  }, [revealLaunch]);
   // SCIENT-FORK:END
   const problemDetail = missing?.detail ?? summary.detail;
   const urlAuthAction = provider?.auth.action;
@@ -395,6 +467,33 @@ export function ProviderInstanceDetail({
         />
       ) : undefined,
   });
+  // SCIENT-FORK:START — give setup a single action slot even when there are two installers.
+  const primary =
+    assisted &&
+    !managedRuntime &&
+    !(consolidated && (repair || runtimeActive || nativeInstalling || nativeSigningIn)) ? (
+      <ProviderSettingsLifecycleAction
+        displayName={name}
+        environmentId={environmentId}
+        provider={assisted}
+        primaryOnly={consolidated}
+        onInstallPendingChange={setPlanning}
+        externalUpdateRunning={isUpdating}
+        onManage={(action) => setConnection({ action })}
+      />
+    ) : null;
+  const chooseInstaller = Boolean(
+    consolidated && action === "install" && provider?.setup?.canInstall && accountRows,
+  );
+  const card = consolidated
+    ? {
+        header,
+        assistedSignIn: action === "sign-in" || busy || Boolean(repair),
+        managedInstall: chooseInstaller ? primary : null,
+        busy,
+      }
+    : null;
+  // SCIENT-FORK:END
   const inertWhenReadOnly = {
     inert: readOnly,
     "aria-disabled": readOnly || undefined,
@@ -403,9 +502,9 @@ export function ProviderInstanceDetail({
 
   return (
     <>
-      <header className="flex items-center gap-3 px-3 sm:px-4">
+      <header className="flex flex-wrap items-center gap-3 px-3 sm:px-4">
         <ProviderTitleIcon instance={instance} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-[1_1_8rem]">
           <div className="flex min-w-0 items-center gap-2">
             <h2 dir="auto" className="truncate text-base font-semibold text-foreground">
               {name}
@@ -432,7 +531,10 @@ export function ProviderInstanceDetail({
               requiresAppUpdate={provider?.requiresAppUpdate}
             />
             {/* SCIENT-FORK:END */}
-            {!accountRows && email && enabled && provider?.auth.status === "authenticated" ? (
+            {(!accountRows || consolidated) &&
+            email &&
+            enabled &&
+            provider?.auth.status === "authenticated" ? (
               <>
                 <span aria-hidden> · </span>
                 <RedactedSensitiveText
@@ -445,7 +547,7 @@ export function ProviderInstanceDetail({
                 />
               </>
             ) : null}
-            {versionLabel ? (
+            {!managed && versionLabel ? (
               <>
                 <span aria-hidden> · </span>
                 <span className="tabular-nums">{versionLabel}</span>
@@ -453,20 +555,13 @@ export function ProviderInstanceDetail({
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex ms-auto shrink-0 items-center gap-2">
           {/* SCIENT-FORK:START — assisted connection management. */}
-          {!readOnly && provider && provider.availability !== "unavailable" ? (
-            <ProviderSettingsLifecycleAction
-              displayName={name}
-              environmentId={environmentId}
-              provider={provider}
-              externalUpdateRunning={isUpdating}
-              onManage={(action) => setConnection({ action })}
-            />
-          ) : null}
+          <div ref={setHeader} className="flex items-center gap-2 empty:hidden" />
+          {!chooseInstaller ? primary : null}
           {/* SCIENT-FORK:END */}
-          {!readOnly && (onRemove || programActions.length > 0) ? (
-            <ManagedControl reason={programActions.length > 0 ? undefined : removalDenial}>
+          {!readOnly && (onRemove || menuActions.length > 0) ? (
+            <ManagedControl reason={menuActions.length > 0 ? undefined : removalDenial}>
               <Menu>
                 <SharedTooltipTrigger
                   render={
@@ -485,7 +580,7 @@ export function ProviderInstanceDetail({
                   <MoreVertical />
                 </SharedTooltipTrigger>
                 <MenuPopup align="end">
-                  {programActions.map(({ label, destructive, disabled, run }) => (
+                  {menuActions.map(({ label, destructive, disabled, run }) => (
                     <MenuItem
                       key={label}
                       variant={destructive ? "destructive" : "default"}
@@ -495,7 +590,7 @@ export function ProviderInstanceDetail({
                       {label}
                     </MenuItem>
                   ))}
-                  {programActions.length > 0 && onRemove ? <MenuSeparator /> : null}
+                  {menuActions.length > 0 && onRemove ? <MenuSeparator /> : null}
                   {onRemove ? (
                     <MenuItem
                       variant="destructive"
@@ -627,9 +722,10 @@ export function ProviderInstanceDetail({
                 <Button
                   size="xs"
                   variant="outline"
-                  onClick={() =>
-                    document.getElementById(`provider-instance-${instanceId}-binaryPath`)?.focus()
-                  }
+                  onClick={() => {
+                    if (launch.current) launch.current.open = true;
+                    document.getElementById(`provider-instance-${instanceId}-binaryPath`)?.focus();
+                  }}
                 >
                   <T>Edit command</T>
                 </Button>
@@ -711,7 +807,23 @@ export function ProviderInstanceDetail({
           />
         ) : null}
         {/* SCIENT-FORK:END */}
-        {accountRows}
+        {/* SCIENT-FORK:START — installation, version and update share a single row. */}
+        {(managed || (consolidated && runtimeActive)) && provider && !nativeInstalling ? (
+          <ProviderRuntimeSection
+            displayName={name}
+            environmentId={environmentId}
+            provider={provider}
+            presentation="row"
+            disabled={
+              readOnly ||
+              (!runtimeActive &&
+                (isUpdating || nativeSigningIn || presentation.kind === "signing-in"))
+            }
+            settingsRow={consolidated ? SettingsRow : undefined}
+          />
+        ) : null}
+        <ProviderCardContext.Provider value={card}>{accountRows}</ProviderCardContext.Provider>
+        {/* SCIENT-FORK:END */}
         {codexCliSwitch.switchBack}
         {driverOption ? (
           <div {...inertWhenReadOnly} className={cn("empty:hidden", inertWhenReadOnly.className)}>
@@ -728,6 +840,30 @@ export function ProviderInstanceDetail({
             />
           </div>
         ) : null}
+        {/* SCIENT-FORK:START */}
+        {!driverOption && !managedRuntime ? (
+          <SettingsRow
+            title={gt`Not supported`}
+            description={
+              (instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
+                <T>
+                  This provider uses{" "}
+                  <code className="text-foreground">
+                    <Var>{String(instance.driver)}</Var>
+                  </code>
+                  , which this version of Scient doesn't include. Its settings are kept.
+                </T>
+              )
+            }
+          />
+        ) : null}
+        {instance.driver === "scient" ? (
+          <ScientAgentComputerControlPermissionsRow
+            config={instance.config}
+            environmentId={environmentId}
+          />
+        ) : null}
+        {/* SCIENT-FORK:END */}
         {readsUsage ? (
           <SettingsRow
             title={
@@ -753,83 +889,61 @@ export function ProviderInstanceDetail({
         ) : null}
       </SettingsSection>
 
-      <SettingsSection title={gt`Launch settings`} {...inertWhenReadOnly}>
-        {/* SCIENT-FORK:START — managed installations and operating-system permissions. */}
-        {managed && provider ? (
-          <ProviderRuntimeSection
-            displayName={name}
-            environmentId={environmentId}
-            provider={provider}
-            presentation="row"
-          />
-        ) : null}
-        {instance.driver === "scient" ? (
-          <ScientAgentComputerControlPermissionsRow
-            config={instance.config}
-            environmentId={environmentId}
-          />
-        ) : null}
-        {/* SCIENT-FORK:END */}
-        {managedRuntime ??
-          (driverOption ? (
-            <ProviderSettingsForm
-              definition={driverOption}
-              part="launch"
-              value={instance.config}
-              idPrefix={`provider-instance-${instanceId}`}
-              onChange={(config) => onUpdate(withProviderConfig(instance, config))}
-              managed={
-                instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
-              }
-              environmentId={environmentId}
-            />
-          ) : (
-            <SettingsRow
-              title={gt`Not supported`}
-              description={
-                (instance.driver === "grok" ? provider?.unavailableReason : undefined) ?? (
-                  <T>
-                    This provider uses{" "}
-                    <code className="text-foreground">
-                      <Var>{String(instance.driver)}</Var>
-                    </code>
-                    , which this version of Scient doesn't include. Its settings are kept.
-                  </T>
-                )
-              }
-            />
-          ))}
-        <div inert={instanceLocks?.wholeEnvironment}>
-          {instanceLocks?.wholeEnvironment ? (
-            <div className="px-3 pt-3 sm:px-4">
-              <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+      {/* SCIENT-FORK:START — keep custom commands and diagnostics accessible without crowding setup. */}
+      <details ref={launch}>
+        <summary className="cursor-pointer px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground sm:px-4">{gt`Launch settings`}</summary>
+        <SettingsSection title={gt`Launch settings`} hideTitle {...inertWhenReadOnly}>
+          {managed && consolidated && provider && runtime.diagnostics ? (
+            <div className="px-3 py-3 sm:px-4">
+              <ProviderRuntimeDiagnosticsDetails displayName={name} provider={provider} />
             </div>
           ) : null}
-          <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
-            <ProviderEnvironmentSection
-              instanceId={instanceId}
-              environment={providerEnvironmentWithoutNames(
-                instance.environment,
-                environmentFieldNames,
-              )}
-              onChange={(environment) =>
-                onUpdate(
-                  withGenericProviderEnvironment(instance, environmentFieldNames, environment),
-                )
-              }
-              secretSources={secretSources}
-              environmentId={environmentId}
-              managed={
-                instanceLocks && {
-                  names: instanceLocks.environmentNames,
-                  reason: instanceLocks.reason,
+          {/* SCIENT-FORK:END */}
+          {managedRuntime ??
+            (driverOption ? (
+              <ProviderSettingsForm
+                definition={driverOption}
+                part="launch"
+                value={instance.config}
+                idPrefix={`provider-instance-${instanceId}`}
+                onChange={(config) => onUpdate(withProviderConfig(instance, config))}
+                managed={
+                  instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }
                 }
-              }
-            />
+                environmentId={environmentId}
+              />
+            ) : null)}
+          <div inert={instanceLocks?.wholeEnvironment}>
+            {instanceLocks?.wholeEnvironment ? (
+              <div className="px-3 pt-3 sm:px-4">
+                <ManagedNotice>{instanceLocks.reason}</ManagedNotice>
+              </div>
+            ) : null}
+            <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
+              <ProviderEnvironmentSection
+                instanceId={instanceId}
+                environment={providerEnvironmentWithoutNames(
+                  instance.environment,
+                  environmentFieldNames,
+                )}
+                onChange={(environment) =>
+                  onUpdate(
+                    withGenericProviderEnvironment(instance, environmentFieldNames, environment),
+                  )
+                }
+                secretSources={secretSources}
+                environmentId={environmentId}
+                managed={
+                  instanceLocks && {
+                    names: instanceLocks.environmentNames,
+                    reason: instanceLocks.reason,
+                  }
+                }
+              />
+            </div>
           </div>
-        </div>
-      </SettingsSection>
-
+        </SettingsSection>
+      </details>
       <SettingsSection title={gt`Appearance`}>
         <SettingsRow
           title={

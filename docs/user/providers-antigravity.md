@@ -13,7 +13,8 @@ For behavior shared by assisted providers, see
 
 Click **Set up** next to Antigravity on the Welcome page. Scient turns Antigravity on, installs Google's Antigravity CLI, then starts Google sign-in. If Google's installer fails or your platform has none, Scient downloads its managed runtime instead. Scient prefers a compatible `agy` already on `PATH` and falls back to the managed runtime, unless you choose the managed runtime yourself.
 
-Open **Settings > Providers**, select Antigravity, and choose **Manage**. The
+Open **Settings > Providers**, select Antigravity, and choose **Sign in**. For more options,
+choose **⋯ > Manage Antigravity**. The
 model picker can open the same compact setup flow. On mobile, open
 **Settings > Environments** and choose **Set up Antigravity** for the host
 environment.
@@ -35,27 +36,57 @@ mobile app.
 Installation and sign-in continue if you leave the setup surface. Background
 status checks never open a browser or start a sign-in flow.
 
-With the Google account method, **Sign in** on the provider's row in **Settings >
-Providers** starts sign-in directly. Antigravity prepares itself each time it
-starts, so sign-in can take up to a minute before the Google page opens; Scient
-shows that it is starting. The page opens once, on the device where you started
-sign-in, even if you leave the setup surface meanwhile. Other windows and
-devices show the sign-in in progress and offer **Open Google sign-in** without
-opening it themselves. If the browser cannot open, the setup card says so, or a
-notification offers **Open sign-in page** when the card is closed.
+### Finish Google sign-in
 
-Google sign-in allows five minutes for runtime startup, browser authorization,
-and account verification. If Scient cannot open the browser, choose **Reopen
-Google sign-in** to retry the same attempt. Once the attempt expires, start a
-new one rather than reusing its old link.
+Choose **Sign in** in **Settings > Providers** or during onboarding. Antigravity
+can take up to a minute to open the browser. Choose your Google account and
+approve access.
+
+On compatible local Mac and Windows installations, Antigravity opens your
+system browser and Scient checks the account automatically. If you get stuck,
+choose **Trouble signing in?** in the Antigravity tab to finish there. If the
+tab never opens or you want to switch to code entry in Scient, choose
+**Start over with a code** in Scient and use the new page.
+
+### Finish with a code in Scient
+
+Scient uses this flow for older or unrecognized versions, remote connections,
+and specific Chrome profiles selected during onboarding. If Scient shows a
+code field, follow these steps.
+
+1. If the page didn’t open, choose **Open Google sign-in** or **Reopen Google
+   sign-in**. Approve access in your browser.
+2. Copy the code Antigravity shows. Paste it in Scient or click the clipboard
+   icon in the empty field. You can also paste the full return URL from that
+   page. Pasting again replaces the value.
+3. Press **Enter** or choose **Continue**. If you closed setup, choose
+   **Enter code** in the reminder. Keep the code and URL private.
+
+Scient allows up to ten minutes from when the link is ready. A countdown
+appears in the last two minutes. Google may expire the code sooner. If a code
+expires, start again and use the new page. Confirming the code and starting
+Antigravity have separate time limits. You can start work while Scient checks
+additional model options.
+
+### If sign-in stops
+
+- If Scient couldn’t confirm the code, choose **Check saved sign-in**. After
+  a confirmed sign-in, **Retry setup** starts a session with the saved account.
+  Choose **Sign in again** to change accounts.
+- If the browser works but Antigravity cannot reach Google, check the network,
+  proxy, DNS and trusted certificates on the computer running Antigravity.
+  When working remotely, this can be a different computer.
+- If an existing installation keeps failing to start, use the Scient-managed
+  installation when offered. Your system installation stays in place.
+- If sign-in completed but no models appeared, choose **Reload models**.
 
 ### Sign in from another device
 
-Google returns to a `127.0.0.1` URL on the device running the browser. When the
-browser and provider environment are on different devices, that final page may
-not load. Expand **Signing in on another computer?**, copy the complete URL
-from the browser address bar, and paste it into Scient. Keep the query string
-and do not replace the host with the server address.
+For the code flow, use the same steps on either device. Some older runtimes
+return automatically to a local address. If the browser stops at an unreachable
+`127.0.0.1` page, expand **Signing in on another computer?**, copy the complete
+return URL from the address bar, and paste it into Scient. Keep the original
+address and query string. This return link has a five-minute window.
 
 - **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
 - **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
@@ -125,7 +156,7 @@ the version listed with the app. On musl Linux, the CLI requires a verified
 release from the online list. Until one is available, Scient retains the older
 paired runtime, which loads only the skills from your plugins.
 
-**Update Antigravity** appears when a newer managed release passes qualification.
+The **Installation** row offers an update when a newer managed release passes qualification.
 Running sessions keep their current version until they finish. Scient leaves
 system and custom installations alone.
 
@@ -133,7 +164,7 @@ A managed installation of the paired runtime is offered the CLI as its update.
 The CLI keeps its own sign-in, so with a Google account you sign in to Google
 once more after updating.
 
-**Repair Antigravity** stages and validates a complete replacement before it
+**⋯ > Repair Antigravity** stages and validates a complete replacement before it
 touches a damaged managed generation. A failed download or verification leaves
 the existing copy and active pointer unchanged. Scient refuses to replace or
 remove a runtime while it is in use.

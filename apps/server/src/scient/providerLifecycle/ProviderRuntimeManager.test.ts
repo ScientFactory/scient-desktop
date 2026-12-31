@@ -574,6 +574,41 @@ describe("ProviderRuntimeManager", () => {
     }),
   );
 
+  it.effect("withdraws an obsolete update when another installer already finished it", () =>
+    Effect.gen(function* () {
+      const current: ProviderRuntimeSummary = {
+        ...systemRuntime,
+        source: "scient_managed",
+        managedVersion: "1.6.5",
+        actions: ["repair", "remove"],
+        availableManagedVersion: null,
+      };
+      const stale: ProviderRuntimeSummary = {
+        ...current,
+        managedVersion: "1.6.4",
+        availableManagedVersion: "1.6.5",
+        actions: ["update", "repair", "remove"],
+      };
+      const { manager, providersRef } = yield* makeHarness(
+        {
+          getSummary: Effect.succeed(current),
+          plan: () =>
+            Effect.fail(new ProviderConnectionActionError({ message: "Update unavailable." })),
+          run: () => Effect.die("must not install a second time"),
+        },
+        [{ ...systemProvider, connection: { ...systemProvider.connection!, runtime: stale } }],
+      );
+      const rejection = yield* Effect.flip(
+        manager.plan({ instanceId: INSTANCE, action: "update" }),
+      );
+      assert.strictEqual(rejection.reason, "invalid_runtime_action");
+      assert.deepStrictEqual(
+        (yield* SubscriptionRef.get(providersRef))[0]?.connection?.runtime,
+        current,
+      );
+    }),
+  );
+
   it.effect("publishes the freshly resolved system fallback after managed removal", () =>
     Effect.gen(function* () {
       const managedRuntime: ProviderRuntimeSummary = {

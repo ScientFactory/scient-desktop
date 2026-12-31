@@ -13,6 +13,8 @@ import {
 
 import { useContext } from "react";
 import { ManagedInstallContext, OnboardingSignInContext } from "./onboardingSignIn";
+import { readPreparedConnection } from "../../state/session";
+import { isConnectionTargetOnThisDevice } from "./environmentLocality";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isRuntimePlanStale } from "./isRuntimePlanStale";
@@ -23,6 +25,7 @@ import type { ProviderSignInKey } from "./providerSignInRequests";
 export interface ProviderLifecycleController {
   /** The environment and instance whose sign-in page openings this controller shares. */
   readonly signInKey: ProviderSignInKey;
+  readonly canRequestAntigravityBrowser?: () => boolean;
   /**
    * Starts a sign-in. When it waits on a page Scient opens, this client opens
    * it once, even if the view that asked has closed by then.
@@ -30,6 +33,7 @@ export interface ProviderLifecycleController {
   readonly startConnection: (
     method: ProviderConnectionMethod,
     mode?: "connect" | "reauthenticate",
+    antigravityFlow?: "code",
   ) => Promise<ServerProvider>;
   readonly cancelConnection: (operationId: string) => Promise<ServerProvider>;
   readonly submitAuthorizationCode: (
@@ -47,7 +51,7 @@ export interface ProviderLifecycleController {
   readonly cancelRuntime: (operationId: string) => Promise<ServerProvider>;
   readonly updateExternalRuntime: () => Promise<ServerProvider>;
   /** Runs one full status check of this provider instance and returns what it found. */
-  readonly refresh: () => Promise<ServerProvider>;
+  readonly refresh: (options?: { refreshModels: boolean }) => Promise<ServerProvider>;
 }
 
 function providerFromResult(
@@ -161,9 +165,18 @@ export function useProviderLifecycleController(input: {
   const providerName = input.provider.displayName?.trim() || "provider";
   const currentOperationId = input.provider.connection?.operation?.operationId ?? null;
 
+  const canUseSystemBrowser =
+    onboarding?.usesSystemBrowser ?? onboarding?.chromeProfile === undefined;
+  const canRequestAntigravityBrowser = () => {
+    // Resolve at launch, including after an install. A loopback URL alone can be a tunnel.
+    if (!canUseSystemBrowser) return false;
+    const connection = readPreparedConnection(input.environmentId);
+    return connection !== null && isConnectionTargetOnThisDevice(connection.target);
+  };
   const startConnection = async (
     method: ProviderConnectionMethod,
     mode?: "connect" | "reauthenticate",
+    antigravityFlow?: "code",
   ) => {
     return startProviderSignIn({
       key: signInKey,
@@ -175,7 +188,18 @@ export function useProviderLifecycleController(input: {
         onboarding?.requested(signInKey, signInRequestId);
         const result = await startProviderConnection({
           environmentId: input.environmentId,
-          input: { instanceId, method, signInRequestId, ...(mode ? { mode } : {}) },
+          input: {
+            instanceId,
+            method,
+            signInRequestId,
+            ...(mode ? { mode } : {}),
+            ...(method === "antigravity_google" &&
+            antigravityFlow !== "code" &&
+            mode !== "reauthenticate" &&
+            canRequestAntigravityBrowser()
+              ? { antigravityBrowser: true }
+              : {}),
+          },
         });
         const value = resultValue(result, "Scient could not start provider sign in.");
         return providerFromResult(value.providers, instanceId);
@@ -267,10 +291,10 @@ export function useProviderLifecycleController(input: {
     return providerFromResult(value.providers, instanceId);
   };
 
-  const refresh = async () => {
+  const refresh: ProviderLifecycleController["refresh"] = async (options) => {
     const result = await refreshProviders({
       environmentId: input.environmentId,
-      input: { instanceId },
+      input: { instanceId, ...(options?.refreshModels ? { refreshModels: true } : {}) },
     });
     const value = resultValue(result, "Scient could not check the provider.");
     return providerFromResult(value.providers, instanceId);
@@ -278,6 +302,7 @@ export function useProviderLifecycleController(input: {
 
   return {
     signInKey,
+    canRequestAntigravityBrowser,
     startConnection,
     cancelConnection,
     submitAuthorizationCode,

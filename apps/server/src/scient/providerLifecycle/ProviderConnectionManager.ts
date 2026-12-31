@@ -27,6 +27,13 @@ import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 
+import { analyticsSignInRef } from "../../telemetry/AnalyticsRunRef.ts";
+import {
+  AntigravityBrowserRequested,
+  ReportSavedSignIn,
+  SESSION_STARTING,
+  SignInAttempt,
+} from "./antigravitySignIn.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import type {
@@ -90,7 +97,7 @@ interface ActiveConnection {
   readonly questionsAskedRef: Ref.Ref<number>;
   readonly fiberRef: Ref.Ref<Fiber.Fiber<void, never> | undefined>;
   /** Whether a client has been granted the opening of this operation's page. */
-  readonly pageClaimedRef: Ref.Ref<boolean>;
+  readonly pageClaimedRef: Ref.Ref<string | true | false>;
   /** The manager-owned startup, until it hands off to its supervisor. */
   readonly startupRef: Ref.Ref<Fiber.Fiber<unknown, unknown> | undefined>;
   readonly transitionLock: Semaphore.Semaphore;
@@ -111,6 +118,8 @@ function operation(input: {
   readonly authorizationUrl?: string;
   readonly authorizationUrlKind?: ProviderConnectionOperation["authorizationUrlKind"];
   readonly acceptsAuthorizationCode?: boolean;
+  readonly authorizationConfirmed?: boolean | undefined;
+  readonly responseExpiresAt?: string | undefined;
   readonly authorizationResponseKind?: ProviderConnectionOperation["authorizationResponseKind"];
   readonly userCode?: string;
   readonly account?: string | undefined;
@@ -129,6 +138,8 @@ function operation(input: {
     message: input.message,
     ...(input.authorizationUrl ? { authorizationUrl: input.authorizationUrl } : {}),
     ...(input.authorizationUrlKind ? { authorizationUrlKind: input.authorizationUrlKind } : {}),
+    ...(input.authorizationConfirmed ? { authorizationConfirmed: true } : {}),
+    ...(input.responseExpiresAt ? { responseExpiresAt: input.responseExpiresAt } : {}),
     ...(input.authorizationResponseKind
       ? { authorizationResponseKind: input.authorizationResponseKind }
       : {}),
@@ -380,7 +391,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
     const fiberRef = yield* Ref.make<Fiber.Fiber<void, never> | undefined>(undefined);
     const transitionLock = yield* Semaphore.make(1);
     const startupRef = yield* Ref.make<Fiber.Fiber<unknown, unknown> | undefined>(undefined);
-    const pageClaimedRef = yield* Ref.make(false);
+    const pageClaimedRef = yield* Ref.make<string | true | false>(false);
     const active: ActiveConnection = {
       operationId,
       scope,
@@ -463,6 +474,13 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
           : actions.start(input.method, input.account)
       ).pipe(
         Effect.provideService(Scope.Scope, scope),
+        Effect.provideService(
+          AntigravityBrowserRequested,
+          input.method === "antigravity_google" &&
+            input.mode !== "reauthenticate" &&
+            input.antigravityBrowser === true,
+        ),
+        Effect.provideService(SignInAttempt, analyticsSignInRef(operationId)),
         Effect.result,
         Effect.catchCause(() =>
           Effect.succeed(
@@ -552,6 +570,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
                   }
                 : {}),
               acceptsAuthorizationCode: asking,
+              responseExpiresAt: attempt.responseExpiresAt,
               ...(attempt.authorizationResponseKind
                 ? { authorizationResponseKind: attempt.authorizationResponseKind }
                 : {}),
@@ -645,7 +664,26 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
             ).pipe(
               Effect.flatMap((byAccount) => (byAccount ? finishWhenAccountConnected : Effect.void)),
             );
+      const saved = transitionLock.withPermits(1)(
+        Effect.gen(function* () {
+          if ((yield* Ref.get(activeRef)).get(input.instanceId)?.operationId !== operationId)
+            return;
+          yield* providerRegistry.setProviderConnectionOperation({
+            instanceId: input.instanceId,
+            operation: operation({
+              operationId,
+              method: input.method,
+              startedAt,
+              signInRequestId: input.signInRequestId,
+              status: "verifying",
+              message: SESSION_STARTING,
+              authorizationConfirmed: true,
+            }),
+          });
+        }),
+      );
       const supervise = completion.pipe(
+        Effect.provideService(ReportSavedSignIn, saved),
         Effect.result,
         Effect.flatMap((result) =>
           transitionLock.withPermits(1)(
@@ -668,6 +706,7 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
                     signInRequestId: input.signInRequestId,
                     status: "verifying",
                     startedAt,
+                    authorizationConfirmed: input.method === "antigravity_google",
                     message: "Verifying the connected provider account.",
                   }),
                 });
@@ -824,9 +863,12 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
           published.authorizationUrlKind === "primary" &&
           published.authorizationUrl !== undefined &&
           published.signInRequestId === input.signInRequestId;
-        if (!waitsOnPage || (yield* Ref.getAndSet(active.pageClaimedRef, true))) {
-          return { granted: false } as const;
-        }
+        if (!waitsOnPage) return { granted: false } as const;
+        // A renderer may lose the reply after we grant it. Only that same renderer can
+        // recover the grant, while this operation is still asking for the same response.
+        const claimed = yield* Ref.get(active.pageClaimedRef);
+        if (claimed !== false && claimed !== input.openingId) return { granted: false } as const;
+        yield* Ref.set(active.pageClaimedRef, input.openingId ?? true);
         return { granted: true, authorizationUrl: published.authorizationUrl } as const;
       }),
     );
@@ -938,11 +980,25 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
             instanceId: input.instanceId,
             operation:
               previous?.operationId === input.operationId
-                ? {
-                    ...previous,
-                    status: "verifying",
-                    message: "The provider is finishing secure sign in.",
-                  }
+                ? previous.method === "antigravity_google"
+                  ? {
+                      ...operation({
+                        operationId: previous.operationId,
+                        method: previous.method,
+                        startedAt: previous.startedAt,
+                        signInRequestId: previous.signInRequestId,
+                        status: "verifying",
+                        message: previous.authorizationConfirmed
+                          ? SESSION_STARTING
+                          : "Waiting for Google to finish sign-in.",
+                      }),
+                      ...(previous.authorizationConfirmed ? { authorizationConfirmed: true } : {}),
+                    }
+                  : {
+                      ...previous,
+                      status: "verifying",
+                      message: "The provider is finishing secure sign in.",
+                    }
                 : null,
           });
           return { providers };

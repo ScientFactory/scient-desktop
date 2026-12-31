@@ -752,6 +752,41 @@ describe("managed provider runtime policy", () => {
 });
 
 describe("configured runtime health probe", () => {
+  it.effect("reports a system Claude installed after the initial missing probe", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-vendor-install-")),
+      );
+      temporaryRoots.push(baseDir);
+      let installed = false;
+      const resolution = yield* makeManagedProviderRuntimeResolution({
+        configuredBinaryPath: "claude",
+        defaultBinary: "claude",
+        providerName: "Claude",
+        providerSlug: "claude",
+        runtime: new ManagedProviderRuntime(baseDir, {
+          providerDirectory: "claude",
+          displayName: "Claude",
+        }),
+        bundledArtifact: reviewedArtifact,
+        contractRevision: 1,
+        targetLabel: "darwin-arm64",
+        environment: {},
+        spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        probeConfiguredRuntime: () =>
+          Effect.sync(() => (installed ? Option.some("2.1.286 (Claude Code)") : Option.none())),
+        managedInstallationAllowed: true,
+        sourceLabel: "Official Anthropic Claude Code release",
+        managedInstallationLimitation: "Managed installation is unavailable here.",
+        diagnosticsHomePath: null,
+        diagnosticsBackend: "macOS native",
+      });
+      installed = true;
+      expect((yield* resolution.actions.getSummary).source).toBe("missing");
+      yield* resolution.actions.refreshConfiguredRuntime!;
+      expect((yield* resolution.actions.getSummary).source).toBe("system");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
   it.effect("keeps every other provider's probe on the extended server environment", () =>
     Effect.gen(function* () {
       const baseDir = yield* Effect.promise(() =>

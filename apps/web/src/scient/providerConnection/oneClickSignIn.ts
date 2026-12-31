@@ -15,6 +15,10 @@ const BROWSER_SIGN_IN_METHODS: ReadonlySet<ProviderConnectionMethod> = new Set([
 
 /** The one method a single click can start for this provider, if there is exactly one. */
 export function oneClickSignInMethod(provider: ServerProvider): ProviderConnectionMethod | null {
+  // After a failure Antigravity offers recovery with the saved account, an updated
+  // runtime, or a fresh Google sign-in. A row click must not choose for the user.
+  const last = provider.connection?.operation;
+  if (last?.method === "antigravity_google" && last.status === "failed") return null;
   const methods = (provider.connection?.methods ?? []).filter((method) =>
     BROWSER_SIGN_IN_METHODS.has(method),
   );

@@ -1,3 +1,4 @@
+import { knownSignInProblem, type SignInStage } from "./antigravitySignIn.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -159,6 +160,7 @@ export type AntigravitySignInStep =
 export interface AntigravityRuntimeFacts {
   readonly runtimeSource: "path" | "managed" | "override";
   readonly runtimeVersionKnown: boolean;
+  readonly runtimeVersion?: string | undefined;
 }
 
 const failureTypeNames: Readonly<Record<string, string>> = {
@@ -252,6 +254,8 @@ export const recordAntigravityAuthFailure = Effect.fn(
     beforeAuthorizationUrl: boolean,
     analytics?: {
       readonly step: AntigravitySignInStep;
+      readonly attemptRef?: string | undefined;
+      readonly stage?: SignInStage;
       readonly failureReason: string;
       readonly runtime?: AntigravityRuntimeFacts | undefined;
       readonly record: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
@@ -265,16 +269,25 @@ export const recordAntigravityAuthFailure = Effect.fn(
         ...(analytics === undefined ? {} : { step: analytics.step }),
       }),
     );
-    if (analytics !== undefined)
-      yield* analytics.record(
-        antigravitySignInFailureFacts({
+    if (analytics !== undefined) {
+      const problem =
+        isRecord(error) && error._tag === "ProviderSetupError" && typeof error.detail === "string"
+          ? knownSignInProblem(error.detail)
+          : undefined;
+      yield* analytics.record({
+        ...(analytics.attemptRef
+          ? { attemptRef: analytics.attemptRef, stage: analytics.stage }
+          : {}),
+        ...(problem ? { problem } : {}),
+        ...antigravitySignInFailureFacts({
           error,
           step: analytics.step,
           beforeAuthorizationUrl,
           failureReason: analytics.failureReason,
           runtime: analytics.runtime,
         }),
-      );
+      });
+    }
   },
   (effect) => effect.pipe(Effect.ignoreCause({ log: false })),
 );

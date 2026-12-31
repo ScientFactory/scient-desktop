@@ -2678,9 +2678,37 @@
       "consentLevel": "essential",
       "properties": {
         "provider": "antigravity",
+        "runtimeVersion": "3.12.4",
         "failedStep": "unknown",
         "failureReason": "no_signin_page",
         "failureType": "unknown",
+        "runtimeSource": "managed",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.progress:fallbacks",
+      "name": "provider.sign_in.progress",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "unknown",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.progress:representative",
+      "name": "provider.sign_in.progress",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "antigravity",
+        "runtimeVersion": "3.12.4",
+        "outcome": "completed",
         "runtimeSource": "managed",
         "appVersion": "0.6.8",
         "buildChannel": "stable",
@@ -6493,6 +6521,25 @@
         "feature": "accounts.fill",
         "surface": "desktop",
         "outcome": "ok",
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "provider.sign_in.progress:exchange",
+      "name": "provider.sign_in.progress",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "provider": "antigravity",
+        "attemptRef": "abcdef0123456789",
+        "runtimeVersion": "1.6.4",
+        "stage": "exchange",
+        "outcome": "advanced",
+        "stageDuration": "1-5s",
+        "elapsed": "5-15s",
+        "rejectedResponses": 1,
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

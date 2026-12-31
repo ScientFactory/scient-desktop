@@ -36,7 +36,11 @@ lists models; for both, authentication and quota remain specific to each configu
 and are verified when used.
 
 In **Settings → Providers**, select the environment and a provider. Its page shows the account,
-installation, models and settings together. Set **Command** if the executable is missing from
+installation, models and settings together. When two installers are available, choose
+**Managed by Scient** for a private copy or **System installation** for the provider's own installer.
+Review the installer notice, then click **Install**. Use **Account** to switch accounts or sign out
+where supported. The **⋯** menu includes provider management and available maintenance actions.
+Expand **Launch settings** to set **Command** if the executable is missing from
 the server's `PATH`. Use **Environment variables** for settings specific to this instance. An
 authenticated email reported by a provider is shown initially so you can distinguish accounts;
 select it to hide or show it. Other sensitive configuration values remain redacted by default.
@@ -100,15 +104,14 @@ notice with **Update** and **Settings** instead. Its **Update** installs in plac
 the verified version is active or why it failed, with **Retry**. **Settings** opens the provider in
 the correct environment. Clicking
 **Install** or **Update** starts the operation directly, without a second confirmation. In Settings,
-it runs without opening the management card: Settings and onboarding show **Installing**, **Updating**, or **Verifying**, with a
-small download percentage when available, beside an icon-only **Manage** button. Progress remains
-visible when you close the card. Click either control to reopen details without starting another
-operation. After a failure, **Manage** opens the existing error and recovery controls; errors before
-an operation starts appear as notifications. The local computer independently verifies and tests the
+the **Installation** row shows available updates beside the managed version. Settings and onboarding
+show progress with a download percentage when available. Use **Cancel** to stop the download.
+For recovery options, open **⋯** and choose **Manage** for the provider. Errors can appear beside
+the action or in a notification. The local computer independently verifies and tests the
 release before activation.
 
-For a runtime Scient manages or can install, Settings and the provider setup screens show a status
-line such as **Update 0.241.1 available · checked 5m ago** or **Up to date · checked 2h ago**. It
+Open **Manage** for the provider to see the release check for a supported runtime.
+Look for a status line such as **Update 0.241.1 available · checked 5m ago** or **Up to date · checked 2h ago**. It
 says when Scient last checked its qualified-release catalog. If the latest check failed, the line
 says so with the reason and the time of the last successful check, and Scient keeps using the
 catalog it already has. When automatic update checks are off, the line says that instead.

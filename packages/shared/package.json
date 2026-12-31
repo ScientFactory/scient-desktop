@@ -40,6 +40,7 @@
     "./scientUniversityGroups": "./src/scientUniversityGroups.ts",
     "./scientJournalIdentity": "./src/scientJournalIdentity.ts",
     "./scientSignInPage": "./src/scientSignInPage.ts",
+    "./scientAntigravityLogin": "./src/scientAntigravityLogin.ts",
     "./scientSignInCode": "./src/scientSignInCode.ts",
     "./scientGoogleSignIn": "./src/scientGoogleSignIn.ts",
     "./scientChromeRelay": "./src/scientChromeRelay.ts",

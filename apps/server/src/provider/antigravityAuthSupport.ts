@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { maxAuthorizationUrlLength } from "@t3tools/shared/scientAntigravityLogin"; // SCIENT-FORK
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
@@ -21,6 +22,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
+import { usesBrowserTestProfile } from "../scient/providerLifecycle/antigravitySignIn.ts"; // SCIENT-FORK
 // SCIENT-FORK:START — plugin skills are projected without their other components.
 import {
   projectAntigravityPluginSkills,
@@ -57,7 +59,7 @@ export const ANTIGRAVITY_LINK_CAPTURE_FAILED_MESSAGE =
   "Antigravity could not capture the Google sign-in link. Start sign-in again.";
 
 // SCIENT-FORK:END
-const maxAuthorizationUrlLength = 16_384;
+
 const maxBrowserHelperLineLength =
   Math.max(ANTIGRAVITY_AUTH_BROWSER_MARKER.length, ANTIGRAVITY_AUTH_STDOUT_PREFIX.length) +
   maxAuthorizationUrlLength +
@@ -329,7 +331,15 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
 )(function* (stateDir: string, instanceId: ProviderInstanceId) {
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
-  const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
+  // SCIENT-FORK:START — preserve the existing dev account while testing first sign-in.
+  const profileId = usesBrowserTestProfile(
+    yield* HostProcess.Platform,
+    yield* HostProcess.Environment,
+  )
+    ? "browser-test\0" + instanceId
+    : instanceId;
+  const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(profileId)));
+  // SCIENT-FORK:END
   return {
     profile: path.join(stateDir, "providers", "antigravity", key),
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
@@ -996,32 +1006,9 @@ export const parseAntigravityAuthorizationUrl = Effect.fn("parseAntigravityAutho
   },
 );
 
-/**
- * What `agy acp --login` reads after its link: the code the Antigravity page shows, or that page's
- * URL, which must answer this sign-in. Undefined for anything else, including any line break.
- */
-export function antigravityLoginResponse(
-  pending: AntigravityAuthorizationUrl,
-  response: string,
-): string | undefined {
-  const value = response.trim();
-  if (/^[\w./~-]{1,2048}$/.test(value)) return value;
-  if (value.length > maxAuthorizationUrlLength || /\s/.test(value)) return undefined;
-  const url = URL.parse(value);
-  if (
-    url === null ||
-    `${url.origin}${url.pathname}` !== pending.redirectUri ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.searchParams.getAll("state").length !== 1 ||
-    url.searchParams.get("state") !== pending.state ||
-    url.searchParams.getAll("code").length !== 1 ||
-    !url.searchParams.get("code")
-  ) {
-    return undefined;
-  }
-  return value;
-}
+// SCIENT-FORK:START — use the same response parser before paste and before writing to the CLI.
+export { antigravityLoginResponse } from "@t3tools/shared/scientAntigravityLogin";
+// SCIENT-FORK:END
 
 export function makeAntigravityStdoutTransform(
   input: {

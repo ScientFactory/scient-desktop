@@ -57,6 +57,7 @@ const BACKGROUND_ENVIRONMENT_KEYS = [
   // A loopback feedback service for live checks (infra/scient-feedback/scripts/dev.ts).
   "SCIENT_FEEDBACK_TEST_ENDPOINT",
   "SCIENT_DEV_SIGN_IN_AGENT",
+  "SCIENT_DEV_ANTIGRAVITY_BROWSER",
   "TMPDIR",
   // The standing stable app's launch (scripts/dev-app/controller.mjs).
   "SCIENT_DEV_APP_CHECKOUT",

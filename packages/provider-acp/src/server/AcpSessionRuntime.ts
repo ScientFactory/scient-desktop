@@ -167,6 +167,8 @@ export interface AcpSessionRuntimeOptions extends AcpProcessGroupOptions {
   readonly initializeMeta?: EffectAcpSchema.InitializeRequest["_meta"];
   readonly cancelBehavior?: "interrupt" | "wait-for-prompt";
   readonly cancelTimeout?: Duration.Input;
+  // SCIENT-FORK: disposable Antigravity setup can spend minutes unpacking on a cold disk.
+  readonly startupRequestTimeout?: Duration.Input;
   readonly clientCapabilities?: EffectAcpSchema.InitializeRequest["clientCapabilities"];
   readonly clientInfo: {
     readonly name: string;
@@ -1750,7 +1752,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   ): Effect.Effect<A, EffectAcpErrors.AcpError> =>
     effect.pipe(
       Effect.timeoutOrElse({
-        duration: startupRequestTimeout,
+        duration: options.startupRequestTimeout ?? startupRequestTimeout, // SCIENT-FORK
         orElse: () =>
           Effect.fail(
             new EffectAcpErrors.AcpTransportError({

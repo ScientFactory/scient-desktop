@@ -26,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { reconcileManagedRuntimeInstance } from "./ManagedRuntimeCatalogReconciler.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -523,6 +524,13 @@ export const make = Effect.fn("ProviderRuntimeManager.make")(function* () {
     function* (input) {
       const target = yield* readTarget(input.instanceId);
       const planned = yield* target.actions.plan(input.action).pipe(
+        // Another client may already have completed this update. Keep the rejection,
+        // but withdraw the obsolete action so the client can drop its matching error.
+        Effect.tapError(() =>
+          input.action === "update"
+            ? reconcileManagedRuntimeInstance(providerRegistry, input.instanceId)
+            : Effect.void,
+        ),
         Effect.mapError(
           (failure) =>
             new ProviderConnectionError({

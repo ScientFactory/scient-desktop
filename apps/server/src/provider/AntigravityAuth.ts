@@ -30,11 +30,22 @@ import {
   type AntigravityRuntimeFacts,
   type AntigravitySignInStep,
 } from "../scient/providerLifecycle/antigravityAuthDiagnostics.ts";
+import {
+  signInProblem,
+  SESSION_STARTING,
+  SignInAttempt,
+  signInLimits,
+  knownSignInProblem,
+  signInMessages,
+  watchSignInDeadline,
+  type SignInStage,
+} from "../scient/providerLifecycle/antigravitySignIn.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 // SCIENT-FORK:END
 import {
   antigravityAuthStageFailure,
   antigravityLoginResponse,
+  isAntigravitySignInRequiredError, // SCIENT-FORK
   parseAntigravityAuthorizationUrl,
   type AntigravityAuthorizationUrl,
 } from "./antigravityAuthSupport.ts";
@@ -44,7 +55,7 @@ import {
 } from "./antigravityCallback.ts";
 import type { ProviderAuthController } from "./ProviderAuthService.ts";
 
-const AUTH_TIMEOUT_MS = 300_000;
+// SCIENT-FORK: deadlines are per stage, including the user response and the exchange.
 // Once initialized, a healthy agent shows the Google link within seconds; its bundled Python has no
 // IPv4 fallback, so broken IPv6 stalls each Google request. Startup is timed separately: the
 // one-file runtime unpacks on every launch (about a minute on Windows) before it answers initialize.
@@ -74,7 +85,16 @@ interface AuthSnapshot {
 interface AuthFlow {
   readonly id: string;
   readonly ownerSessionId: string;
-  readonly expiresAtMillis: number;
+  // SCIENT-FORK:START — timers and bounded measurements for this attempt only.
+  readonly deadline: SubscriptionRef.SubscriptionRef<number>;
+  readonly startedAt: number;
+  readonly attemptRef: string | undefined;
+  stageStartedAt: number;
+  stage: SignInStage;
+  saved: boolean;
+  rejects: number;
+  expiresAtMillis: number;
+  // SCIENT-FORK:END
   state: ProviderAuthState;
   pending: AntigravityAuthorizationUrl | undefined;
   initialized: boolean;
@@ -107,9 +127,10 @@ export interface AntigravityAuth {
 
 /** `agy acp --login`: it prints a Google link and reads the code the Antigravity page shows. */
 export interface AntigravityCodeLogin {
-  readonly submit: (response: string) => Effect.Effect<void>;
+  // SCIENT-FORK: the native browser handles its own fallback without Scient input.
+  readonly submit?: (response: string) => Effect.Effect<void>;
   /** Succeeds once the runtime has stored the sign-in. */
-  readonly completed: Effect.Effect<void, ProviderSetupError>;
+  readonly completed: Effect.Effect<void, ProviderSetupError | AcpErrors.AcpError>; // SCIENT-FORK
 }
 
 export type AntigravityAuthRuntime = Pick<
@@ -128,11 +149,18 @@ export interface AntigravityAuthOptions<
     result: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     runtime: Runtime,
   ) => Effect.Effect<void>;
+  // SCIENT-FORK:START — optional catalog work uses the same disposable process after sign-in.
+  readonly afterReady?: (
+    started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+    runtime: Runtime,
+  ) => Effect.Effect<void> | undefined;
+  // SCIENT-FORK:END
   readonly onSignedOut: Effect.Effect<void>;
   readonly forwardCallback?: (callback: URL) => Effect.Effect<void, ProviderSetupError>;
   readonly usesBrowser?: boolean;
   /** Undefined when the runtime signs in through ACP `authenticate` and T3's browser helper. */
   readonly codeLogin?: (input: {
+    readonly onSpawn: Effect.Effect<void>; // SCIENT-FORK
     readonly onAuthorizationUrl: (url: string) => Effect.Effect<void, AcpErrors.AcpError>;
   }) => Effect.Effect<
     AntigravityCodeLogin | undefined,
@@ -165,16 +193,30 @@ function visibleSnapshot(snapshot: AuthSnapshot, ownerSessionId: string): Provid
  */
 function antigravityAuthFailureReason(
   cause: Cause.Cause<unknown>,
-  phase: ProviderAuthState["phase"],
+  saved: boolean,
   beforeAuthorizationUrl: boolean,
 ): ProviderConnectionFailureReason {
   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+  // The paired runtime authenticates eagerly before session/new. A session
+  // failure can still explicitly request fresh authentication.
+  const sessionFailed =
+    ((isAcpRequestError(error) && error.code === -32603) || isAcpTransportError(error)) &&
+    error.method === "session/new";
   return (
     providerConnectionFailureReason(error) ??
-    (phase === "verifying"
+    ((saved || sessionFailed) && !isAntigravitySignInRequiredError(error)
       ? "post_signin_setup"
       : (antigravityEarlyFailureReason(error, beforeAuthorizationUrl) ?? "provider_failed"))
   );
+}
+
+function connectionProblem(error: unknown) {
+  const text = isAcpRequestError(error)
+    ? error.errorMessage
+    : isAcpTransportError(error) || isSetupError(error)
+      ? error.detail
+      : "";
+  return signInProblem(text ?? "");
 }
 
 function safeAuthFailure(
@@ -184,6 +226,12 @@ function safeAuthFailure(
 ): string {
   const error = Cause.findErrorOption(cause);
   if (Option.isSome(error)) {
+    if (isSetupError(error.value) && knownSignInProblem(error.value.detail))
+      return error.value.detail;
+    if (usesBrowser && isAntigravitySignInRequiredError(error.value))
+      return "Google sign-in is required. Sign in again.";
+    const problem = connectionProblem(error.value);
+    if (problem) return signInMessages[problem];
     const stageFailure = antigravityAuthStageFailure(error.value, beforeAuthorizationUrl);
     if (stageFailure !== undefined) return stageFailure;
     if (
@@ -323,18 +371,53 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       }),
     );
 
+  // SCIENT-FORK:START — publish phase timings without any input or provider output.
+  const measure = (
+    flow: AuthFlow,
+    outcome: "advanced" | "failed" | "completed" | "cancelled",
+    now: number,
+  ) =>
+    !flow.attemptRef || !analytics
+      ? Effect.void
+      : analytics
+          .record("provider.sign_in.progress", {
+            provider: "antigravity",
+            attemptRef: flow.attemptRef,
+            stage: flow.stage,
+            outcome,
+            stageMs: now - flow.stageStartedAt,
+            elapsedMs: now - flow.startedAt,
+            rejectedResponses: flow.rejects,
+            ...options.runtimeFacts?.(),
+          })
+          .pipe(Effect.ignoreCause);
+  const enter = Effect.fn("AntigravityAuth.enter")(function* (flow: AuthFlow, stage: SignInStage) {
+    const now = yield* Clock.currentTimeMillis;
+    const previous = measure(flow, "advanced", now);
+    flow.stage = stage;
+    flow.stageStartedAt = now;
+    // The paired harness exposes login and session/new as one runtime.start call.
+    const pairedExchange = stage === "exchange" && !flow.codeLogin;
+    flow.expiresAtMillis = now + signInLimits[stage] + (pairedExchange ? signInLimits.session : 0);
+    yield* SubscriptionRef.set(flow.deadline, flow.expiresAtMillis);
+    yield* previous;
+    return DateTime.formatIso(DateTime.makeUnsafe(flow.expiresAtMillis));
+  });
+  // SCIENT-FORK:END
+
   const finishFlow = (flow: AuthFlow, result: Exit.Exit<void, unknown>) =>
     lock.withPermits(1)(
       Effect.gen(function* () {
         if (activeFlow !== flow) return;
         // SCIENT-FORK:START — only the current failed attempt emits diagnostics.
         const failureReason = Exit.isFailure(result)
-          ? antigravityAuthFailureReason(
-              result.cause,
-              flow.state.phase,
-              !flow.authorizationUrlReceived,
-            )
+          ? antigravityAuthFailureReason(result.cause, flow.saved, !flow.authorizationUrlReceived)
           : undefined;
+        yield* measure(
+          flow,
+          Exit.isFailure(result) ? "failed" : "completed",
+          yield* Clock.currentTimeMillis,
+        );
         if (Exit.isFailure(result)) {
           yield* recordAntigravityAuthFailure(
             result.cause,
@@ -343,6 +426,8 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
               ? undefined
               : {
                   step: flow.step,
+                  attemptRef: flow.attemptRef,
+                  stage: flow.stage,
                   failureReason,
                   runtime: options.runtimeFacts?.(),
                   record: (properties) =>
@@ -391,6 +476,8 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             yield* publishFlow(flow, {
               ...flow.state,
               phase: "waiting",
+              // SCIENT-FORK: startup time never comes out of the user's allowance.
+              expiresAt: yield* enter(flow, flow.codeLogin ? "code" : "callback"),
               authorizationUrl: authorization.authorizationUrl,
               message:
                 redirect === "loopback"
@@ -423,27 +510,88 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
         Effect.gen(function* () {
           const login = yield* (
             options.codeLogin?.({
+              // SCIENT-FORK: time the CLI separately from preparing its profile.
+              onSpawn: enter(flow, "link").pipe(Effect.asVoid),
               onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "code"),
             }) ?? Effect.undefined
           );
           if (login === undefined) return false;
           flow.submitCode = login.submit;
+          // SCIENT-FORK:START — agy can own the page, callback and manual entry together.
+          if (!login.submit) {
+            yield* lock.withPermits(1)(
+              Effect.gen(function* () {
+                if (activeFlow !== flow) return yield* Effect.interrupt;
+                flow.authorizationUrlReceived = true; // The CLI owns authorization from here.
+                yield* publishFlow(flow, {
+                  ...flow.state,
+                  phase: "waiting",
+                  authorizationUrl: null,
+                  expiresAt: yield* enter(flow, "code"),
+                  message: "Continue with Google in the Antigravity browser tab.",
+                });
+              }),
+            );
+          }
           yield* login.completed;
+          // Only a successful CLI exit or ACP authenticate reply confirms the account.
+          flow.saved = true;
+          // SCIENT-FORK:END
           return true;
         }),
       );
-      flow.step = "runtime_start"; // SCIENT-FORK
-      const runtime = yield* options.makeRuntime(
-        signedIn
-          ? {}
-          : { onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback") },
-      );
+      // SCIENT-FORK:START — a stored login gets its own session budget.
+      if (signedIn) {
+        yield* lock.withPermits(1)(
+          Effect.gen(function* () {
+            if (activeFlow !== flow) return;
+            flow.pending = undefined;
+            yield* publishFlow(flow, {
+              ...flow.state,
+              phase: "verifying",
+              authorizationUrl: null,
+              expiresAt: yield* enter(flow, "session"),
+              message: SESSION_STARTING,
+            });
+          }),
+        );
+      }
+      flow.step = "runtime_start";
+      // SCIENT-FORK:END
       const startupHint = yield* publishStartingHint(flow, STARTUP_HINT_MS, NOT_STARTED_MESSAGE);
-      flow.step = "initialize"; // SCIENT-FORK
-      // `start` reuses this memoized handshake.
-      yield* runtime.initialize();
+      // SCIENT-FORK:START — retry a transient handshake once, in a new process. Never replay
+      // an authorization response, browser request or session/new.
+      const parent = yield* Effect.scope;
+      const prepare = Effect.gen(function* () {
+        const scope = yield* Scope.fork(parent);
+        const runtime = yield* Effect.gen(function* () {
+          flow.step = "runtime_start";
+          const instance = yield* options.makeRuntime(
+            signedIn
+              ? {}
+              : { onAuthorizationUrl: (url) => receiveAuthorizationUrl(flow, url, "loopback") },
+          );
+          flow.step = "initialize";
+          yield* instance.initialize();
+          return instance;
+        }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.onError(() => Scope.close(scope, Exit.void)),
+        );
+        return { runtime, scope };
+      });
+      const { runtime, scope } = yield* prepare.pipe(
+        Effect.catch((error) => {
+          const problem = connectionProblem(error);
+          if (!signedIn || (problem !== "offline" && problem !== "dns")) return Effect.fail(error);
+          return Effect.sleep("2 seconds").pipe(Effect.andThen(prepare));
+        }),
+      );
+      // SCIENT-FORK:END
       flow.initialized = true;
       yield* Fiber.interrupt(startupHint);
+      // SCIENT-FORK: the paired runtime generates the link after initialize.
+      if (!signedIn && !flow.authorizationUrlReceived && usesBrowser) yield* enter(flow, "link");
       yield* publishStartingHint(flow, NO_RESPONSE_HINT_MS, NO_RESPONSE_MESSAGE);
       flow.step = "start"; // SCIENT-FORK
       const started = yield* runtime.start();
@@ -451,6 +599,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
         Effect.gen(function* () {
           if (activeFlow !== flow) return;
           flow.pending = undefined;
+          flow.saved = true; // SCIENT-FORK: a session also confirms a direct browser return.
           yield* publishFlow(flow, {
             ...flow.state,
             phase: "verifying",
@@ -461,28 +610,43 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       );
       flow.step = "verify"; // SCIENT-FORK
       yield* options.onAuthenticated(started, runtime);
+      // SCIENT-FORK:START — subsequent probes use this process and can be stopped by sign-out.
+      const enrich = options.afterReady?.(started, runtime);
+      if (enrich) {
+        yield* finishFlow(flow, Exit.void);
+        yield* withProcess(Scope.close(scope, Exit.void), enrich).pipe(
+          Effect.timeoutOption("90 seconds"),
+          Effect.ignore,
+        );
+      }
+      // SCIENT-FORK:END
     },
     (effect, flow, _stopSessions) =>
       effect.pipe(
         Effect.scoped,
-        Effect.timeoutOrElse({
-          duration: AUTH_TIMEOUT_MS,
-          orElse: () =>
-            Effect.fail(
-              // SCIENT-FORK: this deadline is Scient's own.
-              markProviderConnectionFailure(
-                "timeout",
-                setupError(
-                  "start",
-                  flow.state.phase !== "starting"
-                    ? "Google sign-in expired. Start sign-in again."
-                    : flow.initialized
-                      ? UNREACHABLE_MESSAGE
-                      : NOT_RESPONDING_MESSAGE,
-                ),
+        // SCIENT-FORK:START — replace the timer when the user gets a link or sends a code.
+        Effect.raceFirst(
+          watchSignInDeadline(flow.deadline, () =>
+            markProviderConnectionFailure(
+              flow.saved ? "post_signin_setup" : "timeout",
+              setupError(
+                "start",
+                flow.saved
+                  ? signInMessages.session
+                  : flow.stage === "exchange"
+                    ? signInMessages.exchange
+                    : flow.stage === "callback" || flow.stage === "code"
+                      ? signInMessages.expired
+                      : flow.initialized
+                        ? UNREACHABLE_MESSAGE
+                        : flow.stage === "link"
+                          ? signInMessages.link
+                          : NOT_RESPONDING_MESSAGE,
               ),
             ),
-        }),
+          ),
+        ),
+        // SCIENT-FORK:END
         Effect.exit,
         Effect.flatMap((result) => finishFlow(flow, result)),
       ),
@@ -496,6 +660,8 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             if (activeFlow !== flow) return false;
             activeFlow = undefined;
             operation = "cancel";
+            // SCIENT-FORK: only the current attempt can be cancelled.
+            yield* measure(flow, phase, yield* Clock.currentTimeMillis);
             flow.pending = undefined;
             yield* publishFlow(flow, {
               ...flow.state,
@@ -530,7 +696,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
       return yield* setupError(name, "This sign-in is no longer active in this client.");
     }
     const now = yield* Clock.currentTimeMillis;
-    if (now >= flow.expiresAtMillis) {
+    if (name !== "cancel" && now >= flow.expiresAtMillis) {
       return yield* setupError(name, "Google sign-in expired. Start sign-in again.");
     }
     return flow;
@@ -554,7 +720,10 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
                   setupError("start", "Could not start Google sign-in. Try again."),
                 ),
               );
-            const expiresAtMillis = (yield* Clock.currentTimeMillis) + AUTH_TIMEOUT_MS;
+            // SCIENT-FORK:START
+            const startedAt = yield* Clock.currentTimeMillis;
+            const expiresAtMillis = startedAt + signInLimits.preparation;
+            // SCIENT-FORK:END
             const state: ProviderAuthState = {
               ...emptyState,
               phase: "starting",
@@ -566,6 +735,15 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
               id: flowId,
               ownerSessionId,
               expiresAtMillis,
+              // SCIENT-FORK:START
+              startedAt,
+              stageStartedAt: startedAt,
+              stage: "preparation",
+              saved: false,
+              rejects: 0,
+              attemptRef: yield* SignInAttempt,
+              deadline: yield* SubscriptionRef.make(expiresAtMillis),
+              // SCIENT-FORK:END
               state,
               pending: undefined,
               initialized: false,
@@ -610,6 +788,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
             ...flow.state,
             phase: "verifying",
             authorizationUrl: null,
+            expiresAt: yield* enter(flow, "exchange"), // SCIENT-FORK
             message: "Waiting for Google to finish sign-in.",
           });
           const forwarding = yield* (
@@ -655,6 +834,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
                 )
               : undefined;
           if (response === undefined) {
+            flow.rejects += 1; // SCIENT-FORK: count rejected answers without retaining them.
             return yield* setupError(
               "respond",
               "Paste the code from the Antigravity page, or that page's full URL.",
@@ -662,10 +842,12 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           }
           flow.callbackSent = true;
           yield* flow.submitCode(response);
+          // SCIENT-FORK: the response has been sent, but Google has not confirmed it yet.
           yield* publishFlow(flow, {
             ...flow.state,
             phase: "verifying",
             authorizationUrl: null,
+            expiresAt: yield* enter(flow, "exchange"), // SCIENT-FORK
             message: "Waiting for Google to finish sign-in.",
           });
           return flow.state;

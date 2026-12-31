@@ -6,6 +6,9 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 // SCIENT-FORK:START
+import { useContext } from "react";
+import { createPortal } from "react-dom";
+import { ProviderCardContext } from "~/scient/providerConnection/providerCard";
 import { providerAuthPresentation } from "@t3tools/client-runtime/provider-auth-presentation";
 // SCIENT-FORK:END
 import { signInChoices } from "@t3tools/client-runtime/chatgpt-accounts";
@@ -119,6 +122,7 @@ export function ProviderAuthenticationSection({
   const auth = query.data;
   const interaction = auth?.interaction;
   // SCIENT-FORK:START — a native credential write can succeed without verifying the account.
+  const card = useContext(ProviderCardContext);
   const { active, signedIn, unverified, canClearCredentials, unverifiedMessage } =
     providerAuthPresentation(provider, auth);
   // SCIENT-FORK:END
@@ -289,6 +293,68 @@ export function ProviderAuthenticationSection({
   )
     return null;
 
+  // SCIENT-FORK:START — keep the native form for active interactions and alternate credentials.
+  const accountMenu = (
+    <ProviderAccountMenu
+      switchLabel={
+        provider.setup?.canAuthenticate !== false && canStart
+          ? usesCredentials
+            ? gt`Reconnect`
+            : gt`Switch account`
+          : null
+      }
+      methods={methods}
+      signInKey={signInKey}
+      pending={pending === "start" || pending === "signOut"}
+      disabled={disabled || !auth || Boolean(card?.busy)}
+      onSwitch={startSignIn}
+      onSignOut={
+        (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? () => void signOut() : null
+      }
+      signOutBlocked={signOutBlocked && m(signOutBlocked)}
+    />
+  );
+  const nativeStart = (
+    <StartSignInButton
+      label={
+        auth?.phase === "failed"
+          ? usesCredentials
+            ? gt`Retry connection`
+            : gt`Retry sign-in`
+          : usesCredentials
+            ? gt`Connect`
+            : gt`Sign in`
+      }
+      methods={signInMethods}
+      // Only the next step stands out: not one that waits for another row, or may be done.
+      primary={
+        canStart &&
+        (provider.auth.status === "unauthenticated" || !isProviderSnapshotHealthy(provider))
+      }
+      pending={pending === "start"}
+      disabled={disabled || !canStart || !auth || Boolean(card?.busy)}
+      onStart={startSignIn}
+    />
+  );
+  const assisted = card && (card.assistedSignIn || !provider.installed);
+  if (card && !active && !problem && !unverifiedMessage && !needsExternalSetup && !interaction) {
+    if (signedIn && card.header) return createPortal(accountMenu, card.header);
+    if (
+      card.header &&
+      !assisted &&
+      canStart &&
+      !isDiscovering &&
+      !keyText &&
+      !canClearCredentials &&
+      provider.setup?.canAuthenticate !== false &&
+      provider.auth.status === "unauthenticated"
+    ) {
+      return createPortal(nativeStart, card.header);
+    }
+    if (assisted && !signedIn && !canClearCredentials && !keyText) return null;
+  }
+  // SCIENT-FORK:END
+
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
 
@@ -373,26 +439,7 @@ export function ProviderAuthenticationSection({
         ) : (
           <>
             {signedIn || canClearCredentials ? (
-              <ProviderAccountMenu
-                switchLabel={
-                  provider.setup?.canAuthenticate !== false && canStart
-                    ? usesCredentials
-                      ? gt`Reconnect`
-                      : gt`Switch account`
-                    : null
-                }
-                methods={methods}
-                signInKey={signInKey}
-                pending={pending === "start" || pending === "signOut"}
-                disabled={disabled || !auth}
-                onSwitch={startSignIn}
-                onSignOut={
-                  (provider.auth.canLogout ?? provider.setup?.canAuthenticate)
-                    ? () => void signOut()
-                    : null
-                }
-                signOutBlocked={signOutBlocked && m(signOutBlocked)}
-              />
+              accountMenu
             ) : provider.setup?.canAuthenticate !== false ? (
               <>
                 {keyText ? (
@@ -406,27 +453,7 @@ export function ProviderAuthenticationSection({
                     {keyText.action}
                   </Button>
                 ) : null}
-                <StartSignInButton
-                  label={
-                    auth?.phase === "failed"
-                      ? usesCredentials
-                        ? gt`Retry connection`
-                        : gt`Retry sign-in`
-                      : usesCredentials
-                        ? gt`Connect`
-                        : gt`Sign in`
-                  }
-                  methods={signInMethods}
-                  // Only the next step stands out: not one that waits for another row, or may be done.
-                  primary={
-                    canStart &&
-                    (provider.auth.status === "unauthenticated" ||
-                      !isProviderSnapshotHealthy(provider))
-                  }
-                  pending={pending === "start"}
-                  disabled={disabled || !canStart || !auth}
-                  onStart={startSignIn}
-                />
+                {!assisted ? nativeStart : null}
               </>
             ) : null}
           </>
@@ -668,10 +695,12 @@ function StartSignInButton({
   readonly onStart: (methodId?: string) => void;
 }) {
   const gt = useGT();
-  const variant = primary ? "default" : "outline";
+  const card = useContext(ProviderCardContext);
+  const variant = card ? "ghost-primary" : primary ? "default" : "outline";
+  const size = card ? "compact" : "sm";
   if (methods.length <= 1) {
     return (
-      <Button size="sm" variant={variant} disabled={disabled} onClick={() => onStart()}>
+      <Button size={size} variant={variant} disabled={disabled} onClick={() => onStart()}>
         {pending ? <Spinner aria-hidden /> : null}
         {label}
       </Button>
@@ -679,7 +708,7 @@ function StartSignInButton({
   }
   return (
     <Menu>
-      <MenuTrigger disabled={disabled} render={<Button size="sm" variant={variant} />}>
+      <MenuTrigger disabled={disabled} render={<Button size={size} variant={variant} />}>
         {label}
         {pending ? <Spinner aria-hidden /> : <ChevronDownIcon />}
       </MenuTrigger>
@@ -743,6 +772,9 @@ export function ProviderAccountMenu({
   readonly signOutBlocked?: string | null;
 }) {
   const gt = useGT();
+  // SCIENT-FORK:START
+  const card = useContext(ProviderCardContext);
+  // SCIENT-FORK:END
   if (switchLabel === null && onSignOut === null) return null;
   if (
     switchLabel === null ||
@@ -764,9 +796,17 @@ export function ProviderAccountMenu({
     <Menu>
       <MenuTrigger
         disabled={disabled && signOutDisabled}
-        render={<Button size="sm" variant="outline" aria-label={gt`Manage account`} />}
+        render={
+          <Button
+            size={card ? "compact" : "sm"}
+            variant={card ? "ghost-muted" : "outline"}
+            aria-label={gt`Manage account`}
+          />
+        }
       >
-        {gt({ context: "button, opens a menu for the signed-in account" })`Manage`}
+        {card
+          ? gt`Account`
+          : gt({ context: "button, opens a menu for the signed-in account" })`Manage`}
         {pending ? <Spinner aria-hidden /> : <ChevronDownIcon />}
       </MenuTrigger>
       <MenuPopup align="end" className="max-w-72">

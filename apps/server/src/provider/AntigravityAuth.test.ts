@@ -80,6 +80,8 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     // SCIENT-FORK:START
     readonly beforeAuthorizationUrl?: Effect.Effect<void, AcpErrors.AcpError>;
     readonly runtimePreparation?: Effect.Effect<void, AcpErrors.AcpError | ProviderSetupError>;
+    readonly exchange?: Effect.Effect<void, ProviderSetupError>;
+    readonly enrichment?: Effect.Effect<void>;
     // SCIENT-FORK:END
     readonly codeLogin?: boolean;
   } = {},
@@ -140,6 +142,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
           }),
         } satisfies AntigravityAuthRuntime;
       }),
+    afterReady: () => options.enrichment, // SCIENT-FORK
     onAuthenticated: () =>
       Effect.sync(() => {
         catalog = ["gemini-test"];
@@ -166,7 +169,9 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               Effect.andThen(Deferred.succeed(loginCode, undefined)),
               Effect.asVoid,
             ),
-          completed: Deferred.await(loginCode),
+          completed: Deferred.await(loginCode).pipe(
+            Effect.andThen(options.exchange ?? Effect.void),
+          ), // SCIENT-FORK
         };
       }),
   });
@@ -361,6 +366,210 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
         assert.deepEqual(harness.catalog(), ["previous-account-model"]);
       }
     }),
+  );
+  // SCIENT-FORK:END
+
+  // SCIENT-FORK:START — regressions for slow workstations, late codes and failed exchanges.
+  const sendCode = (auth: AntigravityAuth, flowId: string) =>
+    auth.controller.respond!(owner, {
+      instanceId,
+      flowId,
+      interactionId: flowId,
+      response: { type: "credentials", values: { code: '"4/0Ab-code"' } },
+    });
+
+  it.effect("gives a late code, exchange and cold session separate deadlines", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        codeLogin: true,
+        exchange: Effect.sleep("80 seconds"),
+        runtimePreparation: Effect.sleep("280 seconds"),
+      });
+      yield* harness.auth.controller.start(owner, Effect.sleep("240 seconds"));
+      yield* TestClock.adjust("240 seconds");
+      const waiting = yield* phase(harness.auth, "waiting");
+      yield* TestClock.adjust("590 seconds");
+      const sent = yield* sendCode(harness.auth, waiting.flowId!);
+      assert.isTrue(Date.parse(sent.expiresAt!) > Date.parse(waiting.expiresAt!));
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.succeed(harness.discovered, undefined);
+      yield* TestClock.adjust("361 seconds");
+      yield* phase(harness.auth, "succeeded");
+      assert.deepEqual(harness.loginCodes, ["4/0Ab-code"]);
+    }),
+  );
+
+  it.effect("never reports a rejected exchange as an authenticated session", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        codeLogin: true,
+        exchange: Effect.fail(
+          new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: "private provider text",
+          }),
+        ),
+      });
+      yield* harness.auth.controller.start(owner);
+      yield* sendCode(harness.auth, (yield* phase(harness.auth, "waiting")).flowId!);
+      const failed = yield* phase(harness.auth, "failed");
+      assert.equal(failed.failureReason, "provider_failed");
+      assert.notInclude(failed.message ?? "", "private");
+      assert.deepEqual(harness.events, ["login-open", "login-close"]);
+    }),
+  );
+
+  it.effect("offers setup recovery for a paired session error after authentication", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.auth.controller.start(owner);
+      const waiting = yield* phase(harness.auth, "waiting");
+      yield* harness.auth.controller.complete(owner, { flowId: waiting.flowId!, callbackUrl });
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.fail(
+        harness.discovered,
+        new AcpErrors.AcpRequestError({
+          code: -32603,
+          method: "session/new",
+          errorMessage: "internal error",
+        }),
+      );
+      const failed = yield* phase(harness.auth, "failed");
+      assert.equal(failed.failureReason, "post_signin_setup");
+    }),
+  );
+
+  it.effect("does not treat a paired authentication request as a saved account", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ interactive: false });
+      yield* harness.auth.controller.start(owner);
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.fail(
+        harness.discovered,
+        new AcpErrors.AcpRequestError({
+          code: -32000,
+          method: "session/new",
+          errorMessage: "authentication required",
+        }),
+      );
+      const failed = yield* phase(harness.auth, "failed");
+      assert.equal(failed.failureReason, "provider_failed");
+    }),
+  );
+
+  it.effect("lets a paired callback finish a slow session after the native exchange limit", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* harness.auth.controller.start(owner);
+      const waiting = yield* phase(harness.auth, "waiting");
+      yield* TestClock.adjust("270 seconds");
+      yield* harness.auth.controller.complete(owner, { flowId: waiting.flowId!, callbackUrl });
+      yield* TestClock.adjust("75 seconds");
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* TestClock.adjust("280 seconds");
+      yield* Deferred.succeed(harness.discovered, undefined);
+      yield* phase(harness.auth, "succeeded");
+      assert.equal(harness.forwarded(), 1);
+    }),
+  );
+
+  it.effect("signing out interrupts unfinished model discovery and clears the account", () =>
+    Effect.gen(function* () {
+      const scanning = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        codeLogin: true,
+        enrichment: Deferred.succeed(scanning, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(stopped, undefined)),
+        ),
+      });
+      yield* harness.auth.controller.start(owner);
+      yield* sendCode(harness.auth, (yield* phase(harness.auth, "waiting")).flowId!);
+      yield* Deferred.succeed(harness.authenticated, undefined);
+      yield* Deferred.succeed(harness.discovered, undefined);
+      yield* Deferred.await(scanning);
+      const result = yield* harness.auth.controller.logout(Effect.void);
+      assert.isTrue(yield* Deferred.isDone(stopped));
+      assert.equal(result.phase, "idle");
+      assert.deepEqual(harness.catalog(), []);
+      assert.isTrue(harness.events.indexOf("process-close") < harness.events.indexOf("logout"));
+    }),
+  );
+
+  it.effect("a plausible stale code consumes the attempt before the correct code arrives", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ codeLogin: true, exchange: Effect.never });
+      yield* harness.auth.controller.start(owner);
+      const flowId = (yield* phase(harness.auth, "waiting")).flowId!;
+      const response = yield* harness.auth.controller.respond!(owner, {
+        instanceId,
+        flowId,
+        interactionId: flowId,
+        response: { type: "credentials", values: { code: "4/previous-attempt" } },
+      });
+      assert.equal(response.phase, "verifying");
+      assert.isTrue(Exit.isFailure(yield* sendCode(harness.auth, flowId).pipe(Effect.exit)));
+      assert.deepEqual(harness.loginCodes, ["4/previous-attempt"]);
+      yield* TestClock.adjust("91 seconds");
+      yield* phase(harness.auth, "failed");
+    }),
+  );
+
+  it.effect("stops an unconfirmed exchange without submitting the code again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ codeLogin: true, exchange: Effect.never });
+      yield* harness.auth.controller.start(owner);
+      yield* sendCode(harness.auth, (yield* phase(harness.auth, "waiting")).flowId!);
+      yield* TestClock.adjust("91 seconds");
+      const failed = yield* phase(harness.auth, "failed");
+      assert.equal(failed.failureReason, "timeout");
+      assert.include(failed.message ?? "", "saved sign-in");
+      assert.equal(harness.loginCodes.length, 1);
+    }),
+  );
+
+  it.effect("a saved login with a stalled session gets setup recovery, not Google expiration", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ codeLogin: true });
+      yield* harness.auth.controller.start(owner);
+      yield* sendCode(harness.auth, (yield* phase(harness.auth, "waiting")).flowId!);
+      yield* Deferred.await(harness.authenticateCalled);
+      yield* TestClock.adjust("301 seconds");
+      const failed = yield* phase(harness.auth, "failed");
+      assert.equal(failed.failureReason, "post_signin_setup");
+      assert.include(failed.message ?? "", "saved");
+    }),
+  );
+
+  it.effect(
+    "retries one transient cold start without replaying login and finishes before enrichment",
+    () =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        const harness = yield* makeHarness({
+          codeLogin: true,
+          enrichment: Effect.never,
+          runtimePreparation: Effect.suspend(() =>
+            ++attempts === 1
+              ? Effect.fail(
+                  new AcpErrors.AcpTransportError({ detail: "ECONNRESET", cause: undefined }),
+                )
+              : Effect.void,
+          ),
+        });
+        yield* harness.auth.controller.start(owner);
+        yield* sendCode(harness.auth, (yield* phase(harness.auth, "waiting")).flowId!);
+        yield* Deferred.succeed(harness.authenticated, undefined);
+        yield* Deferred.succeed(harness.discovered, undefined);
+        yield* TestClock.adjust("3 seconds");
+        yield* phase(harness.auth, "succeeded");
+        assert.equal(attempts, 2);
+        assert.equal(harness.loginCodes.length, 1);
+        assert.deepEqual(harness.catalog(), ["gemini-test"]);
+        yield* harness.auth.stopProcesses;
+      }),
   );
   // SCIENT-FORK:END
 

@@ -382,6 +382,10 @@ node scripts/promote-managed-runtime-catalog.ts \
 ```
 
 For Antigravity, discover with `--provider antigravity` and run both checks on the same candidate.
+These checks stop before Google approval. When qualifying a new CLI for automatic return on macOS
+or Windows, also sign in with a test account in an isolated desktop profile. Restart with the same
+profile and verify that the account and models load without another sign-in. This checks that the
+browser flow and the normal runtime still share file storage.
 
 ```sh
 node scripts/qualify-managed-runtime-catalog.ts --provider antigravity --repair \
