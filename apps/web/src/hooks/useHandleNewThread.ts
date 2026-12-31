@@ -66,6 +66,8 @@ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { getMessages, msg, plural, part } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 // SCIENT-FORK:START
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { readCarriedModelSelection } from "../scient/newThread/carriedModelSelection";
 import { forgetSectionForNewThread } from "../scient/sections/pendingNewThreadSections";
 // SCIENT-FORK:END
@@ -131,6 +133,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Opens another draft and preserves the existing draft. */
       freshDraft?: boolean;
+      // SCIENT-FORK: The sidebar collections share a draft separate from ordinary chats.
+      collectionDraft?: boolean;
       /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
       environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
@@ -354,9 +358,42 @@ export function createNewThreadHandler(router: AnyRouter) {
       };
       return { envMode, applyProjectFile };
     };
-    const logicalProjectKey = project
+    const projectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
+    // SCIENT-FORK:START — collections keep their tabs across visits without taking over chat.
+    const collectionKey = projectKey + "\nscient:collections";
+    const logicalProjectKey = options?.collectionDraft ? collectionKey : projectKey;
+    // Older clients opened collections on the ordinary scratch draft. Move that mapping once,
+    // keeping the original thread and its panels. Never move user content or a live thread.
+    if (
+      project &&
+      isScratchProject(
+        project,
+        environmentServerConfigs.get(project.environmentId)?.scratchWorkspaceRoot,
+      ) &&
+      !getDraftSessionByLogicalProjectKey(collectionKey)
+    ) {
+      const previous = getDraftSessionByLogicalProjectKey(projectKey);
+      if (previous && !previous.promotedTo && !hasContent(previous.draftId)) {
+        const ref = scopeThreadRef(previous.environmentId, previous.threadId);
+        const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+        if (
+          panel.isOpen &&
+          panel.surfaces.some(
+            (surface) =>
+              surface.id === "scient:sources" ||
+              surface.id === "scient:recordings" ||
+              surface.id === "scient:podcast" ||
+              surface.id.startsWith("scient:source-pdf:"),
+          ) &&
+          readThreadShell(ref) === null
+        ) {
+          setLogicalProjectDraftThreadId(collectionKey, projectRef, previous.draftId);
+        }
+      }
+    }
+    // SCIENT-FORK:END
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
