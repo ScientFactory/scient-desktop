@@ -28,6 +28,8 @@ import {
 import {
   failedNotebookRun,
   failedNotebookRunFrom,
+  markFreshRunEnded,
+  scriptResultsFailure,
   unstartedFreshRun,
 } from "../../../telemetry/NotebookRunAnalytics.ts";
 import {
@@ -493,6 +495,53 @@ describe("what an agent's Compute call reports", () => {
         failureOwner: "scient",
         failureCategory: "publication-failed",
       });
+    }),
+  );
+
+  // regression: a script that ran and published nothing read as a call with nothing wrong.
+  it.effect("says why a script that succeeded has no published results", () =>
+    Effect.gen(function* () {
+      const result = {
+        status: "succeeded",
+        startedAt: "2026-12-18T10:00:01.000Z",
+        finishedAt: "2026-12-18T10:00:02.000Z",
+        writtenFiles: [],
+        diagnostics: [],
+      };
+      const run = execution("run", result);
+      const script = {
+        ...run,
+        request: {
+          ...run.request,
+          source: { _tag: "document", origin: "file", path: "a.py", range: null },
+        },
+      };
+      const outcome = { _tag: "failed", message: `private ${PRIVATE}` };
+      const sent = yield* reported(
+        readScientComputeOutput({ session: "session", run: "run" }),
+        gateway({
+          getSession: () => Effect.succeed(session({ lifetime: "fresh" })),
+          listExecutions: () => Effect.succeed([script]),
+          getExecution: () => Effect.succeed(script),
+          resultPublication: () =>
+            Effect.succeed(
+              markFreshRunEnded(
+                outcome,
+                "succeeded",
+                scriptResultsFailure(run.result!, "no-results"),
+              ),
+            ),
+        }),
+      );
+      expect(sent).toMatchObject({
+        outcome: "ok",
+        runStatus: "succeeded",
+        failureClass: "compute_results_failed",
+        failureOwner: "code",
+        failureCategory: "no-results",
+      });
+      // Its code ran, so no step says otherwise.
+      expect(sent?.failureStep).toBeUndefined();
     }),
   );
 

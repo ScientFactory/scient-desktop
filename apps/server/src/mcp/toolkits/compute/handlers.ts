@@ -72,13 +72,14 @@ import {
   computeRunStatus,
   forgetComputeSession,
   noteComputeCall,
+  noteFreshRun,
 } from "../../../telemetry/ComputeCallFacts.ts";
-import { failedStartOf, unstartedProgramOf } from "../../../telemetry/ComputeFailures.ts";
 import {
-  computeRunAttribution,
-  failedExecutionFacts,
-  programRunAttribution,
-} from "../../../telemetry/FailureAttribution.ts";
+  failedStartOf,
+  refusedRun,
+  unstartedProgramOf,
+} from "../../../telemetry/ComputeFailures.ts";
+import { programRunAttribution } from "../../../telemetry/FailureAttribution.ts";
 import {
   noteToolFailureClass,
   noteToolFailureOwner,
@@ -413,12 +414,6 @@ function missingInSession(
   });
 }
 
-/** The categories of a run Scient refused after its session was ready, as a call's class. */
-const REFUSED_RUN_CLASSES: Readonly<Record<string, string>> = {
-  "source-conflict": "compute_source_changed",
-  dispatch: "compute_operation_failed",
-};
-
 /**
  * Notes how a run stands, and why it never ran when its session did not start or refused it, so
  * that differs from code that failed.
@@ -439,14 +434,10 @@ const noteRun = Effect.fn("ScientComputeToolkit.noteRun")(function* (
     yield* noteToolFailureClass(unstarted.failureClass, unstarted.failureOwner);
   if (result === null || runStatus !== "failed") return;
   // A run Scient refused also ends in "failed", though none of its code ran.
-  const refusal = computeRunAttribution(
-    failedExecutionFacts(result),
-    chosenRuntime(session)?.source === "managed",
-  );
-  const refusedClass = REFUSED_RUN_CLASSES[refusal.failureCategory];
-  if (refusedClass === undefined) return;
-  yield* noteComputeCall({ failureStep: "submit", failureCategory: refusal.failureCategory });
-  yield* noteToolFailureClass(refusedClass, refusal.failureOwner);
+  const refusal = refusedRun(result);
+  if (refusal === undefined) return;
+  yield* noteComputeCall({ ...refusal.facts });
+  yield* noteToolFailureClass(refusal.failureClass, refusal.failureOwner);
 });
 
 /** Reads a run back as text plus figure images the model can look at. */
@@ -753,7 +744,10 @@ const cleanRunPublication = Effect.fn("ScientComputeToolkit.cleanRunPublication"
   const outcome = yield* scope.gateway
     .resultPublication({ cwd: scope.cwd, sessionId, executionId, scriptPath })
     .pipe(Effect.orElseSucceed(() => ({ _tag: "unavailable" as const })));
-  if (outcome._tag === "failed") return { unpublished: outcome.message };
+  if (outcome._tag === "failed") {
+    yield* noteFreshRun(outcome);
+    return { unpublished: outcome.message };
+  }
   if (outcome._tag === "unavailable" || outcome.revision === undefined) return unread;
   const { revision } = outcome;
   const { scripts } = yield* scope.gateway

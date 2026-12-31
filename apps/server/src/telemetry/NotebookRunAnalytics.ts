@@ -1,3 +1,4 @@
+import type { ComputeExecutionResultRecord } from "@scientfactory/compute";
 import type { ComputeResultsRerunResult } from "@t3tools/contracts/scientComputeResults";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -9,6 +10,7 @@ import type { ComputeRunStatus } from "./ComputeCallFacts.ts";
 import {
   computeToolFailure,
   failedComputeStart,
+  refusedRun,
   type ComputeToolFailure,
 } from "./ComputeFailures.ts";
 import {
@@ -82,8 +84,30 @@ export function failedNotebookRun(
 }
 
 /** Marks a script's failed outcome with how its run ended; the outcome itself is unchanged. */
-export function markFreshRunEnded<A extends object>(outcome: A, runStatus: ComputeRunStatus): A {
-  calls.set(outcome, { runStatus });
+export function markFreshRunEnded<A extends object>(
+  outcome: A,
+  runStatus: ComputeRunStatus,
+  failure?: ComputeToolFailure,
+): A {
+  calls.set(outcome, { runStatus, ...(failure === undefined ? {} : { failure }) });
+  return outcome;
+}
+
+/** Why a script's run has no results, when its own code did not fail: refused, or not published. */
+export function scriptResultsFailure(
+  result: Pick<ComputeExecutionResultRecord, "status" | "startedAt" | "diagnostics">,
+  unpublished: "no-results" | "publication-failed",
+): ComputeToolFailure | undefined {
+  if (result.status === "failed") return refusedRun(result);
+  if (result.status !== "succeeded") return undefined;
+  const { failureOwner, failureCategory } = notebookRunAttribution(unpublished);
+  return { failureClass: "compute_results_failed", failureOwner, facts: { failureCategory } };
+}
+
+/** Gives an outcome read back from disk what the same run's outcome in memory says. */
+export function markFreshRunAs<A extends object>(outcome: A, known: object): A {
+  const call = calls.get(known);
+  if (call !== undefined) calls.set(outcome, call);
   return outcome;
 }
 

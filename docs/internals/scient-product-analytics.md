@@ -1433,9 +1433,10 @@ optional, and a field that is not known is left out rather than guessed.
   `cancelled`, `lost`, `queued` or `running` (still going when the wait ended); a notebook run
   reports its worst cell. A run whose session never started is `ok` with `cancelled` or `lost` and
   carries the start's `failureStep`, `failureClass` and owner. Count runs that never started by that
-  step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook or
-  results run whose code may have succeeded but whose notebook or results could not be saved, with
-  the `notebook-run` reason in `failureCategory`.
+  step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook run
+  whose code may have succeeded but whose notebook or results could not be saved, with the
+  `notebook-run` reason in `failureCategory`. `compute_results_failed` is the same for a script that
+  was to publish results: `no-results` when it wrote none, else `publication-failed`.
 - **Code that never ran:** a run Scient refused also has `runStatus: failed`. `ok` with any
   `failureStep` means none of its code ran: `start` for a program whose file changed or whose
   runtime is missing, `submit` for a session's run whose source changed or that was not accepted. A

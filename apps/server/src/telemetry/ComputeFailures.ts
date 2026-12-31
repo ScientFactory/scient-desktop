@@ -2,6 +2,8 @@ import { analyticsRuntimeOrigin, type FailureOwner } from "@scientfactory/analyt
 
 import { rememberBounded } from "./BoundedMap.ts";
 import {
+  computeRunAttribution,
+  failedExecutionFacts,
   packageInstallAttribution,
   type FailureAttribution,
   type UnstartedProgram,
@@ -334,8 +336,10 @@ export const UNCLASSIFIED_COMPUTE_FAILURE = "compute_unclassified";
 export interface ComputeToolFailure {
   readonly failureClass: string;
   readonly failureOwner: FailureOwner;
-  /** What the failure says beyond its class, when it was a session's start or a package's. */
-  readonly facts?: ComputeStartFacts & Partial<Pick<FailureAttribution, "failureCategory">>;
+  /** What the failure says beyond its class: a session's start, a package's, or a refused run. */
+  readonly facts?: Omit<ComputeStartFacts, "failureStep"> & {
+    readonly failureStep?: ComputeStartStep | "submit";
+  } & Partial<Pick<FailureAttribution, "failureCategory">>;
 }
 
 /**
@@ -365,6 +369,26 @@ export function computeToolFailure(error: unknown): ComputeToolFailure | undefin
           },
         }),
   };
+}
+
+/** The categories of a run Scient refused after its session was ready, as a call's class. */
+const REFUSED_RUN_CLASSES: Readonly<Record<string, string>> = {
+  "source-conflict": "compute_source_changed",
+  dispatch: "compute_operation_failed",
+};
+
+/** Why Scient refused a run that ended in "failed"; undefined when its own code failed. */
+export function refusedRun(
+  result: Parameters<typeof failedExecutionFacts>[0],
+): ComputeToolFailure | undefined {
+  const { failureOwner, failureCategory } = computeRunAttribution(
+    failedExecutionFacts(result),
+    false,
+  );
+  const failureClass = REFUSED_RUN_CLASSES[failureCategory];
+  return failureClass === undefined
+    ? undefined
+    : { failureClass, failureOwner, facts: { failureStep: "submit", failureCategory } };
 }
 
 const MAX_REMEMBERED_STARTS = 256;

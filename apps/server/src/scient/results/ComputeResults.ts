@@ -25,7 +25,11 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { computeRunStatus } from "../../telemetry/ComputeCallFacts.ts";
-import { markFreshRunEnded } from "../../telemetry/NotebookRunAnalytics.ts";
+import {
+  markFreshRunAs,
+  markFreshRunEnded,
+  scriptResultsFailure,
+} from "../../telemetry/NotebookRunAnalytics.ts";
 import { computeResultsStagingFolder } from "../compute/LocalComputeStore.ts";
 import * as ComputeSessionService from "../compute/ComputeSessionService.ts";
 import { inferTextColumnType } from "../data/cellText.ts";
@@ -142,13 +146,16 @@ export class ComputeResults extends Context.Service<
   }
 >()("t3/scient/results/ComputeResults") {}
 
+const publicationKey = (projectId: string, sessionId: string, executionId: string) =>
+  JSON.stringify([projectId, sessionId, executionId]);
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const compute = yield* ComputeSessionService.ComputeSessionService;
   const layout: ResultsLayout = { computeDir: config.computeDir };
   const publications = new Map<string, Deferred.Deferred<PublishOutcome>>();
   const publicationFor = (projectId: string, sessionId: string, executionId: string) => {
-    const key = JSON.stringify([projectId, sessionId, executionId]);
+    const key = publicationKey(projectId, sessionId, executionId);
     const existing = publications.get(key);
     if (existing !== undefined) return existing;
     const created = Deferred.makeUnsafe<PublishOutcome>();
@@ -266,7 +273,18 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.ignore({ log: true }));
     yield* Deferred.succeed(
       publication,
-      outcome._tag === "failed" ? markFreshRunEnded(outcome, runStatus) : outcome,
+      outcome._tag === "failed"
+        ? markFreshRunEnded(
+            outcome,
+            runStatus,
+            scriptResultsFailure(
+              result,
+              "empty" in outcome && outcome.empty === "nothing-written"
+                ? "no-results"
+                : "publication-failed",
+            ),
+          )
+        : outcome,
     );
   });
 
@@ -445,6 +463,14 @@ const make = Effect.gen(function* () {
       try: () => read.findPublication(run),
       catch: resultsError("The run's publication could not be read."),
     });
+    if (stored._tag === "failed") {
+      const known = publications.get(
+        publicationKey(project.projectId, run.sessionId, run.executionId),
+      );
+      return known !== undefined && Deferred.isDoneUnsafe(known)
+        ? markFreshRunAs(stored, yield* Deferred.await(known))
+        : stored;
+    }
     if (stored._tag !== "pending") return stored;
     const outcome = yield* Deferred.await(
       publicationFor(project.projectId, run.sessionId, run.executionId),
