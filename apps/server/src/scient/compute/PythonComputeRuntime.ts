@@ -28,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { ServerConfig } from "../../config.ts";
 import { OwnedLocalEndpointRegistry } from "../../localEndpoints/OwnedLocalEndpointRegistry.ts";
 import {
+  computeRuntimeProblem,
   markComputeFailure,
   spawnProblem,
   type ComputeRuntimeProblem,
@@ -97,7 +98,7 @@ export interface KernelBridgeHost {
 
 /**
  * Allow cold interpreter/disk startup but bound silence so an arbitrary configured interpreter
- * cannot hold discovery forever.
+ * cannot hold a start forever. This bounds one try; a silent interpreter gets two.
  */
 const PROBE_TIMEOUT = Duration.seconds(20);
 
@@ -266,7 +267,7 @@ export const makeSpawnProbe = Effect.fn("PythonComputeRuntime.makeSpawnProbe")(f
         }
         return yield* probeError(
           "probe-timeout",
-          `${executable} did not answer the probe in ${Duration.format(timeout)}.`,
+          `${executable} did not answer the probe in ${Duration.format(timeout)}, on two tries.`,
         );
       }
       if (exitCode.value !== 0) {
@@ -276,7 +277,15 @@ export const makeSpawnProbe = Effect.fn("PythonComputeRuntime.makeSpawnProbe")(f
         );
       }
       return yield* Ref.get(stdoutRef);
-    }).pipe(Effect.scoped);
+    }).pipe(
+      Effect.scoped,
+      // A busy computer can stall one start of a Python that works. The first try's process tree
+      // is stopped before the second begins; any answer, even a failing one, is final.
+      Effect.retry({
+        times: 1,
+        while: (error) => computeRuntimeProblem(error) === "probe-timeout",
+      }),
+    );
 });
 
 /**

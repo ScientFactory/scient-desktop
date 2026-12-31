@@ -29,6 +29,8 @@ interface ProbeScript {
   readonly exitCode?: number;
   /** Never exits, so the probe's own deadline is what ends it. */
   readonly silent?: boolean;
+  /** How many starts never exit before one answers. */
+  readonly silentStarts?: number;
   /** Exits, but leaves stdout held open, so end-of-file never arrives. */
   readonly outputNeverEnds?: boolean;
   readonly unstartable?: boolean;
@@ -50,7 +52,10 @@ const fakeProcesses = (script: ProbeScript): Effect.Effect<FakeProcesses> =>
     const port: ExecutionProcessPort = {
       start: (request) =>
         Effect.gen(function* () {
-          yield* Ref.update(requestsRef, (requests) => [...requests, request]);
+          const { length: started } = yield* Ref.updateAndGet(requestsRef, (requests) => [
+            ...requests,
+            request,
+          ]);
           if (script.unstartable === true) {
             return yield* new ExecutionProcessError({
               operation: "spawn",
@@ -64,7 +69,10 @@ const fakeProcesses = (script: ProbeScript): Effect.Effect<FakeProcesses> =>
           return {
             output:
               script.outputNeverEnds === true ? Stream.concat(written, Stream.never) : written,
-            exitCode: script.silent === true ? Effect.never : Effect.succeed(script.exitCode ?? 0),
+            exitCode:
+              script.silent === true || started <= (script.silentStarts ?? 0)
+                ? Effect.never
+                : Effect.succeed(script.exitCode ?? 0),
             cancel: Ref.update(cancelledRef, (count) => count + 1).pipe(
               Effect.andThen(
                 script.cleanupFails
@@ -248,7 +256,7 @@ describe("python interpreter probe", () => {
 
   it.effect("stops an interpreter that never answers, rather than waiting on it", () =>
     Effect.gen(function* () {
-      const { probe, cancelled } = yield* probeFor({ silent: true });
+      const { probe, requests, cancelled } = yield* probeFor({ silent: true });
 
       const running = yield* Effect.forkChild(probe("/usr/bin/python3"));
       yield* TestClock.adjust("60 seconds");
@@ -256,9 +264,47 @@ describe("python interpreter probe", () => {
 
       expect(failure.message).toContain("did not answer");
       expect(computeRuntimeProblem(failure)).toBe("probe-timeout");
+      expect(yield* requests).toHaveLength(2);
       // Killed as a tree: an interpreter with nothing to say may still have
       // started something that does.
-      expect(yield* cancelled).toBe(1);
+      expect(yield* cancelled).toBe(2);
+    }),
+  );
+
+  it.effect("tries a silent interpreter once more, after stopping the first try", () =>
+    Effect.gen(function* () {
+      const { probe, requests, cancelled } = yield* probeFor({
+        stdout: ["ready"],
+        silentStarts: 1,
+      });
+      let held = 0;
+      const acquire = Effect.sync(() => {
+        held += 1;
+        return () => {
+          held -= 1;
+        };
+      });
+
+      const running = yield* Effect.forkChild(probe("/managed/python", acquire));
+      yield* TestClock.adjust("19 seconds");
+      expect(yield* requests).toHaveLength(1);
+      expect(yield* cancelled).toBe(0);
+      yield* TestClock.adjust("1 second");
+
+      expect(yield* Fiber.join(running)).toBe("ready");
+      expect(yield* requests).toHaveLength(2);
+      expect(held).toBe(0);
+    }),
+  );
+
+  it.effect.each([
+    ["an exit code", { exitCode: 1 }],
+    ["a Python that cannot start", { unstartable: true }],
+  ] as const)("does not try again after %s", ([, script]) =>
+    Effect.gen(function* () {
+      const { probe, requests } = yield* probeFor(script);
+      yield* Effect.flip(probe("/usr/bin/python3"));
+      expect(yield* requests).toHaveLength(1);
     }),
   );
 

@@ -108,7 +108,9 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
   and keeps failures briefly with their reason. Inspection is per language (`languageIds`): each
   language is served from its last result and refreshed in the background, so opening a Python
   file never waits on R, Julia or MATLAB. A failed check is reported as `failure`, never as an
-  empty list.
+  empty list. A Python that stays silent for 20 seconds is stopped and tried once more. The Python
+  probe must not call `platform.machine()` or `platform.uname()`: on Windows they query WMI, which
+  can stall for longer than that.
 - **One selection rule** (`RuntimeSelection`) serves inspection and session start. Automatic
   runs the first ready runtime. An explicit choice and the project's own environment are intent:
   they run or block with their problem, and are never silently replaced.

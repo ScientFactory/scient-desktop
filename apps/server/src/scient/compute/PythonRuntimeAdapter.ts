@@ -163,7 +163,8 @@ export function meetsPythonMinimumVersion(actual: string, minimum: string): bool
 /**
  * A standard-library-only Python script that prints one JSON object describing
  * the interpreter.  Run with `<python> -I -c PROBE_SCRIPT` to avoid project
- * site-packages altering the result.
+ * site-packages altering the result. On Windows it must not call `platform.machine()` or
+ * `platform.uname()`: since Python 3.12 they query WMI, which can stall on a busy computer.
  */
 export const PROBE_SCRIPT = [
   "import importlib.metadata as metadata, json, os, sys, platform",
@@ -173,7 +174,10 @@ export const PROBE_SCRIPT = [
   '  "executableMtimeNs": str(os.stat(sys.executable).st_mtime_ns),',
   '  "implementation": platform.python_implementation(),',
   '  "version": platform.python_version(),',
-  '  "architecture": platform.machine() or None,',
+  '  "architecture": (',
+  '    os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE")',
+  '    if sys.platform == "win32" else platform.machine()',
+  "  ) or None,",
   '  "prefix": sys.prefix,',
   '  "base_prefix": sys.base_prefix,',
   '  "platform": sys.platform,',
