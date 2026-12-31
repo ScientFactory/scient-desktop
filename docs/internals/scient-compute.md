@@ -25,7 +25,7 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
   request may take any idle agent session. An agent's request takes only one unused for 10 minutes
   (`AGENT_SESSION_IN_USE_MS`), a safety minimum so two chats don't keep closing each other's
   session; until then it is refused with how long to wait. An agent's snippet waits for room within
-  its `waitSeconds`, unless only Consoles and notebooks hold the slots (`sessionRoom.ts`); its
+  its `waitSeconds`, holding no lock meanwhile, unless only Consoles and notebooks hold the slots (`sessionRoom.ts`); its
   refusal says what holds them and that a saved script has a slot of its own.
 - **No idle timer.** The owner decided on 2026-12-24 that Scient may close an idle agent session only
   when another session needs the slot, and that saving and restoring session variables will not be

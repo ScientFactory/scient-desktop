@@ -29,7 +29,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { missingPythonModule } from "@t3tools/shared/pythonPackages";
@@ -59,6 +58,7 @@ import {
 import { inventorySummary } from "./inventorySummary.ts";
 import { missingModuleInText, missingPackage } from "./missingPackage.ts";
 import { pythonSetupAdvice, withPythonSetupAdvice } from "./pythonSetup.ts";
+import { type CallWait, callWait, isFull, startWhenRoom } from "./sessionRoom.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
   materializeScientDataView,
@@ -279,7 +279,7 @@ const inAgentSession = <A, E extends { readonly message: string }, R>(
   named: ComputeSessionRecord | undefined,
   requestedLanguage: string | undefined,
   use: (held: OwnedSession) => Effect.Effect<A, E, R>,
-  roomWaitMs: number | null = null,
+  wait?: CallWait,
 ) =>
   named === undefined
     ? useOwnedSession(
@@ -287,7 +287,7 @@ const inAgentSession = <A, E extends { readonly message: string }, R>(
         requestedLanguage,
         { _tag: "agent", threadId: scope.threadId },
         use,
-        roomWaitMs,
+        wait,
       )
     : Effect.suspend(() => use(namedSession(scope, named))).pipe(
         // The agent chose this session, so its end is reported instead of starting another.
@@ -632,7 +632,7 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
   yield* noteComputeCall({ language: language ?? agentComputeLanguageId() });
   const file = yield* matchSavedScript(scope, input.code, language);
   if (file !== undefined) yield* noteComputeCall({ entry: "file" });
-  const waitSeconds = input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS;
+  const wait = callWait(input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS);
   const { held, execution } = yield* inAgentSession(
     scope,
     requestedSession,
@@ -641,10 +641,9 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
       submitAgentExecution(scope, held.session, {
         code: input.code,
         source: file?.source ?? { _tag: "console" },
-        // One wait covers the slot and the run, so a call never takes twice what was asked.
-        waitSeconds: Math.max(0, waitSeconds - (held.waitedMs ?? 0) / 1000),
+        waitSeconds: wait.leftMs / 1000,
       }).pipe(Effect.map((execution) => ({ held, execution }))),
-    waitSeconds * 1000,
+    wait,
   );
   return yield* withNotice(
     yield* describeRun(
@@ -826,18 +825,12 @@ function parameterJsonText(value: Schema.Json): string {
   return JSON.stringify(value);
 }
 
-/**
- * Waits for room between clean runs, which end by themselves. Two agents or a sweep then take
- * turns instead of failing, and no session is closed for them.
- */
-const CLEAN_RUN_ROOM_CHECK = Duration.seconds(1);
-
 /** No room for a clean run: what the agent can do without losing anyone's variables. */
 const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(function* (
   scope: AgentScope,
   languageId: string,
   relativePath: string,
-  message: string,
+  error: { readonly message: string },
   canReuseSession: boolean,
 ) {
   const own = yield* scope.gateway
@@ -853,18 +846,13 @@ const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(fu
       ),
       Effect.orElseSucceed(() => undefined),
     );
-  return withFailureClass(
-    toolError(
-      "compute-failed",
-      `'${relativePath}' could not start in a fresh session. ${message} Wait for a run to finish and try again.${
-        own === undefined || !canReuseSession
-          ? ""
-          : ` To run it with this chat's variables instead, pass session '${own.sessionId}'.`
-      }`,
-    ),
-    "compute_capacity_reached",
-    "scient",
-    { failureStep: "admission", failureCategory: "capacity-reached" },
+  return computeFailed(
+    error,
+    `'${relativePath}' could not start in a fresh session. ${error.message} Wait for a run to finish and try again.${
+      own === undefined || !canReuseSession
+        ? ""
+        : ` To run it with this chat's variables instead, pass session '${own.sessionId}'.`
+    }`,
   );
 });
 
@@ -1067,7 +1055,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
             waitSeconds,
             true,
           ).pipe(Effect.forkScoped);
-          const start = (waitsForRoom: boolean) =>
+          const start = (waitsForRoomMs: number) =>
             gateway.startSession({
               cwd: scope.cwd,
               sessionId,
@@ -1075,7 +1063,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               executable: null,
               owner: { _tag: "agent", threadId: scope.threadId },
               requester: "agent",
-              ...(waitsForRoom ? { waitsForRoom } : {}),
+              waitsForRoomMs,
               ...(publish ? {} : { publishResults: false as const }),
               runOnce: {
                 executionId,
@@ -1086,27 +1074,12 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
                 ...setup,
               },
             });
-          const noRoom = (error: { readonly reason: string }) =>
-            error.reason === "capacity-reached";
-          const session = yield* start(true).pipe(
-            Effect.retry({
-              while: noRoom,
-              schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
-                Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
-              ),
-            }),
-            // The last attempt no longer waits, so its refusal is the run's outcome.
-            Effect.catchIf(noRoom, () => start(false)),
+          // Clean runs end by themselves, so two agents or a sweep take turns instead of failing.
+          const session = yield* startWhenRoom(start, callWait(waitSeconds)).pipe(
             Effect.catch((error) =>
-              noRoom(error)
+              isFull(error)
                 ? Effect.flatMap(
-                    noRoomForCleanRun(
-                      scope,
-                      language,
-                      relativePath,
-                      error.message,
-                      !hasSetup && !publish,
-                    ),
+                    noRoomForCleanRun(scope, language, relativePath, error, !hasSetup && !publish),
                     Effect.fail,
                   )
                 : Effect.fail(computeFailed(error)),

@@ -37,7 +37,7 @@ import {
   restartedSessionNotice,
 } from "./sessionNotice.ts";
 import { withPythonSetupAdvice } from "./pythonSetup.ts";
-import { isFull, SCRIPT_INSTEAD, startWhenRoom } from "./sessionRoom.ts";
+import { type CallWait, isFull, SCRIPT_INSTEAD, startWhenRoom } from "./sessionRoom.ts";
 import { ScientComputeToolError } from "./tools.ts";
 
 const LANGUAGE_ALIASES: Readonly<Record<string, string>> = { py: "python", jl: "julia" };
@@ -136,8 +136,6 @@ export interface OwnedSession {
   readonly notice: string | null;
   /** Run once a result carrying the notice is on its way. Until then a later call repeats it. */
   readonly delivered: Effect.Effect<void>;
-  /** How long this call waited for a slot on a full host, which its run's wait then lacks. */
-  readonly waitedMs?: number;
 }
 
 /**
@@ -217,7 +215,8 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
   scope: AgentScope,
   languageId: ComputeLanguageId,
   owner: ComputeSessionOwner,
-  roomWaitMs: number | null,
+  sessionId: ComputeSessionId,
+  waitsForRoomMs: number,
 ) {
   const find = scope.gateway.ownedSessions({ cwd: scope.cwd, owner });
   let sessions = yield* find;
@@ -228,7 +227,7 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
   const existing = open.find((session) => session.status !== "stopping");
   if (existing !== undefined) {
     yield* noteSession(existing, { sessionUse: "reused" });
-    return { session: existing, previous: null, waitedMs: 0 };
+    return { session: existing, previous: null };
   }
   if (open.length > 0) {
     yield* Effect.forEach(open, (session) => awaitClosed(scope, session), { discard: true });
@@ -240,27 +239,17 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
     sessionUse: "started",
   });
   // The same order as a person's Run: the project's environment comes first.
-  const sessionId = ComputeSessionId.make(`agent-${NodeCrypto.randomUUID()}`);
-  const start = (waitsForRoom: boolean) =>
-    scope.gateway.startSession({
-      cwd: scope.cwd,
-      sessionId,
-      languageId,
-      executable: null,
-      owner,
-      requester: "agent",
-      ...(waitsForRoom ? { waitsForRoom } : {}),
-    });
-  const { session, waitedMs } =
-    roomWaitMs === null
-      ? { session: yield* start(false), waitedMs: 0 }
-      : yield* startWhenRoom(start, roomWaitMs).pipe(
-          Effect.mapError((error) =>
-            isFull(error) ? computeFailed(error, `${error.message} ${SCRIPT_INSTEAD}`) : error,
-          ),
-        );
+  const session = yield* scope.gateway.startSession({
+    cwd: scope.cwd,
+    sessionId,
+    languageId,
+    executable: null,
+    owner,
+    requester: "agent",
+    waitsForRoomMs,
+  });
   yield* noteSession(session);
-  return { session, previous: endedPredecessor(sessions, session, owner), waitedMs };
+  return { session, previous: endedPredecessor(sessions, session, owner) };
 });
 
 /**
@@ -272,20 +261,26 @@ export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(
     scope: AgentScope,
     requestedLanguage: string | undefined,
     owner: ComputeSessionOwner,
-    /** For a snippet: how long to wait for a slot on a full host. Null refuses at once. */
-    roomWaitMs: number | null = null,
+    /** For a snippet: what its call may still wait, spent here for a slot on a full host. */
+    wait?: CallWait,
   ) {
     const languageId = agentComputeLanguageId(requestedLanguage);
     yield* atComputeStep("start");
     yield* noteComputeCall({ language: languageId });
     const key = ownerKey(scope, languageId, owner);
-    return yield* oneAtATime(
-      key,
-      findOrStart(scope, languageId, owner, roomWaitMs).pipe(
-        Effect.map(({ session, previous, waitedMs }) => ({
-          ...handOver(key, session, previous),
-          waitedMs,
-        })),
+    // One id for every attempt, so a refusal waited out is not counted as a start of its own.
+    const sessionId = ComputeSessionId.make(`agent-${NodeCrypto.randomUUID()}`);
+    const attempt = (waitsForRoomMs: number) =>
+      oneAtATime(
+        key,
+        findOrStart(scope, languageId, owner, sessionId, waitsForRoomMs).pipe(
+          Effect.map(({ session, previous }) => handOver(key, session, previous)),
+        ),
+      );
+    if (wait === undefined) return yield* attempt(0);
+    return yield* startWhenRoom(attempt, wait).pipe(
+      Effect.mapError((error) =>
+        isFull(error) ? computeFailed(error, `${error.message} ${SCRIPT_INSTEAD}`) : error,
       ),
     );
   },
@@ -317,11 +312,9 @@ export const useOwnedSession = <A, E extends { readonly message: string }, R>(
   requestedLanguage: string | undefined,
   owner: ComputeSessionOwner,
   use: (held: OwnedSession) => Effect.Effect<A, E, R>,
-  roomWaitMs: number | null = null,
+  wait?: CallWait,
 ) => {
-  const attempt = ownedSession(scope, requestedLanguage, owner, roomWaitMs).pipe(
-    Effect.flatMap(use),
-  );
+  const attempt = ownedSession(scope, requestedLanguage, owner, wait).pipe(Effect.flatMap(use));
   return attempt.pipe(
     Effect.catchIf(sessionClosed, () =>
       forgetComputeSession().pipe(

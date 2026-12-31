@@ -432,7 +432,7 @@ export function makeComputeRpcGateway(input: {
 
   const startSession = Effect.fn("ComputeRpcGateway.startSession")(function* (
     request: ComputeStartProjectSessionInput &
-      Pick<ComputeStartSessionInput, "notebookRun" | "requester" | "waitsForRoom"> & {
+      Pick<ComputeStartSessionInput, "notebookRun" | "requester" | "waitsForRoomMs"> & {
         readonly publishResults?: false;
       },
   ) {
@@ -473,7 +473,7 @@ export function makeComputeRpcGateway(input: {
       label: descriptor.displayName,
       ...(request.owner === undefined ? {} : { owner: request.owner }),
       ...(request.requester === undefined ? {} : { requester: request.requester }),
-      ...(request.waitsForRoom === undefined ? {} : { waitsForRoom: request.waitsForRoom }),
+      ...(request.waitsForRoomMs === undefined ? {} : { waitsForRoomMs: request.waitsForRoomMs }),
       workingDirectory: project.root,
       configuredExecutable: preference.executable.length === 0 ? null : preference.executable,
       ...(projectChoice === undefined ? {} : { chosenForProject: true }),

@@ -63,9 +63,10 @@ interface FailedRuntime {
   readonly origin?: string | undefined;
 }
 
-/** A full host: its slots, and how many of them idle work holds. */
+/** A full host: its slots, the work that ends by itself, and the slots idle work holds. */
 export interface ComputeCapacityMark {
   readonly limit: number;
+  readonly working: number;
   readonly idle: number;
   readonly kept: number;
   readonly roomInMs: number | null;

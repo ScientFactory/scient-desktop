@@ -1550,7 +1550,9 @@ const make = Effect.gen(function* () {
       actor: input.requester === "agent" ? "agent" : "user",
       lifetime: fresh ? "fresh" : "session",
       failure: computeStartFailure(error),
-      waiting: input.waitsForRoom === true && error.reason === "capacity-reached",
+      waiting:
+        error.reason === "capacity-reached" &&
+        ComputeHostCapacity.roomMayCome(error, input.waitsForRoomMs ?? 0),
     });
   });
 

@@ -9,6 +9,7 @@ import {
   computeHostSlots,
   DEFAULT_COMPUTE_HOST_CAPACITY,
   layer,
+  roomMayCome,
 } from "./ComputeHostCapacity.ts";
 
 describe("compute host capacity", () => {
@@ -41,10 +42,24 @@ describe("compute host capacity", () => {
       expect(agent.message).toBe(
         "This host has 1 active or starting compute sessions, tests, or batch runs (1 open Console or notebook). Scient does not close a Console or notebook by itself. Ask the user to stop one they no longer need.",
       );
-      expect(computeCapacityHeld(agent)).toEqual({ limit: 1, idle: 0, kept: 1, roomInMs: null });
+      expect(computeCapacityHeld(agent)).toEqual({
+        limit: 1,
+        working: 0,
+        idle: 0,
+        kept: 1,
+        roomInMs: null,
+      });
       expect((yield* capacity.acquire().pipe(Effect.asVoid, Effect.flip)).message).toBe(
         "This host has 1 active or starting compute sessions, tests, or batch runs. Stop unused work and try again.",
       );
+      // A second script waits for the one in the extra slot, whatever the user keeps open.
+      const script = { requester: "agent", oneRun: true } as const;
+      const running = yield* capacity.acquire(script);
+      const second = yield* capacity.acquire(script).pipe(Effect.asVoid, Effect.flip);
+      expect(second.message).toContain("(1 at work, 1 open Console or notebook). Stop unused work");
+      expect([roomMayCome(second, 1_000), roomMayCome(second, 0)]).toEqual([true, false]);
+      expect(roomMayCome(agent, 1_000)).toBe(false);
+      yield* running;
       yield* held;
     }).pipe(
       Effect.provide(layer),

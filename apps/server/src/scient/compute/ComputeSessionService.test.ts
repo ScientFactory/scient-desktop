@@ -1467,25 +1467,33 @@ describe("compute session analytics", () => {
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;
-          const held = yield* start;
-          const waiting = startInput({ sessionId: ComputeSessionId.make("next") });
-          const refusals = [true, true, false].map((waitsForRoom) =>
-            Effect.flip(service.startSession({ ...waiting, waitsForRoom })),
-          );
+          const agent = (threadId: string, sessionId: ComputeSessionId) =>
+            startInput({
+              sessionId,
+              requester: "agent",
+              owner: { _tag: "agent", threadId: threadId as never },
+            });
+          const waitsForRoomMs = 30 * 60_000;
+          const held = yield* service.startSession(agent("a", SESSION_ID));
+          const waiting = agent("b", ComputeSessionId.make("next"));
+          const refused = Effect.flip(service.startSession({ ...waiting, waitsForRoomMs }));
           // Two refusals while it waits, then room.
-          yield* refusals[0]!;
-          yield* refusals[1]!;
+          yield* refused;
+          yield* refused;
           expect(named(f.events, "compute-session")).toHaveLength(2);
           yield* service.stopSession({
             projectId: PROJECT_ID,
             sessionId: SESSION_ID,
             expectedGeneration: held.generation,
           });
-          yield* service.startSession({ ...waiting, waitsForRoom: true });
+          yield* service.startSession({ ...waiting, waitsForRoomMs });
           // One that gives up is refused once.
-          const late = { ...waiting, sessionId: ComputeSessionId.make("late") };
-          yield* Effect.flip(service.startSession({ ...late, waitsForRoom: true }));
-          yield* Effect.flip(service.startSession(late));
+          const late = agent("c", ComputeSessionId.make("late"));
+          yield* Effect.flip(service.startSession({ ...late, waitsForRoomMs }));
+          yield* Effect.flip(service.startSession({ ...late, waitsForRoomMs: 0 }));
+          // One whose wait is shorter than the time until room never waited.
+          const hopeless = agent("d", ComputeSessionId.make("hopeless"));
+          yield* Effect.flip(service.startSession({ ...hopeless, waitsForRoomMs: 60_000 }));
         }),
       );
       expect(
@@ -1497,6 +1505,8 @@ describe("compute session analytics", () => {
         ["scient.operation.completed", undefined],
         ["scient.operation.started", true],
         ["scient.operation.failed", true],
+        ["scient.operation.started", undefined],
+        ["scient.operation.failed", undefined],
       ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );

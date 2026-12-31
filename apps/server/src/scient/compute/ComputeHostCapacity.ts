@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { computeCapacityHeld, markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 
 const GIB = 1024 ** 3;
 
@@ -45,6 +45,17 @@ export type ComputeCapacityReclaim = (
   requester: ComputeCapacityRequester,
 ) => Effect.Effect<ComputeCapacityReclaimed>;
 
+/**
+ * Whether a slot could free within the wait: work that ends by itself, or an idle session that may
+ * be closed by then. Consoles and notebooks wait for a person, so they are not waited for.
+ */
+export function roomMayCome(error: unknown, withinMs: number): boolean {
+  if (withinMs <= 0) return false;
+  const held = computeCapacityHeld(error);
+  if (held === undefined || held.working > 0) return true;
+  return held.roomInMs !== null && held.roomInMs <= withinMs;
+}
+
 /** Open sessions with nothing to do that keep their slots; every other slot is at work. */
 export interface ComputeCapacityHeld {
   /** Agent sessions and script tabs, which give way in time. */
@@ -60,9 +71,8 @@ const recentlyUsed = (roomInMs: number) => {
 };
 
 /** What holds the slots, for an agent, which cannot see the user's own sessions. */
-const holders = (limit: number, { idle, kept }: ComputeCapacityHeld) => {
-  const working = Math.max(0, limit - idle - kept);
-  return [
+const holders = (working: number, { idle, kept }: ComputeCapacityHeld) =>
+  [
     working === 0 ? [] : [`${working} at work`],
     idle === 0 ? [] : [`${idle} idle`],
     kept === 0
@@ -71,7 +81,6 @@ const holders = (limit: number, { idle, kept }: ComputeCapacityHeld) => {
   ]
     .flat()
     .join(", ");
-};
 
 /**
  * A small host admission counter shared by session and native batch execution.
@@ -112,25 +121,28 @@ export const layer = Layer.effect(
     let reclaim: ComputeCapacityReclaim = () => Effect.succeed({ ended: false, roomInMs: null });
     let countHeld: Effect.Effect<ComputeCapacityHeld> = Effect.succeed({ idle: 0, kept: 0 });
     const full = Effect.fnUntraced(function* (
-      requester: ComputeCapacityRequester,
+      { requester = "person", oneRun = false }: ComputeCapacityRequest,
       roomInMs: number | null,
     ) {
       const held = yield* countHeld;
-      const onlyKept = held.kept >= limit;
+      // The extra slot, which only another clean run can hold, is at work beside the limit.
+      const working =
+        Math.max(0, limit - held.idle - held.kept) + (oneRun && oneRunLease !== null ? 1 : 0);
+      const onlyKept = working === 0 && held.idle === 0;
       const advice =
         roomInMs !== null
           ? recentlyUsed(roomInMs)
           : requester === "agent" && onlyKept
             ? "Scient does not close a Console or notebook by itself. Ask the user to stop one they no longer need."
             : "Stop unused work and try again.";
-      const by = requester === "agent" ? ` (${holders(limit, held)})` : "";
+      const by = requester === "agent" ? ` (${holders(working, held)})` : "";
       return yield* markComputeFailure(
         new ComputeOperationError({
           operation: "start",
           reason: "capacity-reached",
           message: `This host has ${limit} active or starting compute sessions, tests, or batch runs${by}. ${advice}`,
         }),
-        { capacity: { limit, ...held, roomInMs } },
+        { capacity: { limit, working, ...held, roomInMs } },
       );
     });
     const take = Effect.suspend(() => {
@@ -154,16 +166,15 @@ export const layer = Layer.effect(
       );
     });
     return ComputeHostCapacity.of({
-      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* ({
-        requester = "person",
-        oneRun = false,
-      }: ComputeCapacityRequest = {}) {
+      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* (
+        request: ComputeCapacityRequest = {},
+      ) {
         const free = yield* take;
         if (free !== null) return free;
-        if (oneRun) return (yield* takeOneRun) ?? (yield* full(requester, null));
-        const room = yield* Effect.suspend(() => reclaim(requester));
-        if (!room.ended) return yield* full(requester, room.roomInMs);
-        return (yield* take) ?? (yield* full(requester, null));
+        if (request.oneRun) return (yield* takeOneRun) ?? (yield* full(request, null));
+        const room = yield* Effect.suspend(() => reclaim(request.requester ?? "person"));
+        if (!room.ended) return yield* full(request, room.roomInMs);
+        return (yield* take) ?? (yield* full(request, null));
       }),
       setReclaim: Effect.fn("ComputeHostCapacity.setReclaim")(function* (next, held) {
         yield* Effect.sync(() => {

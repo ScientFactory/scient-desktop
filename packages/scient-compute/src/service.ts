@@ -87,8 +87,11 @@ export const ComputeStartSessionInput = Schema.Struct({
   label: Label,
   owner: Schema.optional(ComputeSessionOwner),
   requester: Schema.optional(ComputeRequester),
-  /** The caller asks again when the host is full, so a refusal is not yet this start's outcome. */
-  waitsForRoom: Schema.optional(Schema.Boolean),
+  /**
+   * How long the caller would still wait for a slot. When one could free in that time it asks
+   * again, so a refusal by a full host is not yet this start's outcome.
+   */
+  waitsForRoomMs: Schema.optional(Schema.Number),
   workingDirectory: ShortText,
   configuredExecutable: Schema.NullOr(ShortText),
   /** An explicit per-session choice, distinct from the environment's default preference. */

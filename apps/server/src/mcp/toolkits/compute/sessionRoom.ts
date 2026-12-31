@@ -1,47 +1,43 @@
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 
-import { computeCapacityHeld } from "../../../telemetry/ComputeFailures.ts";
+import { roomMayCome } from "../../../scient/compute/ComputeHostCapacity.ts";
 
-const ROOM_CHECK = Duration.seconds(1);
+const ROOM_CHECK_MS = 1_000;
 
 export const isFull = (error: { readonly reason: string }) => error.reason === "capacity-reached";
 
 /**
- * Whether a slot could free within the wait: work that ends by itself, or an idle session that may
- * be closed by then. Consoles and notebooks wait for a person, so they are not waited for.
+ * How long one call may still wait. Waiting for a slot spends it, whatever the call retries, so
+ * its run gets what is left and the call never takes longer than it was asked to.
  */
-function roomMayCome(error: unknown, withinMs: number): boolean {
-  const held = computeCapacityHeld(error);
-  if (held === undefined) return true;
-  if (held.limit > held.idle + held.kept) return true;
-  return held.roomInMs !== null && held.roomInMs <= withinMs;
+export interface CallWait {
+  leftMs: number;
 }
+export const callWait = (waitSeconds: number): CallWait => ({ leftMs: waitSeconds * 1_000 });
 
 /**
- * Starts a session for a snippet, asking again while the host is full and room may still come.
- * `start` is told whether a refusal would be waited out; the last one is the start's outcome.
+ * Starts a session, asking again while the host is full and room may still come. `start` hears how
+ * long its caller would still wait: a refusal it would wait out is not the start's outcome. Each
+ * attempt stands alone, so a lock it takes is free in between.
  */
 export const startWhenRoom = Effect.fn("ScientComputeToolkit.startWhenRoom")(function* <
   A,
   E extends { readonly reason: string },
   R,
->(start: (waitsForRoom: boolean) => Effect.Effect<A, E, R>, waitMs: number) {
-  const began = yield* Clock.currentTimeMillis;
-  const attempt = start(true).pipe(
-    Effect.map((session) => ({ session })),
-    Effect.catchIf(isFull, (error) => Effect.succeed({ error })),
-  );
-  let waitedMs = 0;
-  while (waitedMs < waitMs) {
-    const tried = yield* attempt;
-    if ("session" in tried) return { session: tried.session, waitedMs };
-    if (!roomMayCome(tried.error, waitMs - waitedMs)) break;
-    yield* Effect.sleep(ROOM_CHECK);
-    waitedMs = (yield* Clock.currentTimeMillis) - began;
+>(start: (waitsForRoomMs: number) => Effect.Effect<A, E, R>, wait: CallWait) {
+  for (;;) {
+    const began = yield* Clock.currentTimeMillis;
+    const tried = yield* start(wait.leftMs).pipe(
+      Effect.map((started) => ({ started })),
+      Effect.catchIf(isFull, (error) => Effect.succeed({ error })),
+    );
+    if ("started" in tried) return tried.started;
+    if (!roomMayCome(tried.error, wait.leftMs)) return yield* Effect.fail(tried.error);
+    const asking = (yield* Clock.currentTimeMillis) - began;
+    yield* Effect.sleep(Math.max(0, Math.min(ROOM_CHECK_MS, wait.leftMs - asking)));
+    wait.leftMs = Math.max(0, wait.leftMs - ((yield* Clock.currentTimeMillis) - began));
   }
-  return { session: yield* start(false), waitedMs };
 });
 
 /** A snippet's way on when no slot frees: a clean run has one of its own on a full host. */
