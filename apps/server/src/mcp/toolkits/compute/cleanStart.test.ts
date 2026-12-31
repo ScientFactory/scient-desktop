@@ -13,6 +13,8 @@ import type {
   ComputeSessionRecord,
 } from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
@@ -24,6 +26,7 @@ import {
   ToolFailureNote,
   type ToolFailureFacts,
 } from "../../../telemetry/ScientMcpAnalytics.ts";
+import { markComputeFailure } from "../../../telemetry/ComputeFailures.ts";
 import { isUnlistedScientTool } from "../../ScientMcpProtocol.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import {
@@ -112,7 +115,7 @@ const fakeGateway = (live: ComputeSessionRecord | null = null) => {
       ),
     startSession: (input: {
       readonly sessionId: string;
-      readonly waitsForRoom?: boolean;
+      readonly waitsForRoomMs?: number;
       readonly runOnce: { readonly executionId: string };
     }) =>
       Effect.sync(() => {
@@ -318,18 +321,21 @@ const noRoom = {
 it.live("waits for room instead of failing while another clean run ends", () =>
   Effect.gen(function* () {
     const { gateway, calls } = fakeGateway();
-    const waits: Array<boolean | undefined> = [];
+    const waits: Array<number | undefined> = [];
     const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }), {
       ...gateway,
       startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
         Effect.suspend(() =>
-          waits.push(input.waitsForRoom) === 1 ? Effect.fail(noRoom) : gateway.startSession(input),
+          waits.push(input.waitsForRoomMs) === 1
+            ? Effect.fail(noRoom)
+            : gateway.startSession(input),
         ),
     });
     expect(result._tag).toBe("Success");
     expect(calls.started).toHaveLength(1);
     // Refusals while it waits are not the run's outcome, so telemetry must be told it waits.
-    expect(waits).toEqual([true, true]);
+    expect(waits).toEqual([5_000, expect.any(Number)]);
+    expect(waits[1]).toBeGreaterThan(0);
   }),
 );
 
@@ -337,12 +343,12 @@ it.live("waits for room instead of failing while another clean run ends", () =>
 it.live("keeps why a full host refused, through the real handlers", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const waits: Array<boolean | undefined> = [];
+    const waits: Array<number | undefined> = [];
     const full = {
       ...gateway,
       startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
         Effect.suspend(() => {
-          waits.push(input.waitsForRoom);
+          waits.push(input.waitsForRoomMs);
           return Effect.fail(noRoom);
         }),
       ownedSessions: () => Effect.succeed([]),
@@ -363,8 +369,82 @@ it.live("keeps why a full host refused, through the real handlers", () =>
         failureOwner: "scient",
       });
     }
-    // The clean run's last attempt says it no longer waits, so its refusal is counted once.
-    expect(waits.slice(-2)).toEqual([undefined, undefined]);
+    // Neither waits, so each refusal is counted, once.
+    expect(waits).toEqual([0, 0]);
+  }),
+);
+
+it.live("a snippet waits for a slot within its own wait, and else points to a script", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const started: Array<Parameters<typeof gateway.startSession>[0]> = [];
+    const refusing = (refusals: number) => ({
+      ...gateway,
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() =>
+          started.push(input) <= refusals
+            ? Effect.fail(noRoom)
+            : Effect.succeed(sessionRecord(input.sessionId)),
+        ),
+      ownedSessions: () => Effect.succeed([]),
+    });
+    yield* inProject(runScientCompute({ code: "print(1)", waitSeconds: 5 }), refusing(1));
+    expect(started).toHaveLength(2);
+    // One session asks twice; two ids would count its refusal as a start of its own.
+    expect(new Set(started.map((input) => input.sessionId)).size).toBe(1);
+
+    const refused = yield* inProject(
+      runScientCompute({ code: "print(1)", waitSeconds: 0 }),
+      refusing(Number.MAX_SAFE_INTEGER),
+    );
+    expect(refused._tag === "Failure" && refused.failure.message).toMatch(
+      /^It is full\. Or save this code as a script and run it with scient_compute_run_file/u,
+    );
+  }),
+);
+
+// regression: a waiting snippet held the chat's lock, so a call that would not wait waited too.
+it.live("a waiting snippet does not hold up the chat's next call", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const full = {
+      ...gateway,
+      startSession: () => Effect.fail(noRoom),
+      ownedSessions: () => Effect.succeed([]),
+    };
+    const waiting = yield* inProject(
+      runScientCompute({ code: "print(1)", waitSeconds: 1_800 }),
+      full,
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    const next = yield* inProject(
+      runScientCompute({ code: "print(2)", waitSeconds: 0 }),
+      full,
+    ).pipe(Effect.timeoutOption("5 seconds"));
+    expect(Option.getOrThrow(next)._tag).toBe("Failure");
+    yield* Fiber.interrupt(waiting);
+  }),
+);
+
+// regression: a refused script rebuilt its failure from the message and lost the counts.
+it.live("a refused script reports what held the slots", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const capacity = { limit: 2, working: 1, idle: 0, kept: 2, roomInMs: null };
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
+      ...gateway,
+      startSession: () =>
+        Effect.fail(markComputeFailure({ ...noRoom }, { step: "admission", capacity })),
+    });
+    const facts: ToolFailureFacts = {};
+    if (result._tag === "Failure")
+      yield* noteToolFailure(result.failure).pipe(Effect.provideService(ToolFailureNote, facts));
+    expect(scientToolOutcome({ content: [], isError: true }, facts)).toMatchObject({
+      failureClass: "compute_capacity_reached",
+      failureStep: "admission",
+      capacityLimit: 2,
+      capacityIdle: 0,
+      capacityKept: 2,
+    });
   }),
 );
 

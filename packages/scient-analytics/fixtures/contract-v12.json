@@ -3387,6 +3387,10 @@
         "language": "python",
         "lifetime": "session",
         "sessionKind": "agent",
+        "failureStep": "admission",
+        "capacityLimit": 2,
+        "capacityIdle": 0,
+        "capacityKept": 1,
         "appVersion": "0.6.8",
         "buildChannel": "stable",
         "contractRevision": "12"

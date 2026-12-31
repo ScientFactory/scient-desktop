@@ -1481,6 +1481,10 @@ optional, and a field that is not known is left out rather than guessed.
   `project`) and `runtimesFound` how many there were. When a check refused the runtime that should
   have run, `runtimeSource`, `runtimeOrigin` and `runtimeVersion` describe that one, on the failed
   `compute-session` too, which up to 0.6.45 said `unresolved`.
+- **What filled the host:** a start refused with `capacity-reached` has `capacityLimit` (its slots),
+  `capacityIdle` (idle agent and script sessions not closed for it) and `capacityKept` (idle Consoles
+  and notebooks, which only a person closes), on the failed `compute-session` too. The rest were at
+  work. Added after 0.6.45 with a limit that rounds memory up, so compare limits by version.
 - **What it asked for:** `language`, `entry` (`console`, `file`, `cell`, `run-file`), `sessionKind`
   and `sessionUse` (`reused`, `started`, `named` by the agent, or `fresh`).
 - **Retry and recovery:** `priorFailures` is how many calls of the same tool failed in this turn

@@ -536,12 +536,17 @@ function computeOperationProperties(input: Readonly<Record<string, unknown>>) {
   };
 }
 
-/** Why a runtime could not be used, how it was chosen and how many there were to choose from. */
+/** Why a start failed: its runtime, how it was chosen from how many, or what filled the host. */
 function computeStartProperties(input: Readonly<Record<string, unknown>>) {
   return {
     ...optionalClosed(input, "runtimeProblem", COMPUTE_RUNTIME_PROBLEMS),
     ...optionalClosed(input, "runtimeChoice", COMPUTE_RUNTIME_CHOICES),
-    ...optionalProperties(input, { runtimesFound: "count" }),
+    ...optionalProperties(input, {
+      runtimesFound: "count",
+      capacityLimit: "count",
+      capacityIdle: "count",
+      capacityKept: "count",
+    }),
   };
 }
 

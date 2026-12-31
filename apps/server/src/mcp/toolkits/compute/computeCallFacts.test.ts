@@ -390,7 +390,7 @@ describe("what an agent's Compute call reports", () => {
     Effect.gen(function* () {
       let looked = 0;
       const sent = yield* reported(
-        runScientCompute({ code: "1" }),
+        runScientCompute({ code: "1", waitSeconds: 0 }),
         gateway({
           ownedSessions: () => Effect.succeed((looked += 1) === 1 ? [session({ runtime })] : []),
           submitExecution: () => Effect.fail(failure("session-not-running")),

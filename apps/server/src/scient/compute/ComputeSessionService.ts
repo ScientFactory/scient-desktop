@@ -1550,7 +1550,9 @@ const make = Effect.gen(function* () {
       actor: input.requester === "agent" ? "agent" : "user",
       lifetime: fresh ? "fresh" : "session",
       failure: computeStartFailure(error),
-      waiting: input.waitsForRoom === true && error.reason === "capacity-reached",
+      waiting:
+        error.reason === "capacity-reached" &&
+        ComputeHostCapacity.roomMayCome(error, input.waitsForRoomMs ?? 0),
     });
   });
 
@@ -4764,6 +4766,11 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** An agent's session or a script tab; a Console or a notebook holds work built by hand. */
+  const givesWay = (owner: ComputeSessionRecord["owner"]) =>
+    owner?._tag === "agent" ||
+    (owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb"));
+
   /**
    * Ends the agent session idle longest, or else the script tab idle longest; never a Console or a
    * notebook. A person may take any idle agent session; an agent leaves one used in the last few
@@ -4787,8 +4794,7 @@ const make = Effect.gen(function* () {
             : AGENT_SESSION_IN_USE_MS - (now - Date.parse(record.lastActivityAt));
         if (wait <= 0) agents.push({ live, record });
         else roomInMs = Math.min(roomInMs ?? wait, wait);
-      } else if (owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb"))
-        scripts.push({ live, record });
+      } else if (givesWay(owner)) scripts.push({ live, record });
     }
     const longestIdleFirst = (left: (typeof agents)[number], right: (typeof agents)[number]) =>
       left.record.lastActivityAt.localeCompare(right.record.lastActivityAt);
@@ -4812,7 +4818,19 @@ const make = Effect.gen(function* () {
     }
     return { ended: false as const, roomInMs };
   });
-  yield* hostCapacity.setReclaim(reclaimIdleSession);
+  /** The open sessions that are idle: those that give way in time, and those only a person closes. */
+  const heldIdle = Effect.gen(function* () {
+    let idle = 0;
+    let kept = 0;
+    for (const live of (yield* Ref.get(sessionsRef)).values()) {
+      const record = yield* isIdle(live);
+      if (record === null) continue;
+      if (givesWay(record.owner)) idle += 1;
+      else kept += 1;
+    }
+    return { idle, kept };
+  });
+  yield* hostCapacity.setReclaim(reclaimIdleSession, heldIdle);
 
   if (idleTimeoutMs !== null) {
     // A pass every quarter of the timeout keeps the check cheap and bounds how
