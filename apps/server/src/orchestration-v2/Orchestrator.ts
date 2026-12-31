@@ -17950,10 +17950,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
-    // SCIENT-FORK:START — a provider-thread update also selects that provider.
-    const activeId = input.projection.thread.activeProviderThreadId;
-    let restoreSelection = false;
-    // SCIENT-FORK:END
     for (const providerThread of input.projection.providerThreads) {
       const roster = providerThread.pendingBackgroundTasks ?? [];
       if (roster.length === 0) continue;
@@ -17970,6 +17966,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* emitEvent({
         type: "provider-thread.updated",
         threadId: input.command.threadId,
+        // SCIENT-FORK:START — clearing another provider's roster must not select it.
+        ...(providerThread.id !== input.projection.thread.activeProviderThreadId
+          ? { cleanup: true as const }
+          : {}),
+        // SCIENT-FORK:END
         driver: providerThread.driver,
         providerInstanceId: providerThread.providerInstanceId,
         occurredAt: input.now,
@@ -17985,24 +17986,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: input.now,
         },
       });
-      // SCIENT-FORK: only the final roster update for this thread determines selection.
-      if (providerThread.appThreadId === input.command.threadId)
-        restoreSelection = providerThread.id !== activeId;
     }
-    // SCIENT-FORK:START — selection only. EventSink resolves the provider row at commit.
-    if (restoreSelection && activeId !== null) {
-      const active = input.projection.providerThreads.find((owner) => owner.id === activeId);
-      if (active !== undefined) {
-        yield* emitEvent({
-          type: "provider-thread.updated",
-          threadId: input.command.threadId,
-          cleanup: true,
-          occurredAt: input.now,
-          payload: active,
-        });
-      }
-    }
-    // SCIENT-FORK:END
   });
 
   const runInterruptReason = Effect.fnUntraced(function* (

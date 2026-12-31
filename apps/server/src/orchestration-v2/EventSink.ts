@@ -42,7 +42,6 @@ const isProviderTextSnapshotError = Schema.is(ProviderTextSnapshotError);
 // SCIENT-FORK:END
 import {
   CommandId,
-  EventId, // SCIENT-FORK
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -1059,47 +1058,33 @@ const layerBase: Layer.Layer<
       return result === undefined ? [] : [result];
     }, Effect.uninterruptible);
 
-    // SCIENT-FORK:START — every provider-thread update selects its provider. A late update from an
-    // earlier provider must not take the selection from a newer run on another one, or from the
-    // same run after a restart moved it there.
+    // SCIENT-FORK:START — a late session report still updates its own row. Mark it
+    // as cleanup if a newer run (or a restart of the same run) selected another provider.
     const keepNewerRunSelected = Effect.fnUntraced(function* (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      events: OrchestrationV2DomainEvent[],
     ) {
-      const update = events.findLast(
-        (event) =>
-          event.type === "provider-thread.updated" && event.payload.appThreadId === event.threadId,
-      );
-      if (update?.type !== "provider-thread.updated") return [];
-      const { threadId } = update;
-      const [newer] = yield* sql<{ readonly provider_thread_id: string }>`
-        SELECT r.provider_thread_id
-        FROM orchestration_v2_projection_provider_threads p
-        JOIN orchestration_v2_projection_threads t
-          ON t.thread_id = ${threadId}
-         AND t.active_provider_thread_id != p.provider_thread_id
-        JOIN orchestration_v2_projection_runs r
-          ON r.thread_id = t.thread_id
-         AND r.provider_thread_id = t.active_provider_thread_id
-         AND r.ordinal >= p.last_run_ordinal
-        WHERE p.provider_thread_id = ${update.payload.id}
-        LIMIT 1
-      `;
-      if (newer === undefined) return [];
-      const { providerThreads } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerThreads"],
-        { providerThreadIds: [ProviderThreadId.make(newer.provider_thread_id)] },
-      );
-      return providerThreads
-        .filter((selected) => selected.appThreadId === threadId)
-        .map((selected): OrchestrationV2DomainEvent => ({
-          id: EventId.make(`${update.id}:keep-selection`),
-          type: "provider-thread.updated",
-          threadId,
-          cleanup: true,
-          occurredAt: update.occurredAt,
-          payload: selected,
-        }));
+      for (const [index, event] of events.entries()) {
+        if (
+          event.type !== "provider-thread.updated" ||
+          event.cleanup ||
+          event.payload.appThreadId !== event.threadId
+        )
+          continue;
+        const [newer] = yield* sql`
+          SELECT 1
+          FROM orchestration_v2_projection_provider_threads p
+          JOIN orchestration_v2_projection_threads t
+            ON t.thread_id = ${event.threadId}
+           AND t.active_provider_thread_id != p.provider_thread_id
+          JOIN orchestration_v2_projection_runs r
+            ON r.thread_id = t.thread_id
+           AND r.provider_thread_id = t.active_provider_thread_id
+           AND r.ordinal >= p.last_run_ordinal
+          WHERE p.provider_thread_id = ${event.payload.id}
+          LIMIT 1
+        `;
+        if (newer !== undefined) events[index] = { ...event, cleanup: true };
+      }
     });
     // SCIENT-FORK:END
 
@@ -1257,13 +1242,11 @@ const layerBase: Layer.Layer<
             input.keepStoredContextUsage,
           );
           // SCIENT-FORK:START
-          const reselection = input.keepNewerRunSelected
-            ? yield* keepNewerRunSelected(normalized)
-            : [];
+          if (input.keepNewerRunSelected) yield* keepNewerRunSelected(normalized);
           // SCIENT-FORK:END
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-            events: [...normalized, ...reselection], // SCIENT-FORK
+            events: normalized,
           });
           if (committed.length > 0 && input.replaceProviderSessionSequences?.length) {
             const minSeq = Math.min(...committed.map((stored) => stored.sequence));
@@ -1604,11 +1587,11 @@ const layerBase: Layer.Layer<
               ? yield* guardRequestCancellations(events)
               : events,
           );
-          const reselection = yield* keepNewerRunSelected(normalized);
+          yield* keepNewerRunSelected(normalized);
           // SCIENT-FORK:END
           const storedEvents = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-            events: [...normalized, ...reselection], // SCIENT-FORK
+            events: normalized,
           });
           const outcomes = yield* applyStoredEvents(storedEvents);
           return { committed: true as const, storedEvents, outcomes };
@@ -1776,18 +1759,6 @@ const layerBase: Layer.Layer<
       );
     // SCIENT-FORK:END
 
-    // SCIENT-FORK:START — Stop may be nested in a guest command or a queued send.
-    // Recovery also writes cleanup events, but its provider changes must be applied.
-    const stopCommands = new Set([
-      "thread.background-work.settle",
-      "thread.stop",
-      "run.interrupt",
-      "thread.room.guest-dispatch",
-      "message.dispatch",
-      "queued-message.promote-to-steer",
-    ]);
-    // SCIENT-FORK:END
-
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1899,38 +1870,6 @@ const layerBase: Layer.Layer<
               ? events
               : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
-          // SCIENT-FORK:START — Stop's cleanup reselects a provider. Keep this batch's
-          // last edit or the row an adapter updated while Stop probed another session.
-          if (stopCommands.has(input.commandType)) {
-            for (let index = normalized.length - 1; index >= 0; index--) {
-              const event = normalized[index]!;
-              if (
-                event.type !== "provider-thread.updated" ||
-                event.cleanup !== true ||
-                event.payload.appThreadId !== input.threadId ||
-                event.threadId !== input.threadId
-              )
-                continue;
-              const id = event.payload.id;
-              const previous = normalized.findLast(
-                (entry, at) =>
-                  at < index && entry.type === "provider-thread.updated" && entry.payload.id === id,
-              );
-              const current =
-                previous?.type === "provider-thread.updated"
-                  ? previous.payload
-                  : (yield* projectionStore.getThreadRecords(event.threadId, ["providerThreads"], {
-                      providerThreadIds: [id],
-                    })).providerThreads[0];
-              if (current?.id === id && current.appThreadId === input.threadId) {
-                normalized[index] = { ...event, payload: current };
-              } else {
-                // Never recreate a row that no longer belongs to this thread.
-                normalized.splice(index, 1);
-              }
-            }
-          }
-          // SCIENT-FORK:END
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
