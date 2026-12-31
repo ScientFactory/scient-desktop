@@ -18,6 +18,7 @@ import type {
   PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Cause from "effect/Cause"; // SCIENT-FORK
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -3804,7 +3805,10 @@ it.live("a desktop tab's first snapshot lists what its page logged and requested
       const profileChanges = yield* Queue.unbounded<void>();
       yield* Effect.acquireRelease(
         Effect.sync(() =>
-          NodeFS.watch(profile, () => void Queue.offerUnsafe(profileChanges, undefined)),
+          NodeFS.watch(profile, () => void Queue.offerUnsafe(profileChanges, undefined)).on(
+            "error",
+            (error) => void Queue.failCauseUnsafe(profileChanges, Cause.die(error)),
+          ),
         ),
         (watcher) => Effect.sync(() => watcher.close()),
       );
