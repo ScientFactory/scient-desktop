@@ -74,6 +74,10 @@ export interface ComputeFailureMark {
   readonly runtimesFound?: number;
   /** The runtime that should have run. */
   readonly runtime?: FailedRuntime;
+  /** The language that was to run, for what the caller is told; no event reads it from here. */
+  readonly languageId?: string;
+  /** Whether Scient's own runtime was among those found; for the caller too, never sent. */
+  readonly managedFound?: boolean;
 }
 
 const marked = new WeakMap<object, ComputeFailureMark>();
@@ -340,6 +344,10 @@ export interface ComputeToolFailure {
   readonly facts?: Omit<ComputeStartFacts, "failureStep"> & {
     readonly failureStep?: ComputeStartStep | "submit";
   } & Partial<Pick<FailureAttribution, "failureCategory">>;
+  /** The language a failed start was for, so its caller can be told what helps. Never sent. */
+  readonly languageId?: string;
+  /** Whether Scient's own runtime was found, so installing it again would not help. Never sent. */
+  readonly managedFound?: boolean;
 }
 
 /**
@@ -357,14 +365,17 @@ export function computeToolFailure(error: unknown): ComputeToolFailure | undefin
     install.failure === undefined
       ? failedComputeStart(error)
       : packageInstallAttribution(install.failure, install.managed);
+  const mark = computeFailureMark(error);
   return {
     failureClass,
+    ...(mark?.languageId === undefined ? {} : { languageId: mark.languageId }),
+    ...(mark?.managedFound === undefined ? {} : { managedFound: mark.managedFound }),
     failureOwner: known?.failureOwner ?? COMPUTE_TOOL_CLASS_OWNERS[failureClass]!,
     ...(known === undefined
       ? {}
       : {
           facts: {
-            ...startFacts(computeFailureMark(error)),
+            ...startFacts(mark),
             failureCategory: known.failureCategory,
           },
         }),

@@ -18,6 +18,8 @@ import * as Stream from "effect/Stream";
 import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
+import { computeToolFailure, markComputeFailure } from "../../../telemetry/ComputeFailures.ts";
+import { unstartedFreshRun } from "../../../telemetry/NotebookRunAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { readScientNotebook, runScientNotebook } from "./notebookHandlers.ts";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
@@ -672,5 +674,35 @@ it.effect("an empty image takes no image place", () => {
     expect(imagesOf(result)).toEqual(
       Array.from({ length: 6 }, () => ({ mediaType: "image/png", data: PNG })),
     );
+  });
+});
+
+// regression: a fresh run that found no Python after its call returned gave no way forward.
+it.effect("says how to add a Python when a fresh run ended after its call stopped waiting", () => {
+  const start = computeToolFailure(
+    markComputeFailure(
+      { _tag: "ComputeOperationError", operation: "start", reason: "runtime-missing" },
+      { languageId: "python", step: "discovery", runtimeChoice: "automatic" },
+    ),
+  )!;
+  const outcome = unstartedFreshRun(start, "The notebook stopped.");
+  const gateway = {
+    readNotebook: () =>
+      Effect.succeed({ revision: "r1", language: "python", cells: [codeCell("c1")] }),
+    runNotebookFresh: () => Effect.succeed({ runId: "run" }),
+    waitNotebookFresh: () => Effect.never,
+    notebookFreshStatus: () => Effect.succeed({ runId: "run", outcome }),
+  };
+  const advice = { message: expect.stringContaining("scient_compute_setup") };
+  return Effect.gen(function* () {
+    expect(
+      yield* scoped(gateway, readScientNotebook({ path: PATH, includeFreshRun: true })),
+    ).toMatchObject({ freshRun: { outcome: advice } });
+    // It ended between the wait and the read of its status.
+    const run = yield* scoped(
+      { ...gateway, waitNotebookFresh: () => Effect.succeed(undefined) },
+      runScientNotebook({ path: PATH, fresh: true }),
+    );
+    expect(run).toMatchObject({ freshRun: { outcome: advice }, publication: advice });
   });
 });

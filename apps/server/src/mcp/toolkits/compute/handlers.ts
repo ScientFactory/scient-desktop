@@ -58,6 +58,7 @@ import {
 } from "./agentProjectPath.ts";
 import { inventorySummary } from "./inventorySummary.ts";
 import { missingModuleInText, missingPackage } from "./missingPackage.ts";
+import { pythonSetupAdvice, withPythonSetupAdvice } from "./pythonSetup.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
   materializeScientDataView,
@@ -440,6 +441,20 @@ const noteRun = Effect.fn("ScientComputeToolkit.noteRun")(function* (
   yield* noteToolFailureClass(refusal.failureClass, refusal.failureOwner);
 });
 
+/** What a finished run without output says: why it never ran, when its session did not start. */
+const neverRan = (
+  session: ComputeSessionRecord,
+  result: NonNullable<ComputeExecutionRecord["result"]>,
+) => {
+  const known = result.startedAt === null ? failedStartOf(session.sessionId) : undefined;
+  return known === undefined
+    ? "(no output)"
+    : withPythonSetupAdvice(
+        `This code did not run: ${session.lostReason ?? "its runtime did not start."}`,
+        known,
+      );
+};
+
 /** Reads a run back as text plus figure images the model can look at. */
 const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   scope: AgentScope,
@@ -491,7 +506,7 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
     output: finished
       ? transcript.text.length > 0
         ? transcript.text
-        : "(no output)"
+        : neverRan(session, result)
       : `${transcript.text.length > 0 ? `${transcript.text}\n` : ""}${stillRunning(session.sessionId, executionId)}`,
     figures: transcript.figures.length,
     ...(execution.request.parameters === undefined
@@ -523,7 +538,10 @@ const describeUnstartedRun = Effect.fn("ScientComputeToolkit.describeUnstartedRu
     return yield* withFailureClass(
       toolError(
         "compute-failed",
-        session.lostReason ?? "The runtime stopped before the script ran.",
+        withPythonSetupAdvice(
+          session.lostReason ?? "The runtime stopped before the script ran.",
+          known,
+        ),
       ),
       known?.failureClass ?? "compute_session_ended",
       known?.failureOwner ?? (session.status === "stopped" ? "cancelled" : "unknown"),
@@ -1487,12 +1505,15 @@ const packageSession = Effect.fn("ScientComputeToolkit.packageSession")(function
   }
   if (chosenRuntime(session) === null && session.status !== "starting") {
     const known = failedStartOf(session.sessionId);
+    const advice =
+      pythonSetupAdvice(known) ??
+      "Call scient_compute_inventory to see the Pythons Scient can use.";
     return yield* withFailureClass(
       toolError(
         "compute-failed",
         `Session '${session.sessionId}' could not start a Python${
-          session.lostReason === null ? "" : `: ${session.lostReason}`
-        }. Call scient_compute_inventory to see the Pythons Scient can use.`,
+          session.lostReason === null ? "." : `: ${session.lostReason}`
+        } ${advice}`,
       ),
       known?.failureClass ?? "compute_session_ended",
       known?.failureOwner ?? "unknown",

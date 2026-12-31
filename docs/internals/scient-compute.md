@@ -80,6 +80,10 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
     it for the reviewed names in `@t3tools/shared/pythonPackages`; agents use `scient_compute_setup`
     with `package`, and a run that stops on `ModuleNotFoundError` returns `missing` (module, package
     name when known, the Python that ran, and that call).
+- **No Python for an agent.** When Automatic finds no Python that can run, the agent's error names
+  `scient_compute_setup` and the rerun (`mcp/toolkits/compute/pythonSetup.ts`). It stays silent when
+  setup would not change what runs: a person or the project chose the Python, or Scient's own is
+  installed and needs a repair.
 - **Shell and Compute.** A `pip install` in the agent's shell reaches whichever `pip` is first on
   its PATH, which need not be the Python a session runs; Compute does not adopt it. A run's
   `missing` names the exact interpreter so an agent can tell, and `scient_compute_setup` is the one

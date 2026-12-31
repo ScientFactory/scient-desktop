@@ -540,7 +540,7 @@ interface LiveComputeSession {
   /** Whose failure an unsuccessful start was, for the session's telemetry and its run's. */
   startFailure?: ComputeStartFailure;
   /** How a start decided its runtime, for the telemetry of its failure. */
-  startChoice?: Pick<ComputeFailureMark, "runtimeChoice" | "runtimesFound">;
+  startChoice?: Pick<ComputeFailureMark, "runtimeChoice" | "runtimesFound" | "managedFound">;
   /** What telemetry says about the end beyond the record; none of it changes the session. */
   readonly ending: { finished?: true; appQuit?: true; idleMs?: number };
   packageEvidence?: ComputeRuntimePackageEvidence;
@@ -2717,6 +2717,7 @@ const make = Effect.gen(function* () {
     cause?: unknown,
   ) =>
     markComputeFailure(computeError("start", reason, message, cause), {
+      languageId: live.startRequest.languageId,
       managed: live.chosenRuntime?.source === "managed",
       ...(live.chosenRuntime === undefined ? {} : { runtime: live.chosenRuntime }),
       ...live.startChoice,
@@ -3393,7 +3394,10 @@ const make = Effect.gen(function* () {
           startError(live, SEARCH_FAILED, "runtime-missing", cause.message, cause),
         ),
       );
-    live.startChoice = { runtimesFound: profiles.length };
+    live.startChoice = {
+      runtimesFound: profiles.length,
+      managedFound: profiles.some((profile) => profile.source === "managed"),
+    };
     const verifyCandidate = (profile: ComputeRuntimeProfile) =>
       binding.adapter.verify({ profile, cwd: projectRoot, environment }).pipe(
         Effect.map((verification) => ({ profile, verification })),

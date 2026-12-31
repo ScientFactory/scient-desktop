@@ -36,6 +36,7 @@ import {
   replacedSessionNotice,
   restartedSessionNotice,
 } from "./sessionNotice.ts";
+import { withPythonSetupAdvice } from "./pythonSetup.ts";
 import { ScientComputeToolError } from "./tools.ts";
 
 const LANGUAGE_ALIASES: Readonly<Record<string, string>> = { py: "python", jl: "julia" };
@@ -66,15 +67,16 @@ const isToolError = Schema.is(ScientComputeToolError);
  * Any failure as this toolkit's own; one that already is keeps its code and class. A compute
  * failure keeps its typed reason as a closed class with its owner, so the tool's outcome says why
  * without reading its message. One of no known kind says that, so it differs from the missing
- * class of an older version.
+ * class of an older version. When no Python on this computer can run the code, it also says how to
+ * add one.
  */
 export const computeFailed = (error: {
   readonly message: string;
   readonly cause?: unknown;
 }): ScientComputeToolError => {
   if (isToolError(error)) return error;
-  const failure = toolError("compute-failed", error.message);
   const known = computeToolFailure(error);
+  const failure = toolError("compute-failed", withPythonSetupAdvice(error.message, known));
   return known === undefined
     ? withFailureClass(failure, UNCLASSIFIED_COMPUTE_FAILURE, "unknown")
     : withFailureClass(failure, known.failureClass, known.failureOwner, known.facts);

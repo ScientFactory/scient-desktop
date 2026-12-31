@@ -1387,6 +1387,23 @@ describe("compute session analytics", () => {
           runtimesFound: 0,
           runtimeSource: "unresolved",
         });
+        // What the agent's tool reads to say how to add a Python.
+        expect(failedStartOf(SESSION_ID)).toMatchObject({
+          languageId: "python",
+          managedFound: false,
+          facts: { failureStep: "discovery", runtimeChoice: "automatic" },
+        });
+        // Scient's own Python is there and broken, though another one was tried first.
+        const broken = yield* harness({
+          analytics: f.service,
+          runtimeProfiles: [
+            PROFILE,
+            { ...PROFILE, source: "managed", executable: "/managed/python" },
+          ],
+          adapter: { verify: adapterFor("missing-requirement").verify },
+        });
+        yield* broken.use(Effect.flip(start));
+        expect(failedStartOf(SESSION_ID)).toMatchObject({ managedFound: true });
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

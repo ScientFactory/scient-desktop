@@ -21,6 +21,7 @@ import type * as Schema from "effect/Schema";
 import { atComputeStep, noteFreshRun } from "../../../telemetry/ComputeCallFacts.ts";
 import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
 import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
+import { adviseFreshRun } from "./pythonSetup.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
 
@@ -129,7 +130,7 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
       message: "Still running. Its revision appears in scient_results_list once the run finishes.",
     };
   if (outcome.value._tag === "failed")
-    return { status: "failed" as const, message: outcome.value.message };
+    return { status: "failed" as const, message: adviseFreshRun(outcome.value).message };
   if (outcome.value._tag === "completed") {
     const { notebookSaved, notebookMessage, message } = outcome.value;
     const detail = [notebookMessage, message].filter(Boolean).join(" ");
