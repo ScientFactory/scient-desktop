@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
@@ -19,8 +19,6 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-// SCIENT-FORK: A new chat should not reopen the Library.
-import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -86,14 +84,7 @@ export function createScratchProjectActions(input: {
     const project = await openScratchProject(environmentId);
     if (project) {
       return input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id), {
-          // SCIENT-FORK: Keep the Library available on its own draft.
-          freshDraftIf: (draft) =>
-            selectActiveRightPanelSurface(
-              useRightPanelStore.getState().byThreadKey,
-              scopeThreadRef(draft.environmentId, draft.threadId),
-            )?.id === "scient:sources",
-        })
+        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
         .catch((error: unknown) => reportScratchFailure(error));
     }
     return null;
