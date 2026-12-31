@@ -75,7 +75,7 @@ import {
   LogInIcon,
   MoreVertical,
 } from "lucide-react";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react"; // SCIENT-FORK
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -393,6 +393,12 @@ export function ProviderInstanceDetail({
       ? missing
       : null;
   const showsProblem = needsAttention && !awaitingInstall;
+  const revealLaunch =
+    !provider?.installed && (hasCommand || (showsProblem && Boolean(missing?.detail)));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the native disclosure for a new problem without closing it when a probe succeeds.
+  useLayoutEffect(() => {
+    if (revealLaunch && launch.current) launch.current.open = true;
+  }, [revealLaunch]);
   // SCIENT-FORK:END
   const problemDetail = missing?.detail ?? summary.detail;
   const urlAuthAction = provider?.auth.action;
@@ -884,10 +890,7 @@ export function ProviderInstanceDetail({
       </SettingsSection>
 
       {/* SCIENT-FORK:START — keep custom commands and diagnostics accessible without crowding setup. */}
-      <details
-        ref={launch}
-        open={!provider?.installed && (hasCommand || (showsProblem && Boolean(missing?.detail)))}
-      >
+      <details ref={launch}>
         <summary className="cursor-pointer px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground sm:px-4">{gt`Launch settings`}</summary>
         <SettingsSection title={gt`Launch settings`} hideTitle {...inertWhenReadOnly}>
           {managed && consolidated && provider && runtime.diagnostics ? (

@@ -539,5 +539,15 @@ it("only prompts for a command when the user configured one during first install
   expect(screen.container.querySelector("details")?.open).toBe(false);
   await screen.rerender(detail(missing, undefined, { binaryPath: "/example/missing-pi" }));
   expect(screen.container.textContent).toContain("/example/missing-pi");
-  expect(screen.container.querySelector("details")?.open).toBe(true);
+  const launch = screen.container.querySelector("details")!;
+  expect(launch.open).toBe(true);
+  // A background probe can detect the corrected command while the user is still editing.
+  const installed = { ...missing, installed: true };
+  await screen.rerender(detail(installed, undefined, { binaryPath: "/example/pi" }));
+  expect(launch.open).toBe(true);
+  launch.open = false;
+  await screen.rerender(
+    detail({ ...installed, version: "1.2.3" }, undefined, { binaryPath: "/example/pi" }),
+  );
+  expect(launch.open).toBe(false);
 });
