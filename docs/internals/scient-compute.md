@@ -16,14 +16,17 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
 - History is files under `<state>/compute/sessions/<project>/<session>/` (session record, journal,
   per-execution request/result/output, content-addressed resources). Reopening history never starts
   a kernel.
-- **Room on the host.** `ComputeHostCapacity` admits `floor(total memory / 4 GiB)` live sessions,
-  fresh runs and batch runs (1–16, or `SCIENT_COMPUTE_MAX_LIVE_SESSIONS`). Only when it is full
+- **Room on the host.** `ComputeHostCapacity` admits one live session, fresh run or batch run per 4 GiB of
+  memory (1–16, or `SCIENT_COMPUTE_MAX_LIVE_SESSIONS`). Up to 1 GiB that firmware and graphics keep
+  still counts, since an 8 GB computer reports less than 8. Only when it is full
   and something needs a slot does an idle session give way: the agent session idle longest, or else
   the script tab idle longest. A Console or a notebook never does, because it holds work built by
   hand, nor does a session that is running, starting, stopping or getting a package. A person's
   request may take any idle agent session. An agent's request takes only one unused for 10 minutes
   (`AGENT_SESSION_IN_USE_MS`), a safety minimum so two chats don't keep closing each other's
-  session; until then it is refused with how long to wait.
+  session; until then it is refused with how long to wait. An agent's snippet waits for room within
+  its `waitSeconds`, unless only Consoles and notebooks hold the slots (`sessionRoom.ts`); its
+  refusal says what holds them and that a saved script has a slot of its own.
 - **No idle timer.** The owner decided on 2026-12-24 that Scient may close an idle agent session only
   when another session needs the slot, and that saving and restoring session variables will not be
   built for now. So idle agent sessions hold their memory until a slot is needed, and an agent whose

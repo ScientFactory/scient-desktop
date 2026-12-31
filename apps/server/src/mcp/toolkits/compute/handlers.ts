@@ -279,9 +279,16 @@ const inAgentSession = <A, E extends { readonly message: string }, R>(
   named: ComputeSessionRecord | undefined,
   requestedLanguage: string | undefined,
   use: (held: OwnedSession) => Effect.Effect<A, E, R>,
+  roomWaitMs: number | null = null,
 ) =>
   named === undefined
-    ? useOwnedSession(scope, requestedLanguage, { _tag: "agent", threadId: scope.threadId }, use)
+    ? useOwnedSession(
+        scope,
+        requestedLanguage,
+        { _tag: "agent", threadId: scope.threadId },
+        use,
+        roomWaitMs,
+      )
     : Effect.suspend(() => use(namedSession(scope, named))).pipe(
         // The agent chose this session, so its end is reported instead of starting another.
         Effect.catchIf(sessionClosed, (error) =>
@@ -625,6 +632,7 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
   yield* noteComputeCall({ language: language ?? agentComputeLanguageId() });
   const file = yield* matchSavedScript(scope, input.code, language);
   if (file !== undefined) yield* noteComputeCall({ entry: "file" });
+  const waitSeconds = input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS;
   const { held, execution } = yield* inAgentSession(
     scope,
     requestedSession,
@@ -633,8 +641,10 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
       submitAgentExecution(scope, held.session, {
         code: input.code,
         source: file?.source ?? { _tag: "console" },
-        waitSeconds: input.waitSeconds,
+        // One wait covers the slot and the run, so a call never takes twice what was asked.
+        waitSeconds: Math.max(0, waitSeconds - (held.waitedMs ?? 0) / 1000),
       }).pipe(Effect.map((execution) => ({ held, execution }))),
+    waitSeconds * 1000,
   );
   return yield* withNotice(
     yield* describeRun(

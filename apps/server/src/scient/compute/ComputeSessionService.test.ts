@@ -1192,6 +1192,9 @@ describe("compute session analytics", () => {
           failureOwner: "scient",
           failureCategory: "capacity-reached",
           failureStep: "admission",
+          capacityLimit: 1,
+          capacityIdle: 0,
+          capacityKept: 1,
         }),
       ]);
       expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|thread-/u);

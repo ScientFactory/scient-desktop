@@ -368,6 +368,35 @@ it.live("keeps why a full host refused, through the real handlers", () =>
   }),
 );
 
+it.live("a snippet waits for a slot within its own wait, and else points to a script", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const started: Array<Parameters<typeof gateway.startSession>[0]> = [];
+    const refusing = (refusals: number) => ({
+      ...gateway,
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() =>
+          started.push(input) <= refusals
+            ? Effect.fail(noRoom)
+            : Effect.succeed(sessionRecord(input.sessionId)),
+        ),
+      ownedSessions: () => Effect.succeed([]),
+    });
+    yield* inProject(runScientCompute({ code: "print(1)", waitSeconds: 5 }), refusing(1));
+    expect(started.map((input) => input.waitsForRoom)).toEqual([true, true]);
+    // One session asks twice; two ids would count its refusal as a start of its own.
+    expect(new Set(started.map((input) => input.sessionId)).size).toBe(1);
+
+    const refused = yield* inProject(
+      runScientCompute({ code: "print(1)", waitSeconds: 0 }),
+      refusing(Number.MAX_SAFE_INTEGER),
+    );
+    expect(refused._tag === "Failure" && refused.failure.message).toMatch(
+      /^It is full\. Or save this code as a script and run it with scient_compute_run_file/u,
+    );
+  }),
+);
+
 it.live("names the chat's own session when a clean run cannot get room", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();

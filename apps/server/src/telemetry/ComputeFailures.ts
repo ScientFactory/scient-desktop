@@ -63,6 +63,14 @@ interface FailedRuntime {
   readonly origin?: string | undefined;
 }
 
+/** A full host: its slots, and how many of them idle work holds. */
+export interface ComputeCapacityMark {
+  readonly limit: number;
+  readonly idle: number;
+  readonly kept: number;
+  readonly roomInMs: number | null;
+}
+
 /** What the code that failed knew: the step, whose runtime it was, and the owner if certain. */
 export interface ComputeFailureMark {
   readonly step?: ComputeStartStep;
@@ -74,6 +82,8 @@ export interface ComputeFailureMark {
   readonly runtimesFound?: number;
   /** The runtime that should have run. */
   readonly runtime?: FailedRuntime;
+  /** What held every slot of a full host, and in how long one could free; that wait is never sent. */
+  readonly capacity?: ComputeCapacityMark;
   /** The language that was to run, for what the caller is told; no event reads it from here. */
   readonly languageId?: string;
   /** Whether Scient's own runtime was among those found; for the caller too, never sent. */
@@ -98,6 +108,11 @@ export function markComputeStep<E extends object>(error: E, step: ComputeStartSt
 /** The runtime problem already marked on an error, its causes, or a runtime's check. */
 export function computeRuntimeProblem(value: unknown): ComputeRuntimeProblem | undefined {
   return computeFailureMark(value)?.problem;
+}
+
+/** What held every slot, when a full host refused a start. */
+export function computeCapacityHeld(value: unknown): ComputeCapacityMark | undefined {
+  return computeFailureMark(value)?.capacity;
 }
 
 /** Why a program did not start, from the platform's own closed reason. */
@@ -189,6 +204,10 @@ export interface ComputeStartFacts {
   readonly runtimeProblem?: ComputeRuntimeProblem;
   readonly runtimeChoice?: "automatic" | "explicit" | "project";
   readonly runtimesFound?: number;
+  /** A full host's slots, and those held by idle sessions that give way or that a person keeps. */
+  readonly capacityLimit?: number;
+  readonly capacityIdle?: number;
+  readonly capacityKept?: number;
   readonly runtimeSource?: string;
   readonly runtimeOrigin?: string;
   readonly runtimeVersion?: string;
@@ -200,12 +219,19 @@ export interface ComputeStartFailure extends FailureAttribution, ComputeStartFac
 function startFacts(mark: ComputeFailureMark | undefined): ComputeStartFacts {
   // Without a step this is no start: a runtime that ended later was not refused.
   if (mark?.step === undefined) return {};
-  const { step, problem, runtimeChoice, runtimesFound, runtime } = mark;
+  const { step, problem, runtimeChoice, runtimesFound, runtime, capacity } = mark;
   return {
     failureStep: step,
     ...(problem === undefined ? {} : { runtimeProblem: problem }),
     ...(runtimeChoice === undefined ? {} : { runtimeChoice }),
     ...(runtimesFound === undefined ? {} : { runtimesFound }),
+    ...(capacity === undefined
+      ? {}
+      : {
+          capacityLimit: capacity.limit,
+          capacityIdle: capacity.idle,
+          capacityKept: capacity.kept,
+        }),
     ...(runtime === undefined
       ? {}
       : {
