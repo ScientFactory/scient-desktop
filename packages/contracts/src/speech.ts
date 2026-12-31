@@ -295,6 +295,10 @@ const SupportedSpeechStatus = Schema.Struct({
    * its start message. Uploads are separate: the environment's `voicePcm16` capability covers them.
    */
   supportsStreamPcm16: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK:START — Scient dictates with its own model choice, not the environment's.
+  /** The live socket reads `modelId` in its start message. */
+  supportsStreamModel: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK:END
   /** Preparing the selected model can share its load with a recording that starts meanwhile. */
   supportsConcurrentPreparation: Schema.optionalKey(Schema.Boolean),
   supportsTranslation: Schema.Boolean,
@@ -424,6 +428,10 @@ export const SpeechStreamCommand = Schema.Union([
     ),
     /** False acknowledges each chunk with `text: null`, for clients that show no live text. */
     partialText: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+    // SCIENT-FORK:START — an installed model to use instead of the environment's selected one.
+    /** Send it only when the environment's speech status advertises `supportsStreamModel`. */
+    modelId: Schema.optionalKey(SpeechModelId),
+    // SCIENT-FORK:END
   }),
   Schema.Struct({ type: Schema.Literal("finish") }),
 ]);

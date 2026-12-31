@@ -1,7 +1,12 @@
 import { TranscriptionSelect } from "./TranscriptionSelect";
 import { VoiceLanguagePicker } from "./VoiceLanguagePicker";
 import { CloudDictationSettings } from "./cloudDictation";
-import { DictationChoices } from "./DictationChoices";
+import {
+  CLOUD_ENGINES_SECTION_ID,
+  DictationChoices,
+  SPEECH_MODELS_SECTION_ID,
+} from "./DictationChoices";
+import { useDictationEngine } from "./dictationEngine";
 import { DictationInputSettings } from "../../components/settings/DictationInputSettings";
 import { ReadAloudSettingsSection } from "../../components/settings/ReadAloudSettingsSection";
 import { useAtomValue } from "@effect/atom-react";
@@ -113,7 +118,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   const languagePreference = useClientSettings(
     (settings) => settings.voiceExtendedLanguagePreference ?? settings.voiceLanguagePreference,
   );
-  const engine = useClientSettings((settings) => settings.voiceDictationEngine);
+  const engine = useDictationEngine();
   const localDictation = engine === "local" || engine === "auto";
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const prepared = Option.getOrNull(usePreparedConnection(localEnvironmentId));
@@ -124,7 +129,6 @@ export function ScientVoiceSettingsPanel(): ReactNode {
     environmentId !== localEnvironmentId ? recordingsConnection : null,
   );
   const chatGpt = useChatGptDictation(environmentId ?? undefined);
-  const chatGptSignedIn = chatGpt.transcriber !== null;
   const catalogDictated = useClientSettings((settings) => settings.voiceCatalogDictated);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [hasLegacyModels, setHasLegacyModels] = useState(false);
@@ -165,7 +169,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
   };
 
   const speechModels = prepared && (
-    <SettingsSection id="voice-models" title={gt`Speech models`} variant="plain">
+    <SettingsSection id={SPEECH_MODELS_SECTION_ID} title={gt`Speech models`} variant="plain">
       <DictationEngineCatalog
         catalog={catalog}
         prepared={prepared}
@@ -193,7 +197,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
         {environmentId ? (
           <DictationChoices
             catalog={catalog}
-            chatGptSignedIn={chatGptSignedIn}
+            chatGpt={chatGpt}
             environmentId={environmentId}
             pending={engineSelectionPending}
             onPendingChange={setEngineSelectionPending}
@@ -290,7 +294,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
       ) : null}
       {speechModels}
       {prepared || environmentId ? (
-        <SettingsSection id="voice-cloud" title={gt`Cloud engines`}>
+        <SettingsSection id={CLOUD_ENGINES_SECTION_ID} title={gt`Cloud engines`}>
           <SettingsRow
             title="ChatGPT"
             alignControl="start"

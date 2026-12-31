@@ -1,22 +1,22 @@
 import type { DictationVocabulary } from "@t3tools/contracts/transcriptionWords";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { msg, useMessages } from "gt-react";
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { VoiceDictationEngine, VoiceLanguagePreference } from "@t3tools/contracts/voice";
+import type { VoiceLanguagePreference } from "@t3tools/contracts/voice";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import { randomUUID } from "../../lib/utils.ts";
 
-import { type VoiceRecorderErrorKind, useVoiceRecorder } from "./useVoiceRecorder.ts";
 import { SIGN_IN_TO_DICTATE_MESSAGE } from "./chatGptDictation.ts";
+import type { DictationEngine } from "./dictationEngine.ts";
 import type { VoiceSetupClient, VoiceSetupSnapshot } from "./voiceClient.ts";
+import { captureVoiceDraftDelivery, type VoiceDraftOrigin } from "./voiceDraftDelivery.ts";
 import {
-  captureVoiceDraftDelivery,
-  reportVoiceDraftFailure,
-  type VoiceDraftOrigin,
-} from "./voiceDraftDelivery.ts";
-import { describeVoiceError } from "./voiceErrorPresentation.ts";
+  describeVoiceError,
+  voiceErrorKind,
+  type VoiceErrorKind,
+} from "./voiceErrorPresentation.ts";
 import {
   cancelVoiceJob,
   cancelVoiceJobsForOwner,
@@ -24,14 +24,27 @@ import {
   discardFailedVoiceRecording,
   finishVoiceJobWithOriginal,
   setVoiceJobError,
-  startVoiceJob,
   readFailedVoiceRecording,
+  takeHeardVoiceText,
   useFailedVoiceRecording,
   useVoiceJob,
   useVoiceJobError,
   type VoiceJobTranscriber,
 } from "./voiceProcessing.ts";
-import type { VoiceWavClip } from "./voiceWavEncoder.ts";
+import type { VoiceRecorderErrorKind } from "./voiceRecorder.ts";
+import {
+  abandonVoiceRecording,
+  cancelVoiceRecording,
+  claimVoiceRecording,
+  commitVoiceAudio,
+  commitVoiceRecording,
+  openVoiceRecording,
+  presentVoiceRecording,
+  readVoiceRecording,
+  updateVoiceRecordingConfig,
+  useVoiceRecording,
+  type VoiceRecordingConfig,
+} from "./voiceRecording.ts";
 import { useBeginVoiceAnalytics, useRecordScientAnalytics } from "../analytics/client.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
 
@@ -49,7 +62,6 @@ export type VoicePhase =
 
 const modelSetupFailedMessage = (m: MessageResolver) =>
   m(msg("Voice setup didn't finish. Try again."));
-const ARM_DELAY_MS = 250;
 
 interface VoiceControllerOptions {
   readonly client: VoiceSetupClient | null;
@@ -61,12 +73,14 @@ interface VoiceControllerOptions {
    * Who transcribes. ChatGPT needs `chatGpt`, a provider signed in to ChatGPT. `auto` offers
    * ChatGPT beside the local models when a sign-in exists, and otherwise dictates locally.
    */
-  readonly engine?: VoiceDictationEngine;
+  readonly engine?: DictationEngine;
   readonly loadVocabulary?: () => Promise<DictationVocabulary>;
   readonly cloud?: VoiceJobTranscriber | null;
+  readonly apple?: VoiceJobTranscriber | null;
   readonly chatGpt?: VoiceJobTranscriber | null;
   /** Why ChatGPT can't dictate while `chatGpt` is null: a missing sign-in, or an old agent. */
   readonly chatGptUnavailableMessage?: string;
+  readonly chatGptUnavailableKind?: VoiceErrorKind;
   /** Saves the engine chosen when `auto` offered ChatGPT beside the local models. */
   readonly onEngineChosen?: (engine: "local" | "chatgpt") => void;
   readonly environmentId?: EnvironmentId;
@@ -83,6 +97,12 @@ interface VoiceControllerOptions {
    */
   readonly localFieldKey?: string | null;
   readonly escapeHandledByShortcut?: boolean;
+  /** Whether Enter during a recording belongs to dictation rather than to what has the focus. */
+  readonly takesEnter?: (event: KeyboardEvent) => boolean;
+  /** Shows provisional text while recording, where the engine can. */
+  readonly liveText?: boolean;
+  /** False while the control is mounted but off screen; the away indicator stands in for it. */
+  readonly presented?: boolean;
   readonly onTranscript: (text: string) => void;
   readonly onRequestSubmit?: () => void;
 }
@@ -112,11 +132,17 @@ export function routeCompletedVoiceTranscription(
 
 export interface ScientVoiceController {
   readonly phase: VoicePhase;
+  /** Whose dictation this control shows: its draft's, or its own field's. */
+  readonly ownerKey: string;
   readonly waitingForWorker: boolean;
-  readonly levels: readonly number[];
-  readonly elapsedMs: number;
+  /** This control's recording; its levels and time are read by this id. */
+  readonly recordingId: string | null;
+  /** `performance.now()` when the microphone opened. */
+  readonly startedAt: number;
+  /** Another dictation holds the microphone. */
+  readonly busyElsewhere: boolean;
   readonly errorMessage: string | null;
-  readonly microphonePermissionDenied: boolean;
+  readonly errorKind: VoiceErrorKind | null;
   readonly downloadPercent: number;
   readonly modelSnapshot: VoiceSetupSnapshot | null;
   /** The setup prompt offers ChatGPT beside the local models. */
@@ -131,6 +157,18 @@ export interface ScientVoiceController {
   useOriginal: () => void;
   /** Transcribes the recording whose transcription failed; null when there is none. */
   readonly retry: (() => Promise<void>) | null;
+  /** The words a partly failed recording did yield; empty when there are none. */
+  readonly heardText: string;
+  /** Inserts those words. The audio that failed stays for a retry. */
+  insertHeardText: () => void;
+  clearError: () => void;
+  /** Also drops the recording kept for a retry. */
+  discardFailure: () => void;
+  /** Ends the recording this control started last, whichever draft it shows now. */
+  readonly startedRecording: {
+    readonly stop: () => Promise<void>;
+    readonly cancel: () => void;
+  };
 }
 
 export function formatVoiceTimer(ms: number): string {
@@ -181,10 +219,16 @@ function percent(progress: { downloadedBytes: number; totalBytes: number } | nul
   return Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100));
 }
 
-type RecordingEngine = "local" | "cloud" | "chatgpt";
+type RecordingEngine = Exclude<DictationEngine, "auto" | "off">;
 
 const engineClassOf = (engine: RecordingEngine) =>
-  engine === "chatgpt" ? "chatgpt" : engine === "cloud" ? "other" : "local-whisper";
+  engine === "chatgpt" ? "chatgpt" : engine === "local" ? "local-whisper" : "other";
+
+/** A plain field's recording ends with the field; a draft's goes on. */
+function endLocalRecording(ownerKey: string): void {
+  const recording = readVoiceRecording();
+  if (recording?.ownerKey === ownerKey) void cancelVoiceRecording(recording.id);
+}
 
 export function useScientVoiceController({
   client,
@@ -196,12 +240,17 @@ export function useScientVoiceController({
   loadVocabulary,
   chatGpt = null,
   cloud = null,
+  apple = null,
   chatGptUnavailableMessage = SIGN_IN_TO_DICTATE_MESSAGE,
+  chatGptUnavailableKind = "sign-in",
   onEngineChosen,
   environmentId,
   draftOrigin = null,
   localFieldKey = null,
   escapeHandledByShortcut = false,
+  takesEnter = () => true,
+  liveText = false,
+  presented = true,
   onTranscript,
   onRequestSubmit,
 }: VoiceControllerOptions): ScientVoiceController {
@@ -210,11 +259,7 @@ export function useScientVoiceController({
   // Not a parameter default: React Compiler cannot reorder a default that reads another parameter.
   const requestMicrophoneAccess = requestMicrophoneAccessOption ?? client?.requestMicrophoneAccess;
   const recordAnalytics = useStableCallback(useRecordScientAnalytics());
-  // The engine of the recording in progress, fixed when it starts.
-  const recordingTranscriberRef = useRef<VoiceJobTranscriber | null>(null);
-  const recordingEngineRef = useRef<RecordingEngine>("local");
   const [chatGptOfferedState, setChatGptOffered] = useState(false);
-  const attempt = useRef<Dictation | undefined>(undefined);
   const previous = useRef<{
     context: string | undefined;
     engine: string;
@@ -226,87 +271,37 @@ export function useScientVoiceController({
     destination: draftOrigin ? "composer" : "field",
     languageGroup: languageGroup(languagePreference),
   };
-  const failedRecording = useStableCallback((reason: string) => {
-    const active = attempt.current;
-    if (!active) return;
-    active.observe("mic_failed", { ...active.fields, reason, elapsedMs: elapsed(active.start) });
-    attempt.current = undefined;
+  const failedRecording = useStableCallback((measure: Dictation | undefined, reason: string) => {
+    if (!measure) return;
+    measure.observe("mic_failed", { ...measure.fields, reason, elapsedMs: elapsed(measure.start) });
     if (previous.current) previous.current.failed = true;
   });
   const beginVoiceAnalytics = useBeginVoiceAnalytics(environmentId);
-  const [{ localPhase, errorMessage, microphonePermissionDenied }, dispatchController] = useReducer(
-    (
-      state: {
-        localPhase: VoicePhase;
-        errorMessage: string | null;
-        microphonePermissionDenied: boolean;
-      },
-      action:
-        | { type: "phase"; phase: VoicePhase }
-        | { type: "error"; message: string | null }
-        | { type: "permission"; denied: boolean }
-        | { type: "recorder-error"; kind: VoiceRecorderErrorKind; message: string },
-    ) => {
-      switch (action.type) {
-        case "phase":
-          return state.localPhase === action.phase ? state : { ...state, localPhase: action.phase };
-        case "error":
-          return state.errorMessage === action.message
-            ? state
-            : { ...state, errorMessage: action.message };
-        case "permission":
-          return state.microphonePermissionDenied === action.denied
-            ? state
-            : { ...state, microphonePermissionDenied: action.denied };
-        case "recorder-error":
-          return state.localPhase === "idle" &&
-            state.microphonePermissionDenied === (action.kind === "permission-denied") &&
-            state.errorMessage === action.message
-            ? state
-            : {
-                ...state,
-                localPhase: "idle" as const,
-                microphonePermissionDenied: action.kind === "permission-denied",
-                errorMessage: action.message,
-              };
-      }
-    },
-    { localPhase: "idle", errorMessage: null, microphonePermissionDenied: false },
-  );
-  const setPhaseState = (phase: VoicePhase) => dispatchController({ type: "phase", phase });
-  const setErrorMessage = (message: string | null) =>
-    dispatchController({ type: "error", message });
-  const setMicrophonePermissionDenied = (denied: boolean) =>
-    dispatchController({ type: "permission", denied });
+  // Model setup only; the recording and its job live in their own stores.
+  const [localPhase, setLocalPhase] = useState<"idle" | "setup-prompt" | "downloading">("idle");
   const [downloadProgress, setDownloadProgress] = useState<{
     downloadedBytes: number;
     totalBytes: number;
   } | null>(null);
   const [modelSnapshot, setModelSnapshot] = useState<VoiceSetupSnapshot | null>(null);
-  const [elapsedMs, setElapsedMs] = useState(0);
-  const phaseRef = useRef<VoicePhase>("idle");
+  const localPhaseRef = useRef<typeof localPhase>("idle");
   const operationRef = useRef(0);
-  const recordingStartedAtRef = useRef(0);
+  const startedRecordingIdRef = useRef<string | null>(null);
   const downloadModelIdRef = useRef<string | null>(null);
-  const autoStopRef = useRef<(clip: VoiceWavClip | null) => void>(() => undefined);
   const completionCallbacksRef = useRef<VoiceCompletionCallbacks>({
     onTranscript,
     onRequestSubmit,
   });
-  const draftOriginRef = useRef(draftOrigin);
   const localFieldKeyRef = useRef(localFieldKey);
-  // Where this control's text would go now. A recording belongs to the
-  // destination it started with; if that changes first, it is cancelled.
+  // Where this control's text would go now.
   const destinationKey = draftOrigin ? `draft:${draftOrigin.key}` : `field:${localFieldKey ?? ""}`;
   const destinationKeyRef = useRef(destinationKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the completion callbacks, draft origin, field key and destination refs current
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the completion callbacks, field key and destination refs current
   useLayoutEffect(() => {
     completionCallbacksRef.current = { onTranscript, onRequestSubmit };
-    draftOriginRef.current = draftOrigin;
     localFieldKeyRef.current = localFieldKey;
     destinationKeyRef.current = destinationKey;
   });
-  const recordingDestinationRef = useRef<string | null>(null);
 
   // Committed dictation is shown by owner key: the draft's key for composer
   // drafts (so returning to a thread shows its job), else this control alone.
@@ -315,107 +310,92 @@ export function useScientVoiceController({
   const localJob = useVoiceJob(localOwnerKey);
   const draftJob = useVoiceJob(draftOwnerKey);
   const job = localJob ?? draftJob;
-  const localJobError = useVoiceJobError(localOwnerKey);
-  const draftJobError = useVoiceJobError(draftOwnerKey);
-  const phase: VoicePhase = localPhase !== "idle" ? localPhase : (job?.phase ?? "idle");
-  const failedOwnerKey = draftOwnerKey ?? localOwnerKey;
-  const failedVoiceRecording = useFailedVoiceRecording(failedOwnerKey);
+  const ownerKey = draftOwnerKey ?? localOwnerKey;
+  const failure = useVoiceJobError(ownerKey);
+  const failedVoiceRecording = useFailedVoiceRecording(ownerKey);
+  const recording = useVoiceRecording();
+  const ownRecording = recording?.ownerKey === ownerKey ? recording : null;
+  const phase: VoicePhase =
+    localPhase !== "idle" ? localPhase : (ownRecording?.phase ?? job?.phase ?? "idle");
 
-  const setPhase = useStableCallback((next: VoicePhase) => {
+  const setPhase = useStableCallback((next: typeof localPhase) => {
     if (next === "setup-prompt") setup.current?.("setup");
-    phaseRef.current = next;
-    setPhaseState(next);
+    localPhaseRef.current = next;
+    setLocalPhase(next);
   });
+  const setError = (message: string, kind: VoiceErrorKind = "other") =>
+    setVoiceJobError(ownerKey, message, kind);
+  const clearErrors = () => clearVoiceJobError(ownerKey);
 
-  const clearErrors = useStableCallback(() => {
-    setErrorMessage(null);
-    setMicrophonePermissionDenied(false);
-    clearVoiceJobError(localOwnerKey);
-    clearVoiceJobError(draftOriginRef.current ? `draft:${draftOriginRef.current.key}` : null);
-  });
-
-  const recorder = useVoiceRecorder({
-    onTrackEnded: () => {
-      const active = attempt.current;
-      active?.observe("interrupted", { ...active.fields, reason: "track-ended" });
-    },
-    onAutoStop: (clip) => autoStopRef.current(clip),
-  });
-  const {
-    start: startRecording,
-    stop: stopRecording,
-    cancel: cancelRecording,
-    status: recorderStatus,
-    errorKind: recorderErrorKind,
-    levels: recorderLevels,
-  } = recorder;
-
-  /**
-   * Hands a committed stop to the window-level job owner. Everything the job
-   * needs, including where its text goes, is captured here, synchronously.
-   */
-  const commit = (clip: Promise<VoiceWavClip | null>, send: boolean): Promise<void> => {
-    const transcriber = recordingTranscriberRef.current;
-    if (!transcriber) return Promise.resolve();
-    setPhase("idle");
-    setErrorMessage(null);
-    const origin = draftOriginRef.current;
-    const fieldKey = localFieldKeyRef.current;
-    const ownerKey = origin ? `draft:${origin.key}` : localOwnerKey;
-    const correctionRequested =
-      correctionEnabled && correctionClient !== null && environmentId !== undefined;
-    const recordingEngine = recordingEngineRef.current;
-    const measure = attempt.current;
-    attempt.current = undefined;
-    if (measure) {
-      measure.start = performance.now();
-      measure.fields.autoSend = send;
-      measure.fields.correction = correctionRequested
-        ? "unknown"
-        : correctionEnabled
-          ? "unavailable"
-          : "disabled";
-      measure.observe("committed", {
-        ...measure.fields,
-        elapsedMs: elapsed(recordingStartedAtRef.current),
-      });
-    }
-    const { done } = startVoiceJob({
-      measure,
-      ownerKey,
-      clip,
-      send,
-      voiceBridge: transcriber,
-      engineClass: engineClassOf(recordingEngine),
-      loadVocabulary,
-      correction: correctionRequested ? { corrector: correctionClient, environmentId } : null,
-      language: languagePreference === "auto" ? undefined : languagePreference,
-      recordAnalytics: beginVoiceAnalytics(),
-      messages: m,
-      deliver: origin
-        ? captureVoiceDraftDelivery(origin, measure)
-        : (text, sendText) => {
-            if (localFieldKeyRef.current !== fieldKey) return;
-            routeCompletedVoiceTranscription(completionCallbacksRef, text, sendText);
+  const correctionRequested =
+    correctionEnabled && correctionClient !== null && environmentId !== undefined;
+  const recordingConfig = (): VoiceRecordingConfig => ({
+    origin: draftOrigin,
+    local: draftOrigin
+      ? null
+      : {
+          deliver: (text, send) => {
+            if (localFieldKeyRef.current !== localFieldKey) return;
+            routeCompletedVoiceTranscription(completionCallbacksRef, text, send);
           },
-      fail: origin
-        ? (message) =>
-            reportVoiceDraftFailure(origin, message, (shown) => setVoiceJobError(ownerKey, shown))
-        : (message) => setVoiceJobError(ownerKey, message),
-    });
-    return done;
-  };
+          fail: (message, kind) => setVoiceJobError(localOwnerKey, message, kind),
+        },
+    correction: correctionRequested ? { corrector: correctionClient, environmentId } : null,
+    correctionField: correctionRequested
+      ? "unknown"
+      : correctionEnabled
+        ? "unavailable"
+        : "disabled",
+    language: languagePreference === "auto" ? undefined : languagePreference,
+    loadVocabulary,
+    beginAnalytics: () => beginVoiceAnalytics(),
+    recordAnalytics,
+    messages: m,
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a commit from anywhere uses what this control showed last
+  useLayoutEffect(() => {
+    if (ownRecording) updateVoiceRecordingConfig(ownerKey, recordingConfig());
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the away indicator that this draft's dictation is on screen
+  useEffect(
+    () => (draftOwnerKey && presented ? presentVoiceRecording(draftOwnerKey) : undefined),
+    [draftOwnerKey, presented],
+  );
 
   const finishOriginal = (): void => {
     if (job?.phase === "correcting") finishVoiceJobWithOriginal(job.id);
   };
+
+  /** Engines that need no model from this computer's catalog, and what to say while one is missing. */
+  const elsewhere = {
+    chatgpt: {
+      transcriber: chatGpt,
+      unavailable: chatGptUnavailableMessage,
+      kind: chatGptUnavailableKind,
+    },
+    cloud: {
+      transcriber: cloud,
+      unavailable: m(msg("The selected cloud speech engine is unavailable.")),
+      kind: "settings",
+    },
+    apple: {
+      transcriber: apple,
+      unavailable: m(msg("Apple Speech isn't available on this Mac.")),
+      kind: "settings",
+    },
+  } as const;
 
   const beginRecording = async (
     recordingEngine: RecordingEngine,
     modelId?: string,
     modelBytes?: number,
   ): Promise<void> => {
-    const operation = (operationRef.current += 1);
+    operationRef.current += 1;
+    // Setup took long enough for this control to show another draft or question.
+    if (destinationKeyRef.current !== destinationKey) {
+      setPhase("idle");
+      return;
+    }
     const notify = observation(environmentId, "dictation", dimensions);
     const engineClass = engineClassOf(recordingEngine);
     const prev = notify && previous.current?.context === notify.context ? previous.current : null;
@@ -431,91 +411,87 @@ export function useScientVoiceController({
       switched: !!prev && prev.engine !== engineClass,
       recovered: !!prev?.failed && elapsed(prev.at) < 60_000,
     };
-    if (phaseRef.current === "setup-prompt" || phaseRef.current === "downloading")
-      setup.current?.("setup_ready", { engineClass });
-    attempt.current = notify ? { observe: notify, fields, start: performance.now() } : undefined;
+    if (localPhaseRef.current !== "idle") setup.current?.("setup_ready", { engineClass });
+    const measure = notify ? { observe: notify, fields, start: performance.now() } : undefined;
     if (prev && elapsed(prev.at) < 60_000) notify?.("retry", fields);
     previous.current = notify
       ? { context: notify.context, engine: engineClass, at: performance.now(), failed: false }
       : null;
     notify?.("requested", fields);
-    recordingDestinationRef.current = destinationKeyRef.current;
-    recordingEngineRef.current = recordingEngine;
-    recordingTranscriberRef.current =
-      recordingEngine === "chatgpt"
-        ? chatGpt
-        : recordingEngine === "cloud"
-          ? cloud
-          : modelId
-            ? (client?.forModel?.(modelId) ?? client)
-            : client;
+    const transcriber =
+      recordingEngine === "local"
+        ? modelId
+          ? (client?.forModel?.(modelId) ?? client)
+          : client
+        : elsewhere[recordingEngine].transcriber;
     clearErrors();
-    setElapsedMs(0);
-    setPhase("requesting-permission");
+    setPhase("idle");
+    if (!transcriber) return;
+    const id = claimVoiceRecording({
+      ownerKey,
+      config: recordingConfig(),
+      transcriber,
+      engineClass,
+      measure,
+      liveText,
+    });
+    if (id === null) return;
+    startedRecordingIdRef.current = id;
+    const recordFailure = (failureClass: "permission" | "audio") =>
+      recordAnalytics({
+        name: "voice.recording.failed",
+        properties: { voiceSchemaVersion: 2, engineClass, failureClass, stage: "recording" },
+      });
     if (requestMicrophoneAccess) {
       const access = await requestMicrophoneAccess().catch(() => "unavailable" as const);
-      if (operation !== operationRef.current) return;
+      if (readVoiceRecording()?.id !== id) return;
       if (access === "denied" || access === "restricted") {
-        setPhase("idle");
-        failedRecording("permission-denied");
-        setMicrophonePermissionDenied(access === "denied");
-        setErrorMessage(
+        abandonVoiceRecording(id);
+        failedRecording(measure, "permission-denied");
+        setError(
           describeMicrophoneAccessRefusal(access, window.desktopBridge?.getClientPlatform?.(), m),
+          access === "denied" ? "microphone" : "other",
         );
-        recordAnalytics({
-          name: "voice.recording.failed",
-          properties: {
-            voiceSchemaVersion: 2,
-            engineClass: engineClassOf(recordingEngine),
-            failureClass: "permission",
-            stage: "recording",
-          },
-        });
+        recordFailure("permission");
         return;
       }
     }
-    const started = await startRecording();
-    if (operation !== operationRef.current) {
-      cancelRecording();
+    const outcome = await openVoiceRecording(id);
+    if (outcome === "cancelled") return;
+    if (outcome !== "recording") {
+      failedRecording(measure, outcome);
+      setError(
+        describeVoiceRecorderError(outcome, m),
+        outcome === "permission-denied" ? "microphone" : "other",
+      );
+      recordFailure(outcome === "permission-denied" ? "permission" : "audio");
       return;
     }
-    if (!started) return;
-    const active = attempt.current;
-    active?.observe("recording", { ...active.fields, elapsedMs: elapsed(active.start) });
-    recordingStartedAtRef.current = performance.now();
     // Only a recording that really started replaces the one kept for a retry.
-    discardFailedVoiceRecording(failedOwnerKey);
-    setPhase("recording");
+    discardFailedVoiceRecording(ownerKey);
   };
 
   const activate = async (): Promise<void> => {
     if (engine === "off") return;
+    // A second press ends the recording and inserts it. Another draft's keeps the microphone.
+    if (readVoiceRecording()) return stop(false);
     setup.current = observation(environmentId, "dictation", dimensions);
     setup.current?.("activated", {
       engineClass: engine === "auto" ? "auto" : engineClassOf(engine),
     });
-    if (engine === "cloud") {
+    if (engine !== "local" && engine !== "auto") {
+      const { transcriber, unavailable, kind } = elsewhere[engine];
       clearErrors();
-      if (cloud) await beginRecording("cloud");
+      if (transcriber) await beginRecording(engine);
       else {
         setup.current?.("unavailable");
-        setErrorMessage(m(msg("The selected cloud speech engine is unavailable.")));
-      }
-      return;
-    }
-    // ChatGPT needs no model on this computer, only a provider's ChatGPT sign-in.
-    if (engine === "chatgpt") {
-      clearErrors();
-      if (chatGpt) await beginRecording("chatgpt");
-      else {
-        setup.current?.("unavailable");
-        setErrorMessage(chatGptUnavailableMessage);
+        setError(unavailable, kind);
       }
       return;
     }
     if (!client) {
       setup.current?.("unavailable");
-      setErrorMessage(m(msg("The local speech engine is unavailable on this computer.")));
+      setError(m(msg("The local speech engine is unavailable on this computer.")), "settings");
       return;
     }
     const operation = (operationRef.current += 1);
@@ -534,7 +510,7 @@ export function useScientVoiceController({
       if (operation !== operationRef.current) return;
       if (!offerChatGpt) {
         setup.current?.("setup_failed");
-        setErrorMessage(describeVoiceError(error, m));
+        setError(describeVoiceError(error, m), voiceErrorKind(error));
         return;
       }
       state = null;
@@ -547,7 +523,7 @@ export function useScientVoiceController({
       await beginRecording("local", selectedModel.id, selectedModel.byteSize);
     else if (state && !state.runtimeAvailable) {
       setup.current?.("unavailable");
-      setErrorMessage(state.runtimeMessage ?? m(msg("Offline voice is unavailable.")));
+      setError(state.runtimeMessage ?? m(msg("Offline voice is unavailable.")), "settings");
     } else {
       setPhase("setup-prompt");
     }
@@ -564,13 +540,13 @@ export function useScientVoiceController({
     operationRef.current += 1;
     setPhase("idle");
     setup.current?.("setup_failed");
-    setErrorMessage(chatGptUnavailableMessage);
+    setError(chatGptUnavailableMessage, chatGptUnavailableKind);
   };
 
   const setupModel = async (requestedModelId?: string): Promise<void> => {
     if (!client) return;
     // Picking a local model where ChatGPT was offered chooses this computer, once it is set up.
-    const choosesLocal = phaseRef.current === "setup-prompt" && chatGptOfferedState;
+    const choosesLocal = localPhaseRef.current === "setup-prompt" && chatGptOfferedState;
     // A model already on this computer is only selected; there is nothing to download.
     if (
       requestedModelId !== undefined &&
@@ -585,7 +561,7 @@ export function useScientVoiceController({
         if (operation !== operationRef.current) return;
         setPhase("idle");
         setup.current?.("setup_failed");
-        setErrorMessage(describeVoiceError(error, m));
+        setError(describeVoiceError(error, m), voiceErrorKind(error));
         return;
       }
       if (operation !== operationRef.current) return;
@@ -615,7 +591,7 @@ export function useScientVoiceController({
           if (!modelId) {
             setup.current?.("setup_failed");
             setPhase("idle");
-            setErrorMessage(modelSetupFailedMessage(m));
+            setError(modelSetupFailedMessage(m));
             break completeOperation;
           }
           downloadModelIdRef.current = modelId;
@@ -634,7 +610,7 @@ export function useScientVoiceController({
           } else {
             setPhase("idle");
             setup.current?.("setup_failed");
-            setErrorMessage(
+            setError(
               state?.state === "error" || state?.state === "unavailable"
                 ? state.message
                 : modelSetupFailedMessage(m),
@@ -644,7 +620,7 @@ export function useScientVoiceController({
           if (operation !== operationRef.current) break completeOperation;
           setPhase("idle");
           setup.current?.("setup_failed");
-          setErrorMessage(describeVoiceError(error, m));
+          setError(describeVoiceError(error, m), voiceErrorKind(error));
         }
       }
     } catch (error) {
@@ -663,20 +639,18 @@ export function useScientVoiceController({
    * a way out. It only inserts: the draft may have changed since the original Send.
    */
   const retry = async (): Promise<void> => {
-    if (!failedVoiceRecording || phaseRef.current !== "idle") return;
-    const { clip, engineClass } = failedVoiceRecording;
-    const retryEngine: RecordingEngine =
-      engine === "chatgpt" || engine === "cloud" ? engine : "local";
+    if (!failedVoiceRecording || phase !== "idle") return;
+    const { pieces, engineClass } = failedVoiceRecording;
+    const retryEngine: RecordingEngine = engine === "auto" || engine === "off" ? "local" : engine;
     const operation = (operationRef.current += 1);
     const destination = destinationKeyRef.current;
     clearErrors();
-    let transcriber = retryEngine === "chatgpt" ? chatGpt : cloud;
-    let unavailable =
-      retryEngine === "chatgpt"
-        ? chatGptUnavailableMessage
-        : m(msg("The selected cloud speech engine is unavailable."));
-    if (retryEngine === "local") {
-      transcriber = null;
+    let transcriber: VoiceJobTranscriber | null = null;
+    let unavailable = "";
+    let unavailableKind: VoiceErrorKind = "settings";
+    if (retryEngine !== "local")
+      ({ transcriber, unavailable, kind: unavailableKind } = elsewhere[retryEngine]);
+    else {
       unavailable = m(msg("The local speech engine is unavailable on this computer."));
       try {
         const state = await client?.getModelsState();
@@ -687,17 +661,18 @@ export function useScientVoiceController({
           unavailable = m(msg("Download a speech model in Settings, then retry."));
       } catch (error) {
         unavailable = describeVoiceError(error, m);
+        unavailableKind = voiceErrorKind(error);
       }
       // The microphone, another retry, a different draft or a discard came first.
       if (
         operation !== operationRef.current ||
         destination !== destinationKeyRef.current ||
-        readFailedVoiceRecording(failedOwnerKey) !== failedVoiceRecording
+        readFailedVoiceRecording(ownerKey) !== failedVoiceRecording
       )
         return;
     }
     if (!transcriber) {
-      setErrorMessage(unavailable);
+      setError(unavailable, unavailableKind);
       return;
     }
     const notify = observation(environmentId, "dictation", dimensions);
@@ -706,64 +681,50 @@ export function useScientVoiceController({
       engineClass: engineClassOf(retryEngine),
       switched: engineClassOf(retryEngine) !== engineClass,
       recovered: true,
+      autoSend: false,
+      correction: recordingConfig().correctionField,
     };
     notify?.("retry", fields);
-    attempt.current = notify ? { observe: notify, fields, start: performance.now() } : undefined;
-    recordingEngineRef.current = retryEngine;
-    recordingTranscriberRef.current = transcriber;
-    recordingStartedAtRef.current = performance.now() - clip.durationMs;
-    await commit(Promise.resolve(clip), false);
+    const measure = notify ? { observe: notify, fields, start: performance.now() } : undefined;
+    const config = recordingConfig();
+    if (measure) {
+      measure.observe("committed", { ...measure.fields, elapsedMs: pieces.durationMs });
+    }
+    await commitVoiceAudio({
+      ownerKey,
+      config,
+      clip: Promise.resolve(null),
+      pieces,
+      send: false,
+      measure,
+      transcriber,
+      engineClass: engineClassOf(retryEngine),
+    });
   };
 
   const stop = (send: boolean): Promise<void> => {
-    if (
-      phaseRef.current !== "recording" ||
-      performance.now() - recordingStartedAtRef.current < ARM_DELAY_MS
-    ) {
-      return Promise.resolve();
-    }
-    // A recording whose destination changed is being cancelled, not committed.
-    if (recordingDestinationRef.current !== destinationKeyRef.current) return Promise.resolve();
-    operationRef.current += 1;
-    // Starts the recorder's final flush and commits it in the same task, so
-    // leaving the thread right after the click cannot drop the dictation.
-    return commit(stopRecording(), send);
+    const current = readVoiceRecording();
+    return current?.ownerKey === ownerKey
+      ? commitVoiceRecording(current.id, send)
+      : Promise.resolve();
   };
 
   const cancel = async (): Promise<void> => {
-    const cancelledPhase = phaseRef.current;
-    if (cancelledPhase === "downloading" || cancelledPhase === "setup-prompt")
-      setup.current?.("dismissed");
-    const active = attempt.current;
-    attempt.current = undefined;
-    active?.observe("cancelled", {
-      ...active.fields,
-      reason: "recording",
-      elapsedMs: elapsed(active.start),
-    });
-    const operation = (operationRef.current += 1);
+    const cancelledPhase = localPhaseRef.current;
+    if (cancelledPhase !== "idle") setup.current?.("dismissed");
+    operationRef.current += 1;
     const downloadingModelId = downloadModelIdRef.current;
     const cancelDownload =
-      phaseRef.current === "downloading" && downloadingModelId !== null
-        ? client
-            ?.cancelModelDownload({
-              modelId: downloadingModelId,
-            })
-            .catch(() => undefined)
+      cancelledPhase === "downloading" && downloadingModelId !== null
+        ? client?.cancelModelDownload({ modelId: downloadingModelId }).catch(() => undefined)
         : undefined;
-    const cancelJob = cancelledPhase === "idle" && job ? cancelVoiceJob(job.id) : undefined;
-    phaseRef.current = "idle";
-    await Promise.all([cancelRecording(), cancelDownload, cancelJob]);
-    if (operation !== operationRef.current) return;
-    if (cancelledPhase === "recording") {
-      recordAnalytics({
-        name: "voice.recording.cancelled",
-        properties: { voiceSchemaVersion: 2, stage: cancelledPhase },
-      });
-    }
-    setElapsedMs(0);
+    const current = readVoiceRecording();
+    const own = current?.ownerKey === ownerKey ? current : null;
+    const cancelRecording = own ? cancelVoiceRecording(own.id) : undefined;
+    const cancelJob = cancelledPhase === "idle" && !own && job ? cancelVoiceJob(job.id) : undefined;
     clearErrors();
     setPhase("idle");
+    await Promise.all([cancelRecording, cancelDownload, cancelJob]);
   };
 
   const dismissSetup = () => {
@@ -773,52 +734,13 @@ export function useScientVoiceController({
     setPhase("idle");
   };
 
-  const handleAutoStop = (clip: VoiceWavClip | null) => {
-    if (phaseRef.current !== "recording") return;
-    if (recordingDestinationRef.current !== destinationKeyRef.current) return;
-    operationRef.current += 1;
-    void commit(Promise.resolve(clip), false);
-  };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps autoStopRef holding the latest auto-stop handler
-  useLayoutEffect(() => {
-    autoStopRef.current = handleAutoStop;
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dispatches recorder errors into the controller and records analytics
-  useEffect(() => {
-    if (recorderStatus !== "error" || !recorderErrorKind) return;
-    failedRecording(recorderErrorKind);
-    phaseRef.current = "idle";
-    dispatchController({
-      type: "recorder-error",
-      kind: recorderErrorKind,
-      message: describeVoiceRecorderError(recorderErrorKind, m),
-    });
-    recordAnalytics({
-      name: "voice.recording.failed",
-      properties: {
-        voiceSchemaVersion: 2,
-        stage: "recording",
-        engineClass: engineClassOf(recordingEngineRef.current),
-        failureClass: recorderErrorKind === "permission-denied" ? "permission" : "audio",
-      },
-    });
-  }, [failedRecording, m, recordAnalytics, recorderErrorKind, recorderStatus]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the elapsed-time display on an interval while recording
-  useEffect(() => {
-    if (phase !== "recording") return;
-    const startedAt = Date.now();
-    const interval = setInterval(() => setElapsedMs(Date.now() - startedAt), 250);
-    return () => clearInterval(interval);
-  }, [phase]);
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Enter and Escape on document while recording
   useEffect(() => {
     if (phase !== "recording") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Enter") {
+        if (event.shiftKey || !presented || !takesEnter(event)) return;
         event.preventDefault();
         event.stopPropagation();
         void stop(false);
@@ -831,16 +753,7 @@ export function useScientVoiceController({
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [cancel, escapeHandledByShortcut, phase, stop]);
-
-  // A question appearing, changing or closing, or the draft changing, ends a
-  // recording or permission request that started for another destination.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels an in-flight recording whose destination no longer matches
-  useEffect(() => {
-    const phase = phaseRef.current;
-    if (phase !== "recording" && phase !== "requesting-permission") return;
-    if (recordingDestinationRef.current !== destinationKey) void cancel();
-  }, [cancel, destinationKey]);
+  }, [cancel, escapeHandledByShortcut, phase, presented, stop, takesEnter]);
 
   // Local dictation belongs to the field it started in, such as one question's
   // answer; a different or closed field ends it rather than receiving its text.
@@ -848,37 +761,41 @@ export function useScientVoiceController({
   useEffect(() => {
     if (localFieldKey === null) return undefined;
     return () => {
+      endLocalRecording(localOwnerKey);
       cancelVoiceJobsForOwner(localOwnerKey);
       discardFailedVoiceRecording(localOwnerKey);
     };
   }, [localFieldKey, localOwnerKey]);
 
-  // Unmounting ends what this control still owns: an unfinished recording or
-  // permission request, and local (non-draft) dictation. A dictation committed
-  // to a composer draft belongs to its job and keeps going.
+  // Unmounting ends local (non-draft) dictation. A dictation for a composer draft keeps going.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels recording and this owner's voice jobs on unmount
   useEffect(
     () => () => {
       operationRef.current += 1;
-      const active = attempt.current;
-      active?.observe("interrupted", { ...active.fields, reason: "unmounted" });
-      attempt.current = undefined;
-      phaseRef.current = "idle";
-      void cancelRecording();
+      endLocalRecording(localOwnerKey);
       cancelVoiceJobsForOwner(localOwnerKey);
       clearVoiceJobError(localOwnerKey);
       discardFailedVoiceRecording(localOwnerKey);
     },
-    [cancelRecording, localOwnerKey],
+    [localOwnerKey],
   );
+
+  const insertHeardText = () => {
+    const text = takeHeardVoiceText(ownerKey);
+    if (!text) return;
+    if (draftOrigin) captureVoiceDraftDelivery(draftOrigin)(text, false);
+    else routeCompletedVoiceTranscription(completionCallbacksRef, text, false);
+  };
 
   return {
     phase,
+    ownerKey,
     waitingForWorker: job?.waiting ?? false,
-    levels: recorderLevels,
-    elapsedMs,
-    errorMessage: errorMessage ?? localJobError ?? draftJobError,
-    microphonePermissionDenied,
+    recordingId: ownRecording?.id ?? null,
+    startedAt: ownRecording?.startedAt ?? 0,
+    busyElsewhere: recording !== null && !ownRecording,
+    errorMessage: phase === "idle" ? (failure?.message ?? null) : null,
+    errorKind: phase === "idle" ? (failure?.kind ?? null) : null,
     downloadPercent: percent(downloadProgress),
     modelSnapshot,
     chatGptOffered: phase === "setup-prompt" && chatGptOfferedState,
@@ -890,5 +807,22 @@ export function useScientVoiceController({
     cancel,
     useOriginal: finishOriginal,
     retry: failedVoiceRecording && phase === "idle" ? retry : null,
+    heardText: failedVoiceRecording && phase === "idle" ? failedVoiceRecording.heardText : "",
+    insertHeardText,
+    clearError: clearErrors,
+    discardFailure: () => {
+      clearErrors();
+      discardFailedVoiceRecording(ownerKey);
+    },
+    startedRecording: {
+      stop: () =>
+        startedRecordingIdRef.current === null
+          ? Promise.resolve()
+          : commitVoiceRecording(startedRecordingIdRef.current, false),
+      cancel: () => {
+        if (startedRecordingIdRef.current === null) void cancel();
+        else void cancelVoiceRecording(startedRecordingIdRef.current);
+      },
+    },
   };
 }

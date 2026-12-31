@@ -720,7 +720,7 @@
   "apps/web/src/scient/voice/useScientVoiceController.background.browser.test.tsx",
   "apps/web/src/scient/voice/useScientVoiceController.lifecycle.browser.test.tsx",
   "apps/web/src/scient/voice/useScientVoiceController.permission.browser.test.tsx",
-  "apps/web/src/scient/voice/useVoiceRecorder.lifecycle.browser.test.tsx",
+  "apps/web/src/scient/voice/voiceRecorder.lifecycle.browser.test.ts",
   "apps/web/src/scient/wordExport/PandocSettingsRow.browser.test.tsx",
   "apps/web/src/scient/wordExport/WordFileExportDialog.interaction.browser.test.tsx",
   "apps/web/src/scient/wordExport/captureDiagrams.test.ts",

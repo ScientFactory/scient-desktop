@@ -19,28 +19,23 @@ import { ScientVoiceComposerControl } from "./ScientVoiceComposerControl";
 import { toastManager } from "../../components/ui/toast.tsx";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
-import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
 import {
   registerVoiceDraftEndpoint,
   type VoiceDraftEndpoint,
   type VoiceDraftOrigin,
 } from "./voiceDraftDelivery.ts";
 import { resetVoiceProcessingForTests } from "./voiceProcessing.ts";
+import { resetVoiceRecordingForTests } from "./voiceRecording.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
 
 const recorder = vi.hoisted(() => ({
   start: vi.fn(async () => true),
   stop: vi.fn(async () => ({ base64: "synthetic", sampleRateHz: 24000, durationMs: 1000 })),
   cancel: vi.fn(async () => {}),
-  status: "idle" as const,
   errorKind: null,
-  levels: [],
 }));
 const analytics = vi.hoisted(() => vi.fn());
-vi.mock("./useVoiceRecorder.ts", () => ({
-  MAX_RECORDING_MS: 60_000,
-  useVoiceRecorder: (_options: UseVoiceRecorderOptions) => recorder,
-}));
+vi.mock("./voiceRecorder.ts", () => ({ createVoiceRecorder: () => recorder }));
 vi.mock("../analytics/client.ts", () => ({
   useScientAnalyticsView: vi.fn(),
   useRecordScientAnalytics: () => analytics,
@@ -272,6 +267,7 @@ describe("committed composer dictation outlives navigation", () => {
     for (const cleanup of _fixture.unregister.values()) cleanup();
     _fixture.unregister.clear();
     _fixture.composers.clear();
+    resetVoiceRecordingForTests();
     resetVoiceProcessingForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -654,7 +650,7 @@ describe("committed composer dictation outlives navigation", () => {
     expect(client.cancelTranscriptionRequest).not.toHaveBeenCalled();
   });
 
-  it("leaving while still recording cancels and keeps nothing", async () => {
+  it("goes on recording for A while B is open, and lands in A", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -662,10 +658,82 @@ describe("committed composer dictation outlives navigation", () => {
     mountComposer(_fixture, THREAD_A);
     await show(_fixture, THREAD_A);
     await record(_fixture);
-    expect(_fixture.control.phase).toBe("recording");
     unmountComposer(_fixture, THREAD_A);
+    mountComposer(_fixture, THREAD_B);
     await show(_fixture, THREAD_B);
-    expect(recorder.cancel).toHaveBeenCalled();
+    expect(recorder.cancel).not.toHaveBeenCalled();
+    expect(_fixture.control.phase).toBe("idle");
+    // One microphone: B neither records nor ends A's recording.
+    expect(_fixture.control.busyElsewhere).toBe(true);
+    await act(() => _fixture.control.activate());
+    await act(() => _fixture.control.stop(true));
+    await act(() => _fixture.control.cancel());
+    expect(recorder.start).toHaveBeenCalledOnce();
+    expect(recorder.stop).not.toHaveBeenCalled();
+    expect(recorder.cancel).not.toHaveBeenCalled();
+
+    unmountComposer(_fixture, THREAD_B);
+    const a = mountComposer(_fixture, THREAD_A);
+    await show(_fixture, THREAD_A);
+    expect(_fixture.control.phase).toBe("recording");
+    const { done } = await stop(_fixture, false);
+    await transcribe(done);
+    expect(a.insert).toHaveBeenCalledExactlyOnceWith("dictated words");
+  });
+
+  it("the shortcut's release ends the recording it began, even from another thread", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    // ChatComposer keeps one control across threads.
+    const showInOneComposer = (target: typeof THREAD_A) =>
+      act(
+        async () =>
+          await _fixture.root0.rerender(<Probe _fixture={_fixture} origin={originFor(target)} />),
+      );
+    await showInOneComposer(THREAD_A);
+    await record(_fixture);
+    const { startedRecording } = _fixture.control;
+    await showInOneComposer(THREAD_B);
+    let done!: Promise<void>;
+    await act(async () => {
+      done = startedRecording.stop();
+    });
+    await transcribe(done);
+    expect(storedPrompt(THREAD_A)).toBe("dictated words");
+    expect(storedPrompt(THREAD_B)).toBe("");
+  });
+
+  it.each([
+    ["discarding its draft", () => discardComposerDraft(THREAD_A)],
+    ["deleting its thread", () => releaseComposerDraftUploads(THREAD_A)],
+  ])("%s ends its recording", async (_name, drop) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "typed");
+    await show(_fixture, THREAD_A);
+    await record(_fixture);
+    await act(async () => drop());
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(_fixture.control.phase).toBe("idle");
+    expect(client.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("a recording for one question's answer ends with its field", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    const answer = (field: string | null) =>
+      act(
+        async () =>
+          await _fixture.root0.rerender(<Probe _fixture={_fixture} origin={null} field={field} />),
+      );
+    await answer("request-1:question-1");
+    await record(_fixture);
+    await answer("request-1:question-2");
+    expect(recorder.cancel).toHaveBeenCalledOnce();
+    expect(_fixture.control.phase).toBe("idle");
     expect(client.transcribe).not.toHaveBeenCalled();
   });
 });

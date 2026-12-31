@@ -16,7 +16,14 @@ import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics"
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import { describeVoiceError } from "./voiceErrorPresentation.ts";
+import {
+  describeVoiceError,
+  voiceErrorKind,
+  type VoiceErrorKind,
+} from "./voiceErrorPresentation.ts";
+import type { VoiceDraftOrigin } from "./voiceDraftDelivery.ts";
+import type { OpenVoiceLiveStream } from "./voiceLiveText.ts";
+import { EmptyVoicePieceError, VoicePieces, type VoicePieceEngine } from "./voicePieces.ts";
 import {
   correctVoiceTranscript,
   type VoiceTranscriptCorrectionClient,
@@ -24,7 +31,7 @@ import {
 import type { VoiceWavClip } from "./voiceWavEncoder.ts";
 
 /** Shown when a recording held no words, in the interface language. */
-const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech detected"));
+const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech heard"));
 
 export type VoiceJobPhase = "transcribing" | "correcting";
 
@@ -44,6 +51,15 @@ export interface VoiceJobTranscriber {
   ) => Promise<{ readonly text: string }>;
   readonly waitingForWorker?: (signal: AbortSignal) => Promise<boolean>;
   readonly cancelTranscriptionRequest?: (request: VoiceCancelTranscriptionRequest) => Promise<void>;
+  /** Pieces of a long recording to transcribe at once; one by default. */
+  readonly concurrency?: number;
+  /** Hears a long recording as one, for models that lose context at a cut; null where it cannot. */
+  readonly openWhole?: (
+    request: Pick<VoiceTranscribeRequest, "hints" | "language">,
+    signal: AbortSignal,
+  ) => Promise<NonNullable<VoicePieceEngine["whole"]> | null>;
+  /** Transcribes while the user speaks. */
+  readonly openLive?: OpenVoiceLiveStream;
 }
 
 /** The analytics name of the engine that transcribed. */
@@ -56,8 +72,12 @@ export interface VoiceJobInput {
   readonly measure?: Dictation | undefined;
   /** Fixed at the stop click; the control showing this key displays the job. */
   readonly ownerKey: string;
-  /** The recorder's final flush, already started. */
+  /** The draft a composer dictation belongs to, for a notice while that draft is off screen. */
+  readonly origin?: VoiceDraftOrigin | null;
+  /** The recorder's final flush, already started: the last piece, which is usually all of it. */
   readonly clip: Promise<VoiceWavClip | null>;
+  /** The pieces cut before the last one, or a failed recording with the text already heard. */
+  readonly pieces?: VoicePieces;
   readonly send: boolean;
   readonly voiceBridge: VoiceJobTranscriber;
   readonly engineClass: VoiceEngineClass;
@@ -73,7 +93,7 @@ export interface VoiceJobInput {
   /** Called at most once, after the job has left the store. */
   readonly deliver: (text: string, send: boolean) => void;
   /** Called at most once, after the job has left the store. */
-  readonly fail: (message: string) => void;
+  readonly fail: (message: string, kind: VoiceErrorKind) => void;
 }
 
 interface VoiceJob {
@@ -85,7 +105,7 @@ interface VoiceJob {
   active: boolean;
   /** Who may retry the recording if this fails; a closing draft hands it to another. */
   recordingOwnerKey: string;
-  requestId: string | null;
+  readonly requestIds: Set<string>;
   readonly startedAt: number;
   transcriptionDurationMs?: number;
   correction: {
@@ -101,17 +121,27 @@ export interface VoiceJobView {
   readonly waiting: boolean;
   readonly id: string;
   readonly phase: VoiceJobPhase;
+  readonly ownerKey: string;
+  readonly origin: VoiceDraftOrigin | null;
+}
+
+export interface VoiceJobError {
+  readonly message: string;
+  readonly kind: VoiceErrorKind;
 }
 
 /** A recording whose transcription failed, kept in memory so it need not be spoken again. */
 export interface FailedVoiceRecording {
-  readonly clip: VoiceWavClip;
+  /** Holds the text of the pieces that worked; a retry sends only the others. */
+  readonly pieces: VoicePieces;
+  /** What they say, until it is taken. */
+  readonly heardText: string;
   readonly engineClass: VoiceEngineClass;
 }
 
 interface VoiceProcessingSnapshot {
   readonly jobs: ReadonlyMap<string, VoiceJobView>;
-  readonly errors: ReadonlyMap<string, string>;
+  readonly errors: ReadonlyMap<string, VoiceJobError>;
   readonly recordings: ReadonlyMap<string, FailedVoiceRecording>;
 }
 
@@ -155,7 +185,13 @@ function publishJobs(): void {
   const jobs = new Map<string, VoiceJobView>();
   for (const job of jobsById.values()) {
     if (job.active)
-      jobs.set(job.input.ownerKey, { id: job.id, phase: job.phase, waiting: job.waiting });
+      jobs.set(job.input.ownerKey, {
+        id: job.id,
+        phase: job.phase,
+        waiting: job.waiting,
+        ownerKey: job.input.ownerKey,
+        origin: job.input.origin ?? null,
+      });
   }
   publish({ jobs });
 }
@@ -175,15 +211,25 @@ export function useVoiceJob(ownerKey: string | null): VoiceJobView | null {
   return useSyncExternalStore(subscribe, read, read);
 }
 
+/** Every committed job that belongs to a composer draft. */
+export function useVoiceDraftJobs(): ReadonlyMap<string, VoiceJobView> {
+  const read = () => getSnapshot().jobs;
+  return useSyncExternalStore(subscribe, read, read);
+}
+
 /** The last committed-job failure for this owner key, until cleared. */
-export function useVoiceJobError(ownerKey: string | null): string | null {
+export function useVoiceJobError(ownerKey: string | null): VoiceJobError | null {
   const read = () => (ownerKey === null ? null : (getSnapshot().errors.get(ownerKey) ?? null));
   return useSyncExternalStore(subscribe, read, read);
 }
 
-export function setVoiceJobError(ownerKey: string, message: string): void {
+export function setVoiceJobError(
+  ownerKey: string,
+  message: string,
+  kind: VoiceErrorKind = "other",
+): void {
   const errors = new Map(snapshot.errors);
-  errors.set(ownerKey, message);
+  errors.set(ownerKey, { message, kind });
   publish({ errors });
 }
 
@@ -192,6 +238,17 @@ export function clearVoiceJobError(ownerKey: string | null): void {
   const errors = new Map(snapshot.errors);
   errors.delete(ownerKey);
   publish({ errors });
+}
+
+/** The text a partly failed recording holds, handed over once; its missing audio stays. */
+export function takeHeardVoiceText(ownerKey: string): string {
+  const recording = readFailedVoiceRecording(ownerKey);
+  if (!recording) return "";
+  const text = recording.pieces.takeHeard();
+  publish({
+    recordings: new Map(snapshot.recordings).set(ownerKey, { ...recording, heardText: "" }),
+  });
+  return text;
 }
 
 export function readFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
@@ -204,15 +261,19 @@ export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording 
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/** Three minutes of audio is about 20 MB here, so only the latest few are worth holding. */
+/** Each holds its audio until it is retried or replaced, so only the latest few are worth it. */
 const MAX_FAILED_RECORDINGS = 5;
 
-function keepFailedVoiceRecording(job: VoiceJob, clip: VoiceWavClip): void {
+function keepFailedVoiceRecording(job: VoiceJob, pieces: VoicePieces): void {
   const { ownerKey, engineClass } = job.input;
   const keptFor = job.recordingOwnerKey;
   // Handed over by a closed draft, it does not replace the receiving draft's own.
   if (keptFor !== ownerKey && snapshot.recordings.has(keptFor)) return;
-  const recordings = new Map(snapshot.recordings).set(keptFor, { clip, engineClass });
+  const recordings = new Map(snapshot.recordings).set(keptFor, {
+    pieces,
+    heardText: pieces.heard,
+    engineClass,
+  });
   for (const key of recordings.keys()) {
     if (recordings.size <= MAX_FAILED_RECORDINGS) break;
     recordings.delete(key);
@@ -229,6 +290,12 @@ export function discardFailedVoiceRecording(ownerKey: string): void {
 
 const draftOwnerKey = (draftKey: string) => `draft:${draftKey}`;
 
+/** The recording in progress follows its draft too; voiceRecording.ts sets these. */
+export const voiceDraftChanges: {
+  discarded: (matches: (ownerKey: string) => boolean) => void;
+  moved: (fromOwnerKey: string, toOwnerKey: string) => void;
+} = { discarded: () => undefined, moved: () => undefined };
+
 /**
  * Ends the dictation of discarded drafts: a failed recording, and a job still running, whose text
  * would reappear in the emptied draft or in a new one with the same key.
@@ -237,6 +304,7 @@ export function forgetVoiceDrafts(discarded: (draftKey: string) => boolean): voi
   const prefix = draftOwnerKey("");
   const matches = (ownerKey: string) =>
     ownerKey.startsWith(prefix) && discarded(ownerKey.slice(prefix.length));
+  voiceDraftChanges.discarded(matches);
   for (const job of jobsById.values()) {
     if (matches(job.recordingOwnerKey)) void cancelVoiceJob(job.id);
   }
@@ -251,6 +319,7 @@ export function forgetVoiceDrafts(discarded: (draftKey: string) => boolean): voi
 export function moveVoiceDraft(fromDraftKey: string, toDraftKey: string): void {
   const from = draftOwnerKey(fromDraftKey);
   const to = draftOwnerKey(toDraftKey);
+  voiceDraftChanges.moved(from, to);
   for (const job of jobsById.values()) {
     if (job.recordingOwnerKey === from) job.recordingOwnerKey = to;
   }
@@ -331,7 +400,9 @@ async function run(job: VoiceJob): Promise<void> {
   });
   const clip = await input.clip.catch(() => null);
   if (!job.active) return;
-  if (!clip) {
+  const pieces = input.pieces ?? new VoicePieces();
+  if (clip) pieces.addClip(clip);
+  if (pieces.count === 0) {
     if (settle(job)) {
       record(job, {
         name: "voice.transcription.failed",
@@ -343,15 +414,16 @@ async function run(job: VoiceJob): Promise<void> {
           durationMs: performance.now() - job.startedAt,
         },
       });
-      input.fail(emptyTranscriptMessage(input.messages));
+      input.fail(emptyTranscriptMessage(input.messages), "no-speech");
     }
     return;
   }
+  const audioDurationMs = pieces.durationMs;
   const d = input.measure;
   if (d) {
     d.fields.flushMs = elapsed(d.start);
-    d.fields.quality = quality(clip);
-    d.fields.audioMs = clip.durationMs;
+    d.fields.quality = clip ? quality(clip) : "unknown";
+    d.fields.audioMs = audioDurationMs;
   }
   const startedAt = performance.now();
   try {
@@ -359,15 +431,8 @@ async function run(job: VoiceJob): Promise<void> {
     const words = input.loadVocabulary?.().catch(() => undefined);
     const hinted = input.engineClass === "chatgpt" ? undefined : await words;
     if (!job.active) return;
-    const requestId = randomUUID();
-    job.requestId = requestId;
-    const request: VoiceTranscribeRequest = {
+    const recognitionFields = {
       ...(hinted?.hints.length ? { hints: hinted.hints } : {}),
-      requestId,
-      audioBase64: clip.base64,
-      mimeType: "audio/wav",
-      sampleRateHz: clip.sampleRateHz,
-      durationMs: clip.durationMs,
       ...(input.language ? { language: input.language } : {}),
     };
     const wait = input.voiceBridge.waitingForWorker;
@@ -388,25 +453,54 @@ async function run(job: VoiceJob): Promise<void> {
     if (wait) timer = setTimeout(() => void poll(), 2_000);
     const recognition = performance.now();
     if (d) d.fields.vocabularyMs = Math.round(recognition - startedAt);
-    const transcript = await input.voiceBridge
-      .transcribe(request, job.abortController.signal, (computer) => {
-        if (d) Object.assign(d.fields, computer);
-      })
-      .finally(() => {
-        waitController.abort();
-        clearTimeout(timer);
-        job.waiting = false;
-      });
+    const transcribeClip = async (part: VoiceWavClip) => {
+      const requestId = randomUUID();
+      job.requestIds.add(requestId);
+      const request: VoiceTranscribeRequest = {
+        requestId,
+        audioBase64: part.base64,
+        mimeType: "audio/wav",
+        sampleRateHz: part.sampleRateHz,
+        durationMs: part.durationMs,
+        ...recognitionFields,
+      };
+      const result = await input.voiceBridge
+        .transcribe(request, job.abortController.signal, (computer) => {
+          if (d) Object.assign(d.fields, computer);
+        })
+        .finally(() => job.requestIds.delete(requestId));
+      return result.text;
+    };
+    const transcribe = async () => {
+      const whole =
+        pieces.count > 1
+          ? await input.voiceBridge
+              .openWhole?.(recognitionFields, job.abortController.signal)
+              .catch(() => null)
+          : null;
+      return pieces.transcribe(
+        {
+          concurrency: input.voiceBridge.concurrency ?? 1,
+          transcribe: transcribeClip,
+          ...(whole ? { whole } : {}),
+        },
+        job.abortController.signal,
+      );
+    };
+    const transcript = await transcribe().finally(() => {
+      waitController.abort();
+      clearTimeout(timer);
+      job.waiting = false;
+    });
     job.transcriptionDurationMs = performance.now() - startedAt;
-    job.requestId = null;
     if (!job.active) return;
     if (d) d.fields.recognitionMs = elapsed(recognition);
     const vocabulary = await words;
     if (!job.active) return;
     const applySpelling = dictationSpelling(vocabulary?.words ?? []);
-    const text = applySpelling(transcript.text.trim());
+    const text = applySpelling(transcript.trim());
     if (d) {
-      d.fields.spellingChanged = text !== transcript.text.trim();
+      d.fields.spellingChanged = text !== transcript.trim();
     }
     if (!text) {
       if (!settle(job)) return;
@@ -421,13 +515,13 @@ async function run(job: VoiceJob): Promise<void> {
           transcriptionDurationMs: job.transcriptionDurationMs,
         },
       });
-      // Another engine may hear what this one did not.
-      keepFailedVoiceRecording(job, clip);
-      input.fail(emptyTranscriptMessage(input.messages));
+      // Another engine may hear what this one did not, unless nobody spoke.
+      if (pieces.canRetry) keepFailedVoiceRecording(job, pieces);
+      input.fail(emptyTranscriptMessage(input.messages), "no-speech");
       return;
     }
     if (!input.correction) {
-      complete(job, text, startedAt, clip.durationMs);
+      complete(job, text, startedAt, audioDurationMs);
       return;
     }
 
@@ -436,7 +530,7 @@ async function run(job: VoiceJob): Promise<void> {
       transcript: text,
       abortController,
       startedAt,
-      audioDurationMs: clip.durationMs,
+      audioDurationMs,
       correctionStartedAt: performance.now(),
     };
     job.phase = "correcting";
@@ -450,9 +544,8 @@ async function run(job: VoiceJob): Promise<void> {
       ...(input.language ? { language: input.language } : {}),
       signal: abortController.signal,
     });
-    complete(job, applySpelling(corrected.text), startedAt, clip.durationMs, corrected.kind);
+    complete(job, applySpelling(corrected.text), startedAt, audioDurationMs, corrected.kind);
   } catch (error) {
-    job.requestId = null;
     if (!settle(job)) return;
     record(job, {
       name: "voice.transcription.failed",
@@ -465,8 +558,13 @@ async function run(job: VoiceJob): Promise<void> {
         transcriptionDurationMs: performance.now() - startedAt,
       },
     });
-    keepFailedVoiceRecording(job, clip);
-    input.fail(describeVoiceError(error, input.messages));
+    keepFailedVoiceRecording(job, pieces);
+    input.fail(
+      error instanceof EmptyVoicePieceError
+        ? input.messages(msg("Part of the recording couldn't be transcribed."))
+        : describeVoiceError(error, input.messages),
+      voiceErrorKind(error),
+    );
   }
 }
 
@@ -486,7 +584,7 @@ export function startVoiceJob(input: VoiceJobInput): {
     abortController: new AbortController(),
     active: true,
     recordingOwnerKey: input.ownerKey,
-    requestId: null,
+    requestIds: new Set(),
     startedAt: performance.now(),
     correction: null,
   };
@@ -502,7 +600,7 @@ export async function cancelVoiceJob(id: string): Promise<void> {
   const job = jobsById.get(id);
   if (!job) return;
   const phase = job.phase;
-  const requestId = job.requestId;
+  const requestIds = [...job.requestIds];
   job.abortController.abort();
   job.correction?.abortController.abort();
   if (!settle(job)) return;
@@ -511,7 +609,9 @@ export async function cancelVoiceJob(id: string): Promise<void> {
     properties: {
       voiceSchemaVersion: 2,
       stage:
-        phase === "transcribing" && requestId === null && job.transcriptionDurationMs === undefined
+        phase === "transcribing" &&
+        requestIds.length === 0 &&
+        job.transcriptionDurationMs === undefined
           ? "preparing"
           : phase,
       durationMs: performance.now() - job.startedAt,
@@ -526,9 +626,11 @@ export async function cancelVoiceJob(id: string): Promise<void> {
         : {}),
     },
   });
-  if (requestId) {
-    await job.input.voiceBridge.cancelTranscriptionRequest?.({ requestId }).catch(() => undefined);
-  }
+  await Promise.all(
+    requestIds.map((requestId) =>
+      job.input.voiceBridge.cancelTranscriptionRequest?.({ requestId }).catch(() => undefined),
+    ),
+  );
 }
 
 export function cancelVoiceJobsForOwner(ownerKey: string): void {

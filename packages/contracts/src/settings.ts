@@ -819,6 +819,8 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceDictationEngine: VoiceDictationEngine.pipe(
     Schema.withDecodingDefault(Effect.succeed("auto" as const)),
   ),
+  /** With engine `local`: dictate with Apple Speech instead of a downloaded model. */
+  voiceAppleSpeech: Schema.optionalKey(Schema.Boolean),
   // SCIENT-FORK:END
   // Superseded by voiceMicrophones; read only to seed an empty order.
   voiceMicrophone: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),

@@ -17,6 +17,22 @@ import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+// SCIENT-FORK:START — the overlay's key listener is added once, when its module loads.
+const overlayKeys = vi.hoisted(() => {
+  const found: { keydown?: (event: KeyboardEvent) => void } = {};
+  const add = window.addEventListener.bind(window);
+  window.addEventListener = (
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+    options?: boolean | AddEventListenerOptions,
+  ) => {
+    if (type === "keydown" && "name" in listener && listener.name === "isolateOverlayKey")
+      found.keydown = listener;
+    add(type, listener, options);
+  };
+  return found;
+});
+// SCIENT-FORK:END
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 
 vi.mock("electron", () => ({
@@ -411,6 +427,96 @@ it("cancels dictation once on a held Escape and keeps the annotation open", () =
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
+
+// SCIENT-FORK:START — desktop dictation leaves the comment editable and only its buttons submit it.
+it("keeps a dictated comment open for typing, and Enter only finishes the recording", () => {
+  using _getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const element = document.body.appendChild(document.createElement("div"));
+  document.elementsFromPoint = () => [element];
+  using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
+  const root = startAnnotation({ sessionId: "voice-1", shortcuts: [] });
+  element.dispatchEvent(
+    new PointerEvent("pointerdown", { button: 0, clientX: 10, clientY: 10, bubbles: true }),
+  );
+  const comment = root.querySelector("textarea")!;
+  const canvas = root.querySelector("canvas")!;
+  const button = (label: string) =>
+    [...root.querySelectorAll("button")].find((each) => each.ariaLabel === label)!;
+  const show = (phase: string, errorAction: string | null = null) => {
+    const busy = phase === "recording" || phase === "transcribing";
+    const state = {
+      tabId: "tab-1",
+      sessionId: "voice-1",
+      available: true,
+      phase,
+      status: phase === "error" ? "It failed." : null,
+      errorAction,
+      preview: null,
+      level: 0.2,
+      shortcutLabel: null,
+      freezesEditor: false,
+      blocksSubmission: busy,
+      draft: null,
+    };
+    for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? [])
+      listener({}, state);
+  };
+  const voiceActions = () =>
+    ipcSend.calls.flatMap(([channel, event]) =>
+      channel === ANNOTATION_VOICE_EVENT_CHANNEL ? [(event as { action: string }).action] : [],
+    );
+  const cancelDictation = button("Cancel dictation");
+  expect(cancelDictation.hidden).toBe(true);
+
+  // An empty comment shows the levels in its place; what is typed over them must be readable.
+  show("recording");
+  expect(cancelDictation.hidden).toBe(false);
+  expect(comment.readOnly).toBe(false);
+  expect(canvas.parentElement).toBe(comment.parentElement);
+  expect(comment.style.color).toBe("transparent");
+  comment.value = "Move this";
+  comment.dispatchEvent(new Event("input"));
+  show("recording");
+  expect(comment.style.color).toBe("");
+  expect(canvas.hidden).toBe(false);
+  expect(canvas.parentElement).toBe(cancelDictation.parentElement);
+
+  ipcSend.calls.length = 0;
+  comment.focus();
+  // Only a trusted key counts, which a script cannot dispatch.
+  const enter = new KeyboardEvent("keydown", { key: "Enter" });
+  overlayKeys.keydown!(
+    new Proxy(enter, {
+      get: (target, property) => {
+        if (property === "isTrusted") return true;
+        if (property === "target") return root.host;
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  );
+  expect(voiceActions()).toEqual(["stop"]);
+  show("transcribing");
+  show("idle");
+  expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+
+  show("recording");
+  ipcSend.calls.length = 0;
+  const index = listeners.mock.contexts.findIndex(
+    (target, call) => target === cancelDictation && listeners.mock.calls[call]?.[0] === "click",
+  );
+  (listeners.mock.calls[index]![1] as EventListener).call(cancelDictation, {
+    isTrusted: true,
+  } as MouseEvent);
+  expect(voiceActions()).toEqual(["cancel"]);
+
+  show("error", "retry");
+  expect(button("Retry voice input")).toBeDefined();
+  expect(cancelDictation.hidden).toBe(true);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  element.remove();
+});
+// SCIENT-FORK:END
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
   pageElementContext.mockResolvedValueOnce({

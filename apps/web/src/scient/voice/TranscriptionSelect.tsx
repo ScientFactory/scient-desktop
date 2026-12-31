@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 import {
   Select,
   SelectItem,
@@ -13,6 +15,7 @@ export function TranscriptionSelect<Value extends string>({
   onChange,
   disabled,
   width = "content",
+  finalFocus,
 }: {
   label: string;
   value: Value;
@@ -20,6 +23,8 @@ export function TranscriptionSelect<Value extends string>({
   onChange: (value: Value) => void;
   disabled?: boolean;
   width?: "content" | "fluid";
+  /** Where focus goes when the menu closes; by default back to the menu's button. */
+  finalFocus?: ComponentProps<typeof SelectPopup>["finalFocus"];
 }) {
   return (
     <Select
@@ -34,7 +39,7 @@ export function TranscriptionSelect<Value extends string>({
           {options.find((option) => option.value === value)?.label ?? label}
         </SelectValue>
       </SelectTrigger>
-      <SelectPopup alignItemWithTrigger={false}>
+      <SelectPopup alignItemWithTrigger={false} finalFocus={finalFocus}>
         {options.map((option) => (
           <SelectItem key={option.value} value={option.value} disabled={option.disabled ?? false}>
             {option.label}

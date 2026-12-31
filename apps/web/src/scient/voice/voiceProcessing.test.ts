@@ -141,7 +141,7 @@ describe("voice job analytics lifecycle", () => {
       voiceBridge: { transcribe: async () => ({ engine: "local", text: "  " }) },
     });
     await startVoiceJob(f.input).done;
-    expect(f.fail).toHaveBeenCalledWith("[catalog] No speech detected");
+    expect(f.fail).toHaveBeenCalledWith("[catalog] No speech heard", "no-speech");
   });
 
   it("cancels only its own in-flight transcription and ignores the late result", async () => {

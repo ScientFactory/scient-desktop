@@ -21,6 +21,12 @@ import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { useProject } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import { previewBridge } from "./previewBridge";
+// SCIENT-FORK:START — the desktop app dictates with Scient's own engines.
+import { isElectron } from "~/env";
+import { useAnnotationDictation } from "~/scient/voice/useAnnotationDictation";
+
+const useAnnotationSpeech = isElectron ? useAnnotationDictation : useEnvironmentSpeechInput;
+// SCIENT-FORK:END
 
 /**
  * The annotation editor lives inside the preview guest, which only forwards trusted gestures
@@ -61,7 +67,8 @@ export function PreviewAnnotationSpeech({
       window.removeEventListener("focusin", onFocus);
     };
   }, []);
-  const speech = useEnvironmentSpeechInput({
+  const speech = useAnnotationSpeech({
+    // SCIENT-FORK
     environmentId: threadRef.environmentId,
     projectId,
     projectName: project?.title,
@@ -159,6 +166,12 @@ export function PreviewAnnotationSpeech({
               value.cancel();
               break;
             case "settings":
+              // SCIENT-FORK:START — a failed recording waits for a retry after the fix.
+              if ("settingsPath" in value) {
+                void navigate({ to: value.settingsPath });
+                break;
+              }
+              // SCIENT-FORK:END
               value.cancel();
               void navigate({ to: "/settings/transcription" });
               break;
@@ -180,6 +193,8 @@ export function PreviewAnnotationSpeech({
       ),
     [tabId, config.sessionId, publish, navigate],
   );
+  // SCIENT-FORK — Scient's models are chosen in the composer and Settings.
+  if (speech.setup === null) return null;
   return (
     <VoiceInputSetup
       environmentId={speech.transcriptionEnvironmentId}

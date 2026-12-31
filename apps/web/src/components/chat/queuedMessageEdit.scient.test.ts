@@ -100,7 +100,18 @@ describe("dictation into a queued message edit", () => {
       await done;
       if (when === "before") leave();
       const own = readFailedVoiceRecording(`draft:${composerTargetKey(threadTarget)}`);
-      expect(own?.clip.base64).toBe("threads-own");
+      const sent: string[] = [];
+      await own?.pieces.transcribe(
+        {
+          concurrency: 1,
+          transcribe: async ({ base64 }) => {
+            sent.push(base64);
+            return "again";
+          },
+        },
+        new AbortController().signal,
+      );
+      expect(sent).toEqual(["threads-own"]);
       expect(kept(edit)).toBe(false);
     },
   );

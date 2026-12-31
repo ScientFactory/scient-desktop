@@ -485,7 +485,7 @@ On mobile, **Background playback** allows speech to continue while the app is in
 
 ## Voice input on web and desktop
 
-Use the composer's microphone or `mod+shift+d` to dictate into your draft. Audio
+Use the composer's microphone or `mod+shift+space` to dictate into your draft. Audio
 is transcribed on the selected environment. In the desktop app, configure it in
 **Settings → Voice & Transcription**. The macOS app also offers Apple Speech.
 Nothing is sent until you choose a transcription option.

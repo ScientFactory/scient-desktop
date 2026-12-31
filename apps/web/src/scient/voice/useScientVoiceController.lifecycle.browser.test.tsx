@@ -5,7 +5,9 @@ import type { VoiceDictationEngine, VoiceTranscript } from "@t3tools/contracts/v
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
+import type { VoiceRecorderOptions } from "./voiceRecorder.ts";
+import { VoicePieceCutter } from "./voicePieces.ts";
+import { resetVoiceRecordingForTests } from "./voiceRecording.ts";
 import type { VoiceSetupClient } from "./voiceClient";
 import type { VoiceJobTranscriber } from "./voiceProcessing.ts";
 import type { VoiceTranscriptCorrectionClient } from "./voiceTranscriptCorrectionClient.ts";
@@ -14,11 +16,9 @@ const recorder = vi.hoisted(() => ({
   start: vi.fn(async () => true),
   stop: vi.fn(async () => ({ base64: "synthetic", sampleRateHz: 24000, durationMs: 1000 })),
   cancel: vi.fn(async () => {}),
-  status: "idle" as const,
   errorKind: null,
-  levels: [],
 }));
-const callbacks = vi.hoisted(() => ({ current: undefined as UseVoiceRecorderOptions | undefined }));
+const callbacks = vi.hoisted(() => ({ current: undefined as VoiceRecorderOptions | undefined }));
 const analytics = vi.hoisted(() => vi.fn());
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -29,8 +29,8 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
-vi.mock("./useVoiceRecorder.ts", () => ({
-  useVoiceRecorder: (options: UseVoiceRecorderOptions) => {
+vi.mock("./voiceRecorder.ts", () => ({
+  createVoiceRecorder: (options: VoiceRecorderOptions) => {
     callbacks.current = options;
     return recorder;
   },
@@ -126,6 +126,7 @@ describe("voice operation ownership", () => {
   }
   async function _cleanupFixture1(_fixture: _Fixture) {
     await act(async () => await _fixture.root0.unmount());
+    resetVoiceRecordingForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
@@ -372,29 +373,82 @@ describe("voice operation ownership", () => {
     expect(delivered).not.toHaveBeenCalled();
   });
 
-  it.each(["cancel", "unmount"])("ignores automatic-stop delivery after %s", async (action) => {
+  /** A pause of `seconds` after two minutes of a tone, which ends a piece. */
+  function speak(seconds: number) {
+    const cutter = new VoicePieceCutter(1_000, (piece) =>
+      callbacks.current!.onPiece!(piece, 1_000),
+    );
+    cutter.push(new Float32Array(seconds * 1_000).fill(0.1));
+    cutter.push(new Float32Array(500));
+    cutter.push(new Float32Array(500).fill(0.1));
+  }
+
+  it("retries only the piece of a long recording that failed, and hands over the rest", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
-
+    const transcribe = vi
+      .fn<VoiceJobTranscriber["transcribe"]>()
+      .mockResolvedValueOnce({ text: "the first part" })
+      .mockRejectedValueOnce(new Error("The connection dropped."))
+      .mockResolvedValueOnce({ text: "and the ending" });
+    chatGpt = { transcribe };
     await act(
       async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />),
     );
     await start(_fixture);
-    const autoStop = callbacks.current!.onAutoStop!;
-    await act(async () =>
-      action === "cancel" ? control(_fixture).cancel() : await _fixture.root0.rerender(null),
-    );
-    await act(() =>
-      autoStop({
-        base64: "synthetic",
-        wavBytes: new Uint8Array(),
-        sampleRateHz: 24000,
-        durationMs: 180000,
-      }),
-    );
-    expect(client.transcribe).not.toHaveBeenCalled();
+    speak(120);
+    const { completion } = await stop(_fixture, "owner", true);
+    await act(async () => await completion);
     expect(delivered).not.toHaveBeenCalled();
+    expect(submitted).not.toHaveBeenCalled();
+    expect(control(_fixture).heardText).toBe("the first part");
+
+    await act(() => control(_fixture).insertHeardText());
+    expect(delivered).toHaveBeenCalledExactlyOnceWith("owner", "the first part");
+    expect(control(_fixture).heardText).toBe("");
+    await act(async () => await control(_fixture).retry!());
+    expect(transcribe.mock.calls[2]![0].audioBase64).toBe("synthetic");
+    expect(delivered).toHaveBeenLastCalledWith("owner", "and the ending");
+    expect(submitted).not.toHaveBeenCalled();
+    expect(control(_fixture).retry).toBeNull();
+  });
+
+  it.each([
+    [{ reason: "signed-out" }, "sign-in"],
+    [{ reason: "key-rejected" }, "settings"],
+    [{ reason: "invalid-audio" }, "record-again"],
+    [{ reason: "connection" }, "other"],
+  ])("tells what fixes a failure with %o", async (cause, kind) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    chatGpt = { transcribe: () => Promise.reject(new Error("Failed", { cause })) };
+    await act(
+      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />),
+    );
+    await start(_fixture);
+    const { completion } = await stop(_fixture);
+    await act(async () => await completion);
+    expect(control(_fixture).errorKind).toBe(kind);
+  });
+
+  it("ends and inserts the recording on a second press of the microphone", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    await act(
+      async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} owner="owner" />),
+    );
+    await start(_fixture);
+    let completion!: Promise<void>;
+    await act(async () => {
+      completion = control(_fixture).activate();
+    });
+    await finish(completion);
+    expect(recorder.start).toHaveBeenCalledOnce();
+    expect(delivered).toHaveBeenCalledExactlyOnceWith("owner", "dictation");
+    expect(submitted).not.toHaveBeenCalled();
   });
 
   it("late completion of a cancelled request cannot clear ownership of a replacement", async () => {
