@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Electron from "electron";
+import * as Electron from "electron";
+import { createOperationBrowser } from "../scient/accounts/operationBrowser.ts";
 import { beforeEach, vi } from "vite-plus/test";
 
 const {
@@ -85,6 +86,34 @@ describe("ElectronWindow", () => {
     windowsForegroundPrepareMock.mockReset().mockResolvedValue(false);
     windowsForegroundCloseMock.mockReset();
   });
+
+  it.effect("never treats the hidden verification browser as the last app window", () =>
+    Effect.gen(function* () {
+      const windows = yield* ElectronWindow.ElectronWindow;
+      browserWindowMock.mockImplementationOnce(function () {
+        return {
+          isDestroyed: () => false,
+          once: vi.fn(),
+          webContents: {
+            session: {
+              setPermissionRequestHandler: vi.fn(),
+              setPermissionCheckHandler: vi.fn(),
+              on: vi.fn(),
+            },
+            setWindowOpenHandler: vi.fn(),
+            once: vi.fn(),
+            loadURL: async () => undefined,
+          },
+        };
+      });
+      const { host } = createOperationBrowser(Electron);
+      getAllWindowsMock.mockReturnValue([host]);
+      assert.isTrue(Option.isNone(yield* windows.currentMainOrFirst));
+      const app = { isDestroyed: () => false };
+      getAllWindowsMock.mockReturnValue([host, app]);
+      assert.isTrue(Option.getOrNull(yield* windows.currentMainOrFirst) === app);
+    }).pipe(Effect.provide(layerTest)),
+  );
 
   // regression: c7b375e9b0 [codex] Structure Electron window failures (#3276)
   it.effect("preserves schema-safe creation context and the Electron cause", () =>

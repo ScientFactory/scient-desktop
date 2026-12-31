@@ -889,6 +889,11 @@ export const layer = Layer.effect(
     const handoffs = new Map<string, AccountHandoff>();
     const attempts = new Map<string, AccountSignInAttempt>();
     const browserNeeds = new Map<string, AccountNeedsYou>();
+    // Keep dismissed notices quiet for the rest of the run, without persisting run IDs.
+    const notifiedBrowserRuns = yield* Cache.make<string, void>({
+      lookup: () => Effect.void,
+      capacity: 512,
+    });
     const signInEnds = new Map<AccountId, AccountSignInEnd>();
     const paperQueues = new Map<string, PaperQueueSummary>();
     // In memory only, never trimmed while the server runs: a forgotten entry would expose a filled
@@ -5765,7 +5770,7 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      setNeedsYou: Effect.fn("AccountsService.setNeedsYou")((need) =>
+      setNeedsYou: Effect.fn("AccountsService.setNeedsYou")((need, browserRunId) =>
         locked(
           Effect.gen(function* () {
             if (need.browserTabId) {
@@ -5775,6 +5780,7 @@ export const layer = Layer.effect(
               }
               return;
             }
+            if (browserRunId && (yield* Cache.has(notifiedBrowserRuns, browserRunId))) return;
             const kept = state.needsYou?.find((entry) => entry.needId === need.needId);
             const refresh =
               need.needId.startsWith("browser-task:") ||
@@ -5783,6 +5789,7 @@ export const layer = Layer.effect(
             const others = (state.needsYou ?? []).filter((entry) => entry.needId !== need.needId);
             // Nothing a key or binding depends on changes.
             yield* commit({ ...state, needsYou: [...others, { ...need, since }] }, true);
+            if (browserRunId) yield* Cache.set(notifiedBrowserRuns, browserRunId, undefined);
           }),
         ),
       ),

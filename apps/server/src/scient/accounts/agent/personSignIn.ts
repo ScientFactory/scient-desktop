@@ -16,6 +16,22 @@ const LOOK_GAP = "500 millis";
 
 export const personSignInKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
+// Only an explicit agent navigation replaces a request. A cross-site redirect may be
+// an intermediate step at the identity provider.
+export const retireReusedTab = Effect.fn("AccountsAgent.retireReusedTab")(function* (
+  threadId: string,
+  tabId: string,
+  destination: string,
+) {
+  const accounts = yield* AccountsService;
+  const { personSignIns } = yield* accounts.signInAttempts;
+  const key = personSignInKey(threadId, tabId);
+  const waiting = personSignIns.get(key);
+  if (!waiting || waiting.requestedUrl === destination) return;
+  personSignIns.delete(key);
+  yield* accounts.clearNeedsYou("browser:" + tabId).pipe(Effect.ignore);
+});
+
 // Successful loads are delivered even when no agent call is observing this tab.
 // A redirect to another identity provider or a failed load proves nothing.
 export const observePersonSignIn = Effect.fn("AccountsAgent.observePersonSignIn")(function* (
@@ -28,9 +44,16 @@ export const observePersonSignIn = Effect.fn("AccountsAgent.observePersonSignIn"
   const { personSignIns } = yield* accounts.signInAttempts;
   const key = personSignInKey(threadId, tabId);
   const waiting = personSignIns.get(key);
+  if (!waiting) return;
+  // A site may redirect www to its bare host. Accept that exact redirect for
+  // retiring a notice only. Never broaden account matching or autofill.
+  const requested = URL.parse(waiting.requestedUrl);
+  const landed = URL.parse(url);
+  if (requested && landed && requested.hostname === "www." + landed.hostname)
+    requested.hostname = landed.hostname;
   if (
-    !waiting ||
-    classifyProfilePage(waiting.requestedUrl, {
+    !requested ||
+    classifyProfilePage(requested.href, {
       finalUrl: url,
       title,
       passwordField: false,
@@ -68,7 +91,8 @@ export const awaitPersonSignIn = Effect.fn("AccountsAgent.awaitPersonSignIn")(fu
   const needId = "browser:" + input.tabId;
   const previous = personSignIns.get(key);
   const first = !previous;
-  const entry = previous ?? { requestedUrl: input.requestedUrl };
+  const entry =
+    previous?.requestedUrl === input.requestedUrl ? previous : { requestedUrl: input.requestedUrl };
   personSignIns.set(key, entry);
   if (first)
     yield* accounts

@@ -858,13 +858,15 @@ const openAsAgent = (
   service: AccountsService["Service"],
   fake: ReturnType<typeof signInBrowser>,
   unattended = false,
+  requestedUrl = docsUrl,
+  runId = RunId.make("run-1"),
 ) =>
   previewProfileFallback(
-    { ...scope, unattended, ...(unattended ? { scheduledTaskId: "daily" } : {}) },
+    { ...scope, runId, unattended, ...(unattended ? { scheduledTaskId: "daily" } : {}) },
     fake.status("tab-work"),
     {
       operation: "open",
-      requestedUrl: docsUrl,
+      requestedUrl,
       targetsExistingTab: false,
     },
   ).pipe(
@@ -915,6 +917,81 @@ it.effect("returns within the wait while the person is still signing in, and mar
     yield* loaded(docsUrl);
     expect(personSignIns.size).toBe(0);
     expect((yield* service.snapshot).needsYou ?? []).toHaveLength(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("retires the sign-in request when an agent reuses a tab for an ordinary page", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const opening = yield* Effect.forkChild(openAsAgent(service, signInBrowser(Infinity)));
+    yield* TestClock.adjust("30 seconds");
+    yield* Fiber.join(opening);
+    expect((yield* service.snapshot).needsYou).toHaveLength(1);
+    yield* openThrough(
+      service,
+      browser(() => true),
+      "https://other.example/read",
+    );
+    expect((yield* service.snapshot).needsYou ?? []).toHaveLength(0);
+    expect((yield* service.signInAttempts).personSignIns.size).toBe(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect.each(["other.example", "www.other.example"])(
+  "tracks the second sign-in on a reused tab until its destination loads from %s",
+  (host) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      for (const url of [docsUrl, `https://${host}/read`]) {
+        const opening = yield* Effect.forkChild(
+          openAsAgent(service, signInBrowser(Infinity), false, url),
+        );
+        yield* TestClock.adjust("30 seconds");
+        expect((yield* Fiber.join(opening)).accountsNote).toContain(PERSON_SIGN_IN_PENDING);
+      }
+      const loaded = (url: string) =>
+        observePersonSignIn(threadId, "tab-work", url, "").pipe(
+          Effect.provideService(AccountsService, service),
+        );
+      yield* loaded(docsUrl);
+      yield* loaded("https://other.example/login");
+      yield* loaded("https://elsewhere.example/read");
+      expect((yield* service.snapshot).needsYou).toHaveLength(1);
+      yield* loaded("https://other.example/read");
+      expect((yield* service.snapshot).needsYou ?? []).toHaveLength(0);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("alerts only once per scheduled run when multiple pages need sign-in", () =>
+  Effect.gen(function* () {
+    const { service, operations } = yield* makeHarness();
+    const notify = (run: string) =>
+      openAsAgent(service, signInBrowser(0), true, docsUrl, RunId.make(run));
+    yield* notify("first");
+    const notice = (yield* service.snapshot).needsYou?.[0];
+    expect(notice?.needId).toBe("browser-task:daily");
+    yield* TestClock.adjust("1 second");
+    yield* notify("first");
+    expect((yield* service.snapshot).needsYou).toEqual([notice]);
+    yield* service.clearNeedsYou("browser-task:daily");
+    yield* notify("first");
+    expect((yield* service.snapshot).needsYou ?? []).toHaveLength(0);
+    yield* notify("second");
+    const next = (yield* service.snapshot).needsYou?.[0];
+    expect(next?.needId).toBe("browser-task:daily");
+    expect(next?.since).not.toBe(notice?.since);
+    // Isolate the notification write from unrelated profile activity on each open.
+    const writes = operations.length;
+    yield* service.setNeedsYou(
+      {
+        needId: "browser-task:daily",
+        name: "Scheduled task needs sign-in",
+        detail: "Retry",
+        threadId,
+      },
+      RunId.make("second"),
+    );
+    expect(operations).toHaveLength(writes);
   }).pipe(Effect.scoped),
 );
 

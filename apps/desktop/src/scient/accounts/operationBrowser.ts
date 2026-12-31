@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A nonpersistent partition belongs to just one operation.
 import * as NodeCrypto from "node:crypto";
 import type * as Electron from "electron";
+import { auxiliaryWindows } from "../../electron/auxiliaryWindows.ts";
 
 export function createOperationBrowser(electron: typeof Electron) {
   const host = new electron.BrowserWindow({
@@ -17,6 +18,7 @@ export function createOperationBrowser(electron: typeof Electron) {
       backgroundThrottling: false,
     },
   });
+  auxiliaryWindows.add(host);
   try {
     const page = host.webContents;
     const session = page.session;
