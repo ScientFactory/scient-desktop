@@ -1178,11 +1178,21 @@ it("reopens a sheet at the line it was left on in a file past the first batch", 
   };
   {
     await using _screen = await render(panel());
+    // SCIENT-FORK:START — the DOM moves before the viewer receives the scroll it saves on close.
+    const surface = await vi.waitUntil(scroller);
+    let reportedTop: number | undefined;
+    surface.addEventListener("scroll", () => {
+      reportedTop = surface.scrollTop;
+    });
+    // SCIENT-FORK:END
     await vi.waitFor(() => {
       const offset = lineOffset();
       if (offset === null) scroller().scrollTop = scroller().scrollHeight;
       else if (offset !== -40) scroller().scrollTop += offset + 40;
       expect(offset).toBe(-40);
+      // SCIENT-FORK:START
+      expect(reportedTop).toBe(scroller().scrollTop);
+      // SCIENT-FORK:END
     });
   }
   await using _reopened = await render(panel());
