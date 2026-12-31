@@ -297,6 +297,25 @@ describe("python interpreter probe", () => {
     }),
   );
 
+  it.effect("does not try again beside a silent interpreter it could not stop", () =>
+    Effect.gen(function* () {
+      const { probe, requests } = yield* probeFor({ silent: true, cleanupFails: true });
+      let releases = 0;
+      const acquire = Effect.succeed(() => {
+        releases += 1;
+      });
+
+      const running = yield* Effect.forkChild(probe("/managed/python", acquire));
+      yield* TestClock.adjust("60 seconds");
+      const failure = yield* Effect.flip(Fiber.join(running));
+
+      expect(failure.message).toContain("could not be stopped");
+      expect(computeRuntimeProblem(failure)).toBe("probe-timeout");
+      expect(yield* requests).toHaveLength(1);
+      expect(releases).toBe(0);
+    }),
+  );
+
   it.effect.each([
     ["an exit code", { exitCode: 1 }],
     ["a Python that cannot start", { unstartable: true }],
