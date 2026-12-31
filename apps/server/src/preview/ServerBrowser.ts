@@ -112,6 +112,7 @@ import { publishBrowserPdfExport } from "../scient/documentArtifacts/BrowserPdfE
 import type { GeneratedDocumentStore } from "../scient/documentArtifacts/GeneratedDocumentStore.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { isHujiTrial, HUJI_TRIAL_THREAD } from "../scient/accounts/hujiTrial.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -838,6 +839,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: Scient Browser: a restart keeps each conversation's tabs.
     privateHistory,
     pending: pendingSignIns,
+    trialHost,
   } = yield* SignInAttempts.SignInAttempts;
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
@@ -846,6 +848,16 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
+  const nativeTrials = (yield* HostProcess.Environment).SCIENT_HUJI_BROWSER !== "managed";
+  const operationHost = () =>
+    nativeTrials && desktopChannel.available ? desktopChannel.openOperation : undefined;
+  const selectHost = () => (operationHost() ? ("desktop" as const) : previewBrowser);
+  trialHost.current = selectHost;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (trialHost.current === selectHost) delete trialHost.current;
+    }),
+  );
   const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -902,6 +914,7 @@ const make = Effect.gen(function* () {
   const desktopPopups = new Map<string, string>();
   /** Tabs whose pop-up window is open, which closes with the tab's session. */
   const popupWindows = new Set<string>();
+  const trialOpens = new WeakMap<PreviewAutomationRequest, PreviewSessionSnapshot["tabId"]>();
   // SCIENT-FORK:END
   const closedSessions = new Set<string>();
   // SCIENT-FORK: tabs still on a page someone typed into from another device, open or lost.
@@ -1790,17 +1803,28 @@ const make = Effect.gen(function* () {
     const popupId = desktopPopups.get(tabKey(snapshot.threadId, snapshot.tabId));
     desktopPopups.delete(tabKey(snapshot.threadId, snapshot.tabId));
     // Its window is this tab's from here: a setup that fails, attached or not, closes it too.
-    if (popupId !== undefined)
+    // The snapshot remains headless so ordinary windows never mount this private tab.
+    const trial =
+      isHujiTrial(snapshot.threadId, snapshot.profileId) && !adopted && popupId === undefined;
+    const operation = trial && operationHost();
+    if (popupId !== undefined || operation)
       opened.push(() =>
         runPromise(
           desktopChannel.closeWindow({ threadId: snapshot.threadId, tabId: snapshot.tabId }),
         ),
       );
+    if (operation) {
+      const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
+      await runPromise(operation(key));
+      if (!(await runPromise(desktopChannel.awaitAttached(key, DESKTOP_ATTACH_TIMEOUT))))
+        throw new Error("The isolated university browser did not open.");
+    }
     const desktop =
       adopted === undefined &&
-      (popupId === undefined
-        ? await desktopRenders(snapshot)
-        : await attachDesktopPopup(snapshot, popupId))
+      (operation ||
+        (popupId === undefined
+          ? await desktopRenders(snapshot)
+          : await attachDesktopPopup(snapshot, popupId)))
         ? await connectDesktop(snapshot)
         : null;
     // SCIENT-FORK:END
@@ -2295,10 +2319,10 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     page.on("close", () => dropTab(tab, true));
     page.on("crash", () =>
-      isolatedSignIns.has(tab.threadId) ? dropTab(tab, true) : reopenCrashedTab(tab),
+      trial || isolatedSignIns.has(tab.threadId) ? dropTab(tab, true) : reopenCrashedTab(tab),
     );
     // SCIENT-FORK: a pop-up's window closes with its session from here on.
-    if (popupId !== undefined) popupWindows.add(key);
+    if (popupId !== undefined || operation) popupWindows.add(key);
     tabs.set(key, tab);
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
@@ -2309,7 +2333,7 @@ const make = Effect.gen(function* () {
     const firstNavigation =
       firstUrl ??
       (snapshot.navStatus._tag === "Loading" &&
-      ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
+      ((!adopted && !desktop) || operation || isPdfAssetUrl(snapshot.navStatus.url))
         ? snapshot.navStatus.url
         : undefined);
     const loadFirst = (firstNavigation: string) => {
@@ -4369,6 +4393,13 @@ const make = Effect.gen(function* () {
                 runtime: "server",
                 reveal: false,
                 automationOwner: request.agentSessionId,
+                // SCIENT-FORK: an opening trial belongs to its request until Accounts receives it.
+                ...(isHujiTrial(request.threadId, profileId)
+                  ? {
+                      beforePublish: (snapshot: PreviewSessionSnapshot) =>
+                        trialOpens.set(request, snapshot.tabId),
+                    }
+                  : {}),
                 // SCIENT-FORK:START — Scient Browser: a keyed open uses only the key's bound server store.
                 ...(binding === undefined ? {} : { binding }),
                 // SCIENT-FORK:END
@@ -5163,14 +5194,23 @@ const make = Effect.gen(function* () {
           },
         }),
       }),
-      Effect.flatMap((outcome) =>
-        broker.respond({
+      // SCIENT-FORK:START — trial opens may outlive the caller or fail during navigation.
+      Effect.flatMap((outcome) => {
+        const tabId = trialOpens.get(request);
+        const discard = tabId
+          ? manager.close({ threadId: request.threadId, tabId }).pipe(Effect.ignore, Effect.asVoid)
+          : undefined;
+        const response = {
           clientId: SERVER_HOST_CLIENT_ID,
           connectionId,
           requestId: request.requestId,
           ...outcome,
-        }),
-      ),
+        };
+        return discard && !outcome.ok
+          ? discard.pipe(Effect.andThen(broker.respond(response)))
+          : broker.respond(response, discard);
+      }),
+      // SCIENT-FORK:END
       Effect.ignore,
     );
   };
@@ -6272,6 +6312,7 @@ const make = Effect.gen(function* () {
   const tabsSaver = yield* saveTabsOf(manager, ({ threadId, tabId }) => {
     const key = tabKey(threadId, tabId);
     return (
+      threadId === HUJI_TRIAL_THREAD ||
       tabBindings.has(key) ||
       guestTabs.has(tabId) ||
       tabs.get(key)?.privateSignIn?.() === true ||

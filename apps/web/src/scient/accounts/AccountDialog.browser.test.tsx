@@ -322,7 +322,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   };
   browser.signIn.mockClear();
   const onHujiReady = vi.fn();
-  const finishHujiTrial = vi.fn(async () => undefined);
+  const finishHujiTrial = vi.fn(async (): Promise<"retry" | undefined> => undefined);
   const enrollHuji = vi.fn(
     async (): Promise<
       | null
@@ -461,6 +461,25 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(finishHujiTrial).toHaveBeenLastCalledWith({ trialId: "trial", success: true });
   expect(onHujiReady).toHaveBeenCalledTimes(2);
   await guide.click();
+  const beforeRetry = browser.saved.length;
+  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
+  await idField.fill("023456789");
+  await page.getByLabelText("University email").fill("reader@mail.huji.ac.il");
+  browser.setupError.mockReturnValueOnce({
+    ok: false,
+    hujiTrialStop: "loading",
+    message: "No code was sent.",
+  });
+  finishHujiTrial.mockResolvedValueOnce("retry");
+  await proceed.click();
+  await vi.waitFor(() => expect(browser.saved).toHaveLength(beforeRetry + 2));
+  expect(browser.saved.at(-1)).toEqual(browser.saved.at(-2));
+  await vi.waitFor(() =>
+    expect(finishHujiTrial).toHaveBeenLastCalledWith({ trialId: "trial", success: true }),
+  );
+  await guide.click();
+  expect(onHujiReady).toHaveBeenCalledTimes(3);
+  expect(browser.signIn).toHaveBeenCalledTimes(3);
   const beforeClose = browser.saved.length;
   enrollHuji.mockResolvedValueOnce({ closedAt: "capture" });
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
@@ -513,7 +532,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(browser.saved.at(-1)).toMatchObject({
     hujiSetup: { sealed: "synthetic-no-interval", sample: "123456" },
   });
-  expect(onHujiReady).toHaveBeenCalledTimes(3);
+  expect(onHujiReady).toHaveBeenCalledTimes(4);
   await guide.click();
   enrollHuji.mockResolvedValueOnce({ sealed: "synthetic-missing-pin", hasPin: false });
   await page.getByRole("button", { name: /Continue with HUJI/ }).click();
@@ -528,7 +547,7 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
   expect(browser.saved.at(-1)).toMatchObject({
     hujiSetup: { sealed: "synthetic-missing-pin", pin: "1234" },
   });
-  expect(onHujiReady).toHaveBeenCalledTimes(4);
+  expect(onHujiReady).toHaveBeenCalledTimes(5);
   await guide.click();
   await page.getByRole("button", { name: /Use existing setup/ }).click();
   await expect.element(page.getByRole("button", { name: /Choose QR image/ })).toBeVisible();
@@ -557,8 +576,8 @@ it("enables HUJI only on supporting servers and shares just the chosen website p
       updatedAt: account.updatedAt,
     },
   });
-  expect(onHujiReady).toHaveBeenCalledTimes(5);
-  expect(browser.signIn).toHaveBeenCalledTimes(5);
+  expect(onHujiReady).toHaveBeenCalledTimes(6);
+  expect(browser.signIn).toHaveBeenCalledTimes(6);
   await expect.element(page.getByText("Automatic sign-in is ready")).not.toBeInTheDocument();
   await screen.rerender(dialog(8));
   await method.selectOptions("60");

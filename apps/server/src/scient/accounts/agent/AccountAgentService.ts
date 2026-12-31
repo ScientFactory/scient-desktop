@@ -18,6 +18,7 @@ import {
 import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import type { PreviewTabId } from "@t3tools/contracts/preview";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -879,6 +880,10 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
   const services = yield* Effect.context<
     AccountsService | FileSystem.FileSystem | Path.Path | PreviewAutomationBroker
   >();
+  const profileAnalytics = input.hujiSetupVersion
+    ? Option.getOrUndefined(yield* Effect.serviceOption(AnalyticsService))
+    : undefined;
+  const started = performance.now();
   const signing = yield* guardedSignIn({
     signIn: account,
     ...(input.tabId ? { page: { tabId: input.tabId } } : {}),
@@ -899,6 +904,21 @@ const signInAsPerson = Effect.fn("AccountsAgent.signInAsPerson")(function* (
     ...(quiet ? {} : { onTab: reveal }),
   }).pipe(
     Effect.onExit((exit) => recordSignInEnd(account.accountId, exit)),
+    Effect.onExit(
+      (exit) =>
+        profileAnalytics
+          ?.record("feature.used", {
+            feature: "accounts.huji_profile",
+            durationMs: Math.round(performance.now() - started),
+            outcome:
+              exit._tag === "Failure" && Cause.hasInterruptsOnly(exit.cause)
+                ? "cancelled"
+                : exit._tag === "Success" && exit.value.outcome === "signed-in"
+                  ? "ok"
+                  : "error",
+          })
+          .pipe(Effect.ignoreCause()) ?? Effect.void,
+    ),
     Effect.provideService(AgentInvocationContext, userRunInvocation(input.threadId, environmentId)),
     Effect.forkIn(scope),
   );

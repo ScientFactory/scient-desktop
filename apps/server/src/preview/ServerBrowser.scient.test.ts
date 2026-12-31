@@ -533,6 +533,7 @@ let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
 let initialAuthChallenge: Record<string, unknown> | null = null;
+let nativeOperations = false;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
 let desktopConnectionGate: PromiseWithResolvers<void> | null = null;
@@ -763,6 +764,14 @@ const dependencies = Layer.mergeAll(
       ),
     ),
     // The desktop attaches the waiting window as the named tab.
+    get openOperation() {
+      return nativeOperations
+        ? (key: { tabId: string }) =>
+            Effect.sync(() => {
+              desktopTabs.add(key.tabId);
+            })
+        : undefined;
+    },
     adoptPopup: (key, popupId) =>
       Effect.sync(() => {
         adoptedPopups.push({ tabId: key.tabId, popupId });
@@ -1189,6 +1198,38 @@ it.effect("a page a person used privately, or a task's own tab, ends with the se
   }).pipe(Effect.scoped),
 );
 
+it.effect("each HUJI trial attaches its own native window and closes it with the tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      nativeOperations = true;
+      try {
+        expect((yield* SignInAttempts.SignInAttempts).trialHost.current?.()).toBe("desktop");
+        const trial = { ...scope, threadId: HUJI_TRIAL_THREAD };
+        for (let i = 0; i < 2; i++) {
+          const opened = yield* broker.invoke<PreviewAutomationStatus>({
+            scope: trial,
+            operation: "open",
+            input: { reuseExistingTab: false, open: false, profileId: "incognito" },
+          });
+          expect(desktopTabs.has(opened.tabId!)).toBe(true);
+          yield* broker.invoke({
+            scope: trial,
+            operation: "close",
+            tabId: PreviewTabId.make(opened.tabId!),
+            input: {},
+          });
+        }
+        expect(desktopConnections).toHaveLength(2);
+        expect(contextRequests).toEqual([]);
+        expect(new Set(closedWindows).size).toBe(2);
+      } finally {
+        nativeOperations = false;
+      }
+    }),
+  ).pipe(Effect.provide(layer.pipe(Layer.provideMerge(SignInAttempts.layer)))),
+);
 it.effect("opens each HUJI trial in its own context even with a desktop attached", () =>
   Effect.scoped(
     Effect.gen(function* () {

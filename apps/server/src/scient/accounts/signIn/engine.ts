@@ -2049,6 +2049,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
     }),
     Effect.orElseSucceed(() => ({
       outcome: "failed" as const,
+      ...(options.beforeHujiSubmit ? { hujiStop: "loading" as const } : {}),
       message: "The browser sign-in could not be completed.",
       tabId: target,
     })),

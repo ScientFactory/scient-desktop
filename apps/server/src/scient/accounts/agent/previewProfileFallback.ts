@@ -42,7 +42,7 @@ import {
   googleOpenedNote,
   isGooglePage,
 } from "./googleAccounts.ts";
-import { awaitPersonSignIn, PERSON_SIGN_IN_PENDING } from "./personSignIn.ts";
+import { awaitPersonSignIn, PERSON_SIGN_IN_PENDING, retireReusedTab } from "./personSignIn.ts";
 import { DesktopBrowserChannel } from "../../../preview/DesktopBrowserChannel.ts";
 import {
   pageBinding,
@@ -118,6 +118,9 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
 ) {
   const url = options.requestedUrl ?? status.url;
   const tabId = status.tabId;
+  if (status.control?.owner === "human" || status.control?.intervention) return status;
+  if (tabId && options.requestedUrl && !status.download && !status.loadError)
+    yield* retireReusedTab(scope.threadId, tabId, options.requestedUrl);
   const requested = url && URL.parse(url);
   if (
     // A file came back instead of a page, so there is no sign-in to check.
@@ -130,7 +133,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
     requested.password
   )
     return status;
-  if (status.control?.owner === "human" || status.control?.intervention) return status;
   const note = (message: string, current = status) => ({
     ...current,
     accountsNote: [status.accountsNote, message].filter(Boolean).join(" "),
@@ -314,7 +316,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       function* (tried = "") {
         if (
           result !== "sign-in" ||
-          scope.unattended ||
           refusedCopy ||
           // A job's own store is signed into through its own sign-in links, not this panel.
           persistent.scientPersistentKey ||
@@ -328,6 +329,23 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           }) === "sign-in"
         )
           return undefined;
+        if (scope.unattended) {
+          // A mid-run sign-in is independent of pin replay. The run may already have had effects.
+          if (scope.scheduledTaskId)
+            yield* accounts
+              .setNeedsYou(
+                {
+                  needId: "browser-task:" + scope.scheduledTaskId,
+                  threadId: scope.threadId,
+                  name: "Scheduled task needs sign-in",
+                  detail:
+                    "A browser step needs you. Check the run before deciding whether to run it again.",
+                },
+                scope.runId,
+              )
+              .pipe(Effect.ignore);
+          return undefined;
+        }
         const away =
           !status.profileWarning &&
           Option.match(yield* Effect.serviceOption(DesktopBrowserChannel), {

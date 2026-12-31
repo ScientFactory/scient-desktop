@@ -106,6 +106,8 @@ export interface CredentialEvents {
   };
   /** One automatic sign-in attempt to keep a website session. */
   readonly "credential.renewal": {
+    /** Background attempt on a row configured for automatic HUJI codes. */
+    readonly hujiAutomatic?: true;
     readonly trigger: "tab_autofill" | "agent" | "scheduled" | "background" | "person";
     readonly outcome:
       | "ok"

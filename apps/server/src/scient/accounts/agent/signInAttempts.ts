@@ -8,6 +8,7 @@ import * as Semaphore from "effect/Semaphore";
 import type { AccountId } from "@t3tools/contracts/scient/accounts";
 import type { PreviewTabId } from "@t3tools/contracts/preview";
 
+import type { PreviewBrowser } from "../../../preview/PreviewBrowser.ts";
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
 import { PrivateSignIns } from "./PrivateSignIns.ts";
@@ -166,12 +167,14 @@ export class SignInAttempts extends Context.Service<
       readonly closed: Deferred.Deferred<void>;
     }>;
     /** Earliest retry after submitting a HUJI setup test, per login. */
+    /** The browser host owns runtime selection. Accounts may execute in a different service layer. */
+    readonly trialHost: { current?: () => "desktop" | PreviewBrowser["Service"] };
     readonly hujiRetryAt: Map<string, number>;
     /**
      * By thread and tab (`personSignInKey`): agent tabs left on a sign-in only the person can
      * finish, with the page asked for. The agent's next look there waits for them.
      */
-    readonly personSignIns: Map<string, { readonly requestedUrl: string }>;
+    readonly personSignIns: Map<string, { readonly requestedUrl: string; landed?: boolean }>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -219,6 +222,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     keptFailures,
     privateHistory: new Map(),
     tabWaits: new Set(),
+    trialHost: {},
     hujiRetryAt: new Map(),
     personSignIns: new Map(),
     attemptTimes,

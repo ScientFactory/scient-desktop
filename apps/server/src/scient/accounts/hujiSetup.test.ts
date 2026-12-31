@@ -159,6 +159,7 @@ it.effect("reports local setup failures without the input and isolates failed te
         name: "feature.used",
         properties: {
           feature: "accounts.huji_trial",
+          durationMs: expect.any(Number),
           variant: "import",
           stage: "sample_required",
           timing: "unknown",

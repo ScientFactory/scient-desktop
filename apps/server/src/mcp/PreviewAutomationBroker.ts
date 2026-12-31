@@ -101,6 +101,8 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly focusHost: (host: PreviewAutomationHostFocus) => Effect.Effect<void>;
     readonly respond: (
       response: PreviewAutomationResponse,
+      // SCIENT-FORK: a private page that outlived its opener has no viewer to close it.
+      discarded?: Effect.Effect<void>,
     ) => Effect.Effect<void, PreviewAutomationError>;
     readonly invoke: <A = unknown>(
       request: PreviewAutomationInvokeInput,
@@ -574,7 +576,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
 
   const respond: PreviewAutomationBroker["Service"]["respond"] = Effect.fn(
     "PreviewAutomationBroker.respond",
-  )(function* (response) {
+  )(function* (response, discarded) {
     const pending = yield* SynchronizedRef.modify(state, (current) => {
       const entry = current.pending.get(response.requestId);
       if (
@@ -588,7 +590,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       next.delete(response.requestId);
       return [entry, { ...current, pending: next }] as const;
     });
-    if (!pending) return;
+    if (!pending) return yield* discarded ?? Effect.void;
     if (response.ok) {
       yield* Deferred.succeed(pending.deferred, response.result);
     } else {

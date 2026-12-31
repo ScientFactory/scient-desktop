@@ -1,4 +1,5 @@
 import type {
+  PaperRequest,
   AccountHandoff,
   AccountsSnapshot,
   AccountUseAction,
@@ -102,11 +103,38 @@ const PASSWORD_FINDINGS: Readonly<Record<PasswordFinding, string>> = {
 export const passwordFindingLabel = (finding: PasswordFinding, resolve: M = mSource) =>
   resolve(PASSWORD_FINDINGS[finding]);
 
+export function paperRequestLine(request: PaperRequest, resolve: M = mSource) {
+  const site = request.site?.replace(/^www\./iu, "");
+  switch (request.kind) {
+    case "university":
+      return resolve(msg("University access needed"));
+    case "sign-in":
+      return site ? resolve(msg`Sign in to ${{ site }}`) : resolve(msg("Sign-in needed"));
+    case "check":
+      return site
+        ? resolve(msg`${{ site }} requires verification`)
+        : resolve(msg("Publisher verification needed"));
+    case "terms":
+      return site
+        ? resolve(msg`Review terms from ${{ site }}`)
+        : resolve(msg("Review publisher terms"));
+    case "access":
+      return site
+        ? resolve(msg`An agent needs access to ${{ site }}`)
+        : resolve(msg("An agent needs browser access"));
+  }
+}
+
 /** Each thread with a sign-in or approval waiting for the user, in words for a notification. */
 export function accountRequestsByThread(
-  snapshot: Pick<AccountsSnapshot, "approvals" | "handoffs" | "needsYou">,
+  snapshot: Pick<AccountsSnapshot, "approvals" | "handoffs" | "needsYou" | "paperQueues">,
 ): ReadonlyMap<string, string> {
   return new Map([
+    ...(snapshot.paperQueues ?? []).flatMap((queue) =>
+      queue.threadId && queue.requests.length
+        ? [[queue.threadId, paperRequestLine(queue.requests[0]!)] as const]
+        : [],
+    ),
     ...(snapshot.needsYou ?? []).flatMap((need) =>
       need.threadId === undefined ? [] : [[need.threadId, `${need.name}: ${need.detail}`] as const],
     ),

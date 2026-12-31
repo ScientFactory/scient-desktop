@@ -14,6 +14,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+// SCIENT-FORK: Hidden account windows must never be selected as the main window.
+import { auxiliaryWindows } from "./auxiliaryWindows.ts";
 // SCIENT-FORK: update snapshots can be recovered independently by each window.
 import {
   UPDATE_FOREGROUND_RETURN_CHANNEL,
@@ -166,7 +168,6 @@ export const make = Effect.gen(function* () {
   // SCIENT-FORK:START — app windows in most-recently-focused order; the head is main.
   const appWindowsRef = yield* Ref.make<ReadonlyArray<Electron.BrowserWindow>>([]);
   // SCIENT-FORK:END
-  const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
   const listWindows = Effect.try({

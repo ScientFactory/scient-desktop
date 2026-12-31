@@ -76,7 +76,11 @@ export function makeAnalyticsUiAdapter(
     )
       return { accepted: false } as const;
     // Only the server can confirm a setup trial or save.
-    if (event.name === "feature.used" && event.properties.feature === "accounts.huji_trial")
+    if (
+      event.name === "feature.used" &&
+      (event.properties.feature === "accounts.huji_trial" ||
+        event.properties.feature === "accounts.huji_profile")
+    )
       return { accepted: false } as const;
     // The server alone says how the Office switches stand (OfficeSwitchAnalytics).
     if (event.name.startsWith("office.") && !OFFICE_UI_EVENTS.includes(event.name))

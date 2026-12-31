@@ -62,6 +62,7 @@ export const DesktopBrowserCommand = Schema.Union([
     active: Schema.Boolean,
   }),
   // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  Schema.Struct({ type: Schema.Literal("operation"), ...TabKey }),
   /** Attaches the pop-up `popupId` as this tab, which then reports `attached` like any other. */
   Schema.Struct({ type: Schema.Literal("adoptPopup"), ...TabKey, popupId: TrimmedNonEmptyString }),
   /** Closes the tab's own window. Only a pop-up has one; the panel closes its other tabs. */

@@ -126,6 +126,11 @@
       "purpose": "Install submitted sign-in capture and login-form reporting in preview guest preloads."
     },
     {
+      "path": "apps/desktop/src/preview/DesktopBrowserHost.ts",
+      "anchor": "const operation = openOperationWindow();",
+      "purpose": "Attach a disposable, isolated window for the private university setup test."
+    },
+    {
       "path": "apps/desktop/src/preview/Manager.ts",
       "anchor": "accountsWebContents: requireWebContents",
       "purpose": "Resolve registered guest contents and bind sessions to profile identities."

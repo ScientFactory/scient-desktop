@@ -421,6 +421,8 @@ export const controlConnector = Effect.fn("AccountsAgent.connectorControl")(func
     opened.url,
     ended,
   );
+  if (outcome === "timed_out" && connectors.value.reportLateSignIn)
+    yield* connectors.value.reportLateSignIn(state, (yield* AgentInvocationContext).threadId);
   // The exact connector the control acted on, for the next call.
   const server = controlled.connector;
   return {

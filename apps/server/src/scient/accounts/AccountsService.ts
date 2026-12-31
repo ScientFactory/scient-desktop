@@ -361,12 +361,15 @@ export interface AccountsServiceShape {
   readonly cancelHandoff: (handoffId: string) => Effect.Effect<void, AccountsError>;
   /**
    * Asks the person once for something only they can do (`AccountNeedsYou`), kept across restarts
-   * until `clearNeedsYou` or their dismissal. The same `needId` again replaces it, keeping `since`.
+   * until `clearNeedsYou` or dismissal. A scheduled browser step refreshes the notice once per run.
    */
   readonly setNeedsYou: (
     need: Omit<AccountNeedsYou, "since">,
+    browserRunId?: RunId,
   ) => Effect.Effect<void, AccountsError>;
-  readonly clearNeedsYou: (needId: string) => Effect.Effect<void, AccountsError>;
+  /** In-memory check only. Observing a run must never prompt to unlock Accounts. */
+  readonly hasReturnNotice: (threadId: string, completed: boolean) => Effect.Effect<boolean>;
+  readonly clearNeedsYou: (needId: string, before?: number) => Effect.Effect<void, AccountsError>;
   /** Records Accounts' Sign out of a site in a profile; a later sign-in there clears it. */
   readonly rememberSignOut: (
     profileId: BrowserProfileId,

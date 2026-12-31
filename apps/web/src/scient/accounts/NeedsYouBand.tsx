@@ -27,6 +27,7 @@ import {
   observeCredentialRepair,
   type CredentialRepairOutcome,
 } from "../analytics/accountBrowserAnalytics";
+import { showBackgroundBrowser } from "./BackgroundBrowser";
 import { PaperActions } from "./PaperRequests";
 import { ConnectionReview, useConnectionReview } from "./ConnectionReview";
 import { waitingTasksByNeed } from "./accountContinuity";
@@ -73,7 +74,10 @@ export function NeedsYouBand({
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const pins = snapshot.taskPins ?? [];
   const tasks = useEnvironmentQuery(
-    live && needs.length && pins.some((pin) => pin.waiting)
+    live &&
+      needs.length &&
+      (pins.some((pin) => pin.waiting) ||
+        needs.some((need) => need.needId.startsWith("browser-task:")))
       ? serverEnvironment.scheduledTasksLive({ environmentId, input: {} })
       : null,
   );
@@ -204,7 +208,9 @@ export function NeedsYouBand({
         const row = need.accountId
           ? snapshot.accounts.find((account) => account.accountId === need.accountId)
           : undefined;
-        const linked = byNeed.get(need.needId) ?? [];
+        const linked = need.needId.startsWith("browser-task:")
+          ? (tasks.data?.tasks ?? []).filter((task) => "browser-task:" + task.id === need.needId)
+          : (byNeed.get(need.needId) ?? []);
         return (
           <SettingsRow
             key={need.needId}
@@ -249,6 +255,20 @@ export function NeedsYouBand({
                     environmentId={environmentId}
                     connectorId={need.connectorId}
                   />
+                ) : null}
+                {need.browserTabId && need.threadId ? (
+                  <Button
+                    size="xs"
+                    onClick={() => {
+                      if (need.threadId && need.browserTabId)
+                        showBackgroundBrowser({
+                          environmentId,
+                          threadId: need.threadId,
+                          tabId: need.browserTabId,
+                          name: need.name,
+                        });
+                    }}
+                  >{gt`Open page`}</Button>
                 ) : null}
                 {need.threadId ? openChat(need.threadId) : null}
                 <Button

@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -51,6 +52,39 @@ const settle = Effect.promise(() => {
 
 const opener = { threadId: "thread-1", tabId: "tab-1" };
 const popupTab = { threadId: "thread-1", tabId: "tab-2" };
+
+it.effect("isolated windows attach only after the blank load and cannot attach after close", () =>
+  Effect.gen(function* () {
+    for (const closeFirst of [true, false]) {
+      const loaded = Promise.withResolvers<boolean>();
+      const { debuggee } = makePopup();
+      const attach = vi.fn();
+      const window = Object.assign(new NodeEvents.EventEmitter(), {
+        webContents: Object.assign(debuggee.webContents, {
+          debugger: Object.assign(debuggee.debugger, { attach }),
+        }),
+        destroy: vi.fn(() => {
+          window.emit("closed");
+        }),
+      });
+      const host = yield* DesktopBrowserHost.make.pipe(
+        Effect.provideService(DesktopBrowserHost.OperationWindow, () => ({
+          host: window as unknown as Electron.BrowserWindow,
+          ready: loaded.promise,
+        })),
+      );
+      yield* host.handleCommandLine(encodeJson({ type: "operation", ...popupTab }));
+      const close = host.handleCommandLine(encodeJson({ type: "close", ...popupTab }));
+      expect(attach).not.toHaveBeenCalled();
+      if (closeFirst) yield* close;
+      loaded.resolve(true);
+      yield* settle;
+      expect(attach).toHaveBeenCalledTimes(closeFirst ? 0 : 1);
+      yield* close;
+      expect(window.destroy).toHaveBeenCalledTimes(1);
+    }
+  }),
+);
 
 describe("DesktopBrowserHost pop-ups", () => {
   it.effect("offers a page's pop-up, attaches it as the tab the server names, and closes it", () =>

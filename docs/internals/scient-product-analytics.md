@@ -1042,8 +1042,17 @@ app's own platform (`getClientPlatform`), not the server's, which can be another
   no proof of delivery. `timeout` follows a dispatch attempt. Compare the
   selected interval by source (`timing`), the last page category, whether a refusal was already
   visible and whether the document changed. The existing university sign-in counter covers
-  the same RPC. These two HUJI events accept only fixed fields and categories. Neither sends
+  the same RPC. HUJI events accept only fixed fields and categories. None sends
   an account or attempt identifier, site, credentials, page content or error text.
+  A trial can report browser route and readiness, furthest phase, first or replacement setup,
+  retry of the same unexpired guided capture, and duration including preparation. Retry tracking
+  is local and ends with the process.
+- `accounts.huji_profile` reports outcome (ok, error or cancelled) and duration
+  of a requested follow-up sign-in. An already connected profile skips this step. These event
+  totals cannot be joined into a per-person funnel or prove that a publisher granted access.
+- Background `credential.renewal` attempts on university rows set up for HUJI codes carry
+  `hujiAutomatic: true`. This excludes policy stops before an attempt and routine checks.
+  A successful renewal can reuse an existing session without entering a new code.
 - `accounts.browser_window`: one run of the sign-in window in the person's own Chromium browser,
   with its outcome, the browser kind, its purpose and, when Google cookies came back, Google's
   answer right after the copy. `copied` means cookies were written, not that a sign-in will last.

@@ -95,6 +95,7 @@ import {
   scientsCode,
 } from "../signInCodes.ts";
 import { SignInDetection, signInDetectionScript } from "../signIn/detection.ts";
+import { observePersonSignIn, personSignInKey } from "./personSignIn.ts";
 import { PROMPT_MOVED, signIn, type SignInOptions } from "../signIn/engine.ts";
 import type { PrivateSignIn } from "./PrivateSignIns.ts";
 import { accountReadBindings } from "./persistentOpen.ts";
@@ -167,6 +168,8 @@ export type SignInCaller =
     };
 
 const hujiStopMessage: Record<HujiTrialStop, string> = {
+  preparing: "The browser isn’t ready yet. No code was sent.",
+  unsupported: "This system can’t run the browser. No code was sent.",
   form: "Scient couldn’t identify HUJI’s “With OTP” form. No code was sent. Sign in manually for now.",
   interaction:
     "HUJI needs an extra step in the browser. No code was sent. Sign in manually for now.",
@@ -414,22 +417,32 @@ const settle = Effect.fn("AccountsAgent.settleKept")(function* (key: string) {
 });
 
 /**
- * Ends the kept attempts of each tab the browser says closed, however it went, and the waits for a
- * person in it; forgets its codes.
+ * Retires a person's sign-in notice when its destination loads, even between agent calls.
+ * Closing a tab ends its other pending attempts and forgets its codes.
  */
 export const settleKeptOnClose = (events: PubSub.Subscription<PreviewEvent>) =>
   PubSub.take(events).pipe(
     Effect.flatMap((event) =>
-      event.type !== "closed"
-        ? Effect.void
-        : Effect.gen(function* () {
-            const { pending, privateHistory, tabWaits } = yield* (yield* AccountsService)
-              .signInAttempts;
-            privateHistory.delete(event.tabId);
-            for (const wait of tabWaits)
-              if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
-            for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
-          }),
+      event.type === "navigated" && event.snapshot.navStatus._tag === "Success"
+        ? observePersonSignIn(
+            event.threadId,
+            event.tabId,
+            event.snapshot.navStatus.url,
+            event.snapshot.navStatus.title,
+          )
+        : event.type !== "closed"
+          ? Effect.void
+          : Effect.gen(function* () {
+              const accounts = yield* AccountsService;
+              const { pending, privateHistory, tabWaits, personSignIns } =
+                yield* accounts.signInAttempts;
+              if (personSignIns.delete(personSignInKey(event.threadId, event.tabId)))
+                yield* accounts.clearNeedsYou("browser:" + event.tabId).pipe(Effect.ignore);
+              privateHistory.delete(event.tabId);
+              for (const wait of tabWaits)
+                if (wait.tabId === event.tabId) yield* Deferred.succeed(wait.closed, undefined);
+              for (const [key, kept] of pending) if (kept.tabId === event.tabId) yield* settle(key);
+            }),
     ),
     Effect.forever,
   );
@@ -716,7 +729,16 @@ export const recordRenewal = Effect.fn("AccountsAgent.recordRenewal")(function* 
     sent,
   );
   yield* withCredentialAnalytics((credentials) =>
-    credentials.record("credential.renewal", credential, { ...fields, attemptsLastHour }),
+    credentials.record("credential.renewal", credential, {
+      ...fields,
+      attemptsLastHour,
+      ...(sent &&
+      fields.trigger === "background" &&
+      account.details.kind === "website" &&
+      account.details.hujiOtp !== undefined
+        ? { hujiAutomatic: true as const }
+        : {}),
+    }),
   );
 });
 
@@ -778,6 +800,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     pending: pendingAttempts,
     keptFailures,
     hujiRetryAt,
+    trialHost,
     privateSignIns,
   } = yield* accounts.signInAttempts;
   const { accounts: rows, agentAccess } = yield* accounts.snapshot;
@@ -1132,7 +1155,43 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     let opened: PreviewTabId | undefined;
     let submitted = false;
     const diagnostic = yield* HujiTrial;
-    if (diagnostic) diagnostic.interval = period;
+    const host = trialHost.current?.();
+    const managed = host === "desktop" ? undefined : host;
+    if (diagnostic) {
+      diagnostic.interval = period;
+      diagnostic.browser = host === "desktop" ? "desktop" : "managed";
+      diagnostic.reached = "prepare";
+      diagnostic.purpose = huji ? "replacement" : "first";
+    }
+    // Installation has its own progress deadline. Never spend the sign-in budget waiting for it.
+    if (managed) {
+      const ready = Option.isSome(yield* managed.installed);
+      const prepared = yield* managed.executable.pipe(Effect.result);
+      if (prepared._tag === "Failure") {
+        const failure = prepared.failure;
+        if (diagnostic) {
+          diagnostic.stage = "loading";
+          diagnostic.browserState =
+            failure._tag === "PreviewBrowserInstallingError"
+              ? failure.unpacking
+                ? "unpacking"
+                : "downloading"
+              : failure._tag === "PreviewBrowserUnsupportedError"
+                ? "unsupported"
+                : "failed";
+        }
+        return yield* new AccountsError({
+          reason: "unavailable",
+          hujiTrialStop:
+            failure._tag === "PreviewBrowserUnsupportedError" ? "unsupported" : "preparing",
+          message: failure.message,
+        });
+      }
+      if (diagnostic) diagnostic.browserState = ready ? "ready" : "installed";
+    }
+    if (diagnostic) diagnostic.reached = "open";
+    const dispatched = yield* Deferred.make<void>();
+    let sentAt = 0;
     let previousDocument: number | undefined;
     const result = yield* signIn(session, trial, values, undefined, {
       userRun: true,
@@ -1140,6 +1199,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       onPage: (page) => {
         if (!diagnostic) return;
         if (!submitted) {
+          diagnostic.reached = "form";
           previousDocument = page.document;
           diagnostic.refusalBefore = page.refused;
           return;
@@ -1165,13 +1225,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             message: "Scient already tried this setup.",
           });
         submitted = true;
-        if (diagnostic) diagnostic.stage = "dispatch";
+        sentAt = at;
+        yield* Deferred.succeed(dispatched, undefined);
+        if (diagnostic) {
+          diagnostic.stage = "dispatch";
+          diagnostic.reached = "submit";
+        }
         hujiRetryAt.set(key, at + 60000);
       }),
       stopAtCode: true,
       codeWaitMs: 0,
       onTab: (id, profile) => {
         opened = id;
+        if (diagnostic) diagnostic.reached = "navigation";
         tabProfile = profile;
         if (profile !== INCOGNITO_BROWSER_PROFILE_ID)
           return Effect.fail(
@@ -1186,17 +1252,34 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       personSubmitted: () => (typedIn.get(attemptId)?.submitted ?? 0) > 0,
     }).pipe(
       Effect.provideService(AgentInvocationContext, invocation),
-      // Allow a slow redirect after dispatch to finish without sending a second code.
+      Effect.mapError((error) => {
+        if (
+          submitted ||
+          error.reason !== "unavailable" ||
+          error.resetHujiSetup ||
+          error.hujiTrialStop
+        )
+          return error;
+        if (diagnostic) diagnostic.stage = "loading";
+        return new AccountsError({
+          reason: "unavailable",
+          hujiTrialStop: "loading",
+          message: hujiStopMessage.loading,
+        });
+      }),
+      // Start a new clock at dispatch. An ambiguous submission is never eligible for replay.
       Effect.raceFirst(
         Effect.gen(function* () {
-          yield* Effect.sleep("30 seconds");
-          if (submitted) yield* Effect.sleep("30 seconds");
+          yield* Deferred.await(dispatched).pipe(Effect.timeoutOption("30 seconds"));
+          if (submitted)
+            yield* Effect.sleep(Math.max(0, sentAt + 60_000 - (yield* Clock.currentTimeMillis)));
           if (diagnostic) diagnostic.stage = submitted ? "timeout" : "open_timeout";
           return yield* new AccountsError({
             reason: "unavailable",
+            ...(submitted ? {} : { hujiTrialStop: "loading" as const }),
             message: submitted
               ? "HUJI did not answer in time. Nothing was saved. Wait a minute before trying again."
-              : "The HUJI page took too long to open. Check your connection and try again.",
+              : hujiStopMessage.loading,
           });
         }),
       ),
@@ -1213,7 +1296,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
             ? "limited"
             : "hujiStop" in result
               ? result.hujiStop
-              : undefined;
+              : result.outcome === "needs-user"
+                ? "form"
+                : undefined;
         if (!stop)
           return {
             outcome: "failed",
@@ -1858,7 +1943,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     (request.code !== undefined && sawCodeBox && !limiting ? ("code" as const) : undefined);
   const twoFactor = renewalTwoFactor({
     delivered: codeSource,
-    typedKey,
+    typedKey: typedKey || ("savedHujiUsed" in result && result.savedHujiUsed === true),
     factor,
     metCode,
     sawCodeBox,

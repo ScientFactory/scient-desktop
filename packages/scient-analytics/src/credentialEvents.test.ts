@@ -138,6 +138,7 @@ describe("credential events", () => {
         trigger: "background",
         outcome: "needs_2fa",
         twoFactor: "mail",
+        hujiAutomatic: true,
         codeWaitMs: 70_000,
         attemptsLastHour: 3,
         sinceSignInMs: 20 * 86_400_000,
@@ -154,6 +155,14 @@ describe("credential events", () => {
       attemptsBucket: "2-3",
       sinceSignInBucket: "7-30d",
     });
+    expect(
+      wire("credential.renewal", {
+        credentialKind: "university",
+        trigger: "background",
+        outcome: "ok",
+        hujiAutomatic: true,
+      }),
+    ).toMatchObject({ hujiAutomatic: true });
   });
 
   it("keeps a key event's listed reason and its consumers as a bucket", () => {

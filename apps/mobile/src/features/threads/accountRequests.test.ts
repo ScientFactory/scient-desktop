@@ -135,3 +135,31 @@ it("offers only bound paper sign-ins on Home and keeps the original chat and gra
     [],
   );
 });
+
+it("only opens supported publisher steps for this conversation and profile", () => {
+  const data = {
+    ...snapshot,
+    supportsPaperHandoff: true,
+    paperQueues: [
+      {
+        threadId: chat,
+        root: "project",
+        requests: [
+          { kind: "check", site: "one.example", profileId: "one", count: 2, tabId: "tab" },
+          { kind: "terms", site: "two.example", count: 3 },
+        ],
+      },
+    ],
+  } as unknown as AccountsSnapshot;
+  expect(accountRequestsIn(data, { threadId: chat }).publisherSteps).toEqual([
+    {
+      root: "project",
+      count: 2,
+      publisher: { kind: "check", site: "one.example", profileId: "one", tabId: "tab" },
+    },
+  ]);
+  expect(accountRequestsIn(data, { outside: new Set([chat]) }).publisherSteps).toEqual([]);
+  expect(
+    accountRequestsIn({ ...data, supportsPaperHandoff: false }, { threadId: chat }).publisherSteps,
+  ).toEqual([]);
+});

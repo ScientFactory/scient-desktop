@@ -151,7 +151,18 @@ it("shares a live tab only on request and approves the typed code for that hando
   await using screen = await render(card(false));
   const open = page.getByRole("button", { name: "Sign in on another device" });
   await expect.element(open).toBeDisabled();
+  state.sessions = { "synthetic-tab": { runtime: "server" } };
   await screen.rerender(card(true));
+  const captures = import.meta.env.VITE_SCIENT_HANDOFF_CAPTURES;
+  if (captures) {
+    for (const theme of ["light", "dark"]) {
+      document.documentElement.classList.toggle("dark", theme === "dark");
+      await page.screenshot({ path: `${captures}-${theme}.png` });
+    }
+    document.documentElement.classList.remove("dark");
+  }
+  await page.getByRole("button", { name: "Open in browser" }).click();
+  expect(state.show).toHaveBeenCalledWith({ handoffId });
   await open.click();
   expect(state.link).not.toHaveBeenCalled();
   await page.getByRole("button", { name: "Copy link" }).click();

@@ -5164,6 +5164,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     completeSignIn,
     unavailable,
     signInEnded,
+    reportLateSignIn: Effect.fn("ConnectorRuntime.reportLateSignIn")(function* (state, threadId) {
+      if (Option.isNone(accounts)) return;
+      const service = accounts.value;
+      // No browser address or authorization state is stored on the request. Never run a chat from a callback.
+      yield* signInEnded(state).pipe(
+        Effect.timeoutOption("15 minutes"),
+        Effect.flatMap((result) =>
+          Option.isSome(result) && result.value === "connected"
+            ? service
+                .setNeedsYou({
+                  needId: "connector-return:" + threadId,
+                  threadId,
+                  name: "Connector ready",
+                  detail: "Sign-in finished. Open the original chat to continue.",
+                })
+                .pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.forkIn(runtimeScope),
+      );
+    }),
     update: Effect.fn("ConnectorRuntime.update")(function* (input) {
       if (input.projectChoice !== undefined) {
         if (

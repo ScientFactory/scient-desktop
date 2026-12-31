@@ -37,6 +37,7 @@ type BrowserPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
   readonly threadId: string;
   readonly tabId?: string;
+  readonly exactTab?: boolean;
 }>;
 
 export function BrowserPreviewRouteScreen({ route }: BrowserPreviewRouteScreenProps) {
@@ -50,7 +51,9 @@ export function BrowserPreviewRouteScreen({ route }: BrowserPreviewRouteScreenPr
     <BrowserPreviewScreen
       environmentId={EnvironmentId.make(environmentId)}
       threadId={ThreadId.make(threadId)}
+      key={JSON.stringify([environmentId, threadId, route.params.tabId])}
       initialTabId={route.params.tabId ?? null}
+      exactTab={route.params.exactTab === true}
       onClose={onClose}
     />
   );
@@ -78,11 +81,13 @@ function BrowserPreviewScreen({
   environmentId,
   threadId,
   initialTabId,
+  exactTab,
   onClose,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly initialTabId: string | null;
+  readonly exactTab: boolean;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -98,7 +103,10 @@ function BrowserPreviewScreen({
   const [canControl, setCanControl] = useState(false);
   const streamRef = useRef<PreviewStreamRef>(null);
   const { tabs, loaded } = useThreadServerBrowserTabs({ environmentId, threadId, enabled: true });
-  const tab = tabs.find((entry) => entry.tabId === selectedTabId) ?? latestBrowserTab(tabs);
+  // An expired sign-in or publisher request cannot select a different tab or profile.
+  const tab =
+    tabs.find((entry) => entry.tabId === selectedTabId) ??
+    (exactTab ? undefined : latestBrowserTab(tabs));
   const pdfUri =
     tab?.navStatus._tag === "Success" ? previewPdfAssetUrl(tab.navStatus.url, httpBaseUrl) : null;
   const tabId = tab?.tabId ?? null;
@@ -108,8 +116,8 @@ function BrowserPreviewScreen({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the focused route through the navigator once the thread has no browser tabs left
   useEffect(() => {
-    if (focused && loaded && tabs.length === 0) onClose();
-  }, [focused, loaded, tabs.length, onClose]);
+    if (focused && loaded && (exactTab ? !tabId : tabs.length === 0)) onClose();
+  }, [focused, loaded, tabs.length, onClose, exactTab, tabId]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
     if (detail) Dialog.alert(resolveMessage(msg("Picture in picture is unavailable")), detail);
