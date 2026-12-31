@@ -1,5 +1,6 @@
 // Top-band controls keep clear of the window's own buttons, on whichever edge the system draws them.
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -12,6 +13,7 @@ import "~/index.css";
 import { removeLocalStorageItem, setLocalStorageItem } from "~/hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { syncDocumentWindowControlsOverlayClass } from "~/lib/windowControlsOverlay";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -19,7 +21,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { render } from "../../test/render";
+import { act, render } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -86,7 +88,7 @@ async function renderAt(path: string) {
   const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
   await router.load();
   const app = await render(<AppRoot router={router} />, { router: false });
-  return { environment, app };
+  return { environment, app, thread };
 }
 
 /** Sets the page's reading direction for one test. */
@@ -119,6 +121,40 @@ it.each([
     document.documentElement.dir = dir;
     await expect.element(page.getByRole("button", { name: landmark, exact: true })).toBeVisible();
     await vi.waitFor(() => expect(controlsUnderButtons(side)).toEqual([]));
+  },
+);
+
+it.each([
+  [400, "ltr", "left", 52],
+  [400, "rtl", "right", 52],
+  [400, "ltr", null, 0],
+  [930, "ltr", "left", 0],
+  [930, "ltr", "right", 52],
+] as const)(
+  "places the workspace sheet at %ipx (%s, %s controls) with a %ipx inset",
+  async (width, dir, side, inset) => {
+    await page.viewport(width, 800);
+    using _direction = readingDirection(dir);
+    using _overlay = side && { [Symbol.dispose]: stubOverlay(side) };
+    const { environment, app, thread } = await renderAt("thread");
+    using _environment = environment;
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    using _panel = { [Symbol.dispose]: () => useRightPanelStore.getState().removeThread(ref) };
+    await using _app = app;
+    document.documentElement.dir = dir;
+    const toggle = page.getByRole("button", { name: "Toggle main sidebar", exact: true });
+    await expect.element(toggle).toBeVisible();
+    const button = toggle.element().getBoundingClientRect();
+    await act(() => useRightPanelStore.getState().openFile(ref, "Survey.pdf"));
+    const sheet = page.getByRole("dialog", { name: "Workspace panel" });
+    await expect.element(sheet).toBeVisible();
+    const tab = sheet.element().querySelector("[data-active-tab='true']")!;
+    expect(tab).toBeVisible();
+    expect(tab).toHaveTextContent("Survey.pdf");
+    const panel = sheet.element().getBoundingClientRect();
+    expect(panel.top).toBe(inset);
+    expect(panel.bottom).toBe(window.innerHeight);
+    if (inset) expect(tab.getBoundingClientRect().top).toBeGreaterThanOrEqual(button.bottom);
   },
 );
 

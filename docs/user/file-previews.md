@@ -66,10 +66,14 @@ A chart can't follow edits while its range has an empty cell or text. It then sa
 A question mark in a cell means that only Excel can work out its result.
 Cut, paste, fill and undo as in Excel, then choose **Save**. Formulas follow the cells you cut and
 paste. Scient writes to the same file.
+The bar also sets how the selected cells look: number format, decimals, bold, italic, underline,
+colors and alignment. In a narrow panel these are behind **Format**. In a filtered sheet, only the
+rows on show change.
 Unsaved edits stay on this computer when you choose **Read**, close the file or turn the setting
 off. If they can't be stored when you choose **Read** or turn the setting off, the workbook stays
 open and says so. To go on with stored edits, choose **Recover edits**, or open the file again. If
-the file changed in the meantime, Scient asks whether to keep or discard them.
+the file changed in the meantime, Scient asks whether to keep or discard them. Unsaved formatting
+can't be combined with a changed file yet. You can then download your version or discard your edits.
 
 Scient tells you when it can't take an edit, and why. Some formulas are left for Excel to work
 out the next time you open the workbook there. New column widths aren't saved. Formulas that fill

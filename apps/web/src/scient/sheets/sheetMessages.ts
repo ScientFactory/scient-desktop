@@ -75,6 +75,8 @@ export function sheetMessage(
           ? `${message.reason}. ${alsoChanged(message.titles, m)}`
           : message.reason,
       };
+    case "unformatted":
+      return { label: m(msg`Not formatted: ${{ cell: message.cell }}`), detail: message.reason };
     case "unkept": {
       const also = message.also && sheetMessage(message.also, m);
       const label = changed

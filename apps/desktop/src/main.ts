@@ -42,6 +42,9 @@ import * as DesktopUpdateFactsHttpDelivery from "./scient/updateOutcomes/Desktop
 // SCIENT-FORK:START — startup and install timing, reported through the update facts journal.
 import * as DesktopInstallTiming from "./scient/installTiming/DesktopInstallTiming.ts";
 import * as DesktopStartupTiming from "./scient/startupTiming/DesktopStartupTiming.ts";
+import * as ScientActivityTracker from "./scient/automaticUpdates/activityTracker.ts";
+import * as DesktopUpdateCoordinator from "./scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import * as BackgroundUpdatePreparation from "./scient/updatePreparation/BackgroundUpdatePreparation.ts";
 // SCIENT-FORK:END
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
@@ -213,6 +216,10 @@ const layerDesktopFoundation = Layer.mergeAll(
   DesktopObservability.layer,
   DesktopRendererHistory.layer,
   AppleSpeech.layer,
+  // SCIENT-FORK:START — shared across window, updates, lifecycle, background prep, and IPC.
+  ScientActivityTracker.layer,
+  DesktopUpdateCoordinator.layer,
+  // SCIENT-FORK:END
 ).pipe(Layer.provideMerge(layerDesktopEnvironment));
 
 const layerDesktopSsh = layerDesktopSshEnvironment.pipe(
@@ -313,6 +320,7 @@ const layerDesktopLocalEnvironmentAuth = DesktopLocalEnvironmentAuth.layer.pipe(
 const layerDesktopApplication = Layer.mergeAll(
   // SCIENT-FORK:START — keep the computer awake while threads work.
   DesktopKeepAwake.layer,
+  BackgroundUpdatePreparation.layer,
   // SCIENT-FORK:END
   // SCIENT-FORK:START — feedback reports to the Scient team.
   DesktopFeedback.layer,

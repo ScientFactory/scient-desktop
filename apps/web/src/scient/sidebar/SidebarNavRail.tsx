@@ -180,7 +180,9 @@ function useOpenCollection() {
       }
     }
     if (locationKey() !== clickedAt) return;
-    const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id));
+    const started = await handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+      collectionDraft: true,
+    });
     if (!started) return;
     const threadRef = scopeThreadRef(project.environmentId, started.threadId);
     if (collection === "library") openWholeLibrary({ threadRef, root: project.workspaceRoot });

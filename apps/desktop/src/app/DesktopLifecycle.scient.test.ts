@@ -19,6 +19,8 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
+import { authorizedUpdaterQuit } from "../scient/updatePreparation/BackgroundUpdatePreparation.ts";
+import { makeHarness } from "../updates/updatesTestHarness.ts";
 import { vi } from "vite-plus/test";
 
 const quitGuard = vi.hoisted(() => ({
@@ -70,6 +72,7 @@ function layerElectronApp(
   quit: Effect.Effect<void> = Effect.void,
   exit: (code: number) => Effect.Effect<void> = () => Effect.void,
   relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void> = () => Effect.void,
+  releaseSingleInstanceLock: Effect.Effect<void> = Effect.void,
 ) {
   const registerListener = (eventName: string, listener: (...args: readonly unknown[]) => void) =>
     Effect.acquireRelease(
@@ -88,6 +91,10 @@ function layerElectronApp(
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
     requestSingleInstanceLock: () => Effect.succeed(true),
+    releaseSingleInstanceLock,
+    emitBeforeQuitForUpdate: Effect.sync(() => {
+      appListeners.get("before-quit-for-update")?.();
+    }),
     quit,
     exit,
     relaunch,
@@ -151,6 +158,8 @@ function layerDesktopWindow(
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: input.flushMainWindowBounds ?? Effect.void,
     prepareCaptureReveal: Effect.void,
+    activateForCapture: Effect.void,
+    workingThreadPopout: Effect.succeedNone,
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
     zoomMain: () => Effect.void,
@@ -159,11 +168,88 @@ function layerDesktopWindow(
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,
+    setQuietRelaunchMode: () => Effect.void,
     openNewWindow: () => Effect.die("unexpected window creation"),
   });
 }
 
 describe("Scient DesktopLifecycle background running", () => {
+  it.effect.each(["darwin", "win32"] as const)(
+    "allows a prepared updater quit on %s without asking to quit again",
+    (platform) => {
+      const { layer } = makeHarness({ platform });
+      const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const events: string[] = [];
+      const app = layerElectronApp(
+        listeners,
+        Effect.sync(() => {
+          events.push("quit");
+          listeners.get("before-quit")?.({ preventDefault: () => events.push("prevented") });
+        }),
+        undefined,
+        undefined,
+        Effect.sync(() => {
+          events.push("release");
+        }),
+      );
+      return Effect.gen(function* () {
+        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+        yield* lifecycle.register(Effect.succeed(true));
+        assert.isTrue(listeners.has("before-quit"));
+        yield* authorizedUpdaterQuit(yield* ElectronApp.ElectronApp);
+        assert.deepEqual(events, ["release", "quit"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            layer,
+            DesktopLifecycle.layer,
+            DesktopShutdown.layer,
+            layerBackgroundDefault(platform),
+            app,
+            layerElectronTheme,
+            layerDesktopWindow(),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect("keeps the Windows profile lock until the native updater commits to quit", () => {
+    const { layer } = makeHarness({ platform: "win32" });
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+    let released = 0;
+    const app = layerElectronApp(
+      listeners,
+      undefined,
+      undefined,
+      undefined,
+      Effect.sync(() => {
+        released += 1;
+      }),
+    );
+    return Effect.gen(function* () {
+      const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+      yield* lifecycle.register(Effect.succeed(true));
+      assert.equal(released, 0);
+      listeners.get("before-quit-for-update")?.();
+      assert.equal(released, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          DesktopLifecycle.layer,
+          DesktopShutdown.layer,
+          layerBackgroundDefault("win32"),
+          app,
+          layerElectronTheme,
+          layerDesktopWindow(),
+        ),
+      ),
+    );
+  });
+
   const closeLastWindow = Effect.fn("test.closeLastWindow")(function* (
     platform: NodeJS.Platform,
     keepRunningInBackground: boolean | null,

@@ -153,7 +153,7 @@ const defaultDependencies: VoiceDraftDeliveryDependencies = {
   notify: showVoiceDraftNotice,
 };
 
-// Capture at stop. An attachment can fail during transcription or after insertion,
+// Capture at stop or when the user queues Send. An attachment can fail during transcription or after insertion,
 // before the frame that submits the message.
 export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin, measure?: Dictation) {
   const generation = composerAttachmentCancelGeneration(origin.key);

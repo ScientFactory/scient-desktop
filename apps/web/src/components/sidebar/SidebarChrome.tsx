@@ -73,6 +73,7 @@ const DEV_APP_LABEL = import.meta.env.DEV
 // SCIENT-FORK:END
 // SCIENT-FORK:START — the What's new card; its dialog is mounted at app level.
 import { ScientReleaseCard } from "../../scient/releaseNotes/ScientReleaseNotes";
+import { SidebarUpdateReadyCard } from "../../scient/desktopUpdate/SidebarUpdateReadyCard";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Send feedback to Scient.
 import { FeedbackIcon } from "../../scient/feedback/FeedbackCoordinator";
@@ -498,8 +499,9 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       {/* SCIENT-FORK: hidden in the collapsed icon sidebar. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden group-data-[collapsible=icon]:hidden">
-        {/* SCIENT-FORK:START — What's new card. */}
+        {/* SCIENT-FORK:START — What's new card and inline ready card (above footer when rail is off). */}
         <ScientReleaseCard />
+        {utilities ? <SidebarUpdateReadyCard placement="footer" /> : null}
         {/* SCIENT-FORK:END */}
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />

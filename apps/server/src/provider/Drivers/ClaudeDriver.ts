@@ -19,7 +19,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  applyUsageLimitsUpdate,
+  makeUnavailableUsageLimits,
+  usageCredentialKeys,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -71,8 +75,10 @@ import {
   checkClaudeProviderStatus,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
+  readClaudeLaunchArgProbeSettings,
   probeClaudeWorkspaceSnapshot,
   type ClaudeCapabilitiesProbe,
+  usesOauthToken,
 } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -102,12 +108,19 @@ import {
   makeClaudeContinuationGroupKey,
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
+  readClaudeProjectOAuthToken,
   resolveClaudeHomePath,
 } from "./ClaudeHome.ts";
-import { setClaudeSkillEnabled } from "./ClaudeSkills.ts";
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import {
+  claudeLaunchArgSettingsScope,
+  claudeSettingSources,
+  readClaudeLaunchArgSettings,
+  readClaudeSettingsEnv,
+  setClaudeSkillEnabled,
+} from "./ClaudeSkills.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -162,7 +175,6 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     const serverConfig = yield* ServerConfig.ServerConfig;
     const httpClient = yield* HttpClient.HttpClient;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
-    const digest = yield* Digest.Digest;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
     const modelCatalog = catalogService
@@ -217,6 +229,8 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     // SCIENT-FORK:END
     const continuationGroupKey = yield* makeClaudeContinuationGroupKey(effectiveConfig, processEnv);
     const configDir = yield* resolveClaudeHomePath(effectiveConfig, processEnv);
+    const platform = yield* HostProcess.Platform;
+    const savedLoginKey = platform === "darwin" ? configDir : continuationGroupKey;
     const accountConfigPath = yield* ClaudeResetCredits.claudeAccountConfigPath(
       effectiveConfig.homePath.trim() || processEnv.CLAUDE_CONFIG_DIR?.trim()
         ? configDir
@@ -316,7 +330,36 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
           },
           {
             scopedLimitNames,
-            onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+            // Untraced: each live usage tick already runs inside the query's message handler.
+            onUsageLimits: Effect.fnUntraced(function* (update, cwd, isCurrent) {
+              const key = cwd ? yield* workspaceTokenKey(cwd) : undefined;
+              if (!(yield* isCurrent(key))) return;
+              if (key) {
+                const scoped = yield* Cache.get(workspaceLimits, key);
+                yield* Ref.update(scoped, (previous) =>
+                  applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt }),
+                );
+                return;
+              }
+              const current = yield* snapshot.getSnapshot;
+              if (!(yield* isCurrent(usageCredentialKeys.get(current.auth) ?? null))) return;
+              yield* snapshot.applyUsageLimits(update);
+            }),
+            captureUsageLogin: (launchToken) =>
+              tokenHash(
+                launchToken === undefined ? undefined : { CLAUDE_CODE_OAUTH_TOKEN: launchToken },
+              ).pipe(
+                Effect.map(
+                  (launched) => (key?: string | null) =>
+                    key === undefined
+                      ? readOauthTokenHash.pipe(Effect.map((current) => launched === current))
+                      : Effect.succeed(
+                          launched
+                            ? key === `token:${launched}`
+                            : key === null || key === savedLoginKey,
+                        ),
+                ),
+              ),
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
@@ -338,12 +381,94 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       modelCatalog,
     );
 
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    const readOrganizationId = usageAccess.pipe(
-      Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
-      ),
+    const digest = yield* Digest.Digest;
+    // Untraced: readClaudeSettingsEnv already traces the lookup. Keep credentials out of spans.
+    const tokenHash = Effect.fnUntraced(
+      function* (launchArgEnv: unknown) {
+        const settingsEnv = yield* readClaudeSettingsEnv(
+          effectiveConfig,
+          undefined,
+          processEnv,
+          launchArgEnv,
+        );
+        const settingsToken = settingsEnv.CLAUDE_CODE_OAUTH_TOKEN;
+        const token = (
+          typeof settingsToken === "string" ? settingsToken : processEnv.CLAUDE_CODE_OAUTH_TOKEN
+        )?.trim();
+        return token
+          ? yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(token))
+          : undefined;
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
+    // Claude Code lets a token in its settings replace the process one, and the settings can change
+    // while the server runs. Compare the query's launch token with the current settings on a report.
+    const settingsScope = yield* claudeLaunchArgSettingsScope(effectiveConfig);
+    const settingSources = claudeSettingSources(effectiveConfig.launchArgs);
+    const launchSettings = (cwd: string | null) =>
+      readClaudeLaunchArgSettings({
+        settings: effectiveConfig,
+        cwd,
+        fileSystem,
+        path,
+      }).pipe(Effect.orElseSucceed(() => undefined));
+    const readOauthTokenHash = Effect.gen(function* () {
+      if (!effectiveConfig.enabled) return undefined;
+      const settings = settingsScope === "instance" ? yield* launchSettings(null) : undefined;
+      return yield* tokenHash(settings?.env);
+    });
+    const workspaceTokenKey = Effect.fn("ClaudeDriver.workspaceTokenKey")(function* (cwd: string) {
+      if (!effectiveConfig.enabled) return undefined;
+      const settings = settingsScope ? yield* launchSettings(cwd) : undefined;
+      const launchToken = settings?.env?.CLAUDE_CODE_OAUTH_TOKEN;
+      if (typeof launchToken === "string" && settingsScope === "instance") return undefined;
+      const token =
+        typeof launchToken === "string"
+          ? launchToken
+          : yield* readClaudeProjectOAuthToken(cwd, fileSystem, path, settingSources);
+      if (token === undefined) return undefined;
+      const hash = yield* tokenHash({ CLAUDE_CODE_OAUTH_TOKEN: token });
+      if (hash) return `token:${hash}`;
+      // An empty override clears the instance token. Keep the saved login's reports off that token.
+      return (yield* readOauthTokenHash) ? savedLoginKey : undefined;
+    });
+    // A project token's streamed windows cannot be published as the machine login's limits.
+    const workspaceLimits = yield* Cache.make({
+      capacity: 64,
+      lookup: (_key: string) => Ref.make<ServerProvider["usageLimits"]>(undefined),
+    });
+    const workspaceUsage = Effect.fn("ClaudeDriver.workspaceUsage")(function* (cwd: string) {
+      const key = yield* workspaceTokenKey(cwd);
+      if (!key) return undefined;
+      return { key, usageLimits: yield* Ref.get(yield* Cache.get(workspaceLimits, key)) };
+    });
+    // The probe must use the same launch settings as the credential recorded on its result.
+    const readProbeCredential = Effect.gen(function* () {
+      if (!effectiveConfig.enabled) return { key: undefined, launch: undefined };
+      const launch = yield* readClaudeLaunchArgProbeSettings(
+        effectiveConfig,
+        serverConfig.stateDir,
+      );
+      const hash = yield* tokenHash(launch.authEnv);
+      return { key: hash ? `token:${hash}` : undefined, launch };
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    let credential = yield* readProbeCredential;
+    const stampCredential = (provider: ServerProvider) => {
+      if (credential.key) usageCredentialKeys.set(provider.auth, credential.key);
+      return provider;
+    };
+    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
+    // A token overrides that sign-in, so the file's organization is not the token's.
+    const readOrganizationId = Effect.fnUntraced(function* (
+      capabilities: Pick<ClaudeCapabilitiesProbe, "tokenSource">,
+    ) {
+      if (!(yield* usageAccess) || usesOauthToken(capabilities)) return undefined;
+      return yield* ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath);
+    });
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -414,12 +539,22 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
     // SCIENT-FORK:END
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
-        probeClaudeCapabilities(effectiveConfig, effectiveProcessEnv, serverConfig.stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
+        probeClaudeCapabilities(
+          effectiveConfig,
+          effectiveProcessEnv,
+          serverConfig.stateDir,
+          true,
+          credential.launch,
+        ).pipe(
+          Effect.flatMap((capabilities) =>
+            readOrganizationId(capabilities).pipe(
+              Effect.map((workspaceId) => ({
+                _tag: "fresh" as const,
+                capabilities:
+                  workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
+              })),
+            ),
+          ),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
@@ -431,7 +566,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
               Effect.flatMap((capabilities) =>
                 capabilities === undefined
                   ? Effect.fail(error)
-                  : readOrganizationId.pipe(
+                  : readOrganizationId(capabilities).pipe(
                       Effect.flatMap((workspaceId) =>
                         workspaceId === capabilities.workspaceId
                           ? Effect.succeed({
@@ -479,7 +614,17 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       Effect.map((result) => result.capabilities),
     );
 
-    const checkProvider = catalogService.refreshInBackground.pipe(
+    const checkProvider = readProbeCredential.pipe(
+      Effect.tap(
+        Effect.fnUntraced(function* (next) {
+          if (next.key !== credential.key) {
+            yield* Ref.set(lastGoodCapabilities, undefined);
+            yield* Cache.invalidateAll(capabilitiesProbeCache);
+          }
+          credential = next;
+        }),
+      ),
+      Effect.andThen(catalogService.refreshInBackground),
       Effect.andThen(
         modelCatalog.pipe(
           Effect.flatMap((catalog) =>
@@ -524,6 +669,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
           ),
           // SCIENT-FORK:END
           Effect.map(stampIdentity),
+          Effect.map(stampCredential),
         ),
       ),
       // Disabled checks never reach the probe; failed version checks and interruption stop it early.
@@ -533,17 +679,24 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       Effect.provideService(Path.Path, path),
     );
 
-    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
+    let currentProvider: ScientProviderInstance["snapshot"] | undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return undefined;
-      const current = yield* readCurrentSnapshot;
-      const version = current?.version ?? undefined;
+      if (!effectiveConfig.enabled || !currentProvider) return undefined;
+      const current = yield* currentProvider.getSnapshot;
+      const reading = yield* readProbeCredential;
+      if (reading.key !== usageCredentialKeys.get(current.auth)) {
+        // A usage-only merge would retain the previous login and its reset credits.
+        yield* currentProvider.refresh;
+        return undefined;
+      }
+      const version = current.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(
         effectiveConfig,
         effectiveProcessEnv,
         serverConfig.stateDir,
         "usageOnly",
+        reading.launch,
       ).pipe(Effect.result);
       if (probed._tag === "Failure") {
         return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
@@ -552,8 +705,9 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
-        !effectiveProcessEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+        !effectiveProcessEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim() &&
+        !usesOauthToken(capabilities);
+      const workspaceId = usesSavedOAuth ? yield* readOrganizationId(capabilities) : undefined;
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -563,10 +717,10 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
           : undefined;
       const switchedAccount =
         (capabilities.email !== undefined &&
-          current?.auth.email !== undefined &&
+          current.auth.email !== undefined &&
           capabilities.email.toLowerCase() !== current.auth.email.toLowerCase()) ||
         (workspaceId !== undefined &&
-          current?.auth.workspaceId !== undefined &&
+          current.auth.workspaceId !== undefined &&
           workspaceId !== current.auth.workspaceId);
       if (switchedAccount) {
         yield* Ref.set(lastGoodCapabilities, undefined);
@@ -608,6 +762,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
         modelCatalog.pipe(
           Effect.flatMap((catalog) => makePendingClaudeProvider(settings.provider, catalog)),
           Effect.map(stampIdentity),
+          Effect.map(stampCredential),
         ),
       checkProvider,
       checkUsageLimits,
@@ -640,7 +795,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
           }),
       ),
     );
-    readCurrentSnapshot = snapshot.getSnapshot;
+    currentProvider = snapshot;
 
     const skillActions = {
       setEnabled: (skill: {
@@ -688,7 +843,7 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
             : credits?.options?.some((option) => option.creditId === creditId)
               ? creditId
               : undefined);
-        if (!grantId || !current.version || !(yield* usageAccess))
+        if ((yield* readOauthTokenHash) || !grantId || !current.version || !(yield* usageAccess))
           return { outcome: "noCredit" as const, automatic: Boolean(attempt) };
         const version = current.version;
         // SCIENT-FORK:START — share the final-window claim across manual and automatic
@@ -769,8 +924,18 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
         ...fallbackContinuationIdentity,
         continuationKey: continuationGroupKey,
       },
+      // Claude Code prefers a token to the directory's login, so its limits belong to the token.
       // macOS keys logins by the literal config directory, even across symlinks.
-      ...((yield* HostProcess.Platform) === "darwin" && { usageLimitKey: configDir }),
+      usageLimitKeyForCwd: workspaceUsage,
+      usageLimitKey: readOauthTokenHash.pipe(
+        Effect.map((hash) =>
+          hash
+            ? { key: `token:${hash}`, isCredential: true }
+            : platform === "darwin"
+              ? { key: configDir }
+              : undefined,
+        ),
+      ),
       displayName,
       accentColor,
       enabled,
@@ -808,6 +973,9 @@ export const ClaudeDriver: ScientProviderDriver<ClaudeSettings, ClaudeDriverEnv,
           : snapshot.getSnapshot.pipe(
               Effect.flatMap((machineSnapshot) =>
                 probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
+              ),
+              Effect.zipWith(workspaceUsage(cwd), (project, scoped) =>
+                scoped ? { ...project, usageLimits: scoped.usageLimits } : project,
               ),
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -1,3 +1,4 @@
+import { VoicePieces } from "./voicePieces";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
@@ -7,6 +8,9 @@ import {
   finishVoiceJobWithOriginal,
   resetVoiceProcessingForTests,
   startVoiceJob,
+  forgetVoiceDrafts,
+  moveVoiceDraft,
+  readFailedVoiceRecording,
   type VoiceJobInput,
 } from "./voiceProcessing.ts";
 
@@ -77,6 +81,7 @@ it.each(["local-whisper", "chatgpt"] as const)(
       expect(transcribe).toHaveBeenCalledWith(
         expect.objectContaining({ hints: ["C#"] }),
         expect.any(AbortSignal),
+        expect.any(Function),
       );
     }
     expect(correct).toHaveBeenCalledWith(
@@ -85,6 +90,22 @@ it.each(["local-whisper", "chatgpt"] as const)(
     expect(deliver).toHaveBeenCalledWith("C# and שלום.", false);
   },
 );
+
+it("keeps earlier pieces for explicit retry when a final flush fails during Send", async () => {
+  const transcribe = vi.fn();
+  const pieces = new VoicePieces(clip);
+  const f = fixture({
+    pieces,
+    send: true,
+    voiceBridge: { transcribe },
+    clip: Promise.reject(new Error("lost final audio")),
+  });
+  await startVoiceJob(f.input).done;
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(f.deliver).not.toHaveBeenCalled();
+  expect(f.fail).toHaveBeenCalledWith("[catalog] Voice recording was interrupted.", "other");
+  expect(readFailedVoiceRecording(f.input.ownerKey)?.pieces).toBe(pieces);
+});
 
 describe("voice job analytics lifecycle", () => {
   it("closes cancellation during the final audio flush as preparing, without starting the engine", async () => {
@@ -137,7 +158,7 @@ describe("voice job analytics lifecycle", () => {
       voiceBridge: { transcribe: async () => ({ engine: "local", text: "  " }) },
     });
     await startVoiceJob(f.input).done;
-    expect(f.fail).toHaveBeenCalledWith("[catalog] No speech detected");
+    expect(f.fail).toHaveBeenCalledWith("[catalog] No speech heard", "no-speech");
   });
 
   it("cancels only its own in-flight transcription and ignores the late result", async () => {
@@ -235,4 +256,52 @@ it("distinguishes an empty recognition from a recording that never flushed", asy
     ["failed", "preparing"],
     ["failed", "empty"],
   ]);
+});
+
+it("hands a closing draft's recordings on, and drops them when that draft is discarded", async () => {
+  const pending = deferred<{ text: string }>();
+  const f = fixture({
+    ownerKey: "draft:edit",
+    voiceBridge: {
+      transcribe: () => pending.promise.then(() => Promise.reject(new Error("x"))),
+    },
+  });
+  const failed = { ...f.input, voiceBridge: { transcribe: () => Promise.reject(new Error("x")) } };
+  await startVoiceJob(failed).done;
+  expect(readFailedVoiceRecording("draft:edit")).not.toBeNull();
+  moveVoiceDraft("edit", "thread");
+  expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+  expect(readFailedVoiceRecording("draft:thread")).not.toBeNull();
+  forgetVoiceDrafts((key) => key === "thread");
+  expect(readFailedVoiceRecording("draft:thread")).toBeNull();
+
+  const { done } = startVoiceJob(f.input);
+  moveVoiceDraft("edit", "thread");
+  pending.resolve({ text: "" });
+  await done;
+  expect(f.fail).toHaveBeenCalledTimes(2);
+  expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+  expect(readFailedVoiceRecording("draft:thread")).not.toBeNull();
+});
+
+it("does not write a running dictation back into a draft the user discarded", async () => {
+  const pending = deferred<{ text: string }>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const f = fixture({
+    ownerKey: "draft:thread",
+    voiceBridge: {
+      transcribe: (_request, signal) => {
+        signals.push(signal);
+        return pending.promise;
+      },
+    },
+  });
+  const { done } = startVoiceJob(f.input);
+  await vi.waitFor(() => expect(signals).toHaveLength(1));
+  forgetVoiceDrafts((key) => key === "thread");
+  pending.resolve({ text: "too late" });
+  await done;
+  expect(signals[0]!.aborted).toBe(true);
+  expect(f.deliver).not.toHaveBeenCalled();
+  expect(f.fail).not.toHaveBeenCalled();
 });

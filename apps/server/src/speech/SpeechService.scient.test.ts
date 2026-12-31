@@ -265,3 +265,36 @@ it.effect("removing a catalog model leaves an unrelated same-name recording work
     expect(loadNative).toHaveBeenCalledTimes(1);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("streams with the model dictation names, and refuses a language it lacks", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    native.finish.mockResolvedValue("hello");
+    loadNative.mockImplementation(async () => native);
+    expect(yield* speech.status).toMatchObject({ supportsStreamModel: true });
+    const wire = {
+      audioEncoding: "float32",
+      partialText: true,
+      modelId: "fallback-model",
+    } as const;
+    const refused = yield* speech
+      .startStream({ ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "he" }, wire)
+      .pipe(Effect.scoped, Effect.flip);
+    expect(refused._tag).toBe("SpeechUnsupportedLanguageError");
+    const unknown = yield* speech
+      .startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, { ...wire, modelId: "missing" })
+      .pipe(Effect.scoped, Effect.flip);
+    expect(unknown._tag).toBe("SpeechModelNotFoundError");
+
+    native.supportsStreaming = false;
+    yield* Effect.gen(function* () {
+      const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, wire);
+      yield* stream.feed(pcm());
+      expect(yield* stream.finish).toBe("hello");
+    }).pipe(Effect.scoped);
+    // Reusing the loaded worker proves the stream loaded the named model, not the selected one.
+    loadNative.mockClear();
+    yield* speech.dictateLocal("fallback-model", pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    expect(loadNative).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(layer)),
+);

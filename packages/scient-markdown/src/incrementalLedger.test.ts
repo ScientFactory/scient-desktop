@@ -580,32 +580,30 @@ describe("chunked full parse", () => {
     }
   }
 
-  it.each(Array.from({ length: 16 }, (_, index) => index + 1))(
-    "equals one parse of the whole text for every piece length, seed %i",
-    (seed) => {
-      let source = fixture(seed);
-      const next = random(seed * 104_729);
-      for (let step = 0; step < 12; step += 1) {
-        let expected: ReturnType<typeof withIds> | null = null;
-        try {
-          expected = withIds(onePass(source));
-        } catch {
-          expected = null;
-        }
-        for (const length of [1, 24, 160, 1024]) {
+  // A test per length, so that a busy CI runner stays well inside one test's time limit.
+  describe.each([1, 24, 160, 1024])("in pieces of %i", (length) => {
+    it.each(Array.from({ length: 16 }, (_, index) => index + 1))(
+      "equals one parse of the whole text, seed %i",
+      (seed) => {
+        let source = fixture(seed);
+        const next = random(seed * 104_729);
+        for (let step = 0; step < 12; step += 1) {
+          let expected: ReturnType<typeof withIds> | null = null;
+          try {
+            expected = withIds(onePass(source));
+          } catch {
+            expected = null;
+          }
           if (expected === null) {
             expect(() => chunked(source, length)).toThrow();
           } else {
-            expect(
-              withIds(chunked(source, length)),
-              `seed ${seed} step ${step} length ${length}`,
-            ).toEqual(expected);
+            expect(withIds(chunked(source, length)), `seed ${seed} step ${step}`).toEqual(expected);
           }
+          source = applyMarkdownSourcePatches(source, randomPatches(source, next));
         }
-        source = applyMarkdownSourcePatches(source, randomPatches(source, next));
-      }
-    },
-  );
+      },
+    );
+  });
 
   it.each([
     ["unclosed front matter", "---\ntitle: x\n\n- a\n\n> b\n\n- c\n"],

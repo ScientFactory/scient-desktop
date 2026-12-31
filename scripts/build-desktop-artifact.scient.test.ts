@@ -166,6 +166,10 @@ const makeSlimWindowsFixture = Effect.fn("test.makeSlimWindowsFixture")(function
   yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
   yield* fs.makeDirectory(path.join(resourcesDir, "file-exchange"), { recursive: true });
   yield* fs.makeDirectory(path.join(resourcesDir, "synctex-runtime"), { recursive: true });
+  yield* fs.makeDirectory(path.join(resourcesDir, "windows-launcher"), { recursive: true });
+  for (const name of ["scient-win-launcher.exe", "7z.exe", "7z.dll", "LICENSE.7zip"]) {
+    yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher", name), name);
+  }
   const appAsarSourceDir = path.join(tempDir, "app-asar-source");
   yield* fs.makeDirectory(appAsarSourceDir, { recursive: true });
   yield* fs.writeFileString(
@@ -1236,8 +1240,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-          // Eleven core files plus 79 reach T3's new 90-file limit. Components have a separate allowance of 35.
-          for (let index = 0; index < 79; index += 1) {
+          // Fifteen core files plus 75 reach T3's new 90-file limit. Components have a separate allowance of 35.
+          for (let index = 0; index < 75; index += 1) {
             yield* fs.writeFileString(
               path.join(fixture.packagedAppDir, `padding-${index}.txt`),
               "core",

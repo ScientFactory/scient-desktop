@@ -28,7 +28,7 @@ import { classifyUpdateFailure, type UpdateFailureClass } from "./updateFailureC
 
 export type UpdateTrigger = "user" | "background";
 /** How an install began: a person's click, or Scient at a Quit, after inactivity or at launch. */
-export type AutomaticInstallMode = "quit" | "idle" | "launch";
+export type AutomaticInstallMode = "quit" | "idle" | "launch" | "background-idle";
 export type InstallMode = "click" | AutomaticInstallMode;
 /** Why a Quit or a launch with a downloaded update did not install it. */
 export type InstallSkipReason =

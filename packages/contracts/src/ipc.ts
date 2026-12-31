@@ -241,6 +241,8 @@ export type DesktopSnapShot = typeof DesktopSnapShot.Type;
 
 export const DesktopSnapShotAnimationDestination = Schema.Struct({
   id: DesktopSnapShotId,
+  /** The thread pop-out window `viewportFrame` is in; absent for the main window. */
+  popoutName: Schema.optional(Schema.String),
   viewportFrame: Schema.Struct({
     x: Schema.Number,
     y: Schema.Number,
@@ -290,6 +292,14 @@ export interface DesktopUpdateState {
   channelBlockedByPolicy?: true;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+  // SCIENT-FORK:START — ready card, shared 24h dismissal, and early reversible preparation status.
+  /** Epoch ms when the current downloadedVersion first became ready. */
+  readySince?: number;
+  /** Epoch ms until which the inline sidebar ready card stays dismissed across windows/restarts. */
+  readyCardDismissedUntil?: number;
+  /** True when the downloaded release has been reversibly verified & staged for fast activation. */
+  preparedForRestart?: boolean;
+  // SCIENT-FORK:END
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -335,6 +345,11 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+  // SCIENT-FORK:START — ready card, shared 24h dismissal, and early reversible preparation status.
+  readySince: Schema.optionalKey(Schema.Number),
+  readyCardDismissedUntil: Schema.optionalKey(Schema.Number),
+  preparedForRestart: Schema.optionalKey(Schema.Boolean),
+  // SCIENT-FORK:END
 });
 
 /** Scient-owned terminal shortcuts managed from desktop Settings. */
@@ -1525,7 +1540,13 @@ export const DesktopPreviewAnnotationVoiceStateSchema = Schema.Struct({
   shortcutLabel: Schema.NullOr(Schema.String),
   freezesEditor: Schema.Boolean,
   blocksSubmission: Schema.Boolean,
-  draft: Schema.NullOr(Schema.Struct({ text: Schema.String, cursor: Schema.Int })),
+  // SCIENT-FORK: the editable guest applies a transcript to its current text at delivery.
+  draft: Schema.NullOr(
+    Schema.Union([
+      Schema.Struct({ text: Schema.String, cursor: Schema.Int }),
+      Schema.Struct({ append: Schema.String }),
+    ]),
+  ),
 });
 export type DesktopPreviewAnnotationVoiceState =
   typeof DesktopPreviewAnnotationVoiceStateSchema.Type;

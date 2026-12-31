@@ -190,7 +190,10 @@ maps for debugging; archive filtering does not delete them or change map
 generation. Packaged launchers do not enable source-map loading. Preserve the
 corresponding source revision and build output when diagnosing bundled stacks.
 
-Resource monitor, SyncTeX, and `scient-file-publication` run from external Electron resources.
+Resource monitor, SyncTeX, `scient-file-publication`, the macOS native update
+helper (`update-helper/scient-update-helper`), and the Windows versioned-release
+updater tools (`windows-launcher/scient-win-launcher.exe` and arch-matched
+`windows-launcher/7z.exe` with `7z.dll`) run from external Electron resources.
 The T3 speech worker loads its native library from the unpacked server payload.
 Overleaf volume probes use that same publication helper.
 Their `apps/desktop/prod-resources` staging trees are excluded from `app.asar`
@@ -198,6 +201,44 @@ on every platform; Linux also excludes the KDE and Hyprland capture staging
 trees. Keep individual exclusions: Linux registration reads
 `apps/desktop/prod-resources/icon.png` from the archive, and other branding
 files must remain available.
+
+On macOS, `scripts/stage-mac-update-helper.ts` compiles `native/mac-update-helper/main.swift`
+for `arm64`, `x64`, or `universal`, and `scripts/sign-macos.ts` signs and
+verifies `Contents/Resources/update-helper/scient-update-helper` with hardened
+runtime, the matching Apple team ID, and receipt SHA-256 verification before
+notarization. On Windows, `scripts/stage-windows-update-tools.ts` builds
+`native/windows-launcher` for the target architecture and stages the pinned
+SHA-256 arch-matched `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed
+automatically by `scripts/lib/windows-jsign.ts` and enforced by
+`validateWindowsPackagedPayload`). `scripts/scient/windowsVersionedLayout.ts`
+wires safe `CopyFileW`/`MoveFileExW` NSIS migration macros into
+`apps/desktop/resources/installer.nsh` and `conversationAssociation.ts` so NSIS
+installs migrate legacy flat layouts to `$INSTDIR\releases\app-<version>\`
+with atomic `current.json` pointers while preserving shortcuts, pins, file/URL
+associations, protected ACLs, flat fallback, and clean uninstall.
+
+### Native update qualification & rollout gates
+
+`.github/workflows/desktop-update-qualification.yml` and
+`scripts/qualify-desktop-update.mjs` qualify installed upgrades across
+`upgrade-1..3`, `prepared-upgrade`, `large-profile-upgrade`,
+`repeated-launch-coordination`, `stale-session-recovery`, `ordinary-quit`,
+`automatic-quit`, `automatic-quit-reopen`, `checksum-recovery`, and
+`preparation-recovery`, with a `summarize` job separating prepared vs cold
+medians/p95 (>=20 samples required to claim p95) and requiring confirmed
+visible `clickToAckMs <= 100ms` on prepared upgrades against
+`QUALIFICATION_SLA_TARGETS` (baseline run `52485277206`: Apple Silicon 33–52s,
+Intel Mac 65–122s, Windows 48–55s; prepared targets: <5s median / <10s p95
+recent fast Mac, <10s / <20s ordinary Apple Silicon, <25s / <45s Intel Mac,
+<10s / <20s ordinary Windows, <20s / <40s slower Windows, <100ms visible ack).
+
+Background-inactivity quiet auto-installs (2 hours of Scient inactivity in the
+background) default **OFF** (`enabled: false`, `rolloutPercent: 0`) on every
+platform in `apps/desktop/src/scient/automaticUpdates/rollout.ts` until signed
+native qualification proves quiet fast activation on that platform. Platforms
+are enabled explicitly via `SCIENT_BACKGROUND_UPDATE_PLATFORMS` (with
+`SCIENT_BACKGROUND_UPDATE_ROLLOUT_PERCENT` percentage rollout and immediate
+`0%`/`none` kill switches) and require `preparedForRestart === true`.
 
 The artifact builder inspects emitted ASAR contents and checks every staged
 runtime file exists and is nonempty in external resources, including libraries,

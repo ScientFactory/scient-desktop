@@ -58,6 +58,7 @@ export function openPresentationSession(
     index: number,
     canvas: HTMLCanvasElement,
     scale: number,
+    pixelRatio: number,
     signal: AbortSignal,
     again = false,
     // A thumbnail's paint must not withdraw the slide's own.
@@ -65,7 +66,7 @@ export function openPresentationSession(
   ): Promise<void> => {
     const result = await engine.call(
       "paint",
-      { index, density: (window.devicePixelRatio || 1) * scale },
+      { index, density: pixelRatio * scale },
       { key: `${kind}:${index}`, signal },
     );
     if (signal.aborted || result.kind === "cancelled") {
@@ -96,7 +97,7 @@ export function openPresentationSession(
       transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
       signal,
     });
-    if (!signal.aborted) await paint(index, canvas, scale, signal, true, kind);
+    if (!signal.aborted) await paint(index, canvas, scale, pixelRatio, signal, true, kind);
   };
   const bytes = source.slice(0);
   void engine
@@ -110,8 +111,8 @@ export function openPresentationSession(
           slides,
           paint,
           reader: {
-            thumbnail: (index, canvas, scale, signal) =>
-              paint(index, canvas, scale, signal, false, "thumbnail"),
+            thumbnail: (index, canvas, scale, pixelRatio, signal) =>
+              paint(index, canvas, scale, pixelRatio, signal, false, "thumbnail"),
             find: (query, signal) => engine.call("find", { query }, { signal }),
           },
           editLayout: (index, signal) => engine.call("editLayout", { index }, { signal }),

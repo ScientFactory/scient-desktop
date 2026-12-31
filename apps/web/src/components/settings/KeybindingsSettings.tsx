@@ -31,8 +31,13 @@ import {
 import { flushSync } from "react-dom";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { KeybindingCommand, KeybindingWhenNode } from "@t3tools/contracts/keybindings";
 import type {
+  KeybindingCommand,
+  KeybindingRule,
+  KeybindingWhenNode,
+} from "@t3tools/contracts/keybindings";
+import type {
+  ServerConfigIssue,
   ServerRemoveKeybindingInput,
   ServerUpsertKeybindingInput,
 } from "@t3tools/contracts/server";
@@ -40,6 +45,10 @@ import {
   mergeWithDefaultKeybindings,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
+import {
+  keybindingIssueReason,
+  removableKeybindingIssueTarget,
+} from "@t3tools/client-runtime/keybinding-issues";
 import {
   omitUnsetWhenConditions,
   unsetWhenCondition,
@@ -103,6 +112,7 @@ import {
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
+import { KEYBINDING_ISSUES_ANCHOR_ID } from "../KeybindingsUpdateToast.logic";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -772,7 +782,7 @@ function keybindingRowDraftReducer(
   return { ...state, ...patch };
 }
 
-function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
+function rowKeybindingTarget(row: KeybindingRow): KeybindingRule {
   return {
     command: row.command,
     key: row.key,
@@ -1473,6 +1483,92 @@ interface KeybindingsListProps extends KeybindingRowActions {
 }
 
 /** The add-binding row, one settings row per binding, and the empty state. */
+function KeybindingIssueRow({
+  issue,
+  isRemoving,
+  onRemove,
+}: {
+  issue: ServerConfigIssue;
+  isRemoving: boolean;
+  onRemove: (target: ServerRemoveKeybindingInput) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const entry = issue.kind === "keybindings.invalid-entry" ? issue.entry : undefined;
+  const target = removableKeybindingIssueTarget(issue);
+  const name =
+    issue.kind === "keybindings.malformed-config"
+      ? "keybindings.json"
+      : (entry?.command ?? gt`Entry ${{ position: issue.index + 1 }}`);
+  return (
+    <SettingsRow
+      className="rounded-none"
+      title={<span className="font-mono break-all">{name}</span>}
+      description={
+        <>
+          {m(keybindingIssueReason(issue))}
+          {entry?.when ? (
+            <span className="mt-0.5 block">
+              {gt({ context: "heading for keybinding conditions" })`When`}{" "}
+              <span className="font-mono break-all">{entry.when}</span>
+            </span>
+          ) : null}
+        </>
+      }
+      control={
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {entry?.key ? <Kbd>{entry.key}</Kbd> : null}
+          {target ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isRemoving}
+              aria-label={gt`Remove ${{ name }}`}
+              onClick={() => onRemove(target)}
+            >
+              {gt({ context: "verb, removes a keybinding" })`Remove`}
+            </Button>
+          ) : null}
+        </div>
+      }
+    />
+  );
+}
+
+function KeybindingIssuesSection({
+  issues,
+  isRemoving,
+  onRemove,
+}: {
+  issues: ReadonlyArray<ServerConfigIssue>;
+  isRemoving: boolean;
+  onRemove: (target: ServerRemoveKeybindingInput) => void;
+}) {
+  const gt = useGT();
+  if (issues.length === 0) return null;
+  return (
+    <SettingsSection
+      id={KEYBINDING_ISSUES_ANCHOR_ID}
+      icon={<TriangleAlertIcon aria-hidden className="size-4 text-warning" />}
+      title={gt`Needs attention`}
+      description={
+        issues.some((issue) => issue.kind === "keybindings.invalid-entry")
+          ? gt`Scient ignores these entries in keybindings.json until they are fixed or removed.`
+          : undefined
+      }
+    >
+      {issues.map((issue) => (
+        <KeybindingIssueRow
+          key={issue.kind === "keybindings.invalid-entry" ? issue.index : issue.kind}
+          issue={issue}
+          isRemoving={isRemoving}
+          onRemove={onRemove}
+        />
+      ))}
+    </SettingsSection>
+  );
+}
+
 function KeybindingsList(props: KeybindingsListProps) {
   const {
     rows,
@@ -1627,6 +1723,7 @@ export function KeybindingsSettingsPanel() {
   );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [savingCommand, setSavingCommand] = useState<KeybindingCommand | null>(null);
+  const [isRemovingIssue, setIsRemovingIssue] = useState(false);
   const [isAddingBinding, setIsAddingBinding] = useState(false);
   const [handledSearchTargetId, setHandledSearchTargetId] = useState(searchTargetId);
 
@@ -1716,6 +1813,28 @@ export function KeybindingsSettingsPanel() {
     })();
   };
 
+  const removeFromEnvironments = async (
+    targets: typeof connectedEnvironments,
+    input: ServerRemoveKeybindingInput,
+  ) => {
+    const results = await Promise.all(
+      targets.map((target) =>
+        removeKeybindingMutation({ environmentId: target.environmentId, input }),
+      ),
+    );
+    const failed = results.find((result) => result._tag === "Failure");
+    if (failed?._tag !== "Failure" || isAtomCommandInterrupted(failed)) return;
+    const error = squashAtomCommandFailure(failed);
+    toastManager.add({
+      title: gt`Unable to remove keybinding`,
+      description:
+        error instanceof Error
+          ? (thrownErrorMessage(error, m) ?? error.message)
+          : gt`The keybinding was not removed.`,
+      type: "error",
+    });
+  };
+
   const removeKeybinding = (row: KeybindingRow) => {
     if (
       !primaryEnvironment ||
@@ -1725,29 +1844,20 @@ export function KeybindingsSettingsPanel() {
     )
       return;
     setSavingCommand(row.command);
-    void (async () => {
-      const results = await Promise.all(
-        connectedEnvironments.map((target) =>
-          removeKeybindingMutation({
-            environmentId: target.environmentId,
-            input: rowKeybindingTarget(row),
-          }),
-        ),
-      );
-      setSavingCommand(null);
-      const result = results.find((entry) => entry._tag === "Failure") ?? results[0];
-      if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        toastManager.add({
-          title: gt`Unable to remove keybinding`,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, m) ?? error.message)
-              : gt`The keybinding was not removed.`,
-          type: "error",
-        });
-      }
-    })();
+    void removeFromEnvironments(connectedEnvironments, rowKeybindingTarget(row)).then(() =>
+      setSavingCommand(null),
+    );
+  };
+
+  // The list shows one environment's file, so only that file changes.
+  const removeIssue = (target: ServerRemoveKeybindingInput) => {
+    if (
+      !primaryEnvironment ||
+      !readEnvironmentScope(primaryEnvironment.environmentId, AuthSettingsWriteScope)
+    )
+      return;
+    setIsRemovingIssue(true);
+    void removeFromEnvironments([primaryEnvironment], target).then(() => setIsRemovingIssue(false));
   };
 
   const unassignKeybinding = (row: KeybindingRow) => {
@@ -1805,6 +1915,11 @@ export function KeybindingsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <KeybindingIssuesSection
+        issues={primaryEnvironment?.serverConfig?.issues ?? []}
+        isRemoving={isRemovingIssue || !canWriteSettings}
+        onRemove={removeIssue}
+      />
       <SettingsSection
         {...searchableSetting("keybindings")}
         variant="plain"

@@ -698,6 +698,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         // SCIENT-FORK:START — Scient state directory and safety envelope.
         ...scientPrimaryBackendEnv(environment),
         ...freshUserBackendEnv(environment),
+        SCIENT_DESKTOP_RELEASE_VERSION: environment.appVersion,
         // SCIENT-FORK:END
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),

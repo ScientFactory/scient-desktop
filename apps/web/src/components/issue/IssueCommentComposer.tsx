@@ -67,7 +67,7 @@ export function IssueCommentComposer({
 
   const submit = async (text: string) => {
     if (blocked !== null) return;
-    const pending = beginIssueCommentPost(registry, draftAtom, text);
+    const pending = beginIssueCommentPost(registry, draftAtom, { body: text, audience });
     if (pending === null) return;
     const form = textareaRef.current?.form;
     if (form?.contains(document.activeElement)) form.focus({ preventScroll: true });

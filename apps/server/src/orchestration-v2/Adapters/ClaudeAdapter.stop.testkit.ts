@@ -71,7 +71,8 @@ const makeCapturedStopHarness = (name: string, closeFails = false) =>
       attachmentsDir,
       fileSystem: {
         ...fs,
-        readDirectory: (path) => awaitPause("prepare").pipe(Effect.andThen(fs.readDirectory(path))),
+        readDirectoryEntries: (path) =>
+          awaitPause("prepare").pipe(Effect.andThen(fs.readDirectoryEntries(path))),
       },
       path: yield* Path.Path,
       idAllocator: yield* IdAllocator.IdAllocatorV2,

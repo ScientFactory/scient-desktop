@@ -822,6 +822,12 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`fef5e73d5402b74b3132d34131c6020e51ccf5ad` is recorded in
+[the 2026-12-31 alignment receipt](docs/internals/t3-upstream-sync-20261231-fef5e73d540.md), Scient PR #1768.
+Literal merge `fa4e15b09bfe7d5978ecbb707b2cdff61f553f40` retains the 257 official commits after
+`b5bd152def9` from owned base `39f360105c7c31575eab5cdb04ababdad7078abd`.
+
+The 2026-12-30 alignment through
 `b5bd152def9492fca495f3869467b7ff9db4fca1` is recorded in
 [the 2026-12-30 alignment receipt](docs/internals/t3-upstream-sync-20261230-b5bd152def9.md), Scient PR #1740.
 Literal merge `cec4a404d76e32018cfd75c059c143af11d1b90d` retains the 322 official commits after
@@ -2501,8 +2507,10 @@ mounts through upstream reconciliation;
 `scient-onboarding-seams.json` is the machine-readable inventory. See
 [Scient getting started](docs/internals/scient-onboarding.md).
 
-Scient owns the composer and citation dictation controls and the Transcription
-settings surface. These use T3's environment speech service and native worker.
+Scient owns desktop dictation in the composer, comment and annotation fields and the Transcription
+settings surface. `useTextFieldSpeech` and `PreviewAnnotationSpeech` keep T3's dictation for web
+and select Scient's on desktop. The default `composer.dictation` chord is `mod+shift+space`, since
+`mod+shift+d` is Scient's Duplicate tab. These use T3's environment speech service and native worker.
 Electron owns microphone permission and old model file cleanup. ChatGPT
 dictation uses the Scient adapter in the Codex driver. Preserve these mounts
 during upstream reconciliation. See [Transcription](docs/internals/transcription.md).

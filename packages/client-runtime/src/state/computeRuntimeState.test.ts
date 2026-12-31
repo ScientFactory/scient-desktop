@@ -163,6 +163,7 @@ const harness = Effect.gen(function* () {
         subscribeServerConfig: () => Stream.never,
         ready: Effect.void,
         probe: Effect.void,
+        socketOpened: Effect.void,
         closed: Effect.never,
         inboundFrames: Effect.succeed(0),
         awaitingReply: Effect.succeed(false),

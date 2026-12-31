@@ -15,7 +15,11 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 // SCIENT-FORK: update snapshots can be recovered independently by each window.
-import { UPDATE_NOTICE, UPDATE_STATE_CHANNEL } from "../ipc/channels.ts";
+import {
+  UPDATE_FOREGROUND_RETURN_CHANNEL,
+  UPDATE_NOTICE,
+  UPDATE_STATE_CHANNEL,
+} from "../ipc/channels.ts";
 
 import {
   activateWindowsForeground,
@@ -389,7 +393,10 @@ export const make = Effect.gen(function* () {
       /* Window broadcasts run for streamed updates; avoid a span per broadcast. */
       Effect.fnUntraced(function* (channel, ...args) {
         // SCIENT-FORK:START — a closing window must not deprive later windows of an update.
-        const update = channel === UPDATE_STATE_CHANNEL || channel === UPDATE_NOTICE;
+        const update =
+          channel === UPDATE_STATE_CHANNEL ||
+          channel === UPDATE_NOTICE ||
+          channel === UPDATE_FOREGROUND_RETURN_CHANNEL;
         let noticeFailure: ElectronWindowOperationError | undefined;
         for (const window of yield* listWindows) {
           if (!update && (yield* isWindowDestroyed(window))) continue;

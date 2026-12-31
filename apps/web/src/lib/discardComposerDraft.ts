@@ -18,12 +18,15 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { previewEnvironment } from "../state/preview";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
+import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
 
 // A draft may have become a thread since the attachment started preparing.
 function cancelPendingAttachments(target: ComposerThreadTarget, key: string | null) {
   const targetKey = composerTargetKey(target);
   cancelPreparingComposerImages(targetKey);
   if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
+  // SCIENT-FORK: its dictation, running or kept for a retry.
+  forgetVoiceDrafts((draftKey) => draftKey === targetKey || draftKey === key);
   cancelRawRecordingMatching((owner) => {
     if (owner === targetKey || owner === key) return true;
     const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];

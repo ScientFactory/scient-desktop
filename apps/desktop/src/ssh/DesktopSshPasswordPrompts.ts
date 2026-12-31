@@ -29,7 +29,7 @@ const DesktopSshPromptWindowAvailabilityStage = Schema.Literals([
   "before-request",
   "before-presentation",
   "after-send",
-  "after-restore",
+  "after-reveal",
 ]);
 
 const DesktopSshPromptPresentationOperation = Schema.Literals([
@@ -38,10 +38,7 @@ const DesktopSshPromptPresentationOperation = Schema.Literals([
   "register-window-close-listener",
   "send-prompt-request",
   "check-window-after-send",
-  "check-window-minimized",
-  "restore-window",
-  "check-window-after-restore",
-  "focus-window",
+  "check-window-after-reveal",
   "remove-window-close-listener",
   "send-prompt-settled",
 ]);
@@ -191,6 +188,9 @@ export class DesktopSshPasswordPrompts extends Context.Service<
     readonly resolve: (
       input: DesktopSshPasswordPromptResolutionInput,
     ) => Effect.Effect<void, DesktopSshPasswordPromptResolveError>;
+    // SCIENT-FORK:START — veto unattended background updates while an interactive SSH prompt is open.
+    readonly hasPendingPrompt?: Effect.Effect<boolean>;
+    // SCIENT-FORK:END
   }
 >()("@t3tools/desktop/ssh/DesktopSshPasswordPrompts") {}
 
@@ -454,24 +454,19 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
             stage: "after-send",
           });
         }
-        const minimized = yield* runPresentationOperation("check-window-minimized", () =>
-          window.value.isMinimized(),
-        );
-        if (minimized) {
-          yield* runPresentationOperation("restore-window", () => window.value.restore());
-        }
-        const unavailableAfterRestore = yield* runPresentationOperation(
-          "check-window-after-restore",
+        // Best effort: Windows may refuse foreground focus, and the prompt can still be answered.
+        yield* electronWindow.reveal(window.value).pipe(Effect.ignoreCause);
+        const unavailableAfterReveal = yield* runPresentationOperation(
+          "check-window-after-reveal",
           () => window.value.isDestroyed(),
         );
-        if (unavailableAfterRestore) {
+        if (unavailableAfterReveal) {
           return yield* new DesktopSshPromptWindowUnavailableError({
             destination: input.destination,
             requestId,
-            stage: "after-restore",
+            stage: "after-reveal",
           });
         }
-        yield* runPresentationOperation("focus-window", () => window.value.focus());
         return yield* waitForPassword;
       }).pipe(Effect.catch(preferSubmittedPassword));
     }).pipe(Effect.ensuring(cleanup));
@@ -480,6 +475,9 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
   return DesktopSshPasswordPrompts.of({
     request,
     resolve,
+    // SCIENT-FORK:START
+    hasPendingPrompt: Ref.get(pendingRef).pipe(Effect.map((pending) => pending.size > 0)),
+    // SCIENT-FORK:END
   });
 });
 

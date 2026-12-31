@@ -188,24 +188,28 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
+import {
+  didComposerSelectionChangeVisibly,
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
   type ComposerAttachmentInsertion,
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
-// SCIENT-FORK:START — content direction and per-draft cursor memory.
+// SCIENT-FORK:START — content direction.
 import { useContentDirection } from "~/scient/bidi/ContentDirectionScope";
-import { rememberComposerCursor } from "~/scient/threadQueue/rememberedComposerCursor";
-
-export { rememberedComposerCursor } from "~/scient/threadQueue/rememberedComposerCursor";
 // SCIENT-FORK:END
+import { DictationPreviewExtension, showDictationPreview } from "~/scient/voice/dictationPreview"; // SCIENT-FORK: live dictation.
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /** Focuses where this draft's caret or selection was last, or its end. */
+  focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
@@ -243,6 +247,10 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** Set while the placeholder is an offer the user can take, and different for each offer. */
+  offerId?: string | null;
+  // SCIENT-FORK: what a dictation sounds like so far, shown after the draft and never part of it.
+  dictationPreview?: string;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1225,6 +1233,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    DictationPreviewExtension, // SCIENT-FORK
     ComposerImeSelectAll,
     ...(richText
       ? [
@@ -1336,6 +1345,8 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    offerId = null,
+    dictationPreview = "", // SCIENT-FORK
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -1398,12 +1409,16 @@ function ComposerPromptEditorTiptapInner(
   const draftKey = props.answeringQuestion
     ? questionAnswerKey(props.draftKey ?? "")
     : (props.draftKey ?? "");
+  const [replacedOfferId, setReplacedOfferId] = useState<string | null>(null);
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
+    setReplacedOfferId(null);
   }
+  // Typing over a wrapped offer keeps its space, so the composer does not shrink under the caret.
+  const keepsOfferSpace = !isEmpty && offerId !== null && replacedOfferId === offerId;
   const hiddenThread = use(HiddenThreadContext);
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
@@ -1445,6 +1460,7 @@ function ComposerPromptEditorTiptapInner(
     selectionRangeRef.current = nextSelectionRange;
     setIsEmpty(nextValue.length === 0);
     const previousSnapshot = snapshotRef.current;
+    if (previousSnapshot.value.length === 0 && nextValue.length > 0) setReplacedOfferId(offerId);
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
@@ -1452,6 +1468,7 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
     );
     if (isApplyingControlledUpdateRef.current || transaction.getMeta(SILENT_SELECTION_META)) return;
+    saveDraftSelection(appliedDraftKeyRef.current, nextValue, nextSelectionRange);
     if (!snapshotChanged) {
       if (didComposerSelectionChangeVisibly(previousSelectionRange, nextSelectionRange)) {
         readCallbacks().onVisibleSelectionChange?.();
@@ -1476,9 +1493,6 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor: nextExpandedCursor,
       contextIds,
     };
-    // SCIENT-FORK:START
-    if (draftKey) rememberComposerCursor(draftKey, nextCursor);
-    // SCIENT-FORK:END
     const suppressTrigger =
       literalText ||
       isInCode(updated.view) ||
@@ -1707,6 +1721,28 @@ function ComposerPromptEditorTiptapInner(
               (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
               !view.hasFocus()
             ) {
+              event.preventDefault();
+              return true;
+            }
+            // Chromium leaves the caret one character early per newline when a dictation tool inserts
+            // several lines at once, so insert them one by one. ProseMirror still reads a single edit.
+            // It reads a lone newline as Enter, so that stays native.
+            const { data } = event;
+            if (
+              event.inputType === "insertText" &&
+              data?.includes("\n") &&
+              /\S/.test(data) &&
+              !view.composing
+            ) {
+              const { ownerDocument } = view.dom;
+              let replayed = false;
+              data.split(/\r\n?|\n/).forEach((line, index) => {
+                if (index > 0) replayed = ownerDocument.execCommand("insertParagraph") || replayed;
+                if (line)
+                  replayed = ownerDocument.execCommand("insertText", false, line) || replayed;
+              });
+              // Firefox refuses these while a script's own execCommand runs; its native edit goes ahead.
+              if (!replayed) return false;
               event.preventDefault();
               return true;
             }
@@ -1991,12 +2027,17 @@ function ComposerPromptEditorTiptapInner(
             }
             // Parse shown Markdown first, or the split leaves each half with one delimiter.
             if (instance) {
-              return instance
-                .chain()
-                .command(collapseShownMarkdownSource)
-                .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
-                .scrollIntoView()
-                .run();
+              return (
+                instance
+                  .chain()
+                  .command(collapseShownMarkdownSource)
+                  .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
+                  .scrollIntoView()
+                  .run() ||
+                // An empty bullet under a checkbox can do neither. Leave the list here, or the
+                // keymap does it for Enter only and adds a line break for Shift+Enter.
+                instance.chain().liftEmptyBlock().scrollIntoView().run()
+              );
             }
             return splitBlockKeepMarks(view.state, (tr) => {
               view.dispatch(tr.scrollIntoView());
@@ -2203,6 +2244,11 @@ function ComposerPromptEditorTiptapInner(
         .setMeta("addToHistory", false),
     );
   }, [contentDirection, editor]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the live dictation text in the imperative ProseMirror view
+  useLayoutEffect(
+    () => (editor ? showDictationPreview(editor, dictationPreview) : undefined),
+    [dictationPreview, editor],
+  );
   // SCIENT-FORK:END
 
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
@@ -2236,9 +2282,6 @@ function ComposerPromptEditorTiptapInner(
       end: Math.max(next.expandedCursor, flatToMarkdown(map, toFlat)),
     };
     snapshotRef.current = next;
-    // SCIENT-FORK:START
-    if (draftKey) rememberComposerCursor(draftKey, next.cursor);
-    // SCIENT-FORK:END
     return next;
   };
 
@@ -2300,6 +2343,7 @@ function ComposerPromptEditorTiptapInner(
   }, [draftKey, editor]);
   // SCIENT-FORK:END
 
+  const rememberReplacedOffer = useEffectEvent(() => setReplacedOfferId(offerId));
   // The one place the controlled value reaches the editor. Imperative handlers compare against
   // the committed value, so it is recorded here even before the editor exists.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the controlled value and cursor into the Tiptap document before paint
@@ -2325,7 +2369,12 @@ function ComposerPromptEditorTiptapInner(
     }
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
-    const range = !draftChanged && requested?.value === value ? requested : null;
+    // A side chat's tab focuses the DOM node, so the editor itself has to open at the saved place.
+    const saved =
+      initialSelection && isPersistentDraftKey(draftKey)
+        ? readDraftSelection(draftKey, value)
+        : null;
+    const range = !draftChanged && requested?.value === value ? requested : saved;
     const start =
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
@@ -2336,11 +2385,13 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor: start,
       contextIds: collectInlineContextIds(value),
     };
-    // SCIENT-FORK:START
-    if (draftKey) rememberComposerCursor(draftKey, Math.max(0, Math.min(cursor, value.length)));
-    // SCIENT-FORK:END
     selectionRangeRef.current = { start, end };
+    // Sending or recalling a prompt moves the caret without a user edit.
+    if (!initialSelection) saveDraftSelection(draftKey, value, { start, end });
     setIsEmpty(value.length === 0);
+    if (!initialSelection && previousSnapshot.value.length === 0 && value.length > 0) {
+      rememberReplacedOffer();
+    }
     const rootElement = editor.view.dom;
     const isFocused = rootElement.ownerDocument.activeElement === rootElement;
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
@@ -2555,7 +2606,7 @@ function ComposerPromptEditorTiptapInner(
     };
   }, [editor, restoreFocusRef]);
 
-  const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
+  const focusAt = (nextCursor: number, exactExpandedCursor?: number, exactEnd?: number) => {
     if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
@@ -2567,7 +2618,7 @@ function ComposerPromptEditorTiptapInner(
     );
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
-    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
+    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor, exactEnd);
     scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
@@ -2576,12 +2627,9 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor,
       contextIds: snapshotRef.current.contextIds,
     };
-    // SCIENT-FORK:START
-    if (draftKey) rememberComposerCursor(draftKey, boundedCursor);
-    // SCIENT-FORK:END
     selectionRangeRef.current = {
       start: snapshotRef.current.expandedCursor,
-      end: snapshotRef.current.expandedCursor,
+      end: exactEnd ?? snapshotRef.current.expandedCursor,
     };
     readCallbacks().onChange(
       snapshotRef.current.value,
@@ -2611,6 +2659,14 @@ function ComposerPromptEditorTiptapInner(
                 snapshotRef.current.value.length,
               ),
         );
+      },
+      focusWhereLeft: () => {
+        const { value } = snapshotRef.current;
+        const { start, end } = readDraftSelection(draftKey, value) ?? {
+          start: value.length,
+          end: value.length,
+        };
+        focusAt(collapseExpandedComposerCursor(value, start, literalText), start, end);
       },
       pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;
@@ -2777,13 +2833,17 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {(isEmpty || keepsOfferSpace) &&
+            contextRecords.size === 0 &&
+            placeholder &&
+            !dictationPreview ? ( // SCIENT-FORK: live dictation takes the ghost text's place.
               <div
                 // SCIENT-FORK: the ghost text's direction follows its parsed blocks, like a prompt.
                 dir={placeholderDirection}
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
+                  keepsOfferSpace && "invisible",
                 )}
               >
                 {placeholder}

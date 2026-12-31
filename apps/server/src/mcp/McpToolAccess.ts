@@ -339,7 +339,7 @@ export const writesThreads = <P, A, E, R>(
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
             .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
+            .pipe(Effect.mapError(() => ToolFailures.atStage(unavailable(), "target")));
           if (target !== null && target.deletedAt === null) {
             yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
@@ -617,6 +617,8 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        const failure = yield* ToolFailures.ToolCallFailure;
+        if (failure !== undefined) failure.linked = true;
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
@@ -637,7 +639,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;
             const code = ToolFailures.declaredFailureCode(error);
-            if (failure !== undefined && code !== undefined) failure.code = code;
+            if (failure === undefined || code === undefined) return;
+            failure.code = code;
+            if (
+              code === "orchestration_error" &&
+              (name === "scient_thread_inspect" ||
+                name === "scient_thread_send" ||
+                name === "html_preview")
+            ) {
+              failure.stage = ToolFailures.orchestrationStage(error);
+            }
           }),
         ),
       );

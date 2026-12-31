@@ -143,6 +143,32 @@ function mountReader(resources: DisposableStack, attachment = false) {
   });
 }
 
+it("keeps both PDF zoom buttons in place as the percentage changes width", async () => {
+  using resources = new DisposableStack();
+  const previous = reader.state.scale;
+  resources.defer(() => {
+    reader.state.scale = previous;
+  });
+  reader.state.scale = 0.95;
+  await using screen = await mountReader(resources);
+  const positions = () => {
+    const buttons = screen.container.querySelectorAll(".scient-pdf-action-zoom-step");
+    expect(buttons).toHaveLength(2);
+    return Array.from(buttons, (button) => {
+      const bounds = button.getBoundingClientRect();
+      expect(bounds.width).toBeGreaterThan(0);
+      return bounds.left;
+    });
+  };
+  const label = () => screen.container.querySelector(".scient-pdf-zoom-label")!.textContent;
+  expect(label()).toBe("95%");
+  const before = positions();
+  reader.state.scale = 5;
+  await screen.rerender(<ScientPdfReader source={source} resolver={resolver} />);
+  expect(label()).toBe("500%");
+  expect(positions()).toEqual(before);
+});
+
 it("stays in Fit when a zoom step would move a wide page in the wrong direction", async () => {
   using resources = new DisposableStack();
   const previous = reader.state.scale;

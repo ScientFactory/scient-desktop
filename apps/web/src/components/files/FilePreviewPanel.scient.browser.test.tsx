@@ -29,6 +29,7 @@ type TestAssetUrl =
 const state = vi.hoisted(() => ({
   file: null as TestReadFile | null,
   reading: false,
+  theme: "dark" as "light" | "dark",
   canRead: true,
   canWrite: true,
   warmVisual: vi.fn(),
@@ -135,8 +136,8 @@ vi.mock(import("~/remoteOpen"), async (original) => ({
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
-  useTheme: () => ({ resolvedTheme: "dark" }) as never,
-  useRenderedAppearance: () => "dark",
+  useTheme: () => ({ resolvedTheme: state.theme }) as never,
+  useRenderedAppearance: () => state.theme,
 }));
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),
@@ -339,6 +340,7 @@ function setup() {
   state.keepsWord = false;
   state.file = null;
   state.reading = false;
+  state.theme = "dark";
   state.canRead = true;
   state.canWrite = true;
   state.warmVisual.mockReset();
@@ -418,6 +420,48 @@ function sized(children: ReactNode) {
     </div>
   );
 }
+
+it("keeps the same runnable source editor when appearance changes", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  const relativePath = "appearance.ts";
+  const contents = "const a = 1;";
+  state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+  await using screen = await render(sized(filePreview(relativePath)));
+  const editor = () => screen.container.querySelector("diffs-container");
+  await vi.waitFor(() => expect(editor()?.shadowRoot?.textContent).toContain(contents));
+  const before = editor();
+  state.theme = "light";
+  await screen.rerender(sized(filePreview(relativePath)));
+  expect(editor()).toBe(before);
+});
+
+it("moves the dialog's reading position into a panel already showing the same file", async () => {
+  using _settings = setup();
+  using _style = withAppCss();
+  const relativePath = "dialog-position.txt";
+  const contents = Array.from({ length: 1000 }, (_, i) => `Line ${i}`).join("\n");
+  state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+  state.canWrite = false;
+  const savePosition = { current: null as (() => void) | null };
+  const reveal = { line: 150, requestId: 42 };
+  await using panel = await render(sized(filePreview(relativePath)));
+  await using dialog = await render(
+    sized(cloneElement(filePreview(relativePath, null, reveal), { dialog: true, savePosition })),
+  );
+  const scroller = (root: HTMLElement) =>
+    root.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+  await vi.waitFor(() => expect(scroller(dialog.container).scrollTop).toBeGreaterThan(1000));
+  const reading = scroller(dialog.container);
+  reading.dispatchEvent(new WheelEvent("wheel"));
+  reading.scrollTop = 6000;
+  savePosition.current!();
+  // The panel can mount before the dialog closes, and closing can reset the dialog's scroll.
+  await panel.rerender(sized(filePreview(relativePath, null, reveal)));
+  reading.scrollTop = 0;
+  await dialog.unmount();
+  await vi.waitFor(() => expect(scroller(panel.container).scrollTop).toBe(6000));
+});
 
 it("quotes formatted prose from the original external path without allowing edits", async () => {
   using _settings = setup();

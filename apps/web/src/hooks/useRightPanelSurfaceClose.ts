@@ -4,7 +4,7 @@ import {
   AuthTerminalOperateScope,
 } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
 import { useClosedViewStore } from "../closedViewStore";
@@ -27,6 +27,7 @@ import {
   deleteThreadPodcast,
   hasUnfinishedThreadPodcast,
 } from "../scient/podcast/threadPodcastDraft";
+import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -114,6 +115,7 @@ export function useRightPanelSurfaceClose(input: {
       }).then(async (result) => {
         if (result._tag !== "Success" || !(await waitForThreadShellRemoval(sideChatRef))) return;
         deleteThreadPodcast(sideChatRef);
+        forgetVoiceDrafts((draftKey) => draftKey === scopedThreadKey(sideChatRef));
         useClosedViewStore.getState().forget({ kind: "panel-tab", threadRef: ref, surface });
       });
     }

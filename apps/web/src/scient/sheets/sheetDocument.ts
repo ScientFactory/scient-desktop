@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import {
   type CellBox,
+  type CellLook,
   type CellPoint,
   cellName,
   changesFile,
@@ -14,6 +15,8 @@ import {
   type SetValue,
   type KeptCommand,
   type FileChange,
+  type LookChange,
+  type LookToggle,
   type SheetCommand,
   type SheetNote,
   type SheetResult,
@@ -109,6 +112,8 @@ export type SheetMessage =
       readonly more: number;
       readonly titles?: readonly string[];
     }
+  /** These cells kept the look they have. */
+  | { readonly kind: "unformatted"; readonly cell: string; readonly reason: string }
   /** `also` is what there was to say besides. It comes up once this is dismissed. */
   | { readonly kind: "unkept"; readonly also?: SheetMessage | undefined }
   /** The draft store did not answer on opening. It may hold edits of this file. */
@@ -145,6 +150,8 @@ export interface SheetState {
   readonly notes: { readonly sheet: number; readonly list: readonly SheetNote[] } | undefined;
   /** Whether the column of the selected cell is kept as text. */
   readonly marked: boolean;
+  /** How the selected cell looks, once that is known. */
+  readonly look: CellLook | undefined;
   /** Counts the changes to the workbook. */
   readonly version: number;
 }
@@ -167,6 +174,7 @@ const opening: SheetState = {
   unkept: false,
   notes: undefined,
   marked: false,
+  look: undefined,
   version: 0,
 };
 
@@ -181,6 +189,22 @@ function arrived(state: DraftState, revision: string, unsure: boolean): DraftSta
   const { count: saved, more: behind } = sent;
   const rest = { sends: undefined, changed: unsure ? changed : undefined, outside: undefined };
   return { ...state, ...rest, revision, saved, behind };
+}
+
+/** How this computer writes numbers and dates. */
+export const systemLocale = () => window.desktopBridge?.getSystemLocale() ?? navigator.language;
+
+function changedLook(look: CellLook, change: LookChange): CellLook {
+  const { bold, italic, underline, textColor, fillColor, align } = change;
+  return {
+    ...look,
+    bold: bold ?? look.bold,
+    italic: italic ?? look.italic,
+    underline: underline ?? look.underline,
+    ...(textColor === undefined ? {} : { textColor: textColor ?? undefined }),
+    ...(fillColor === undefined ? {} : { fillColor: fillColor ?? undefined }),
+    ...(align === undefined ? {} : { align: align ?? undefined }),
+  };
 }
 
 const isOfficeSaveError = Schema.is(OfficeSaveError);
@@ -369,7 +393,7 @@ export class SheetDocument {
       by: this.newId(),
       revision: "",
       saved: 0,
-      locale: window.desktopBridge?.getSystemLocale() ?? navigator.language,
+      locale: systemLocale(),
       year: Number(digitsOfYear.format()),
     };
   }
@@ -1140,12 +1164,20 @@ export class SheetDocument {
     const done = { ...reply.command, ...named };
     if (result.box) this.keep(outcome === undefined ? done : { ...done, outcome }, turn);
     if (this.closed) return result;
+    // Another cell may be in its place now.
+    this.looked = undefined;
+    const { message } = this.state;
     this.update({
       canUndo,
       canRedo,
       dirty: this.unsaved,
       version: this.state.version + 1,
-      message: this.state.message?.kind === "unkept" ? this.state.message : this.told,
+      message:
+        message?.kind !== "unkept"
+          ? this.told
+          : message.also?.kind === "unformatted"
+            ? { kind: "unkept", also: this.told }
+            : message,
       notes: result.notes.length > 0 ? { sheet: result.sheet, list: result.notes } : undefined,
     });
     const { grid } = this.state;
@@ -1199,11 +1231,76 @@ export class SheetDocument {
 
   /** Undefined when a newer question took its place, or the workbook is closed. */
   async inspect(sheet: number, at: CellPoint, purpose: "select" | "edit") {
+    const { formats } = this;
+    const isNow = () => {
+      const { grid } = this.state;
+      const active = grid?.active();
+      return (
+        formats === this.formats &&
+        grid?.sheet === sheet &&
+        active?.row === at.row &&
+        active.col === at.col
+      );
+    };
     const found = await this.engine
       ?.call("inspect", { sheet, at }, { key: `inspect-${purpose}` })
       .catch(() => undefined);
-    if (found && found.marked !== this.state.marked) this.update({ marked: found.marked });
+    if (found && isNow()) {
+      const { marked, look } = found;
+      this.looked = { sheet, at };
+      const same = JSON.stringify(look) === JSON.stringify(this.state.look);
+      if (!same || marked !== this.state.marked) this.update({ marked, look });
+    }
     return found;
+  }
+  /** The cell that `state.look` is of. */
+  private looked: { readonly sheet: number; readonly at: CellPoint } | undefined;
+  /** Counts the changes of looks asked for. What was seen before the last of them is out of date. */
+  private formats = 0;
+
+  /**
+   * Gives the selected cells what the first of them does not have, or takes it from all of them. The workbook decides
+   * which when it gets there: what comes before it can change that.
+   */
+  toggle(one: "bold" | "italic" | "underline"): Promise<void> {
+    return this.format({ toggle: one });
+  }
+
+  private isLooked(sheet: number, at: CellPoint): boolean {
+    const { looked } = this;
+    return looked?.sheet === sheet && looked.at.row === at.row && looked.at.col === at.col;
+  }
+
+  /** Changes how the selected cells look. The buttons show it at once, so that pressing one again takes it back. */
+  async format(change: LookChange | Pick<LookToggle, "toggle">): Promise<void> {
+    const { grid, editable, moving, look } = this.state;
+    if (!grid || !editable || moving) return;
+    const [{ sheet }, at] = [grid, grid.active()];
+    this.formats++;
+    const toggled = "toggle" in change;
+    if (look && this.isLooked(sheet, at)) {
+      const next = toggled ? { [change.toggle]: !look[change.toggle] } : change;
+      this.update({ look: changedLook(look, next) });
+    }
+    const result = await this.press({
+      kind: "format",
+      sheet,
+      box: grid.range(),
+      change: toggled ? { toggle: change.toggle, as: at } : change,
+    });
+    if (this.closed) return;
+    // Without one, it was only meant if what was typed before was accepted.
+    const refused = result && !result.ok ? result.refused[0] : undefined;
+    if (refused)
+      this.update({
+        message: this.afterStorage({
+          kind: "unformatted",
+          cell: refused.cell,
+          reason: refused.reason,
+        }),
+      });
+    const { grid: shown } = this.state;
+    if (shown) await this.inspect(shown.sheet, shown.active(), "select");
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. The worker has the cells. */

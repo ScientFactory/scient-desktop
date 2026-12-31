@@ -1,6 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- A page keeps its ordinal throughout incremental layout. */
 import { useEffect, useRef, useState } from "react";
 
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import type { PageSize, PaintPage } from "~/components/files/office/OfficePages";
 import { ReaderPageThumbnail } from "../writing/ReaderPageThumbnail";
 
@@ -17,6 +18,7 @@ export function OfficeThumbnails(props: {
 }) {
   const list = useRef<HTMLDivElement>(null);
   const { active } = props;
+  const pixelRatio = useOwnerPixelRatio();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the sidebar DOM node so the page being read stays in it
   useEffect(() => {
     const scroller = list.current;
@@ -39,6 +41,7 @@ export function OfficeThumbnails(props: {
               root={list}
               active={index === active}
               paint={props.paint}
+              pixelRatio={pixelRatio}
               onSelect={props.onSelect}
               onError={props.onError}
             />
@@ -53,12 +56,13 @@ function OfficeThumbnail(props: {
   readonly index: number;
   readonly page: PageSize;
   readonly root: React.RefObject<HTMLDivElement | null>;
+  readonly pixelRatio: number;
   readonly active: boolean;
   readonly paint: PaintPage;
   readonly onSelect: (index: number) => void;
   readonly onError: (error: unknown) => void;
 }) {
-  const { index, page, root, paint, onError } = props;
+  const { index, page, root, paint, pixelRatio, onError } = props;
   const item = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [near, setNear] = useState(false);
@@ -80,13 +84,13 @@ function OfficeThumbnail(props: {
     const target = canvas.current;
     if (!near || !target) return;
     const controller = new AbortController();
-    void paint(index, target, THUMBNAIL_WIDTH / page.width, controller.signal).catch(
+    void paint(index, target, THUMBNAIL_WIDTH / page.width, pixelRatio, controller.signal).catch(
       (cause: unknown) => {
         if (!controller.signal.aborted) onError(cause);
       },
     );
     return () => controller.abort();
-  }, [near, index, page, paint, onError]);
+  }, [near, index, page, paint, pixelRatio, onError]);
   return (
     <div ref={item} className="scient-pdf-thumbnail-item" data-office-thumbnail={index}>
       <ReaderPageThumbnail
