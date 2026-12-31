@@ -507,17 +507,9 @@ function isOffered(state: DesktopUpdateState): boolean {
 }
 
 function shouldBroadcastDownloadProgress(
-  currentState: DesktopUpdateState,
+  currentPercent: number | null,
   nextPercent: number,
 ): boolean {
-  if (currentState.status === "downloaded") {
-    return false;
-  }
-  if (currentState.status !== "downloading") {
-    return true;
-  }
-
-  const currentPercent = currentState.downloadPercent;
   if (currentPercent === null) {
     return true;
   }
@@ -2551,13 +2543,13 @@ export const make = Effect.gen(function* () {
           const outcome = yield* stateMutex.withPermits(1)(
             Effect.gen(function* () {
               const state = yield* Ref.get(updateStateRef);
-              // SCIENT-FORK:START — late progress must not revive any finished download.
+              // SCIENT-FORK:START — an install also reserves the updater during handoff.
               if (state.status !== "downloading" || (yield* installerReserved)) {
                 return "ignored" as const;
               }
               // SCIENT-FORK:END
               if (
-                !shouldBroadcastDownloadProgress(state, progress.percent) &&
+                !shouldBroadcastDownloadProgress(state.downloadPercent, progress.percent) &&
                 state.message === null
               ) {
                 return "unchanged" as const;
@@ -2620,7 +2612,7 @@ export const make = Effect.gen(function* () {
               version: info.version,
               channel: state.channel,
             });
-            // Its progress events left the updater "downloading", which would block every check.
+            // Staying "downloading" would block every check.
             if (state.status === "downloading") {
               yield* setState(
                 reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),

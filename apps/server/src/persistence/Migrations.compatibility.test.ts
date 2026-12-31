@@ -178,6 +178,7 @@ for (const previousId of [49, 50, 71] as const) {
               [200, "SharedSessionSubagentIndexes"],
               [201, "LaunchNotices"],
               [202, "SubagentThreadIndex"],
+              [203, "RunInstanceExecutionOrder"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,

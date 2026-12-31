@@ -49,6 +49,7 @@ function startDragScroll(container: HTMLElement) {
 export function PdfThumbnail(props: {
   readonly active: boolean;
   readonly pageNumber: number;
+  readonly pixelRatio: number;
   readonly runtime: ScientPdfRuntime;
   readonly editable?: boolean;
   readonly onSelect: (page: number) => void;
@@ -93,10 +94,15 @@ export function PdfThumbnail(props: {
     const canvas = canvasRef.current;
     if (!visible || !canvas) return;
     setFailed(false);
-    return drawPdfThumbnail(props.runtime, props.pageNumber, rotation, canvas, () =>
-      setFailed(true),
+    return drawPdfThumbnail(
+      props.runtime,
+      props.pageNumber,
+      rotation,
+      props.pixelRatio,
+      canvas,
+      () => setFailed(true),
     );
-  }, [props.pageNumber, props.runtime, rotation, visible]);
+  }, [props.pageNumber, props.runtime, props.pixelRatio, rotation, visible]);
 
   return (
     <div

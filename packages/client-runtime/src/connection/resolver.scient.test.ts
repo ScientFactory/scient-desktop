@@ -119,7 +119,9 @@ describe("ConnectionResolver in Scient", () => {
         }),
       );
 
-      const prepared = yield* broker.prepare(primaryEntry);
+      const prepared = yield* broker
+        .prepare(primaryEntry)
+        .pipe(Effect.flatMap(ConnectionResolver.withTicket));
 
       expect(prepared.environmentId).toBe(ENVIRONMENT_ID);
       expect(prepared.httpAuthorization).toBeNull();

@@ -44,7 +44,8 @@ it.effect(
       yield* fs.symlink(outside, path.join(projectSkills, "team"));
       yield* fs.symlink(outside, path.join(home, "skills", "personal"));
       const nested = path.join(home, "skills", "nested");
-      yield* fs.makeDirectory(nested);
+      yield* fs.makeDirectory(path.join(nested, "tools"), { recursive: true });
+      yield* fs.writeFileString(path.join(nested, "tools", "SKILL.md"), "# Nested");
       yield* fs.symlink(outside, path.join(nested, "escape"));
       yield* fs.symlink(path.join(home, "skills"), path.join(home, "skills", "cycle"));
       const plugin = path.join(home, "plugins", "cache", "shop", "writing", "1");
@@ -64,7 +65,7 @@ it.effect(
       const discovered = yield* discoverClaudeSkills({ homePath: home }, project, {});
       assert.deepEqual(
         discovered.map((skill) => skill.name),
-        ["anthropic-skills:docs", "personal", "team", "writing:review"],
+        ["anthropic-skills:docs", "personal", "team", "tools", "writing:review"],
       );
       const skills = mergeClaudeReportedSkills(discovered, [
         { name: "anthropic-skills:docs" },
@@ -102,6 +103,24 @@ it.effect(
         unavailableReason: "Bundled with Claude Code; its full text isn't available.",
       });
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps direct Claude skills but does not search inside hidden folders", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homePath = yield* fs.makeTempDirectoryScoped();
+    for (const entry of [".direct", ".archive/old", ".git/metadata", "group/current"]) {
+      const folder = path.join(homePath, "skills", entry);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "SKILL.md"), "# Skill");
+    }
+    const skills = yield* discoverClaudeSkills({ homePath }, undefined, {});
+    assert.deepEqual(
+      skills.map((skill) => skill.name),
+      [".direct", "current"],
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.layer(NodeServices.layer)("Claude skill overrides (Scient)", (it) => {

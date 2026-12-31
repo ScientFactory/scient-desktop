@@ -138,6 +138,7 @@ it.each(["available", "full", "duplicate"] as const)(
           input={{
             // SCIENT-FORK: Scient's intake reads the target draft and its question siblings.
             environmentId,
+            isPasteAsTextShortcutTaken: () => false,
             activeThreadId: threadId,
             activePendingProgress: null,
             activePendingIsResponding: false,
@@ -238,6 +239,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     // SCIENT-FORK:START — Scient's staging reads the target draft and other question drafts.
     environmentId: EnvironmentId.make("environment-local"),
     // SCIENT-FORK:END
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -305,6 +307,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         // SCIENT-FORK:START — Scient's staging reads the target draft and other question drafts.
         environmentId: EnvironmentId.make("environment-local"),
         // SCIENT-FORK:END
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -369,6 +372,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         // SCIENT-FORK:START — staging reads the target draft and other question drafts.
         environmentId: EnvironmentId.make("environment"),
         // SCIENT-FORK:END
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -416,6 +420,7 @@ it("names folded pastes from the draft's current files", async () => {
   const added: string[] = [];
   const input = {
     environmentId: EnvironmentId.make("environment-local"),
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: ThreadId.make("thread"),
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -527,6 +532,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     // SCIENT-FORK:START — Scient's staging reads the target draft and other question drafts.
     environmentId: EnvironmentId.make("environment-local"),
     // SCIENT-FORK:END
+    isPasteAsTextShortcutTaken: () => false,
     activeThreadId: threadId,
     activePendingProgress: null,
     activePendingIsResponding: false,
@@ -664,6 +670,7 @@ it.each([
     <Harness
       input={{
         environmentId: EnvironmentId.make("environment-local"),
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,
@@ -744,6 +751,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         // SCIENT-FORK:START — staging reads the target draft and other question drafts.
         environmentId: EnvironmentId.make("environment"),
         // SCIENT-FORK:END
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: ThreadId.make("thread"),
         activePendingProgress: null,
         activePendingIsResponding: false,

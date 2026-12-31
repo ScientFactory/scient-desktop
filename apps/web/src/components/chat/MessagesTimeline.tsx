@@ -150,6 +150,7 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
+  timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
   type TimelineLatestRun,
@@ -171,6 +172,7 @@ import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
+  SelectedTimelineRowIdsCtx,
   TimelineRowCtx,
   TimelineRowActivityCtx,
   type WorkGroupViewState,
@@ -2502,58 +2504,61 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 {...(readFromHere ? { readFromHere } : {})}
               />
             ) : null}
-            <LegendList<MessagesTimelineRow>
-              ref={setTimelineList}
-              data={rows}
-              extraData={listExtraData}
-              keyExtractor={keyExtractor}
-              getItemType={getItemType}
-              renderItem={renderItem}
-              estimatedItemSize={90}
-              // SCIENT-FORK:START — the restore places the list (startTimelinePositionRestore):
-              // Legend's opening end session would pin the end on every data change until the
-              // reader scrolls, pulling a row the reader just opened to the end.
-              initialScrollAtEnd={false}
-              // SCIENT-FORK:END
-              // Legend needs a data refresh to mount new pins without a scroll event.
-              dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
-              {...(alwaysRender ? { alwaysRender } : {})}
-              onLoad={handleListLoad}
-              {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
-              contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
-              // SCIENT-FORK:START — never pins to the end: the reading follow moves the view
-              // (chat/useBoundedAnswerFollow.ts). Scrolls, row sizes and header/footer
-              // measurements run the same per-frame bookkeeping.
-              maintainScrollAtEnd={false}
-              // SCIENT-FORK:END
-              // A restore owns the scroll position until it lands. Anchoring would
-              // move it for the previous thread's header as the list swaps threads.
-              maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
-                  ? false
-                  : maintainVisibleContentPosition
-              }
-              maintainScrollAtEndThreshold={1}
-              // SCIENT-FORK:START
-              onScroll={handleScrollOnNextFrame}
-              onItemSizeChanged={handleScrollOnNextFrame}
-              onMetricsChange={handleScrollOnNextFrame}
-              // SCIENT-FORK:END
-              // Keyboard scrolling only moves the focused element; F6 and clicks land here.
-              tabIndex={-1}
-              data-workspace-focus-default
-              // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
-              showsHorizontalScrollIndicator={false}
-              className={cn(
-                "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
-                topFadeEnabled && "topbar-scroll-fade",
-              )}
-              ListHeaderComponent={listHeader}
-              ListFooterComponent={timelineListFooter}
-            />
+            <SelectedTimelineRowIdsCtx value={selectedRowIds}>
+              <LegendList<MessagesTimelineRow>
+                ref={setTimelineList}
+                data={rows}
+                extraData={listExtraData}
+                keyExtractor={keyExtractor}
+                getItemType={getItemType}
+                renderItem={renderItem}
+                estimatedItemSize={90}
+                // SCIENT-FORK:START — the restore places the list (startTimelinePositionRestore):
+                // Legend's opening end session would pin the end on every data change until the
+                // reader scrolls, pulling a row the reader just opened to the end.
+                initialScrollAtEnd={false}
+                // SCIENT-FORK:END
+                // Legend needs a data refresh to mount new pins without a scroll event.
+                dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
+                {...(alwaysRender ? { alwaysRender } : {})}
+                onLoad={handleListLoad}
+                {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
+                contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
+                // SCIENT-FORK:START — never pins to the end: the reading follow moves the view
+                // (chat/useBoundedAnswerFollow.ts). Scrolls, row sizes and header/footer
+                // measurements run the same per-frame bookkeeping.
+                maintainScrollAtEnd={false}
+                // SCIENT-FORK:END
+                // A restore owns the scroll position until it lands. Anchoring would
+                // move it for the previous thread's header as the list swaps threads.
+                maintainVisibleContentPosition={
+                  findActive || citationPositioning || restoringThreadPosition
+                    ? false
+                    : maintainVisibleContentPosition
+                }
+                maintainScrollAtEndThreshold={1}
+                // SCIENT-FORK:START
+                onScroll={handleScrollOnNextFrame}
+                onItemSizeChanged={handleScrollOnNextFrame}
+                onMetricsChange={handleScrollOnNextFrame}
+                // SCIENT-FORK:END
+                // Keyboard scrolling only moves the focused element; F6 and clicks land here.
+                tabIndex={-1}
+                data-workspace-focus-default
+                // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
+                showsHorizontalScrollIndicator={false}
+                className={cn(
+                  "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                  topFadeEnabled && "topbar-scroll-fade",
+                )}
+                ListHeaderComponent={listHeader}
+                ListFooterComponent={timelineListFooter}
+              />
+            </SelectedTimelineRowIdsCtx>
             {timelineScrollNode ? (
               <TimelineMinimap
                 ref={minimapRef}
+                environmentId={activeThreadEnvironmentId}
                 scrollNode={timelineScrollNode}
                 items={minimapItems}
                 hasPersistentGutter={minimapHasPersistentGutter}
@@ -2682,7 +2687,8 @@ function isMessageRow(row: MessagesTimelineRow) {
 }
 
 // LegendList recycles a row's container once it leaves the draw buffer, which
-// moves a native selection's ends onto other rows. Pin the selected rows.
+// moves a native selection's ends onto other rows. Pin the selected rows, and the selected
+// entries of an expanded tool group, which scrolls in a list of its own.
 function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
   const [rowIds, setRowIds] = useState<ReadonlyArray<string>>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which timeline rows a native selection covers
@@ -2698,8 +2704,10 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
           : null;
       const next: string[] = [];
       if (range?.intersectsNode(viewport)) {
-        for (const row of viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")) {
-          const rowId = row.dataset.timelineRowId;
+        for (const row of viewport.querySelectorAll<HTMLElement>(
+          "[data-timeline-row-id], [data-work-entry-id]",
+        )) {
+          const rowId = row.dataset.timelineRowId ?? row.dataset.workEntryId;
           if (rowId && range.intersectsNode(row)) next.push(rowId);
         }
       }
@@ -2714,19 +2722,6 @@ function useSelectedTimelineRowIds(viewport: HTMLElement | null) {
     };
   }, [viewport]);
   return rowIds;
-}
-
-// Rows between the selected ones are covered too, even if not mounted right now.
-function timelineRowSpanIndices(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  rowIds: ReadonlyArray<string>,
-): number[] {
-  if (rowIds.length === 0) return [];
-  const selected = new Set(rowIds);
-  const first = rows.findIndex((row) => selected.has(row.id));
-  const last = rows.findLastIndex((row) => selected.has(row.id));
-  if (first < 0) return [];
-  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
 }
 
 function createTimelineKeyExtractor() {

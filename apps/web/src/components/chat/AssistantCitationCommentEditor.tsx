@@ -106,6 +106,9 @@ export function AssistantCitationCommentEditor({
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
           event.preventDefault();
+          if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+            return;
+          }
           if (confirmingDiscard) keepEditing();
           else cancel();
         }
@@ -141,6 +144,7 @@ export function AssistantCitationCommentEditor({
             event.keyCode !== 229
           ) {
             event.preventDefault();
+            if (event.repeat) return;
             if (event.metaKey || event.ctrlKey) {
               submitAndSend();
             } else {

@@ -272,7 +272,12 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   launchArgs: ReadonlyArray<string>,
   cwd: string | undefined,
   makeDiscoveryClient: PiDiscoveryClientFactory | undefined,
+  onExtensionFreeModels: (slugs: ReadonlySet<string>) => Effect.Effect<void> = () => Effect.void,
 ) {
+  // SCIENT-FORK:START — compaction compares raw provider/model keys with our encoded catalog.
+  const reportModels = (slugs: ReadonlySet<string>) =>
+    onExtensionFreeModels(new Set(Array.from(slugs, decodeURIComponent)));
+  // SCIENT-FORK:END
   const timeoutMs = resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment);
   if (makeDiscoveryClient !== undefined) {
     const launch = buildPiRpcLaunch({
@@ -298,6 +303,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     const models = yield* Effect.fromResult(
       parseDiscoveredModels(inventory, state, client.modelProviderLabel),
     );
+    yield* reportModels(new Set(models.map((model) => model.slug)));
     const discovered = parsePiDiscoveredCommands(commands);
     return {
       models,
@@ -332,6 +338,8 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
     launchArgs,
     cwd,
   ).pipe(
+    // Before the fallback below: a probe that crashed says nothing about which models load.
+    Effect.tap(reportModels),
     // Pi exits before answering when launch args name a provider only an extension registers.
     Effect.catchIf(
       (error) =>
@@ -563,6 +571,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   cwd?: string,
   makeDiscoveryClient?: PiDiscoveryClientFactory,
   compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
+  onExtensionFreeModels?: (slugs: ReadonlySet<string>) => Effect.Effect<void>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const fallbackModels = piModelsFromSettings(piSettings.customModels);
@@ -707,6 +716,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     resolvedLaunchArgs.args,
     cwd,
     makeDiscoveryClient,
+    onExtensionFreeModels,
   ).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),

@@ -696,6 +696,11 @@ new reset time, Scient tries again after 2, 5, and 15 minutes, and the thread
 shows **Waiting to retry** in between. Choose **Cancel auto-resume** or stop the
 thread to cancel the next try.
 
+A delegated task can wait up to five minutes for a known reset. For a longer wait,
+the parent thread gets the limit and reset time. Settling or archiving the parent
+stops automatic retries for local subagents. An explicit **Resume at reset** on
+the child still applies. Workflow steps follow the workflow’s retry settings.
+
 Choose **Snooze until reset** to hide the thread until its allowance returns.
 Snooze and auto-resume are independent: snooze alone wakes the thread without
 sending a message; enabling both wakes and continues it. **Wake now** cancels

@@ -167,6 +167,26 @@ describe("server browser pages in Chromium", () => {
     expect(await page.title()).toBe("target");
   });
 
+  it("maps picture pixels to the zoomed headless page's CSS viewport", async () => {
+    const zoomFactor = 1.25;
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 1280,
+      height: 800,
+      deviceScaleFactor: 2 * zoomFactor,
+      mobile: false,
+    });
+    const rendering = { page, cdp, renderScale: 2, zoomFactor };
+    const { screenshot } = await ServerBrowserPage.snapshot({ ...rendering, ...timeline });
+    expect([screenshot.width, screenshot.cssPerPixel]).toEqual([1280, 1]);
+    expect(
+      await ServerBrowserPage.fromScreenshotPixels(rendering, {
+        x: 640,
+        y: 400,
+        coordinateSpace: "screenshot" as const,
+      }),
+    ).toEqual({ x: 640, y: 400 });
+  });
+
   describe("an agent's target it can't use", () => {
     const refusal = (act: Promise<unknown>) =>
       act.then(
