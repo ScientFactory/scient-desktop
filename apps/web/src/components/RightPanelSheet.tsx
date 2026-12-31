@@ -1,8 +1,13 @@
 import { T } from "gt-react";
-import { type ReactNode } from "react";
+// SCIENT-FORK:START
+import { use, useState, type ReactNode } from "react";
+// SCIENT-FORK:END
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
 
+// SCIENT-FORK:START
+import { HiddenThreadContext } from "./chat/backgroundThread";
+// SCIENT-FORK:END
 import { isCodeSearchEscape } from "./files/fileEditorDismissal";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 import { useCloseMobileSidebarOnOpen } from "./ui/sidebar";
@@ -15,10 +20,19 @@ export function RightPanelSheet(props: {
 }) {
   // A thread pop-out's panel leaves the main window's sidebar alone.
   const inMainWindow = useOwnerWindow() === window;
-  useCloseMobileSidebarOnOpen(props.open && inMainWindow);
+  // SCIENT-FORK:START — The portal sits outside the inert thread. Defer new openings under
+  // Settings or Usage, but keep an open sheet so the modal can restore focus to its opener.
+  const hidden = use(HiddenThreadContext);
+  const [wasOpen, setWasOpen] = useState(props.open && !hidden);
+  const sheetOpen = props.open && (wasOpen || !hidden);
+  if (wasOpen !== sheetOpen) setWasOpen(sheetOpen);
+  useCloseMobileSidebarOnOpen(sheetOpen && inMainWindow);
+  // SCIENT-FORK:END
   return (
     <Sheet
-      open={props.open}
+      // SCIENT-FORK:START
+      open={sheetOpen}
+      // SCIENT-FORK:END
       onOpenChange={(open, eventDetails) => {
         if (open) return;
         if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event)) {
