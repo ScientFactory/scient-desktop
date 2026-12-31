@@ -535,10 +535,14 @@ describe("independent edits to words and values across paragraphs and tables (M1
       wanted: [`${shownBody(result!)}|End`, told.sort()],
     };
   };
-  it("merges distinct changes, applies identical changes once and reports each conflict", async () => {
-    for (let seed = 1; seed <= 60; seed += 1) {
-      const { now, wanted } = await run(seed);
-      assert.deepEqual(now, wanted, `seed ${seed}`);
-    }
-  });
+  // Batches, so that a busy CI runner stays well inside one test's time limit.
+  it.each([1, 11, 21, 31, 41, 51])(
+    "merges distinct changes, applies identical changes once and reports each conflict, from seed %i",
+    async (first) => {
+      for (let seed = first; seed < first + 10; seed += 1) {
+        const { now, wanted } = await run(seed);
+        assert.deepEqual(now, wanted, `seed ${seed}`);
+      }
+    },
+  );
 });
