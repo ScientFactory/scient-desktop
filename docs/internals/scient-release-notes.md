@@ -39,6 +39,9 @@ The current release-note format contains:
 - the exact semantic application version that owns the note;
 - an ISO calendar publication date;
 - one short headline;
+- optional local artwork above the headline in the detail dialog. The `office`
+  artwork shows the Word, PowerPoint and Excel logos. The sidebar, history list
+  and GitHub release use the text alone;
 - one to nine stable, uniquely identified paragraphs for the main user-facing
   improvements; and
 - one required, unnumbered final `Also included` paragraph for smaller

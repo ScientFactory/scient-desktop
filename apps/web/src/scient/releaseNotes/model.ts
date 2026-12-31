@@ -26,6 +26,7 @@ export interface ScientLegacyReleaseNote extends ScientReleaseNoteBase {
 /** Current format: one title, dedicated paragraphs, then a final miscellany paragraph. */
 export interface ScientParagraphReleaseNote extends ScientReleaseNoteBase {
   readonly format: "paragraphs";
+  readonly artwork?: "office";
   readonly alsoIncluded: string;
   readonly kicker?: never;
   readonly summary?: never;

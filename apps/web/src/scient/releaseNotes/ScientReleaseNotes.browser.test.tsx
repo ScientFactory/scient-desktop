@@ -30,7 +30,7 @@ vi.mock(import("./useScientReleaseNotes"), async (original) => {
   };
 });
 
-it("keeps the English notes left to right in a right-to-left interface", async () => {
+it("keeps English notes left to right and shows artwork only for its release", async () => {
   using cleanup = new DisposableStack();
   const key = "scient:release-notes:v1";
   const previous = localStorage.getItem(key);
@@ -59,5 +59,18 @@ it("keeps the English notes left to right in a right-to-left interface", async (
   await expect.element(dialog).toBeVisible();
   const notes = [...document.querySelectorAll('[role="dialog"] :is(ol, ol p)')];
   expect(new Set(notes.map((note) => getComputedStyle(note).direction))).toEqual(new Set(["ltr"]));
+  // The artwork belongs to its release, including when opened from history.
+  for (const version of ["0.6.46", "0.6.45"]) {
+    await dialog.getByRole("button", { name: "Release history" }).click();
+    await dialog
+      .getByRole("button", { name: `Read release notes for Scient ${version}`, exact: false })
+      .click();
+    const logos = [
+      ...dialog.element().querySelectorAll<HTMLImageElement>("[data-release-artwork] img"),
+    ];
+    expect(logos).toHaveLength(version === "0.6.46" ? 3 : 0);
+    await Promise.all(logos.map((logo) => logo.decode()));
+    for (const logo of logos) expect(logo.alt).toBe("");
+  }
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
 });

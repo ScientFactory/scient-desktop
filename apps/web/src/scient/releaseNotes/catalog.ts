@@ -9,6 +9,71 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.46",
+    publishedAt: "2026-12-31",
+    format: "paragraphs",
+    artwork: "office",
+    headline: "Edit Word documents, slides and spreadsheets in Scient",
+    highlights: [
+      {
+        id: "word-0646",
+        title: "Edit and review Word documents together",
+        description:
+          "Open a Word document directly in Scient to write, format text, insert tables and images, add comments and review tracked changes. Select a sentence and ask your agent to suggest a rewrite. You can accept or reject suggestions, undo edits and keep working while your changes save automatically.",
+      },
+      {
+        id: "powerpoint-0646",
+        title: "Edit PowerPoint presentations",
+        description:
+          "Revise text, move and resize objects, add pictures and create or duplicate slides without leaving Scient. Save changes directly to your presentation or recover unfinished edits when you return. Speaker notes, tables and charts remain view-only for now.",
+      },
+      {
+        id: "excel-0646",
+        title: "Try Excel editing in Labs",
+        description:
+          "Edit and format cells, write formulas, select ranges across sheets, insert rows and columns, and move cells while keeping their references intact. Scient indicates when a formula needs Excel to calculate its result.\n\nEnable Excel editing in Settings → Labs. This feature is experimental, so we recommend working on a copy of important workbooks.",
+      },
+      {
+        id: "dictation-0646",
+        title: "A much better dictation experience",
+        description:
+          "Dictate beyond three minutes, keep recording while switching conversations and see words appear as you speak with supported local models. If part of a recording fails, retry just the missing pieces.\n\nYou can also dictate with Apple Speech on macOS 26 or later, use ChatGPT across connected computers, and dictate directly into comments, reviews and browser annotations.",
+      },
+      {
+        id: "whatsapp-0646",
+        title: "Give Scient its own WhatsApp number",
+        description:
+          "Connect a separate WhatsApp number so Scient can reply under its own name. Link any WhatsApp chat to an existing Scient conversation, choose who can ask questions and decide whether Scient responds when mentioned, when it can help or to every message.\n\nOnly you can ask by default. Anyone you allow to participate can make requests using the connected conversation’s permissions.",
+      },
+      {
+        id: "memory-0646",
+        title: "Your projects remember where you left off",
+        description:
+          "Start a new conversation and ask “Where were we?”\n\nAgents can now maintain project notes covering progress, decisions, important findings and next steps. You can read and edit these notes yourself, so your project's knowledge carries forward between conversations.",
+      },
+      {
+        id: "accounts-0646",
+        title: "Personal details and smarter account management",
+        description:
+          "Save your contact details, addresses and other frequently used information in Accounts & secrets. Organize them into profiles and use them to fill forms in Scient’s browser. You control which projects can access your saved details.\n\nScheduled tasks can also run using a specific account, helping keep personal, university and work accounts separate.",
+      },
+      {
+        id: "latex-0646",
+        title: "A smoother LaTeX writing experience",
+        description:
+          "Select and copy equations alongside surrounding text, paste formulas directly into paragraphs and find text across formatting changes. Visual editing is more reliable across multiple project files, with better draft recovery, more precise PDF navigation and a steadier layout as equations and images load.",
+      },
+      {
+        id: "downloads-0646",
+        title: "Find and manage your downloads",
+        description:
+          "Open Downloads in Scient’s browser to check progress, pause or resume transfers and search by filename. Open a downloaded paper directly beside the website where you found it, even without a project.",
+      },
+    ],
+    alsoIncluded:
+      "An option to group conversations by project, safer Markdown editing and saving, improved Zotero compatibility, easier Antigravity setup, more reliable Python startup on Windows, improved update reminders and numerous performance and reliability improvements.",
+  },
+  {
     version: "0.6.45",
     publishedAt: "2026-12-28",
     format: "paragraphs",
