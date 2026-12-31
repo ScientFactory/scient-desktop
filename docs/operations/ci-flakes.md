@@ -184,6 +184,16 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ## Fixed
 
+### December 31, 2026
+
+- Test Server 1 › Test › `ServerBrowser.test.ts` › a desktop tab's first snapshot lists what its page logged and requested on load.
+  In the [queue run for #1774](https://github.com/ScientFactory/scient-desktop/actions/runs/52968695345/job/163999327765)
+  it failed with `ENOENT` on `DevToolsActivePort`. The [PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/52951228814/job/163941474414)
+  passed on an identical tree. The test read the file as soon as the browser launch returned, but
+  nothing makes Chrome write it before then. It now waits for the file to change until it is complete. Delaying the
+  file by 300 ms gives the same error with the old test and passes with the new one. The
+  failure did not recur unforced in 39 local launches on Windows. Owner: Scient Browser.
+
 ### December 30, 2026
 
 - Any job › Checkout. GitHub's download of the file contents broke off or went silent. Broken ones failed with

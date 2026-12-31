@@ -1,5 +1,7 @@
 import * as NodeEvents from "node:events";
 import * as NodeVM from "node:vm";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Watches the folder a real Chrome writes to.
+import * as NodeFS from "node:fs"; // SCIENT-FORK
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Playwright download mocks perform real file operations outside the Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 
@@ -16,6 +18,7 @@ import type {
   PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Cause from "effect/Cause"; // SCIENT-FORK
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -3798,7 +3801,27 @@ it.live("a desktop tab's first snapshot lists what its page logged and requested
             : route.fulfill({ status: 404 }),
         ),
       );
-      const [port] = (yield* fs.readFileString(`${profile}/DevToolsActivePort`)).split("\n");
+      // SCIENT-FORK:START — Chrome can write its port file after the launch returns.
+      const profileChanges = yield* Queue.unbounded<void>();
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeFS.watch(profile, () => void Queue.offerUnsafe(profileChanges, undefined)).on(
+            "error",
+            (error) => void Queue.failCauseUnsafe(profileChanges, Cause.die(error)),
+          ),
+        ),
+        (watcher) => Effect.sync(() => watcher.close()),
+      );
+      const readPortFile = fs
+        .readFileString(`${profile}/DevToolsActivePort`)
+        .pipe(Effect.orElseSucceed(() => ""));
+      let portFile = yield* readPortFile;
+      while (!portFile.includes("\n")) {
+        yield* Queue.take(profileChanges);
+        portFile = yield* readPortFile;
+      }
+      const [port] = portFile.split("\n");
+      // SCIENT-FORK:END
       // The desktop loads the page itself, before the server connects to it.
       realDesktopPage = async () => {
         await desktop.pages()[0]!.goto(url, { waitUntil: "networkidle" });
