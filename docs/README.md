@@ -190,6 +190,7 @@ Most code changes do not need an internal documentation update; follow the
 - [Scient inline workspace images](./internals/scient-chat-images.md)
 - [Scient rich chat visualizations](./internals/scient-chat-visualizations.md)
 - [Scient release-note system](./internals/scient-release-notes.md)
+- [Scient Desktop updater and restart architecture](./internals/scient-desktop-updates.md)
 - [D4 bootstrap record](./internals/scient-next-d4-bootstrap.md)
 - [T3 foundation refresh (2026-08-07)](./internals/t3-foundation-refresh-20260807.md)
 - [Upstream maintenance and dated integration-record collection](../UPSTREAM.md)

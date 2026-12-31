@@ -72,6 +72,7 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     readonly targetArch?: "x64" | "arm64";
     readonly ptyPrebuildArch?: "x64" | "arm64";
     readonly unlistedPackage?: string;
+    readonly omitWindowsLauncherTools?: boolean;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -107,6 +108,9 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
     yield* fs.makeDirectory(path.join(resourcesDir, "file-exchange"), { recursive: true });
     yield* fs.makeDirectory(path.join(resourcesDir, "synctex-runtime"), { recursive: true });
+    if (!input.omitWindowsLauncherTools) {
+      yield* fs.makeDirectory(path.join(resourcesDir, "windows-launcher"), { recursive: true });
+    }
     yield* fs.copyFile(generatedAsarPath, path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE));
     const appSourceDir = path.join(tempDir, "app-source");
     yield* fs.makeDirectory(appSourceDir);
@@ -131,6 +135,18 @@ export const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixtu
     );
     for (const file of ["synctex.exe", "provenance.json", "LICENSE.synctex", "LICENSE.zlib"]) {
       yield* fs.writeFileString(path.join(resourcesDir, "synctex-runtime", file), file);
+    }
+    if (!input.omitWindowsLauncherTools) {
+      yield* fs.writeFileString(
+        path.join(resourcesDir, "windows-launcher/scient-win-launcher.exe"),
+        "MZ launcher",
+      );
+      yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher/7z.exe"), "MZ 7z");
+      yield* fs.writeFileString(path.join(resourcesDir, "windows-launcher/7z.dll"), "MZ dll");
+      yield* fs.writeFileString(
+        path.join(resourcesDir, "windows-launcher/LICENSE.7zip"),
+        "license",
+      );
     }
     for (const file of cursorFiles) {
       const target = path.join(resourcesDir, file);

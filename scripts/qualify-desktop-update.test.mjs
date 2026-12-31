@@ -6,24 +6,32 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { test, vi } from "vitest";
+import { test, vi } from "vite-plus/test";
 import {
   browserProcessId,
   createQualificationFeedHandler,
   devToolsActivePort,
   devToolsEndpoint,
+  formatQualificationSummaryMarkdown,
   insertUnsavedEdit,
+  isOwnedWindowsExecutablePath,
   launchInstalled,
   linuxMainCandidates,
+  MIN_P95_SAMPLE_COUNT,
   observeMacRecovery,
   matchesWindowsProductVersion,
   payload,
   prepareMacUpdateCache,
+  QUALIFICATION_SLA_TARGETS,
   qualifyTiming,
   requireGracefulQuit,
   requireMacDeferral,
   requireWindowsShutdown,
+  resolveWindowsActiveExecutable,
+  seedLargeSyntheticWorkspace,
+  summarizeQualificationSamples,
   timingEvents,
+  verifyCoordinatorSessionCleared,
   verifyHandoff,
   verifyMacUpdateTransfer,
 } from "./qualify-desktop-update.mjs";
@@ -342,6 +350,146 @@ test("Mac recovery tracks the native PID before validating readiness and reports
     await NodeAssert.rejects(observe(unusable), /composerUsable/);
     NodeAssert.deepEqual(pids, [launch.processId, launch.processId]);
     NodeAssert.deepEqual(await observe(receipts()), qualify(receipts()));
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("propagates preparedForRestart and clickToAckMs and evaluates SLA median/p95/ack targets", () => {
+  const preparedEvents = receipts();
+  preparedEvents[0] = { ...preparedEvents[0], preparedForRestart: true, clickToAckMs: 14 };
+  named(preparedEvents, "workspace-ready").preparedForRestart = true;
+  named(preparedEvents, "workspace-ready").clickToAckMs = 14;
+  const timed = qualify(preparedEvents);
+  NodeAssert.equal(timed.preparedForRestart, true);
+  NodeAssert.equal(timed.clickToAckMs, 14);
+
+  // Fewer than MIN_P95_SAMPLE_COUNT samples must NOT claim p95 SLA pass.
+  const smallSummary = summarizeQualificationSamples(
+    [
+      { confirmToReadyMs: 3_200, clickToAckMs: 18, preparedForRestart: true },
+      { confirmToReadyMs: 4_100, clickToAckMs: 24, preparedForRestart: true },
+      { confirmToReadyMs: 7_800, clickToAckMs: 42, preparedForRestart: true },
+      // Cold sample mixed into input must be isolated from prepared median/p95!
+      { confirmToReadyMs: 48_000, clickToAckMs: 55, preparedForRestart: false },
+    ],
+    "mac-fast-recent",
+  );
+  NodeAssert.equal(smallSummary.prepared.count, 3);
+  NodeAssert.equal(smallSummary.cold.count, 1);
+  NodeAssert.equal(smallSummary.medianConfirmToReadyMs, 4_100);
+  NodeAssert.equal(smallSummary.p95Qualified, false);
+  NodeAssert.equal(smallSummary.p95ConfirmToReadyMs, null);
+  NodeAssert.equal(smallSummary.withinMedianTarget, true);
+  NodeAssert.equal(smallSummary.withinP95Target, false);
+  NodeAssert.equal(smallSummary.withinAckTarget, true);
+
+  // Adequate (>=20) prepared samples qualify p95 accurately.
+  const twentyPrepared = Array.from({ length: MIN_P95_SAMPLE_COUNT }, (_, idx) => ({
+    confirmToReadyMs: 2_500 + idx * 200,
+    clickToAckMs: 20 + idx,
+    preparedForRestart: true,
+  }));
+  const fullSummary = summarizeQualificationSamples(twentyPrepared, "mac-fast-recent");
+  NodeAssert.equal(fullSummary.p95Qualified, true);
+  NodeAssert.equal(fullSummary.medianConfirmToReadyMs, 4_400);
+  NodeAssert.equal(fullSummary.withinMedianTarget, true);
+  NodeAssert.equal(fullSummary.withinP95Target, true);
+  NodeAssert.equal(fullSummary.withinAckTarget, true);
+
+  const atLimit = summarizeQualificationSamples(
+    [4_999, 5_001].map((confirmToReadyMs) => ({
+      confirmToReadyMs,
+      clickToAckMs: 100,
+      preparedForRestart: true,
+    })),
+    "mac-fast-recent",
+  );
+  NodeAssert.equal(atLimit.medianConfirmToReadyMs, 5_000);
+  NodeAssert.equal(atLimit.withinMedianTarget, false);
+  NodeAssert.equal(atLimit.withinAckTarget, true);
+
+  // Missing clickToAckMs MUST fail withinAckTarget!
+  const missingAck = summarizeQualificationSamples(
+    [{ confirmToReadyMs: 4_000, preparedForRestart: true }],
+    "mac-apple-silicon",
+  );
+  NodeAssert.equal(missingAck.missingAckCount, 1);
+  NodeAssert.equal(missingAck.withinAckTarget, false);
+
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["mac-apple-silicon"].medianMs, 10_000);
+  NodeAssert.equal(QUALIFICATION_SLA_TARGETS["win-ordinary"].medianMs, 10_000);
+
+  const failing = summarizeQualificationSamples(
+    [{ confirmToReadyMs: 35_000, clickToAckMs: 140, preparedForRestart: false }],
+    "mac-apple-silicon",
+  );
+  NodeAssert.equal(failing.withinMedianTarget, false);
+  NodeAssert.equal(failing.withinP95Target, false);
+  NodeAssert.equal(failing.withinAckTarget, false);
+
+  const markdown = formatQualificationSummaryMarkdown([
+    {
+      platform: "darwin",
+      arch: "arm64",
+      confirmToReadyMs: 4_500,
+      clickToAckMs: 25,
+      preparedForRestart: true,
+    },
+    {
+      platform: "darwin",
+      arch: "arm64",
+      confirmToReadyMs: 42_000,
+      clickToAckMs: 30,
+      preparedForRestart: false,
+    },
+  ]);
+  NodeAssert.match(markdown, /\| mac-apple-silicon \| prepared \| 1 \|/);
+  NodeAssert.match(markdown, /\| mac-apple-silicon \| cold\/fallback \| 1 \|/);
+  NodeAssert.match(markdown, /insufficient \(1\/20\)/);
+});
+
+test("seeds realistic synthetic large workspaces, resolves Windows versioned layout, and verifies cleared sessions", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-qualify-helpers-"));
+  try {
+    const seeded = seedLargeSyntheticWorkspace(NodePath.join(root, "proj"), {
+      fileCount: 24,
+      bytesPerFile: 8 * 1024,
+      baseDir: root,
+    });
+    NodeAssert.equal(seeded.fileCount, 24);
+    NodeAssert.ok(seeded.totalBytes > 24 * 4 * 1024);
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(root, "proj", "datasets", "raw")));
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(root, "userdata", "synthetic-attachments")));
+
+    // Windows versioned layout resolution vs flat fallback.
+    const winInstall = NodePath.join(root, "win-install");
+    const topExe = NodePath.join(winInstall, "Scient.exe");
+    const versionedExe = NodePath.join(winInstall, "releases", "app-0.6.25", "Scient.exe");
+    NodeFS.mkdirSync(NodePath.dirname(versionedExe), { recursive: true });
+    NodeFS.writeFileSync(topExe, "launcher");
+    NodeFS.writeFileSync(versionedExe, "electron");
+    NodeAssert.equal(resolveWindowsActiveExecutable(topExe).versioned, false);
+    NodeFS.writeFileSync(
+      NodePath.join(winInstall, "current.json"),
+      JSON.stringify({ schemaVersion: 1, activeVersion: "0.6.25" }),
+    );
+    const resolved = resolveWindowsActiveExecutable(topExe);
+    NodeAssert.equal(resolved.versioned, true);
+    NodeAssert.equal(resolved.activeVersion, "0.6.25");
+    NodeAssert.equal(resolved.executable, versionedExe);
+    NodeAssert.equal(isOwnedWindowsExecutablePath(versionedExe, topExe), true);
+    NodeAssert.equal(isOwnedWindowsExecutablePath(topExe, topExe), true);
+    NodeAssert.equal(
+      isOwnedWindowsExecutablePath(NodePath.join(root, "other", "Scient.exe"), topExe),
+      false,
+    );
+
+    verifyCoordinatorSessionCleared(root);
+    const runtimeDir = NodePath.join(root, "runtime");
+    NodeFS.mkdirSync(runtimeDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(runtimeDir, "desktop-update-session.json"), "{}\n");
+    NodeAssert.throws(() => verifyCoordinatorSessionCleared(root), /not cleared/);
   } finally {
     NodeFS.rmSync(root, { recursive: true, force: true });
   }

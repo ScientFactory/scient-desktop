@@ -188,6 +188,9 @@ export class DesktopSshPasswordPrompts extends Context.Service<
     readonly resolve: (
       input: DesktopSshPasswordPromptResolutionInput,
     ) => Effect.Effect<void, DesktopSshPasswordPromptResolveError>;
+    // SCIENT-FORK:START — veto unattended background updates while an interactive SSH prompt is open.
+    readonly hasPendingPrompt?: Effect.Effect<boolean>;
+    // SCIENT-FORK:END
   }
 >()("@t3tools/desktop/ssh/DesktopSshPasswordPrompts") {}
 
@@ -472,6 +475,9 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
   return DesktopSshPasswordPrompts.of({
     request,
     resolve,
+    // SCIENT-FORK:START
+    hasPendingPrompt: Ref.get(pendingRef).pipe(Effect.map((pending) => pending.size > 0)),
+    // SCIENT-FORK:END
   });
 });
 

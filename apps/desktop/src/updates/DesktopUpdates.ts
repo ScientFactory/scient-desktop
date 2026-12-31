@@ -55,6 +55,11 @@ import * as IpcChannels from "../ipc/channels.ts";
 // SCIENT-FORK:START — update outcomes and summaries for product analytics.
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopUpdateOutcomes from "../scient/updateOutcomes/DesktopUpdateOutcomes.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
+import {
+  readUpdateInstallSessionSync,
+  type QuietRelaunchWindowMode,
+} from "../scient/updateCoordination/session.ts";
 // SCIENT-FORK:END
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
@@ -124,6 +129,8 @@ const LAUNCH_RECORD_TIMEOUT = Duration.seconds(5);
 const READY_RENAME_RETRY = Duration.millis(100);
 const LAUNCH_READY_POLL = Duration.millis(250);
 export const DESKTOP_UPDATE_READY_RECORD_FILE = "desktop-update-ready.json";
+const DESKTOP_UPDATE_CARD_DISMISS_FILE = "desktop-update-card-dismiss.json";
+const UPDATE_READY_CARD_DISMISS_MS = 24 * 60 * 60_000;
 // SCIENT-FORK:END
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
@@ -146,11 +153,16 @@ interface DesktopPreparedUpdateInstallOptions {
   readonly automatic?: {
     readonly reason: DesktopUpdateOutcomes.AutomaticInstallMode;
     readonly safe: Effect.Effect<boolean>;
+    /** Preserve hidden/minimized/windowless state on quiet background relaunch. */
+    readonly preserveQuietRelaunch?: boolean;
+    readonly quietWindowMode?: QuietRelaunchWindowMode;
   };
   /** Completed when the lifecycle's shutdown is requested during a launch install: it stops. */
   readonly stop?: Deferred.Deferred<void>;
   /** Asked once the install holds the updater and before it starts; false gives the updater back. */
   readonly admitted?: Effect.Effect<boolean>;
+  /** Wall-clock timestamp captured when the user clicked Restart in the renderer. */
+  readonly clickedAtMs?: number | undefined;
 }
 
 export interface LaunchInstallInputs {
@@ -202,7 +214,9 @@ const DesktopUpdateInstallRecord = Schema.fromJsonString(
     attemptRef: Schema.optionalKey(Schema.String),
     outcomeReported: Schema.optionalKey(Schema.Boolean),
     // How the install began, so the next launch reports a click apart from Scient's own install.
-    installMode: Schema.optionalKey(Schema.Literals(["click", "quit", "idle", "launch"])),
+    installMode: Schema.optionalKey(
+      Schema.Literals(["click", "quit", "idle", "launch", "background-idle"]),
+    ),
     // SCIENT-FORK:END
   }),
 );
@@ -222,6 +236,15 @@ const DesktopUpdateReadyRecord = Schema.fromJsonString(
 type DesktopUpdateReadyRecord = typeof DesktopUpdateReadyRecord.Type;
 const decodeReadyRecord = Schema.decodeUnknownEffect(DesktopUpdateReadyRecord);
 const encodeReadyRecord = Schema.encodeEffect(DesktopUpdateReadyRecord);
+const DesktopUpdateCardDismissRecord = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.String,
+    dismissedUntil: Schema.Number,
+  }),
+);
+type DesktopUpdateCardDismissRecord = typeof DesktopUpdateCardDismissRecord.Type;
+const decodeCardDismissRecord = Schema.decodeUnknownEffect(DesktopUpdateCardDismissRecord);
+const encodeCardDismissRecord = Schema.encodeEffect(DesktopUpdateCardDismissRecord);
 // SCIENT-FORK:END
 
 // Squirrel.Mac's staged install request. Its other fields must survive the rewrite.
@@ -383,7 +406,7 @@ export class DesktopUpdates extends Context.Service<
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
-      expectedVersion: string,
+      expectedVersion: string | undefined,
       // SCIENT-FORK:START — startup recovery has no loaded app whose work could need saving.
       options?: DesktopPreparedUpdateInstallOptions,
       // SCIENT-FORK:END
@@ -400,6 +423,12 @@ export class DesktopUpdates extends Context.Service<
     readonly installReadyUpdateAtLaunch: (
       launch: LaunchInstallInputs,
     ) => Effect.Effect<"none" | "skipped" | "handed-off" | "failed">;
+    /** Persists a 24h inline ready-card dismissal across all windows and restarts. */
+    readonly dismissReadyCard: (version: string) => Effect.Effect<DesktopUpdateState>;
+    /** Records whether a downloaded release is reversibly staged and verified for fast activation. */
+    readonly setPreparedForRestart: (version: string | null) => Effect.Effect<void>;
+    /** Resolves the downloaded update file path for `version`, if known and present on disk. */
+    readonly downloadedFileFor?: (version: string) => Effect.Effect<string | null>;
     // SCIENT-FORK:END
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
@@ -611,6 +640,14 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const coordinator = yield* Effect.serviceOption(
+    DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+  );
+  const withCoordinator = (
+    fn: (
+      service: DesktopUpdateCoordinator.DesktopUpdateCoordinator["Service"],
+    ) => Effect.Effect<void>,
+  ) => Option.match(coordinator, { onNone: () => Effect.void, onSome: fn });
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -695,12 +732,123 @@ export const make = Effect.gen(function* () {
   const downloadedSourceRef = yield* Ref.make<DesktopUpdateOutcomes.UpdateSourceKind | undefined>(
     undefined,
   );
-  const setStateLocked = (state: DesktopUpdateState) =>
-    Ref.set(updateStateRef, state).pipe(
-      Effect.andThen(
-        state.downloadedVersion === null ? Ref.set(downloadedSourceRef, undefined) : Effect.void,
+  // SCIENT-FORK:START — shared inline ready-card 24h dismissal and early reversible staging state.
+  const cardDismissPath = environment.path.join(
+    environment.baseDir,
+    "runtime",
+    DESKTOP_UPDATE_CARD_DISMISS_FILE,
+  );
+  const cardDismissTempPath = `${cardDismissPath}.tmp`;
+  const cardDismissRef = yield* Ref.make(Option.none<DesktopUpdateCardDismissRecord>());
+  const cardDismissLock = yield* Semaphore.make(1);
+  const preparedVersionRef = yield* Ref.make(Option.none<string>());
+
+  const removeCardDismissRecord = Ref.set(cardDismissRef, Option.none()).pipe(
+    Effect.andThen(
+      cardDismissLock.withPermits(1)(fileSystem.remove(cardDismissPath, { force: true })),
+    ),
+    Effect.ignore,
+  );
+  const loadCardDismissRecord = Effect.gen(function* () {
+    const record = yield* fileSystem
+      .readFileString(cardDismissPath)
+      .pipe(Effect.flatMap(decodeCardDismissRecord), Effect.option);
+    if (Option.isNone(record)) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      !Number.isFinite(record.value.dismissedUntil) ||
+      now >= record.value.dismissedUntil ||
+      compareSemverVersions(record.value.version, environment.appVersion) <= 0
+    ) {
+      return yield* removeCardDismissRecord;
+    }
+    yield* Ref.set(cardDismissRef, record);
+  });
+  const writeCardDismissRecord = cardDismissLock.withPermits(1)(
+    Ref.get(cardDismissRef).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (record) =>
+            encodeCardDismissRecord(record).pipe(
+              Effect.flatMap((text) =>
+                fileSystem
+                  .makeDirectory(environment.path.dirname(cardDismissPath), { recursive: true })
+                  .pipe(
+                    Effect.andThen(fileSystem.writeFileString(cardDismissTempPath, text)),
+                    Effect.andThen(
+                      fileSystem
+                        .rename(cardDismissTempPath, cardDismissPath)
+                        .pipe(
+                          Effect.retry({ times: 2, schedule: Schedule.spaced(READY_RENAME_RETRY) }),
+                        ),
+                    ),
+                    Effect.ensuring(
+                      fileSystem.remove(cardDismissTempPath, { force: true }).pipe(Effect.ignore),
+                    ),
+                  ),
+              ),
+            ),
+        }),
       ),
-      Effect.andThen(PubSub.publish(stateChanges, state)),
+    ),
+  );
+  const decorateScientUpdateState = Effect.fn("desktop.updates.decorateScientUpdateState")(
+    function* (state: DesktopUpdateState) {
+      const ready = yield* Ref.get(readyRecordRef);
+      const dismiss = yield* Ref.get(cardDismissRef);
+      const prepared = yield* Ref.get(preparedVersionRef);
+      const now = yield* Clock.currentTimeMillis;
+      const readySince =
+        state.downloadedVersion !== null &&
+        Option.isSome(ready) &&
+        ready.value.version === state.downloadedVersion
+          ? ready.value.readySince
+          : undefined;
+      const readyCardDismissedUntil =
+        Option.isSome(dismiss) && dismiss.value.dismissedUntil > now
+          ? dismiss.value.dismissedUntil
+          : undefined;
+      const preparedForRestart =
+        state.downloadedVersion !== null &&
+        Option.isSome(prepared) &&
+        prepared.value === state.downloadedVersion
+          ? true
+          : undefined;
+      const {
+        readySince: _oldReadySince,
+        readyCardDismissedUntil: _oldDismissed,
+        preparedForRestart: _oldPrepared,
+        ...base
+      } = state;
+      return {
+        ...base,
+        ...(readySince === undefined ? {} : { readySince }),
+        ...(readyCardDismissedUntil === undefined ? {} : { readyCardDismissedUntil }),
+        ...(preparedForRestart === undefined ? {} : { preparedForRestart }),
+      };
+    },
+  );
+  // SCIENT-FORK:END
+  const setStateLocked = (state: DesktopUpdateState) =>
+    Ref.get(preparedVersionRef).pipe(
+      Effect.flatMap((prepared) =>
+        Option.isSome(prepared) &&
+        (state.downloadedVersion === null || prepared.value !== state.downloadedVersion)
+          ? Ref.set(preparedVersionRef, Option.none())
+          : Effect.void,
+      ),
+      Effect.andThen(decorateScientUpdateState(state)),
+      Effect.tap((decorated) =>
+        Ref.set(updateStateRef, decorated).pipe(
+          Effect.andThen(
+            decorated.downloadedVersion === null
+              ? Ref.set(downloadedSourceRef, undefined)
+              : Effect.void,
+          ),
+          Effect.andThen(PubSub.publish(stateChanges, decorated)),
+        ),
+      ),
     );
 
   const updateState = (
@@ -711,9 +859,9 @@ export const make = Effect.gen(function* () {
         const current = yield* Ref.get(updateStateRef);
         const next = f(current);
         if (next === current) return current;
-        yield* setStateLocked(next);
-        yield* broadcast(next);
-        return next;
+        const decorated = yield* setStateLocked(next);
+        yield* broadcast(decorated);
+        return decorated;
       }),
     );
 
@@ -1725,6 +1873,7 @@ export const make = Effect.gen(function* () {
       removeUpdateInProgressMarker,
       removeInstallRecord,
       restartTiming.cancel("install-cancelled"),
+      withCoordinator((c) => c.cancelSession),
       updateState((state) =>
         state.status === "preparing"
           ? reduceDesktopUpdateStateOnInstallFailure(
@@ -1749,6 +1898,7 @@ export const make = Effect.gen(function* () {
     if (!ownsRecovery) return;
 
     yield* restartTiming.cancel("install-failed");
+    yield* withCoordinator((c) => c.failSession(message));
     yield* Ref.set(nativePreparingRef, false);
     yield* releaseQuitting; // SCIENT-FORK: a requested shutdown owns `quitting`.
     yield* updateSave.release;
@@ -1838,6 +1988,10 @@ export const make = Effect.gen(function* () {
           }),
         );
         if (admission === "refused") {
+          // Repeated clicks during an active install focus the independent progress surface.
+          if ((yield* installerReserved) && !options?.automatic) {
+            yield* withCoordinator((c) => c.revealProgressIfActive.pipe(Effect.asVoid));
+          }
           return { accepted: false, completed: false, failed: false };
         }
         // SCIENT-FORK:START — a launch install records its attempt only once it holds the updater.
@@ -1873,12 +2027,16 @@ export const make = Effect.gen(function* () {
             return !workVeto && (resumeNativeQuit || (yield* desktopSettings.get).automaticUpdates);
           });
           const postpone = Effect.gen(function* () {
+            if (electronUpdater.clearFastMacAuthorization) {
+              yield* electronUpdater.clearFastMacAuthorization;
+            }
             const preparedForQuit = (yield* electronUpdater.readyNativeVersion) === targetVersion;
             const pending = (yield* electronUpdater.authorizedNativeVersion) === targetVersion;
             yield* Ref.set(nativePreparingRef, false);
             yield* releaseQuitting;
             yield* updateSave.release;
             yield* restartTiming.cancel("install-cancelled");
+            yield* withCoordinator((c) => c.cancelSession);
             yield* outcomes.installDeferred;
             yield* logUpdaterInfo("update postponed", {
               targetVersion,
@@ -1905,12 +2063,82 @@ export const make = Effect.gen(function* () {
           });
           // SCIENT-FORK:END
           const quitting = automatic?.reason === "quit";
-          yield* restartTiming.begin(targetVersion);
+          // SCIENT-FORK:START — recheck automatic safety right after acquiring admission and BEFORE
+          // recording an install attempt, creating a session, or interrupting active work.
+          if (automatic && !(yield* stillSafe)) {
+            yield* finishUpdateAction("install");
+            return {
+              accepted: false,
+              completed: false,
+              failed: false,
+              ...(workVeto ? { quitFallback: "confirm" as const } : {}),
+            };
+          }
+          const admissionWallMs = yield* Clock.currentTimeMillis;
+          const admissionMonoMs = performance.now();
+          const clickAnchorWallMs =
+            options?.clickedAtMs !== undefined &&
+            Number.isFinite(options.clickedAtMs) &&
+            options.clickedAtMs <= admissionWallMs &&
+            admissionWallMs - options.clickedAtMs <= 30_000
+              ? options.clickedAtMs
+              : admissionWallMs;
+          const preparedForRestart =
+            Option.getOrNull(yield* Ref.get(preparedVersionRef)) === targetVersion;
           // SCIENT-FORK: the attempt starts at consent, so a failed native preparation counts.
           const installAttemptRef = yield* outcomes.installStarted(
             targetVersion,
             automatic?.reason ?? "click",
           );
+          // SCIENT-FORK:START — show independent visible progress immediately (<100ms) on explicit
+          // restarts; keep silent on ordinary Quit and quiet background installs until reopened.
+          const preserveQuietRelaunch = automatic?.preserveQuietRelaunch === true;
+          const wantVisibleProgress = !quitting && !preserveQuietRelaunch;
+          const attemptTimestamp = yield* Clock.currentTimeMillis;
+          const attemptId = installAttemptRef ?? `${targetVersion}-${attemptTimestamp}`;
+          let ackConfirmedVisible = false;
+          yield* withCoordinator((c) =>
+            c
+              .beginSession({
+                attemptId,
+                targetVersion,
+                installMode: automatic?.reason ?? "click",
+                reopenAfterInstall: !quitting,
+                visibleProgress: wantVisibleProgress,
+                preserveQuietRelaunch,
+                ...(automatic?.quietWindowMode !== undefined
+                  ? { quietWindowMode: automatic.quietWindowMode }
+                  : {}),
+              })
+              .pipe(
+                Effect.andThen(c.ackConfirmedVisible ?? Effect.succeed(false)),
+                Effect.tap((confirmed) =>
+                  Effect.sync(() => {
+                    ackConfirmedVisible = confirmed;
+                  }),
+                ),
+                Effect.asVoid,
+              ),
+          );
+          const ackFinishedWallMs = yield* Clock.currentTimeMillis;
+          const clickToAckMs =
+            wantVisibleProgress && ackConfirmedVisible
+              ? Math.max(
+                  0,
+                  Math.round(
+                    options?.clickedAtMs !== undefined
+                      ? ackFinishedWallMs - clickAnchorWallMs
+                      : performance.now() - admissionMonoMs,
+                  ),
+                )
+              : undefined;
+          yield* restartTiming.begin(targetVersion, {
+            attemptId,
+            preparedForRestart,
+            clickedAtMs: clickAnchorWallMs,
+            ...(clickToAckMs !== undefined ? { clickToAckMs } : {}),
+          });
+          // SCIENT-FORK:END
           yield* updateState((state) => ({
             ...state,
             status: "preparing",
@@ -1937,6 +2165,7 @@ export const make = Effect.gen(function* () {
           }
           // SCIENT-FORK: avoid arming a native install after an automatic veto.
           if ((yield* Deferred.isDone(attempt.stop)) || !(yield* stillSafe)) return yield* postpone;
+          yield* withCoordinator((c) => c.updateStage("preparing"));
           // SCIENT-FORK:START — time out only our wait. Electron can still finish in the background.
           let checkNativeReadiness = resumeNativeQuit;
           let nativeFailed = false;
@@ -2017,6 +2246,7 @@ export const make = Effect.gen(function* () {
               ? "Saving your work before quitting…"
               : "Saving your work before restarting…",
           }));
+          yield* withCoordinator((c) => c.updateStage("saving"));
           yield* Ref.set(desktopState.quitting, true);
           // SCIENT-FORK: see the save barrier above.
           if (!(yield* noAppLoaded(options)) && !(yield* updateSave.prepareForRestart)) {
@@ -2083,6 +2313,7 @@ export const make = Effect.gen(function* () {
           );
           yield* Ref.set(installRunningBackendsRef, runningInstances);
           yield* restartTiming.shutdownStarted;
+          yield* withCoordinator((c) => c.updateStage("stopping"));
           // Finish stopping the backends even when native staging fails. Recovery restarts them.
           // SCIENT-FORK: not `preparation`, which already names this install attempt.
           const staging = { error: Option.none<unknown>() };
@@ -2113,6 +2344,7 @@ export const make = Effect.gen(function* () {
           }
           if (environment.platform === "darwin") yield* keepMacAppName;
           yield* restartTiming.nativeHandoff;
+          yield* withCoordinator((c) => c.updateStage("installing"));
           // SCIENT-FORK: the installer may end this process before anything else is recorded.
           yield* outcomes.installHandoff;
           yield* Ref.set(handingOffRef, true);
@@ -2120,17 +2352,26 @@ export const make = Effect.gen(function* () {
           // closed: the update installs as at any Quit, without reopening Scient. Decided with
           // nothing left to await before the installer starts.
           const quitTookOver = automatic?.reason === "launch" && (yield* shutdownRequested);
-          if (quitTookOver) {
+          const liveSession = Option.isSome(coordinator)
+            ? readUpdateInstallSessionSync(coordinator.value.sessionPath)
+            : null;
+          const explicitReopenRequested = liveSession?.explicitReopenRequested === true;
+          if (quitTookOver && !explicitReopenRequested) {
             yield* removeUpdateRestartMarker;
+            yield* withCoordinator((c) =>
+              c.updateStage("installing", { reopenAfterInstall: false, visibleProgress: false }),
+            );
             yield* logUpdaterInfo("Quit took over the launch update install", { targetVersion });
           }
           // SCIENT-FORK:END
+          const effectiveForceRunAfter =
+            (automatic?.reason !== "quit" && !quitTookOver) || explicitReopenRequested;
           yield* electronUpdater
             .quitAndInstall({
               expectedVersion: targetVersion,
               isSilent: true,
-              // SCIENT-FORK: ordinary Quit must leave the app closed.
-              isForceRunAfter: automatic?.reason !== "quit" && !quitTookOver,
+              // SCIENT-FORK: ordinary Quit leaves the app closed unless the user explicitly reopened it.
+              isForceRunAfter: effectiveForceRunAfter,
             })
             .pipe(Effect.ensuring(Ref.set(handingOffRef, false)));
           return { accepted: true, completed: false, failed: false };
@@ -2890,6 +3131,7 @@ export const make = Effect.gen(function* () {
 
       // SCIENT-FORK: before the first summary, which reports how long it has waited.
       yield* loadReadyRecord;
+      yield* loadCardDismissRecord;
       const notAppliedInstall = yield* readNotAppliedInstall;
       // SCIENT-FORK: don't loop if the old binary was reopened.
       yield* Ref.set(previousHandoff, notAppliedInstall.version);
@@ -3128,6 +3370,62 @@ export const make = Effect.gen(function* () {
       },
     ),
     installReadyUpdateAtLaunch,
+    dismissReadyCard: Effect.fn("DesktopUpdates.dismissReadyCard")(function* (version: string) {
+      const now = yield* Clock.currentTimeMillis;
+      const dismissedUntil = now + UPDATE_READY_CARD_DISMISS_MS;
+      yield* Ref.set(cardDismissRef, Option.some({ version, dismissedUntil }));
+      yield* writeCardDismissRecord.pipe(
+        Effect.catch((error) =>
+          logUpdaterWarning("Could not record the update card dismissal.", {
+            errorTag: error._tag,
+          }),
+        ),
+      );
+      return yield* updateState((current) => ({
+        ...current,
+        readyCardDismissedUntil: dismissedUntil,
+      }));
+    }),
+    setPreparedForRestart: Effect.fn("DesktopUpdates.setPreparedForRestart")(function* (
+      version: string | null,
+    ) {
+      yield* Ref.set(preparedVersionRef, Option.fromNullishOr(version));
+      yield* updateState((current) => {
+        const wantPrepared =
+          current.downloadedVersion !== null &&
+          version !== null &&
+          version === current.downloadedVersion;
+        const hasPrepared = current.preparedForRestart === true;
+        if (wantPrepared === hasPrepared) return current;
+        if (wantPrepared) return { ...current, preparedForRestart: true };
+        const { preparedForRestart: _cleared, ...rest } = current;
+        return rest;
+      });
+    }),
+    downloadedFileFor: Effect.fn("DesktopUpdates.downloadedFileFor")(function* (version: string) {
+      const state = yield* Ref.get(updateStateRef);
+      if (state.downloadedVersion === version) {
+        const direct = yield* Ref.get(downloadedFileRef);
+        if (Option.isSome(direct)) {
+          const exists = yield* fileSystem
+            .exists(direct.value)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (exists) return direct.value;
+        }
+      }
+      const ready = yield* Ref.get(readyRecordRef);
+      if (
+        Option.isSome(ready) &&
+        ready.value.version === version &&
+        ready.value.downloadedFile !== undefined
+      ) {
+        const exists = yield* fileSystem
+          .exists(ready.value.downloadedFile)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (exists) return ready.value.downloadedFile;
+      }
+      return null;
+    }),
     // SCIENT-FORK:END
   });
 });

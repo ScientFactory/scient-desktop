@@ -1,0 +1,110 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        background: __background__;
+        color: __foreground__;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 20px 24px;
+        box-sizing: border-box;
+        gap: 12px;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+      .indicator {
+        width: 24px;
+        height: 24px;
+        border: 2.5px solid __track__;
+        border-top-color: __accent__;
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+      .indicator.failed {
+        animation: none;
+        border-color: __danger__;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .indicator {
+          animation: none;
+          border-color: __accent__;
+        }
+      }
+      .title {
+        font-size: 14px;
+        font-weight: 600;
+        text-align: center;
+        line-height: 1.35;
+      }
+      .detail {
+        font-size: 12px;
+        color: __muted__;
+        text-align: center;
+        line-height: 1.45;
+        max-width: 310px;
+      }
+      .progress-track {
+        width: 200px;
+        height: 4px;
+        border-radius: 999px;
+        background: __track__;
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        background: __accent__;
+        width: __progressWidth__;
+        transition: width 0.2s ease-out;
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 4px;
+        -webkit-app-region: no-drag;
+      }
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 5px 12px;
+        border-radius: 6px;
+        border: 1px solid __track__;
+        color: __foreground__;
+        text-decoration: none;
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .button.primary {
+        background: __accent__;
+        border-color: __accent__;
+        color: __accentForeground__;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="indicator__indicatorClass__" aria-hidden="true"></div>
+    <div class="title" role="status" aria-live="polite">__title__</div>
+    <div class="detail">__detail__</div>
+    __progressBar__ __actions__
+  </body>
+</html>

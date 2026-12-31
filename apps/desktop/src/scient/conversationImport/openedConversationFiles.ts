@@ -441,6 +441,20 @@ const openedPaths = makeOpenedPathRelay(undefined, noteExternalActivation);
 const approvedPaths = makeOpenedPathRelay(undefined, noteExternalActivation);
 const approvedIdentities = new Map<string, ReviewedFileIdentity>();
 const previewOnlyPaths = new Set<string>();
+let activeUpdateFileInterceptor: ((path: string) => boolean) | null = null;
+
+/** Installs an interceptor that diverts `.scic` opens into an active update install session. */
+export function setConversationFileUpdateInterceptor(
+  interceptor: ((path: string) => boolean) | null,
+): void {
+  activeUpdateFileInterceptor = interceptor;
+}
+
+/** Enqueues a `.scic` file path through the standard conversation review and import pipeline. */
+export function enqueueOpenedConversationFile(path: string): void {
+  if (!path.toLowerCase().endsWith(SCIC_FILE_EXTENSION)) return;
+  openedPaths.receive(path);
+}
 
 /** Routes the app's `open-file` for `.scic` files to `relay`; other files keep the default. */
 export function listenForOpenedConversationFiles(
@@ -455,6 +469,7 @@ export function listenForOpenedConversationFiles(
   app.on("open-file", (event, path) => {
     if (!path.toLowerCase().endsWith(SCIC_FILE_EXTENSION)) return;
     event.preventDefault();
+    if (activeUpdateFileInterceptor?.(path)) return;
     relay.receive(path);
   });
 }
@@ -476,6 +491,7 @@ export function captureConversationFileOpens(): void {
   const platform = NodeOS.platform();
   app.on("second-instance", (_event, argv, cwd) => {
     for (const path of conversationFilePathsFromArgv(argv, cwd, platform)) {
+      if (activeUpdateFileInterceptor?.(path)) continue;
       if (argv.includes("--preview-conversation")) rememberPreviewOnly(path);
       openedPaths.receive(path);
     }

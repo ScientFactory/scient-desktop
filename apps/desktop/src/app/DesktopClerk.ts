@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import { SCIENT_CODEX_SUBSCRIPTION_SHARING_ENABLED } from "@t3tools/shared/scientCodexPolicy";
 import { createClerkBridge } from "@clerk/electron";
 import * as NodeURL from "node:url";
@@ -42,6 +43,14 @@ import { isAwaitingFirstReveal } from "../scient/backgroundRunning/firstReveal.t
 // SCIENT-FORK:END
 // SCIENT-FORK: an activation this run must keep holds off an install at launch.
 import { noteExternalActivation } from "../scient/automaticUpdates/launchActivation.ts";
+import {
+  appendPendingActivation,
+  evaluateSessionLiveness,
+  mutateUpdateInstallSessionSync,
+  readUpdateInstallSessionSync,
+  sessionFilePath,
+} from "../scient/updateCoordination/session.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -155,6 +164,96 @@ export const make = Effect.gen(function* () {
     (environment.platform === "linux" ? env.APPIMAGE?.trim() : undefined) ||
     (yield* HostProcess.ExecutablePath);
   const { baseName, stageLabel } = environment.branding;
+  // SCIENT-FORK:START — if the old version is launched while an update install is actively running,
+  // record the user's activation atomically, ensure detached native progress is visible, and exit
+  // immediately BEFORE acquiring Electron's single-instance lock so we never deadlock target launch
+  // or hold Windows file locks against the installer.
+  const preReadySessionPath =
+    typeof environment.baseDir === "string" && environment.baseDir.length > 0
+      ? sessionFilePath(environment.baseDir)
+      : null;
+  if (preReadySessionPath !== null) {
+    const preReadyDisk = readUpdateInstallSessionSync(preReadySessionPath);
+    const preReadyNow = yield* Clock.currentTimeMillis;
+    const preReadyDecision = evaluateSessionLiveness({
+      session: preReadyDisk,
+      now: preReadyNow,
+      runningVersion: environment.appVersion,
+      currentPid: process.pid,
+    });
+    if (preReadyDecision.kind === "active-old-version") {
+      const launchArgs = yield* HostProcess.Arguments;
+      const schemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      const recordPreReadyActivation = (
+        kind: "open-url" | "open-file" | "activate",
+        value?: string,
+        source?: string,
+      ) =>
+        mutateUpdateInstallSessionSync(preReadySessionPath, (current) => {
+          const base = current ?? preReadyDecision.session;
+          return appendPendingActivation(
+            base,
+            {
+              kind,
+              ...(value !== undefined ? { value } : {}),
+              ...(source !== undefined ? { source } : {}),
+              receivedAt: preReadyNow,
+            },
+            { revealProgress: true },
+          );
+        });
+      let recordedFromArgv = false;
+      for (const arg of launchArgs.slice(1)) {
+        if (arg.toLowerCase().startsWith(schemePrefix)) {
+          recordPreReadyActivation("open-url", arg, "pre-ready-argv");
+          recordedFromArgv = true;
+        } else if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".scic")) {
+          recordPreReadyActivation("open-file", arg, "pre-ready-argv");
+          recordedFromArgv = true;
+        }
+      }
+      if (!recordedFromArgv) {
+        recordPreReadyActivation("activate", undefined, "pre-ready-launch");
+      }
+      // On real macOS Electron launches, Finder delivers open-file / open-url via AppleEvents
+      // shortly after startup without passing them in argv; listen briefly WITHOUT acquiring the
+      // single-instance lock so those activations are captured before exiting.
+      if (
+        environment.platform === "darwin" &&
+        !recordedFromArgv &&
+        typeof process.versions.electron === "string"
+      ) {
+        yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
+          event.preventDefault();
+          recordPreReadyActivation("open-url", url, "pre-ready-open-url");
+        });
+        yield* electronApp.on(
+          "open-file",
+          (event: { preventDefault: () => void }, file: string) => {
+            event.preventDefault();
+            recordPreReadyActivation("open-file", file, "pre-ready-open-file");
+          },
+        );
+        yield* Effect.sleep("100 millis");
+      }
+      const updatedSession =
+        readUpdateInstallSessionSync(preReadySessionPath) ?? preReadyDecision.session;
+      DesktopUpdateCoordinator.ensureDetachedNativeProgress({
+        platform: environment.platform,
+        isPackaged: environment.isPackaged,
+        resourcesPath: environment.resourcesPath,
+        execPath,
+        envInstallDir: env.SCIENT_INSTALL_DIR,
+        logDir: environment.logDir,
+        sessionPath: preReadySessionPath,
+        session: updatedSession,
+        ownerWasShowingProgress: preReadyDecision.session.visibleProgress,
+      });
+      yield* electronApp.exit(0);
+      return yield* Effect.interrupt;
+    }
+  }
+  // SCIENT-FORK:END
   // Clerk skips the profile lock on macOS. Interrupt before runtime construction because quit is asynchronous.
   if (!(yield* electronApp.requestSingleInstanceLock({ stageLabel, execPath }))) {
     yield* preReady.completeForwardedLaunch;
@@ -383,13 +482,60 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(url));
         return true;
       };
-      handleOpenUrl = (url) =>
-        startProviderAuthHandoff(url) ||
-        resumeProviderAuth(url) ||
-        openWebLink(url) ||
-        openAppLink(url);
+      const coordinatorOption = yield* Effect.serviceOption(
+        DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+      );
+      const updateSessionPath =
+        typeof environment.baseDir === "string" && environment.baseDir.length > 0
+          ? sessionFilePath(environment.baseDir)
+          : null;
+      const interceptActiveUpdateActivation = (
+        kind: "open-url" | "open-file" | "activate",
+        value?: string,
+        source?: string,
+      ): boolean => {
+        if (updateSessionPath === null) return false;
+        // oxlint-disable-next-line effecttsgo/global-date -- synchronous Electron activation handler
+        const nowMs = Date.now();
+        let intercepted = false;
+        mutateUpdateInstallSessionSync(updateSessionPath, (disk) => {
+          const decision = evaluateSessionLiveness({
+            session: disk,
+            now: nowMs,
+            runningVersion: environment.appVersion,
+            currentPid: process.pid,
+          });
+          if (decision.kind !== "active-old-version") return disk;
+          intercepted = true;
+          return appendPendingActivation(
+            decision.session,
+            {
+              kind,
+              ...(value !== undefined ? { value } : {}),
+              ...(source !== undefined ? { source } : {}),
+              receivedAt: nowMs,
+            },
+            { revealProgress: true },
+          );
+        });
+        if (!intercepted) return false;
+        if (Option.isSome(coordinatorOption)) {
+          void runPromise(coordinatorOption.value.revealProgressIfActive.pipe(Effect.ignore));
+        }
+        return true;
+      };
+      handleOpenUrl = (url) => {
+        if (interceptActiveUpdateActivation("open-url", url, "open-url")) return true;
+        return (
+          startProviderAuthHandoff(url) ||
+          resumeProviderAuth(url) ||
+          openWebLink(url) ||
+          openAppLink(url)
+        );
+      };
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
       handleOpenFile = (file) => {
+        if (interceptActiveUpdateActivation("open-file", file, "open-file")) return;
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
       };
       for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
@@ -399,6 +545,33 @@ export const make = Effect.gen(function* () {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
+        // SCIENT-FORK:START — during an active update install, never open or focus the old
+        // workspace; capture every URL/file argument and reveal progress instead.
+        const activeSession =
+          updateSessionPath === null
+            ? { kind: "inactive" as const }
+            : evaluateSessionLiveness({
+                session: readUpdateInstallSessionSync(updateSessionPath),
+                // oxlint-disable-next-line effecttsgo/global-date -- synchronous second-instance handler
+                now: Date.now(),
+                runningVersion: environment.appVersion,
+                currentPid: process.pid,
+              });
+        if (activeSession.kind === "active-old-version") {
+          let queued = false;
+          for (const arg of argv?.slice(1) ?? []) {
+            if (arg.toLowerCase().startsWith(appSchemePrefix)) {
+              interceptActiveUpdateActivation("open-url", arg, "second-instance");
+              queued = true;
+            } else if (!arg.startsWith("-") && arg.toLowerCase().endsWith(".scic")) {
+              interceptActiveUpdateActivation("open-file", arg, "second-instance");
+              queued = true;
+            }
+          }
+          if (!queued) interceptActiveUpdateActivation("activate", undefined, "second-instance");
+          return;
+        }
+        // SCIENT-FORK:END
         // Quit has closed every window but still holds the lock, so this launch already quit.
         // Electron starts it again once this process exits.
         if (Ref.getUnsafe(quitClosedWindows)) {

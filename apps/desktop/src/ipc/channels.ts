@@ -5,6 +5,9 @@ export const KEEP_AWAKE_CHANNEL = "scient:keep-awake";
 export const GET_AUTOMATIC_UPDATES = "scient:automatic-updates:get";
 export const SET_AUTOMATIC_UPDATES = "scient:automatic-updates:set";
 export const UPDATE_NOTICE = "scient:automatic-updates:notice";
+export const UPDATE_DISMISS_READY_CARD_CHANNEL = "scient:update:dismiss-ready-card";
+export const UPDATE_FOREGROUND_RETURN_CHANNEL = "scient:update:foreground-return";
+export const UPDATE_USER_ACTIVITY_CHANNEL = "scient:update:user-activity";
 export const GET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:get";
 export const SET_KEEP_RUNNING_IN_BACKGROUND_CHANNEL = "scient:background-running:set";
 // SCIENT-FORK:END

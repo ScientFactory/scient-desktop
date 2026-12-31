@@ -313,6 +313,9 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+// SCIENT-FORK:START — inline ready card pushed above the thread list when the icon rail is on.
+import { SidebarUpdateReadyCard } from "../scient/desktopUpdate/SidebarUpdateReadyCard";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient's icon rail along the sidebar's edge.
 import { SidebarNavRail } from "../scient/sidebar/SidebarNavRail";
 // SCIENT-FORK:END
@@ -4554,6 +4557,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       {/* SCIENT-FORK:START — with the icon rail, the header holds this app's update. */}
       <SidebarChromeHeader isElectron={isElectron} updateInBrand={navRailEnabled} />
       {navRailEnabled ? <SidebarNavRail collapsed={false} /> : null}
+      {navRailEnabled ? <SidebarUpdateReadyCard placement="header" /> : null}
       {/* SCIENT-FORK:END */}
       <SidebarContent
         ref={sidebarContentRef}

@@ -11,6 +11,9 @@ import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
+export { resolveWindowsActiveExecutable };
+
 const TIMEOUT = 300_000;
 // One external command or shutdown step; a hang fails at that step, not at the job's timeout.
 const STEP_TIMEOUT = 60_000;
@@ -57,6 +60,246 @@ export function timingEvents(text) {
     }
   }
   return events;
+}
+
+export const QUALIFICATION_SLA_TARGETS = Object.freeze({
+  "mac-fast-recent": { medianMs: 5_000, p95Ms: 10_000, ackMs: 100 },
+  "mac-apple-silicon": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [33_000, 52_000],
+  },
+  "mac-intel": { medianMs: 25_000, p95Ms: 45_000, ackMs: 100, baselineRangeMs: [65_000, 122_000] },
+  "win-ordinary": {
+    medianMs: 10_000,
+    p95Ms: 20_000,
+    ackMs: 100,
+    baselineRangeMs: [48_000, 55_000],
+  },
+  "win-slower": { medianMs: 20_000, p95Ms: 40_000, ackMs: 100 },
+});
+
+export const MIN_P95_SAMPLE_COUNT = 20;
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return null;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function summarizeBucket(samples, target) {
+  const confirmTimes = samples
+    .map((sample) => sample.confirmToReadyMs)
+    .filter((value) => Number.isFinite(value))
+    .sort((a, b) => a - b);
+  const ackTimes = samples
+    .map((sample) => sample.clickToAckMs)
+    .filter((value) => Number.isFinite(value));
+  const missingAckCount = samples.length - ackTimes.length;
+  const middle = Math.floor(confirmTimes.length / 2);
+  const medianConfirmToReadyMs =
+    confirmTimes.length === 0
+      ? null
+      : confirmTimes.length % 2 === 0
+        ? (confirmTimes[middle - 1] + confirmTimes[middle]) / 2
+        : confirmTimes[middle];
+  const p95Qualified = confirmTimes.length >= MIN_P95_SAMPLE_COUNT;
+  const p95ConfirmToReadyMs = p95Qualified ? percentile(confirmTimes, 95) : null;
+  const maxClickToAckMs = ackTimes.length > 0 ? Math.max(...ackTimes) : null;
+  return {
+    count: samples.length,
+    medianConfirmToReadyMs,
+    p95ConfirmToReadyMs,
+    p95Qualified,
+    maxClickToAckMs,
+    missingAckCount,
+    withinMedianTarget: medianConfirmToReadyMs !== null && medianConfirmToReadyMs < target.medianMs,
+    withinP95Target:
+      p95Qualified && p95ConfirmToReadyMs !== null && p95ConfirmToReadyMs < target.p95Ms,
+    withinAckTarget:
+      samples.length > 0 &&
+      missingAckCount === 0 &&
+      maxClickToAckMs !== null &&
+      maxClickToAckMs <= target.ackMs,
+  };
+}
+
+export function summarizeQualificationSamples(samples, tier) {
+  const target = QUALIFICATION_SLA_TARGETS[tier];
+  NodeAssert.ok(target, `Unknown qualification SLA tier: ${tier}`);
+  const preparedSamples = samples.filter((sample) => sample.preparedForRestart === true);
+  const coldSamples = samples.filter((sample) => sample.preparedForRestart !== true);
+  const prepared = summarizeBucket(preparedSamples, target);
+  const cold = summarizeBucket(coldSamples, target);
+  // SLA targets apply strictly to prepared samples when present, never mixing cold fallback runs
+  // into prepared latency claims; when only cold samples exist, report cold metrics separately.
+  const primary = preparedSamples.length > 0 ? prepared : cold;
+  return {
+    tier,
+    count: samples.length,
+    preparedCount: preparedSamples.length,
+    coldCount: coldSamples.length,
+    prepared,
+    cold,
+    medianConfirmToReadyMs: primary.medianConfirmToReadyMs,
+    p95ConfirmToReadyMs: primary.p95ConfirmToReadyMs,
+    p95Qualified: primary.p95Qualified,
+    maxClickToAckMs: primary.maxClickToAckMs,
+    missingAckCount: primary.missingAckCount,
+    minP95Samples: MIN_P95_SAMPLE_COUNT,
+    targetMedianMs: target.medianMs,
+    targetP95Ms: target.p95Ms,
+    targetAckMs: target.ackMs,
+    withinMedianTarget: preparedSamples.length > 0 && prepared.withinMedianTarget,
+    withinP95Target: preparedSamples.length > 0 && prepared.withinP95Target,
+    withinAckTarget: preparedSamples.length > 0 ? prepared.withinAckTarget : cold.withinAckTarget,
+  };
+}
+
+export function tierForReceipt(receipt) {
+  if (receipt.platform === "darwin") {
+    return receipt.arch === "arm64" ? "mac-apple-silicon" : "mac-intel";
+  }
+  if (receipt.platform === "win32") {
+    return "win-ordinary";
+  }
+  return null;
+}
+
+export function collectQualificationReceipts(rootDir) {
+  const receipts = [];
+  const walk = (dir) => {
+    if (!NodeFS.existsSync(dir)) return;
+    for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+      const full = NodePath.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".json")) {
+        try {
+          const parsed = JSON.parse(NodeFS.readFileSync(full, "utf8"));
+          if (typeof parsed.scenario === "string" && typeof parsed.platform === "string") {
+            receipts.push(parsed);
+          }
+        } catch {
+          // Ignore non-receipt JSON files (e.g. update-ui.json).
+        }
+      }
+    }
+  };
+  walk(rootDir);
+  return receipts;
+}
+
+export function formatQualificationSummaryMarkdown(receipts) {
+  const byTier = new Map();
+  for (const receipt of receipts) {
+    if (!Number.isFinite(receipt.confirmToReadyMs)) continue;
+    const tier = tierForReceipt(receipt);
+    if (!tier) continue;
+    const list = byTier.get(tier) ?? [];
+    list.push(receipt);
+    byTier.set(tier, list);
+  }
+  const lines = [
+    "## Native Desktop Update Qualification Summary",
+    "",
+    `| Tier | Path | Samples | Median (ms) | p95 (ms, >=${MIN_P95_SAMPLE_COUNT} samples) | Max Ack (ms) | Missing Ack | Median SLA | p95 SLA | Ack SLA |`,
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: |",
+  ];
+  if (byTier.size === 0) {
+    lines.push("| _none_ | — | 0 | — | — | — | 0 | — | — | — |");
+    return `${lines.join("\n")}\n`;
+  }
+  for (const [tier, samples] of [...byTier.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const summary = summarizeQualificationSamples(samples, tier);
+    const fmt = (v) => (v === null ? "n/a" : String(Math.round(v)));
+    const flag = (ok) => (ok ? "PASS" : "FAIL");
+    if (summary.prepared.count > 0) {
+      const p = summary.prepared;
+      lines.push(
+        `| ${tier} | prepared | ${p.count} | ${fmt(p.medianConfirmToReadyMs)} (< ${summary.targetMedianMs}) | ${p.p95Qualified ? `${fmt(p.p95ConfirmToReadyMs)} (< ${summary.targetP95Ms})` : `insufficient (${p.count}/${MIN_P95_SAMPLE_COUNT})`} | ${fmt(p.maxClickToAckMs)} (<= ${summary.targetAckMs}) | ${p.missingAckCount} | ${flag(p.withinMedianTarget)} | ${p.p95Qualified ? flag(p.withinP95Target) : "INSUFFICIENT"} | ${flag(p.withinAckTarget)} |`,
+      );
+    }
+    if (summary.cold.count > 0) {
+      const c = summary.cold;
+      lines.push(
+        `| ${tier} | cold/fallback | ${c.count} | ${fmt(c.medianConfirmToReadyMs)} | ${c.p95Qualified ? fmt(c.p95ConfirmToReadyMs) : `insufficient (${c.count}/${MIN_P95_SAMPLE_COUNT})`} | ${fmt(c.maxClickToAckMs)} | ${c.missingAckCount} | info | info | ${flag(c.withinAckTarget)} |`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function verifyCoordinatorSessionCleared(baseDir) {
+  const sessionPath = NodePath.join(baseDir, "runtime", "desktop-update-session.json");
+  NodeAssert.equal(
+    NodeFS.existsSync(sessionPath),
+    false,
+    `Active update coordinator session file was not cleared after workspace became usable: ${sessionPath}`,
+  );
+}
+
+/**
+ * Seeds a realistic synthetic large workspace (hundreds of multi-KB files across nested
+ * directories + synthetic profile cache files) without touching any live user profile.
+ */
+export function seedLargeSyntheticWorkspace(
+  projectDir,
+  { fileCount = 120, bytesPerFile = 32 * 1024, baseDir } = {},
+) {
+  NodeFS.mkdirSync(projectDir, { recursive: true });
+  const subdirs = [
+    "experiments/batch-a",
+    "experiments/batch-b",
+    "datasets/raw",
+    "datasets/processed",
+    "notebooks",
+    "manuscript/sections",
+    "notes",
+    "figures/metadata",
+  ];
+  for (const rel of subdirs) {
+    NodeFS.mkdirSync(NodePath.join(projectDir, rel), { recursive: true });
+  }
+  const fillerChunk =
+    "metric_value,ci_low,ci_high,notes\n1.2345,1.1001,1.3689,synthetic-qualification-row\n";
+  const repeatCount = Math.max(1, Math.ceil(bytesPerFile / fillerChunk.length));
+  const body = fillerChunk.repeat(repeatCount).slice(0, bytesPerFile);
+  let totalBytes = 0;
+  for (let i = 0; i < fileCount; i += 1) {
+    const relDir = subdirs[i % subdirs.length];
+    const ext = relDir.startsWith("datasets") ? "csv" : relDir === "notebooks" ? "json" : "md";
+    const filePath = NodePath.join(
+      projectDir,
+      relDir,
+      `synthetic-item-${String(i + 1).padStart(3, "0")}.${ext}`,
+    );
+    const content =
+      ext === "json"
+        ? JSON.stringify({
+            id: i + 1,
+            synthetic: true,
+            payload: body.slice(0, Math.min(body.length, 24_576)),
+          })
+        : `# Synthetic Qualification Item ${i + 1}\n\n${body}`;
+    NodeFS.writeFileSync(filePath, content, "utf8");
+    totalBytes += Buffer.byteLength(content, "utf8");
+  }
+  if (baseDir) {
+    const syntheticAttachments = NodePath.join(baseDir, "userdata", "synthetic-attachments");
+    NodeFS.mkdirSync(syntheticAttachments, { recursive: true });
+    for (let i = 0; i < 12; i += 1) {
+      const attachmentPath = NodePath.join(
+        syntheticAttachments,
+        `artifact-${String(i + 1).padStart(2, "0")}.bin`,
+      );
+      const buf = Buffer.alloc(64 * 1024, (i + 1) & 0xff);
+      NodeFS.writeFileSync(attachmentPath, buf);
+      totalBytes += buf.length;
+    }
+  }
+  return { fileCount, totalBytes };
 }
 
 export function qualifyTiming(events, fromVersion, targetVersion) {
@@ -138,6 +381,16 @@ export function qualifyTiming(events, fromVersion, targetVersion) {
     launchToReadyMs: ready.launchToReadyMs,
     confirmToReadyMs: ready.confirmToReadyMs,
     settledAfterReadyMs: settled.settledAfterReadyMs,
+    ...(typeof ready.preparedForRestart === "boolean"
+      ? { preparedForRestart: ready.preparedForRestart }
+      : typeof confirmed[0].preparedForRestart === "boolean"
+        ? { preparedForRestart: confirmed[0].preparedForRestart }
+        : {}),
+    ...(typeof ready.clickToAckMs === "number" && Number.isFinite(ready.clickToAckMs)
+      ? { clickToAckMs: ready.clickToAckMs }
+      : typeof confirmed[0].clickToAckMs === "number" && Number.isFinite(confirmed[0].clickToAckMs)
+        ? { clickToAckMs: confirmed[0].clickToAckMs }
+        : {}),
   };
 }
 
@@ -339,6 +592,20 @@ export function matchesWindowsProductVersion(installed, version) {
   return productVersion === version || productVersion === `${version}.0`;
 }
 
+export function isOwnedWindowsExecutablePath(candidatePath, topLevelExecutable) {
+  if (!candidatePath) return false;
+  const resolvedCandidate = NodePath.resolve(candidatePath).toLowerCase();
+  const resolvedTop = NodePath.resolve(topLevelExecutable).toLowerCase();
+  if (resolvedCandidate === resolvedTop) return true;
+  const installDir = NodePath.resolve(NodePath.dirname(topLevelExecutable)).toLowerCase();
+  const exeName = NodePath.basename(topLevelExecutable).toLowerCase();
+  const releasesPrefix = `${installDir}${NodePath.sep}releases${NodePath.sep}app-`.toLowerCase();
+  return (
+    resolvedCandidate.startsWith(releasesPrefix) &&
+    NodePath.basename(resolvedCandidate).toLowerCase() === exeName
+  );
+}
+
 function installedTarget(executable, platform, target) {
   try {
     if (platform === "linux") {
@@ -360,6 +627,10 @@ function installedTarget(executable, platform, target) {
         ).trim() === target.manifest.version
       );
     }
+    const resolved = resolveWindowsActiveExecutable(executable);
+    if (resolved.versioned && resolved.activeVersion !== target.manifest.version) {
+      return false;
+    }
     const installed = NodeChildProcess.execFileSync(
       "powershell.exe",
       [
@@ -370,7 +641,7 @@ function installedTarget(executable, platform, target) {
       {
         encoding: "utf8",
         timeout: STEP_TIMEOUT,
-        env: { ...process.env, SCIENT_CANDIDATE: executable },
+        env: { ...process.env, SCIENT_CANDIDATE: resolved.executable },
       },
     ).trim();
     return matchesWindowsProductVersion(installed, target.manifest.version);
@@ -699,11 +970,18 @@ function quitOwnedUpdatedProcess(pid, executable, platform) {
     );
     actual = executable;
   }
-  NodeAssert.equal(
-    NodePath.resolve(actual).toLowerCase(),
-    NodePath.resolve(executable).toLowerCase(),
-    "Refusing to stop a PID not owned by the installed qualification app",
-  );
+  if (platform === "win32") {
+    NodeAssert.ok(
+      isOwnedWindowsExecutablePath(actual, executable),
+      `Refusing to stop a PID (${pid}) not owned by the installed qualification app: ${actual}`,
+    );
+  } else {
+    NodeAssert.equal(
+      NodePath.resolve(actual).toLowerCase(),
+      NodePath.resolve(executable).toLowerCase(),
+      "Refusing to stop a PID not owned by the installed qualification app",
+    );
+  }
   if (platform === "win32") {
     // A window close isn't Quit. Exercise the default hold-to-quit shortcut on the disposable
     // runner and hold process handles so we can distinguish lost traces from a surviving backend.
@@ -819,7 +1097,7 @@ function requireSingleMain(pid, executable, platform) {
     candidates = rows
       .filter(
         (row) =>
-          row.ExecutablePath?.toLowerCase() === executable.toLowerCase() &&
+          isOwnedWindowsExecutablePath(row.ExecutablePath, executable) &&
           !row.CommandLine?.includes("--type="),
       )
       .map((row) => ({ pid: row.ProcessId, command: row.CommandLine }));
@@ -970,8 +1248,23 @@ async function devToolsBrowserProcessId(url) {
 export async function launchInstalled({ executable, env, userData, platform, log, connect }) {
   const activePort = NodePath.join(userData, "DevToolsActivePort");
   NodeFS.rmSync(activePort, { force: true });
-  const child = NodeChildProcess.spawn(executable, ["--remote-debugging-port=0"], {
-    env,
+  // On Windows versioned layouts, the top-level Scient.exe is a launcher that exits immediately
+  // after spawning releases/app-<ver>/Scient.exe; launch the active release directly with
+  // SCIENT_INSTALL_DIR set so DevTools stdout/stderr and exit code belong to the Electron main.
+  const winResolved =
+    platform === "win32"
+      ? resolveWindowsActiveExecutable(executable)
+      : { executable, versioned: false, activeVersion: null };
+  const spawnExe = winResolved.executable;
+  const spawnEnv = winResolved.versioned
+    ? {
+        ...env,
+        SCIENT_INSTALL_DIR: NodePath.dirname(executable),
+        SCIENT_ACTIVE_VERSION: winResolved.activeVersion,
+      }
+    : env;
+  const child = NodeChildProcess.spawn(spawnExe, ["--remote-debugging-port=0"], {
+    env: spawnEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -1612,6 +1905,39 @@ async function qualify(options) {
       log: NodePath.join(evidence, `${name}-output.log`),
     });
   try {
+    if (options.scenario === "large-profile-upgrade") {
+      seedLargeSyntheticWorkspace(project, {
+        fileCount: 120,
+        bytesPerFile: 32 * 1024,
+        baseDir: profiles.baseDir,
+      });
+    }
+    if (options.scenario === "stale-session-recovery") {
+      const runtimeDir = NodePath.join(profiles.baseDir, "runtime");
+      NodeFS.mkdirSync(runtimeDir, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(runtimeDir, "desktop-update-session.json"),
+        `${JSON.stringify({
+          schemaVersion: 1,
+          attemptId: "stale-crashed-attempt",
+          fromVersion: source.manifest.version,
+          targetVersion: target.manifest.version,
+          installMode: "click",
+          stage: "installing",
+          reopenAfterInstall: true,
+          visibleProgress: true,
+          preserveQuietRelaunch: false,
+          startedAt: Date.now() - 600_000,
+          stageStartedAt: Date.now() - 600_000,
+          updatedAt: Date.now() - 600_000,
+          expiresAt: Date.now() - 120_000,
+          ownerPid: 999_999,
+          helperPid: 999_998,
+          pendingActivations: [],
+        })}\n`,
+        "utf8",
+      );
+    }
     app = await launch("source-app");
     const { page } = app;
     // The old app must exit; one that survives beside the relaunch is a failed handoff.
@@ -1705,8 +2031,13 @@ async function qualify(options) {
     await waitForUpdateState(
       page,
       (state) =>
-        state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
+        state.status === "downloaded" &&
+        state.downloadedVersion === target.manifest.version &&
+        (options.scenario !== "prepared-upgrade" ||
+          platform === "linux" ||
+          state.preparedForRestart === true),
     );
+    const readyUpdateState = await page.evaluate(() => window.desktopBridge.getUpdateState());
     const macDownload =
       macTransfer &&
       verifyMacUpdateTransfer(macTransfer.mode, target, cachedZip, macTransfer.requests);
@@ -1757,7 +2088,7 @@ async function qualify(options) {
           state.status === "downloaded" && state.downloadedVersion === target.manifest.version,
       );
     }
-    if (options.scenario === "automatic-quit") {
+    if (options.scenario === "automatic-quit" || options.scenario === "automatic-quit-reopen") {
       NodeAssert.equal(await page.evaluate(() => window.desktopBridge.getAutomaticUpdates()), true);
       if (platform === "win32") {
         NodeAssert.ok(
@@ -1766,6 +2097,17 @@ async function qualify(options) {
         );
       }
       await app.quit();
+      // For automatic-quit-reopen, simulate the user clicking Scient right after the old process
+      // exits during a silent Quit install: verify it flips to reopen cleanly on targetVersion!
+      if (options.scenario === "automatic-quit-reopen") {
+        await waitForExit(sourceMainPid, STEP_TIMEOUT);
+        const reopenClick = NodeChildProcess.spawn(executable, [], {
+          env: appEnv,
+          stdio: "ignore",
+          detached: true,
+        });
+        reopenClick.unref();
+      }
       // Check the installed files before opening the app again. NSIS and ShipIt can outlive it.
       const deadline = Date.now() + TIMEOUT;
       let recovery;
@@ -1793,6 +2135,27 @@ async function qualify(options) {
       }
       if (platform === "darwin")
         verifySignature(NodePath.resolve(executable, "../../.."), platform);
+      if (options.scenario === "automatic-quit-reopen") {
+        // Wait for the user-initiated reopen to settle on targetVersion and clear session.
+        await delay(5000);
+        verifyCoordinatorSessionCleared(profiles.baseDir);
+        const trace = NodePath.join(profiles.baseDir, "userdata", "logs", "desktop.trace.ndjson");
+        if (NodeFS.existsSync(trace)) {
+          const events = timingEvents(NodeFS.readFileSync(trace, "utf8"));
+          const ready = events.find(
+            (event) =>
+              event.event === "workspace-ready" && event.targetVersion === target.manifest.version,
+          );
+          if (ready?.processId && processAlive(ready.processId)) {
+            requireSingleMain(ready.processId, executable, platform);
+            quitOwnedUpdatedProcess(ready.processId, executable, platform);
+            NodeAssert.ok(
+              await waitForExit(ready.processId, STEP_TIMEOUT),
+              "Reopened updated app did not quit cleanly",
+            );
+          }
+        }
+      }
       // A force-relaunched single-instance app would own the profile and prevent this launch.
       await delay(5000);
       relaunched = await launch("relaunched-app");
@@ -1930,10 +2293,33 @@ async function qualify(options) {
         );
         await page.getByRole("button", { name: /^Update:/ }).click();
         await page.getByRole("button", { name: "Restart now", exact: true }).click();
-        // The restart saves twice: at consent, and again just before shutdown for edits made while
-        // macOS prepares. On macOS (preparation takes seconds) the first save must land while the
-        // app is still preparing; a second edit typed then must be saved by the final save alone.
-        const checksFinalSave = platform === "darwin";
+        // Exercise real post-exit repeated-launch + deep-link + file-open coordination while the
+        // install is actively in flight (NOT just one immediate pre-exit spawn).
+        let repeatedLaunchCoordinationTask = Promise.resolve();
+        if (options.scenario === "repeated-launch-coordination") {
+          const syntheticScic = NodePath.join(project, "synthetic-open.scic");
+          NodeFS.writeFileSync(syntheticScic, "PK\x03\x04synthetic-scic", "utf8");
+          repeatedLaunchCoordinationTask = (async () => {
+            await waitForExit(sourceMainPid, 30_000);
+            for (const extraArgs of [
+              [],
+              ["scient://qualification/deep-link-test"],
+              [syntheticScic],
+            ]) {
+              const probe = NodeChildProcess.spawn(executable, extraArgs, {
+                env: appEnv,
+                stdio: "ignore",
+                detached: true,
+              });
+              probe.unref();
+              await delay(150);
+            }
+          })();
+        }
+        // Cold Squirrel macOS prepares for seconds so we verify a second mid-preparation edit.
+        // Pre-staged releases finish in <10ms and preserve the first unsaved edit directly.
+        const checksFinalSave =
+          platform === "darwin" && readyUpdateState.preparedForRestart !== true;
         const duringPreparation = "Edited while the update prepared.\n";
         if (checksFinalSave) {
           const sentinelPath = NodePath.join(project, "sentinel.txt");
@@ -1954,6 +2340,7 @@ async function qualify(options) {
           // The first save has already finished journal initialization.
           await insertUnsavedEdit(page, duringPreparation);
         }
+        await repeatedLaunchCoordinationTask;
         await completion;
         // The settled receipt follows readiness by about a second plus a trace flush; when it
         // never comes, qualifyTiming names it as missing.
@@ -1980,6 +2367,22 @@ async function qualify(options) {
         );
         updatedPid = timings.processId;
         requireSingleMain(updatedPid, executable, platform);
+        verifyCoordinatorSessionCleared(profiles.baseDir);
+        if (options.scenario === "prepared-upgrade" && platform !== "linux") {
+          NodeAssert.equal(
+            timings.preparedForRestart,
+            true,
+            "Prepared upgrade scenario must report preparedForRestart=true",
+          );
+          NodeAssert.ok(
+            typeof timings.clickToAckMs === "number" && Number.isFinite(timings.clickToAckMs),
+            "Prepared upgrade scenario must record a confirmed visible clickToAckMs receipt",
+          );
+          NodeAssert.ok(
+            timings.clickToAckMs <= 100,
+            `Visible ack exceeded 100ms target (${timings.clickToAckMs}ms)`,
+          );
+        }
         if (platform === "darwin")
           verifySignature(NodePath.resolve(executable, "../../.."), platform);
         NodeAssert.equal(
@@ -2103,6 +2506,7 @@ if (
 ) {
   const { values } = NodeUtil.parseArgs({
     options: {
+      summarize: { type: "string" },
       source: { type: "string" },
       target: { type: "string" },
       output: { type: "string" },
@@ -2114,18 +2518,28 @@ if (
       "windows-signature": { type: "string", default: "required" },
     },
   });
+  if (values.summarize) {
+    const receipts = collectQualificationReceipts(NodePath.resolve(values.summarize));
+    process.stdout.write(formatQualificationSummaryMarkdown(receipts));
+    process.exit(0);
+  }
   NodeAssert.ok(
     values.source && values.target && values.output && values["source-sha"] && values["target-sha"],
-    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|differential-upgrade|ordinary-quit|automatic-quit|checksum-recovery|preparation-recovery]",
+    "Usage: node scripts/qualify-desktop-update.mjs --source <source-release-dir> --source-sha <commit> --target <target-release-dir> --target-sha <commit> --output <receipt.json> --tls-dir <feed-certificate-dir> [--windows-signature required|optional] [--scenario upgrade|prepared-upgrade|large-profile-upgrade|repeated-launch-coordination|stale-session-recovery|differential-upgrade|ordinary-quit|automatic-quit|automatic-quit-reopen|checksum-recovery|preparation-recovery] | --summarize <artifacts-dir>",
   );
   verifyHandoff(NodePath.resolve(values.source), values["source-sha"]);
   verifyHandoff(NodePath.resolve(values.target), values["target-sha"]);
   NodeAssert.ok(
     [
       "upgrade",
+      "prepared-upgrade",
+      "large-profile-upgrade",
+      "repeated-launch-coordination",
+      "stale-session-recovery",
       "differential-upgrade",
       "ordinary-quit",
       "automatic-quit",
+      "automatic-quit-reopen",
       "checksum-recovery",
       "preparation-recovery",
     ].includes(values.scenario),

@@ -217,3 +217,26 @@ test("the Ghostty rebuild skips shared files that it does not read, and nothing 
   assert.equal(decide(shared, packages, false).outputs.rust, true);
   assert.equal(ghostty(shared), false);
 });
+
+test("desktop update inputs keep full desktop coverage without a terminal rebuild", () => {
+  const updater = [
+    ".github/workflows/desktop-update-qualification.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/windows-packaging.yml",
+    "native/mac-update-helper/main.swift",
+    "native/windows-launcher/src/main.rs",
+  ];
+  const { outputs } = decide(updater, packages, false);
+  assert.equal(outputs.ghostty, false);
+  assert.equal(outputs.rust, true);
+  assert.equal(outputs.release_smoke, true);
+  assert.equal(decide(updater, packages, true).outputs.ghostty, true);
+  for (const path of [
+    "native/libghostty-vt/VERSION",
+    "native/windows-launcher-other/src/main.rs",
+    ".github/workflows/ci.yml",
+    ".github/workflows/other.yml",
+  ]) {
+    assert.equal(decide([...updater, path], packages, false).outputs.ghostty, true, path);
+  }
+});

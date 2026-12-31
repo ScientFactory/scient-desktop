@@ -1268,8 +1268,8 @@ it.effect.each(["quit", "idle"] as const)(
   },
 );
 
-it.effect.each([1, 2])(
-  "work arriving at save %s postpones without stopping backends or holding input",
+it.effect.each([1, 2, 3])(
+  "work arriving at safety check %s postpones without stopping backends or holding input",
   (barrier) => {
     let checks = 0;
     let releases = 0;
@@ -1296,7 +1296,8 @@ it.effect.each([1, 2])(
         assert.isFalse(result.accepted);
         assert.isFalse(result.failed);
         assert.equal(result.state.status, "downloaded");
-        assert.equal(releases, 1);
+        // Admission precedes the first save and acquires no editing lock.
+        assert.equal(releases, barrier === 1 ? 0 : 1);
         assert.equal(stops, 0);
         assert.equal(harness.quitAndInstalls(), 0);
         assert.isFalse(yield* Ref.get(desktop.quitting));

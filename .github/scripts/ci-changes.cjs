@@ -106,8 +106,11 @@ const GHOSTTY =
   /^native\/libghostty-vt\/|^packages\/terminal-ghostty\/src\/vendor\/|^apps\/mobile\/modules\/t3-terminal\/(Vendor|scripts|android\/src\/main\/jniLibs)\/|^apps\/web\/scripts\/(build-libghostty-wasm\.sh|ghostty-write-pty\.zig)$|^\.github\/scripts\/ghostty-binaries\.sh$/;
 // SCIENT-FORK:START — these run everything else, but the Ghostty job checks none of them out: it
 // builds from pinned sources with its own Zig and NDK.
-const NOT_GHOSTTY =
-  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|scient-[a-z-]+-seams\.json|third-party-licenses\.config\.json|\.github\/scripts\/ci-changes\.[^/]+)$/;
+const NOT_GHOSTTY = [
+  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|scient-[a-z-]+-seams\.json|third-party-licenses\.config\.json|\.github\/scripts\/ci-changes\.[^/]+)$/,
+  /^native\/(mac-update-helper|windows-launcher)\//,
+  /^\.github\/workflows\/(desktop-update-qualification|release|windows-packaging)\.yml$/,
+];
 // SCIENT-FORK:END
 
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
@@ -330,7 +333,8 @@ function decide(files, packages, full, context = null) {
         files === null ||
         files.some(
           (file) =>
-            GHOSTTY.test(file) || (!NOT_GHOSTTY.test(file) && ownersOf(file, roots) === null),
+            GHOSTTY.test(file) ||
+            (ownersOf(file, roots) === null && !NOT_GHOSTTY.some((pattern) => pattern.test(file))),
         ),
       // SCIENT-FORK:END
       // SCIENT-FORK:START — main is the full backstop, including native static analysis.

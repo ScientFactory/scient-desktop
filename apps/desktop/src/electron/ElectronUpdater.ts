@@ -15,10 +15,43 @@ import {
   DebUpdater,
   MacUpdater,
 } from "electron-updater";
-import { MacUpdatePreparation } from "./MacUpdatePreparation.ts";
+import {
+  MacUpdatePreparation,
+  type MacFastActivator,
+  type StagedMacRelease,
+} from "./MacUpdatePreparation.ts";
 
 let macPreparation: MacUpdatePreparation | undefined;
-const getMacPreparation = () => (macPreparation ??= new MacUpdatePreparation(Electron.autoUpdater));
+let macFastActivator: MacFastActivator | undefined;
+export function configureMacFastActivator(activator: MacFastActivator | undefined): void {
+  macFastActivator = activator;
+  macPreparation?.setFastActivator(activator);
+}
+const getMacPreparation = () => {
+  if (macPreparation === undefined) {
+    macPreparation = new MacUpdatePreparation(Electron.autoUpdater, macFastActivator);
+    macPreparation.setFallbackProgressLauncher(fallbackProgressLauncher);
+  }
+  return macPreparation;
+};
+
+// SCIENT-FORK:START — Windows fast versioned-pointer activator & fallback progress hook.
+export interface WindowsFastActivator {
+  readonly canActivate: (version: string) => boolean;
+  readonly activate: (version: string, isForceRunAfter: boolean) => boolean;
+}
+let windowsFastActivator: WindowsFastActivator | undefined;
+export function configureWindowsFastActivator(activator: WindowsFastActivator | undefined): void {
+  windowsFastActivator = activator;
+}
+let fallbackProgressLauncher: ((version: string, isForceRunAfter: boolean) => void) | undefined;
+export function configureFallbackProgressLauncher(
+  launcher: ((version: string, isForceRunAfter: boolean) => void) | undefined,
+): void {
+  fallbackProgressLauncher = launcher;
+  macPreparation?.setFallbackProgressLauncher(launcher);
+}
+// SCIENT-FORK:END
 
 import { CLOSE_INHERITED_FDS_THEN_EXEC } from "./appImageRelaunch.ts";
 
@@ -216,6 +249,11 @@ export class ElectronUpdater extends Context.Service<
     // SCIENT-FORK: only record a Quit handoff after the matching native event.
     readonly readyNativeVersion: Effect.Effect<string | null>;
     readonly authorizedNativeVersion: Effect.Effect<string | null>;
+    /** Reversibly staged macOS release (does not arm quit install or block supersession). */
+    readonly recordStagedMacRelease?: (staged: StagedMacRelease) => Effect.Effect<boolean>;
+    readonly clearStagedMacRelease?: Effect.Effect<void>;
+    readonly clearFastMacAuthorization?: Effect.Effect<void>;
+    readonly stagedMacVersion?: Effect.Effect<string | null>;
     readonly prepareInstall: Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly quitAndInstall: (options: {
       readonly expectedVersion: string;
@@ -339,6 +377,22 @@ export const make = ElectronUpdater.of({
   authorizedNativeVersion: Effect.sync(() =>
     autoUpdater instanceof MacUpdater ? getMacPreparation().authorizedVersion : null,
   ),
+  recordStagedMacRelease: Effect.fn("ElectronUpdater.recordStagedMacRelease")(function (
+    staged: StagedMacRelease,
+  ) {
+    return Effect.sync(() =>
+      autoUpdater instanceof MacUpdater ? getMacPreparation().recordStaged(staged) : false,
+    );
+  }),
+  clearStagedMacRelease: Effect.sync(() => {
+    if (autoUpdater instanceof MacUpdater) getMacPreparation().clearStaged();
+  }),
+  clearFastMacAuthorization: Effect.sync(() => {
+    if (autoUpdater instanceof MacUpdater) getMacPreparation().clearFastAuthorization();
+  }),
+  stagedMacVersion: Effect.sync(() =>
+    autoUpdater instanceof MacUpdater ? getMacPreparation().stagedVersion : null,
+  ),
   // SCIENT-FORK:START — macOS staging is the consented MacUpdatePreparation, which DesktopUpdates
   // awaits before the final save. Reuse it; a second native check would fetch the archive again.
   prepareInstall: Effect.suspend(() => {
@@ -388,6 +442,16 @@ export const make = ElectronUpdater.of({
             getMacPreparation().quitAndInstall(expectedVersion, isForceRunAfter);
             return;
           }
+          // SCIENT-FORK:START — Windows fast versioned-pointer activation with seamless NSIS fallback.
+          if (
+            windowsFastActivator?.canActivate(expectedVersion) &&
+            windowsFastActivator.activate(expectedVersion, isForceRunAfter)
+          ) {
+            return;
+          }
+          // Spawn detached native progress before NSIS/Squirrel fallback exits the Electron process.
+          fallbackProgressLauncher?.(expectedVersion, isForceRunAfter);
+          // SCIENT-FORK:END
           // electron-updater reports a failed installer launch as an "error" event and returns
           // normally; surface it here so the install fails with its recovery awaited.
           let handoffError: unknown;

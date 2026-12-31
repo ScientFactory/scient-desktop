@@ -50,6 +50,10 @@ export class ElectronApp extends Context.Service<
     readonly requestSingleInstanceLock: (
       additionalData: Record<string, unknown>,
     ) => Effect.Effect<boolean>;
+    // SCIENT-FORK:START — relinquish the profile lock and authorize fast updater exit cleanly.
+    readonly releaseSingleInstanceLock?: Effect.Effect<void>;
+    readonly emitBeforeQuitForUpdate?: Effect.Effect<void>;
+    // SCIENT-FORK:END
     readonly quit: Effect.Effect<void>;
     readonly exit: (code: number) => Effect.Effect<void>;
     readonly relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void>;
@@ -163,6 +167,14 @@ export const make = ElectronApp.of({
       return Effect.sync(() => Electron.app.requestSingleInstanceLock(additionalData));
     },
   ),
+  // SCIENT-FORK:START — relinquish the profile lock and authorize fast updater exit cleanly.
+  releaseSingleInstanceLock: Effect.sync(() => {
+    Electron.app.releaseSingleInstanceLock();
+  }),
+  emitBeforeQuitForUpdate: Effect.sync(() => {
+    Electron.autoUpdater.emit("before-quit-for-update");
+  }),
+  // SCIENT-FORK:END
   quit: Effect.sync(() => {
     Electron.app.quit();
   }),

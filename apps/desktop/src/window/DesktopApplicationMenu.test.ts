@@ -100,6 +100,8 @@ const layerDesktopUpdates = ({ updates }: MenuServices) =>
     // SCIENT-FORK:START — no automatic installation in this test.
     noteAutomaticInstallSkipped: () => Effect.void,
     installReadyUpdateAtLaunch: () => Effect.succeed("none"),
+    dismissReadyCard: () => Effect.die("unexpected dismissReadyCard"),
+    setPreparedForRestart: () => Effect.void,
     // SCIENT-FORK:END
     ...updates,
   } satisfies DesktopUpdates.DesktopUpdates["Service"]);
@@ -129,6 +131,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
       Deferred.succeed(selectedAction, `main-${command}`).pipe(Effect.asVoid),
     syncAppearance: Effect.void,
     // SCIENT-FORK:START — several app windows share one desktop process.
+    setQuietRelaunchMode: () => Effect.void,
     openNewWindow: () => Effect.succeed(false),
     // SCIENT-FORK:END
   } satisfies DesktopWindow.DesktopWindow["Service"]);

@@ -39,9 +39,12 @@
       WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
     ${EndIf}
   !endif
-  ; SCIENT-FORK:START — compose install-folder protection and conversation registration with shortcut recovery.
+  ; SCIENT-FORK:START — compose install-folder protection, versioned layout migration, and conversation registration with shortcut recovery.
   !ifmacrodef scientInstallFolderInstall
     !insertmacro scientInstallFolderInstall
+  !endif
+  !ifmacrodef scientVersionedLayoutInstall
+    !insertmacro scientVersionedLayoutInstall
   !endif
   !ifmacrodef scientConversationInstall
     !insertmacro scientConversationInstall

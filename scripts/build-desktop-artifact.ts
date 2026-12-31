@@ -876,6 +876,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "file-limit-exceeded",
   "component-inventory-invalid",
   // SCIENT-FORK
+  "windows-launcher-missing",
   "license-notices-missing",
 ]);
 
@@ -900,6 +901,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
       return `Windows payload inventory is invalid (${this.breakdown ?? ""}); missing: ${(this.missingFiles ?? []).join(", ")}; unexpected: ${(this.unexpectedFiles ?? []).join(", ")}.`;
     }
     // SCIENT-FORK:START
+    if (this.reason === "windows-launcher-missing") {
+      return `Windows packaged payload is missing required updater tools: ${(this.missingFiles ?? []).join(", ")}.`;
+    }
     if (this.reason === "license-notices-missing") {
       return this.missingFiles === undefined
         ? "The packaged open source license list could not be checked."
@@ -1258,6 +1262,7 @@ import {
 export { renderWindowsConversationAssociationInclude, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE };
 import { renderWindowsInstallFolderMacros } from "./scient/installFolderProtection.ts";
 import { renderWindowsInstallTimingMacros } from "./scient/installTiming.ts";
+import { renderWindowsVersionedLayoutMacros } from "./scient/windowsVersionedLayout.ts";
 // SCIENT-FORK:END
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/file-exchange",
@@ -1290,10 +1295,15 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/credentials/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/update-helper",
+  "!apps/desktop/prod-resources/update-helper/**/*",
+
   "!apps/desktop/prod-resources/mac-modifier-pair",
   "!apps/desktop/prod-resources/mac-modifier-pair/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
+  "!apps/desktop/prod-resources/windows-launcher",
+  "!apps/desktop/prod-resources/windows-launcher/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/gnome-extension",
@@ -1338,6 +1348,10 @@ export const WINDOWS_EXTRA_RESOURCE_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/cursor-sdk/**/*",
   "!apps/desktop/prod-resources/cursor-sdk",
   "!apps/desktop/prod-resources/cursor-sdk/**/*",
+  "!apps/desktop/resources/windows-launcher",
+  "!apps/desktop/resources/windows-launcher/**/*",
+  "!apps/desktop/prod-resources/windows-launcher",
+  "!apps/desktop/prod-resources/windows-launcher/**/*",
 ] as const;
 
 // Native packages (node-pty, objc-js) ship prebuilds for both Darwin architectures; only universal
@@ -1405,6 +1419,11 @@ export const WINDOWS_SERVER_EXTRA_RESOURCES = [
     filter: [WINDOWS_SERVER_ASAR_RESOURCE, `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked/**/*`],
   },
 ] as const;
+// SCIENT-FORK:START — stable Windows launcher for versioned releases and sub-second activation.
+export const WINDOWS_LAUNCHER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/windows-launcher", to: "windows-launcher" },
+] as const;
+// SCIENT-FORK:END
 export const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
 export const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
 export const WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE = {
@@ -1517,6 +1536,11 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
+// SCIENT-FORK:START — macOS reversible update staging & atomic swap helper (arm64 + x64).
+export const MAC_UPDATE_HELPER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/update-helper", to: "update-helper" },
+] as const;
+// SCIENT-FORK:END
 const MAC_MODIFIER_PAIR_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/mac-modifier-pair", to: "mac-modifier-pair" },
 ] as const;
@@ -3597,8 +3621,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_UPDATE_HELPER_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_MODIFIER_PAIR_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
+      ...(platform === "win" ? WINDOWS_LAUNCHER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
     ...(platform === "mac" && (signed || nativePreviewPath)
@@ -4781,6 +4807,27 @@ export const validateWindowsPackagedPayload = Effect.fn(
       missingFiles: missingSyncTexFiles,
     });
   }
+  // SCIENT-FORK:START — require both the stable Windows launcher and arch-matched 7z.exe extractor.
+  const windowsLauncherFiles = [
+    "windows-launcher/scient-win-launcher.exe",
+    "windows-launcher/7z.exe",
+    "windows-launcher/7z.dll",
+    "windows-launcher/LICENSE.7zip",
+  ];
+  const missingWindowsLauncherFiles: string[] = [];
+  for (const file of windowsLauncherFiles) {
+    if (!(yield* isFile(path.join(resourcesDir, file)))) {
+      missingWindowsLauncherFiles.push(file);
+    }
+  }
+  if (missingWindowsLauncherFiles.length > 0) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "windows-launcher-missing",
+      packagedAppDir,
+      missingFiles: missingWindowsLauncherFiles,
+    });
+  }
+  // SCIENT-FORK:END
 
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
@@ -5318,6 +5365,34 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
+  if (options.platform === "mac") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-mac-update-helper.ts"),
+          `--arch=${options.arch}`,
+          `--destination=${path.join(stageResourcesDir, "update-helper")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: "stage macOS update helper", verbose: options.verbose },
+    );
+  }
+  if (options.platform === "win") {
+    yield* runCommand(
+      ChildProcess.make(
+        process.execPath,
+        [
+          path.join(repoRoot, "scripts/stage-windows-update-tools.ts"),
+          `--arch=${options.arch === "arm64" ? "arm64" : "x64"}`,
+          `--destination=${path.join(stageResourcesDir, "windows-launcher")}`,
+        ],
+        { cwd: repoRoot },
+      ),
+      { label: `stage Windows launcher and 7-Zip (${options.arch})`, verbose: options.verbose },
+    );
+  }
   if (options.platform === "linux") {
     const extensionDir = path.join(stageAppDir, "apps/desktop/gnome-extension");
     yield* fs.makeDirectory(extensionDir, { recursive: true });
@@ -5512,6 +5587,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.writeFileString(
       path.join(stageResourcesDir, WINDOWS_CONVERSATION_ASSOCIATION_INCLUDE),
       renderWindowsInstallFolderMacros() +
+        renderWindowsVersionedLayoutMacros() +
         renderWindowsInstallTimingMacros() +
         renderWindowsConversationAssociationInclude(
           previewChannel,
