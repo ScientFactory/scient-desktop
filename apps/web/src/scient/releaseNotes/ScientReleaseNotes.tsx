@@ -2,6 +2,10 @@ import { T, useGT, Var } from "gt-react";
 import { ArrowRightIcon, XIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
+import wordLogo from "~/assets/documents/word.svg";
+import powerpointLogo from "~/assets/documents/powerpoint.svg";
+import excelLogo from "~/assets/documents/excel.svg";
+import { cn } from "~/lib/utils";
 import { ScientSymbol } from "../../components/ScientSymbol";
 import { Button } from "../../components/ui/button";
 import {
@@ -293,7 +297,32 @@ function ScientReleaseDetail({ release }: { readonly release: ScientReleaseNote 
     return (
       <div>
         <div className="-mx-5 -mt-5 px-5 pb-5 pt-7">
-          <p {...RELEASE_COPY} className="text-lg font-semibold leading-snug text-foreground">
+          {release.artwork === "office" ? (
+            <div
+              data-release-artwork={release.artwork}
+              aria-hidden="true"
+              dir="ltr"
+              className="mb-3 flex justify-center gap-5"
+            >
+              {[wordLogo, powerpointLogo, excelLogo].map((src) => (
+                <img
+                  key={src}
+                  src={src}
+                  alt=""
+                  width={44}
+                  height={44}
+                  className="size-11 object-contain"
+                />
+              ))}
+            </div>
+          ) : null}
+          <p
+            {...RELEASE_COPY}
+            className={cn(
+              "text-lg font-semibold leading-snug text-foreground",
+              release.artwork && "text-center text-balance",
+            )}
+          >
             {release.headline}
           </p>
         </div>
