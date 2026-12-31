@@ -57,6 +57,7 @@ import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
+import { makeStrayMacMouseMoveCheck } from "./StrayMacMouseMove.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
@@ -155,6 +156,7 @@ const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
+const THREAD_POPOUT_CASCADE_PX = 28;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
@@ -200,6 +202,8 @@ export class DesktopWindow extends Context.Service<
     readonly handleBackendNotReady: Effect.Effect<void>;
     readonly flushMainWindowBounds: Effect.Effect<void>;
     readonly prepareCaptureReveal: Effect.Effect<void>;
+    /** Brings forward the window a capture goes to: the working thread pop-out, or the main window. */
+    readonly activateForCapture: Effect.Effect<void, DesktopWindowError>;
     readonly dispatchMenuAction: (
       action: string,
       options?: { readonly reveal?: boolean },
@@ -218,6 +222,8 @@ export class DesktopWindow extends Context.Service<
       name: string,
       ownerWebContentsId: number,
     ) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    /** The thread pop-out the user last worked in, unless that was the main window. */
+    readonly workingThreadPopout: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (
       command: MainWindowContentsCommand,
     ) => Effect.Effect<void, DesktopWindowError>;
@@ -317,6 +323,38 @@ function normalBoundsOnWindowDisplay(
     width,
     height,
   };
+}
+
+// Every pop-out opens at the same default place, where it would hide the one before it.
+// A step away from one pop-out must not fully cover a smaller one either.
+function cascadedPopoutBounds(
+  bounds: DisplayBounds,
+  openPopouts: readonly DisplayBounds[],
+  workArea: DisplayBounds,
+): DisplayBounds {
+  let { x, y } = bounds;
+  const coversPopout = () =>
+    openPopouts.some(
+      (open) =>
+        (Math.abs(open.x - x) < THREAD_POPOUT_CASCADE_PX &&
+          Math.abs(open.y - y) < THREAD_POPOUT_CASCADE_PX) ||
+        (open.x >= x &&
+          open.y >= y &&
+          open.x + open.width <= x + bounds.width &&
+          open.y + open.height <= y + bounds.height),
+    );
+  const tried = new Set<string>();
+  while (coversPopout()) {
+    const position = `${x},${y}`;
+    // Wrapped back to a place already tried, so no step finds a free one.
+    if (tried.has(position)) return bounds;
+    tried.add(position);
+    x += THREAD_POPOUT_CASCADE_PX;
+    y += THREAD_POPOUT_CASCADE_PX;
+    if (x + bounds.width > workArea.x + workArea.width) x = workArea.x;
+    if (y + bounds.height > workArea.y + workArea.height) y = workArea.y;
+  }
+  return { ...bounds, x, y };
 }
 
 function readDisplayBoundsOrEmpty(): readonly (DisplayBounds & Pick<Electron.Display, "id">)[] {
@@ -679,6 +717,11 @@ export const make = Effect.gen(function* () {
   const threadPopoutKey = (ownerWebContentsId: number, name: string) =>
     `${ownerWebContentsId}:${name}`;
   // SCIENT-FORK:END
+  // The same rule as `workingKey` in the page's threadPopoutStore, which picks a capture's thread.
+  let workingPopout: Electron.BrowserWindow | null = null;
+  const workingThreadPopout = Effect.sync(() =>
+    Option.filter(Option.fromNullishOr(workingPopout), (popout) => !popout.isDestroyed()),
+  );
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
 
@@ -1193,10 +1236,27 @@ export const make = Effect.gen(function* () {
     const ownThreadPopouts = new Set<Electron.BrowserWindow>();
     // SCIENT-FORK:END
     window.webContents.on("did-create-window", (popout, { frameName }) => {
+      if (threadPopouts.size > 0 && !popout.isFullScreen()) {
+        const bounds = popout.getBounds();
+        const cascaded = cascadedPopoutBounds(
+          bounds,
+          Array.from(threadPopouts.values(), (open) => open.getBounds()),
+          Electron.screen.getDisplayMatching(bounds).workArea,
+        );
+        if (!windowBoundsEqual(cascaded, bounds)) popout.setBounds(cascaded);
+      }
       // SCIENT-FORK:START — pop-outs belong to the app window whose page opened them.
       const popoutKey = threadPopoutKey(window.webContents.id, frameName);
       threadPopouts.set(popoutKey, popout);
       ownThreadPopouts.add(popout);
+      // SCIENT-FORK:END
+      // SCIENT-FORK:START — the opener's renderer owns SnapShot events for this pop-out.
+      const focusPopout = () => {
+        workingPopout = popout;
+        void runPromise(electronWindow.setMain(window));
+      };
+      if (popout.isFocused()) focusPopout();
+      popout.on("focus", focusPopout);
       // SCIENT-FORK:END
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
@@ -1254,6 +1314,7 @@ export const make = Effect.gen(function* () {
         threadPopouts.delete(popoutKey);
         ownThreadPopouts.delete(popout);
         // SCIENT-FORK:END
+        if (workingPopout === popout) workingPopout = null;
         // SCIENT-FORK: this page's hold ends with its own last pop-out.
         if (ownThreadPopouts.size === 0 && !window.isDestroyed()) {
           holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
@@ -1323,6 +1384,14 @@ export const make = Effect.gen(function* () {
           event.preventDefault();
         }
       });
+      if (environment.platform === "darwin") {
+        const isStrayMove = makeStrayMacMouseMoveCheck(() =>
+          Electron.screen.getCursorScreenPoint(),
+        );
+        targetWindow.webContents.on("before-mouse-event", (event, input) => {
+          if (isStrayMove(input)) event.preventDefault();
+        });
+      }
       targetWindow.webContents.on("input-event", (_event, input) => {
         if (targetWindow.isDestroyed()) return;
         if (input.type === "mouseDown" || input.type === "mouseWheel") altMenuTap?.disarm();
@@ -1428,6 +1497,7 @@ export const make = Effect.gen(function* () {
     });
     // SCIENT-FORK:START — the most recently focused app window is main.
     window.on("focus", () => {
+      workingPopout = null;
       void runPromise(electronWindow.setMain(window));
     });
     // SCIENT-FORK:END
@@ -1948,72 +2018,83 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:END
   });
 
+  const activate = Effect.gen(function* () {
+    const requestedDuringQuietLaunch = quietLaunch;
+    quietLaunch = false;
+    if (yield* Ref.get(desktopState.quitting)) return;
+    // SCIENT-FORK:START — the person asked for a window; running in the background ends only
+    // once one shows, so a failed attempt can be retried by launching Scient again.
+    if (yield* Ref.get(desktopState.background)) {
+      windowRequestedInBackground = true;
+      if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowRequested;
+    }
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — a notification can activate a different window from the last focused one.
+    const target = yield* ActivationWindow;
+    if (target?.isDestroyed()) return;
+    const existingWindow = target ? Option.some(target) : yield* currentMainWindow;
+    // SCIENT-FORK:END
+    if (Option.isSome(existingWindow)) {
+      // SCIENT-FORK:START — a foreground window may already have shown the error page.
+      // Retry until the app itself loads.
+      const reload = failedLoads.get(existingWindow.value);
+      if (reload !== undefined) {
+        failedLoads.delete(existingWindow.value);
+        reload();
+      }
+      // SCIENT-FORK:END
+      yield* revealMain(existingWindow.value);
+      return;
+    }
+    if (mainClosedDuringStartup) {
+      yield* ensureMain;
+      return;
+    }
+    const backendReady = yield* Ref.get(backendReadyRef);
+    if (!backendReady) {
+      // SCIENT-FORK: give an early Dock click feedback while the backend starts.
+      if (
+        requestedDuringQuietLaunch &&
+        environment.platform === "darwin" &&
+        (yield* waitingForBackend)
+      ) {
+        // Serialize with main creation so the splash cannot appear after its dismissal.
+        yield* windowCreation.withPermits(1)(showConnectingSplash);
+        return;
+      }
+      const splash = yield* Ref.get(splashWindowRef);
+      if (Option.isSome(splash)) {
+        yield* electronWindow.reveal(splash.value);
+        return;
+      }
+    }
+    yield* createMainIfBackendReady;
+  }).pipe(
+    // SCIENT-FORK: background-running analytics.
+    Effect.ensuring(settleBackgroundRequest),
+    Effect.withSpan("desktop.window.activate"),
+  );
+
   const service = DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
     prepareCaptureReveal: Effect.gen(function* () {
+      const popout = yield* workingThreadPopout;
+      if (Option.isSome(popout)) {
+        yield* electronWindow.prepareReveal(popout.value);
+        return;
+      }
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {
         yield* electronWindow.prepareReveal(existingWindow.value);
       }
     }),
-    activate: Effect.gen(function* () {
-      const requestedDuringQuietLaunch = quietLaunch;
-      quietLaunch = false;
-      if (yield* Ref.get(desktopState.quitting)) return;
-      // SCIENT-FORK:START — the person asked for a window; running in the background ends only
-      // once one shows, so a failed attempt can be retried by launching Scient again.
-      if (yield* Ref.get(desktopState.background)) {
-        windowRequestedInBackground = true;
-        if (Option.isSome(backgroundFacts)) yield* backgroundFacts.value.windowRequested;
-      }
-      // SCIENT-FORK:END
-      // SCIENT-FORK:START — a notification can activate a different window from the last focused one.
-      const target = yield* ActivationWindow;
-      if (target?.isDestroyed()) return;
-      const existingWindow = target ? Option.some(target) : yield* currentMainWindow;
-      // SCIENT-FORK:END
-      if (Option.isSome(existingWindow)) {
-        // SCIENT-FORK:START — a foreground window may already have shown the error page.
-        // Retry until the app itself loads.
-        const reload = failedLoads.get(existingWindow.value);
-        if (reload !== undefined) {
-          failedLoads.delete(existingWindow.value);
-          reload();
-        }
-        // SCIENT-FORK:END
-        yield* revealMain(existingWindow.value);
-        return;
-      }
-      if (mainClosedDuringStartup) {
-        yield* ensureMain;
-        return;
-      }
-      const backendReady = yield* Ref.get(backendReadyRef);
-      if (!backendReady) {
-        // SCIENT-FORK: give an early Dock click feedback while the backend starts.
-        if (
-          requestedDuringQuietLaunch &&
-          environment.platform === "darwin" &&
-          (yield* waitingForBackend)
-        ) {
-          // Serialize with main creation so the splash cannot appear after its dismissal.
-          yield* windowCreation.withPermits(1)(showConnectingSplash);
-          return;
-        }
-        const splash = yield* Ref.get(splashWindowRef);
-        if (Option.isSome(splash)) {
-          yield* electronWindow.reveal(splash.value);
-          return;
-        }
-      }
-      yield* createMainIfBackendReady;
-    }).pipe(
-      // SCIENT-FORK: background-running analytics.
-      Effect.ensuring(settleBackgroundRequest),
-      Effect.withSpan("desktop.window.activate"),
-    ),
+    activate,
+    activateForCapture: Effect.gen(function* () {
+      const popout = yield* workingThreadPopout;
+      yield* Option.isSome(popout) ? electronWindow.reveal(popout.value) : activate;
+    }).pipe(Effect.withSpan("desktop.window.activateForCapture")),
     createMainIfBackendReady,
     showConnectingSplash,
     handleBackendReady: Effect.fn("desktop.window.handleBackendReady")(function* (httpBaseUrl) {
@@ -2046,9 +2127,12 @@ export const make = Effect.gen(function* () {
         event: event.type,
         captureId: "id" in event ? (event.id ?? null) : null,
       });
+      const started = event.type === "started";
+      const popout = started ? yield* workingThreadPopout : Option.none();
       yield* dispatchRendererEvent(SNAP_SHOT_EVENT_CHANNEL, event, {
-        reveal: event.type === "started",
+        reveal: started && Option.isNone(popout),
       });
+      if (Option.isSome(popout)) yield* electronWindow.reveal(popout.value);
     }),
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
@@ -2079,6 +2163,7 @@ export const make = Effect.gen(function* () {
       );
       return Option.filter(Option.fromNullishOr(popout), (open) => !open.isDestroyed());
     }),
+    workingThreadPopout,
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
       // SCIENT-FORK:START — reload callers share the renderer's pending-save barrier.

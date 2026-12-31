@@ -116,6 +116,7 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly commandId?: CommandId;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
+    readonly requestedAt?: DateTime.Utc;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -191,6 +192,7 @@ export const layer: Layer.Layer<
       readonly restoreFiles?: boolean;
       readonly commandId?: CommandId;
       readonly requestId?: CommandId;
+      readonly requestedAt?: DateTime.Utc;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -590,7 +592,12 @@ export const layer: Layer.Layer<
                 restoreFiles,
               });
       if (restoreFiles) {
-        yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...ownTargets] });
+        yield* checkpoints.restore({
+          targets: restoreTargets,
+          scopes: [scope, ...ownTargets],
+          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+          ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+        });
         // SCIENT-FORK:START rewind-status-refresh — a restore moves no ref, so no watcher or poll
         // re-reads these folders' cached Git status, as a turn's end does; also offered upstream.
         yield* finalizationObserver.refreshRepositories({

@@ -61,8 +61,10 @@ function orchestrator(records: {
   readonly providerTurns?: ReadonlyArray<Pick<OrchestrationV2ProviderTurn, "runAttemptId">>;
   readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly forkedFromNode?: NodeId;
-}): Pick<OrchestratorV2Shape, "getThreadRecords"> {
+}): Pick<OrchestratorV2Shape, "getThreadRecords" | "delegatedWaitState"> {
   return {
+    delegatedWaitState: () =>
+      Effect.succeed({ limitedRunIds: new Set([RunId.make("limited")]), subagents: [] }),
     getThreadRecords: () =>
       Effect.succeed({
         thread: {
@@ -74,6 +76,7 @@ function orchestrator(records: {
         },
         runs: records.runs,
         messages: [],
+        subagents: [],
         providerTurns: records.providerTurns ?? [],
         turnItems: records.turnItems ?? [],
       }) as never,
@@ -86,6 +89,14 @@ describe("delegatedTaskFailure", () => {
       const source = orchestrator({
         runs: [
           childRun({ delegatedTaskId: taskId }),
+          childRun({
+            id: RunId.make("limited"),
+            delegatedTaskId: taskId,
+            ordinal: 3,
+            status: "queued",
+            startedAt: null,
+            activeAttemptId: null,
+          }),
           childRun({
             id: RunId.make("other-task"),
             delegatedTaskId: NodeId.make("other"),

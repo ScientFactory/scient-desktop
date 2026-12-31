@@ -96,6 +96,7 @@ const makeWarmThread = Effect.fn("ScientThreadsSync.makeWarmThread")(function* (
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
+    socketOpened: Effect.void,
     closed: Effect.never,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({

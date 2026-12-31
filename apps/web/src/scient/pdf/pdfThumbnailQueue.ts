@@ -67,11 +67,11 @@ export function drawPdfThumbnail(
   runtime: ScientPdfRuntime,
   pageNumber: number,
   rotation: number,
+  pixelRatio: number,
   target: HTMLCanvasElement,
   onFailure: () => void,
 ): () => void {
   const pageView = runtime.viewer.getPageView(pageNumber - 1);
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   // A page the reader has drawn is copied, not drawn a second time.
   const drawn: unknown = pageView?.canvas;
   // A page past the canvas limit takes a new rotation as a CSS transform over its old drawing.

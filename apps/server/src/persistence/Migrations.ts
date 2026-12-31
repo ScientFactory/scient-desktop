@@ -615,6 +615,7 @@ export const migrationEntries = [
   ],
   [201, "LaunchNotices", () => import("./Migrations/201_LaunchNotices.ts")],
   [202, "SubagentThreadIndex", () => import("./Migrations/202_SubagentThreadIndex.ts")],
+  [203, "RunInstanceExecutionOrder", () => import("./Migrations/203_RunInstanceExecutionOrder.ts")],
   // SCIENT-FORK:END
 ] as const;
 

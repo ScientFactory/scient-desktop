@@ -54,8 +54,8 @@ Stop verification and explain the blocker only if the tools are absent or
 
 Navigate to the complete startup pairing URL once with
 `preview_navigate`, then use `preview_snapshot` and T3's interaction tools.
-If the token was consumed or expired, run `node apps/server/src/bin.ts pair`
-for a fresh one. Keep using the same tab.
+If the token was consumed or expired, run `node apps/server/src/bin.ts pair --base-dir <base-dir>`
+with the isolated base directory printed at startup. Keep using the same tab.
 
 ## Verify and retain
 

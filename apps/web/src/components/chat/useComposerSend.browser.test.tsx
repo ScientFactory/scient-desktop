@@ -232,6 +232,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       acceptsNewAttachments: true,
       requestStop: () => false,
       focusAtEnd: noop,
+      focusWhereLeft: noop,
       focusAt: noop,
       addDroppedFiles: noop,
       addDroppedFolders: noop,
@@ -378,6 +379,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       const onSend = useComposerSend(input).onSend;
       const sendMultiple = useMultipleModelSend(input);
       const { addComposerAttachments, removeComposerImage } = useComposerAttachmentIntake({
+        isPasteAsTextShortcutTaken: () => false,
         environmentId,
         attachmentDraftTarget: target,
         activeThreadId: threadId,
@@ -1567,29 +1569,29 @@ describe("mounted composer send admission owner", () => {
       new File(["pdf"], "paper.pdf", { type: "application/pdf" }),
       image,
     ]);
-    useComposerDraftStore.getState().addFiles(
-      fixture.input.composerDraftTarget,
-      Array.from({ length: 8 }, (_, index) => ({
-        type: "file",
+    // Only inline images use the quota. A file attachment can have an image MIME type too.
+    const bytes = new Blob([new Uint8Array(10 * 1024 * 1024)]);
+    const ready = Array.from({ length: 8 }, (_, index) => {
+      const file = new File([bytes], `ready-${index}.png`, { type: "image/png" });
+      return {
+        type: "image" as const,
         id: `ready-${index}`,
-        name: `ready-${index}.png`,
-        mimeType: "image/png",
-        sizeBytes: 10 * 1024 * 1024,
-        file: null,
-        uploadedAttachmentId: `synthetic-upload-${index}`,
-      })),
-    );
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+        previewUrl: `blob:${file.name}`,
+      };
+    });
+    useComposerDraftStore.getState().addImages(fixture.input.composerDraftTarget, ready);
     converted.resolve({ ok: true, file: image, recompressed: false });
     await adding;
     // The paste's file joined at once; only the image that no longer fits is left out.
     const draft = useComposerDraftStore
       .getState()
       .getComposerDraft(fixture.input.composerDraftTarget);
-    expect(draft?.files.map((file) => file.name)).toEqual([
-      "paper.pdf",
-      ...Array.from({ length: 8 }, (_, index) => `ready-${index}.png`),
-    ]);
-    expect(draft?.images ?? []).toEqual([]);
+    expect(draft?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
+    expect(draft?.images.map((image) => image.id)).toEqual(ready.map((image) => image.id));
     expect(fixture.input.setThreadError).toHaveBeenLastCalledWith(
       fixture.input.activeThread?.id,
       expect.stringContaining("80 MiB"),

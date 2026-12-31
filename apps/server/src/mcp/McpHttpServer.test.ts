@@ -67,6 +67,7 @@ import * as ServerSettings from "../serverSettings.ts";
 // SCIENT-FORK:START — tool analytics.
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
+import * as ToolFailures from "./ToolFailures.ts";
 import {
   ScientAnalyticsAvailability,
   disabledAnalyticsService,
@@ -594,12 +595,20 @@ const handoffResult = {
 } as const;
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
 const handoffToolkit = Toolkit.make(
+  OrchestratorToolkit.tools.scient_thread_inspect,
+  OrchestratorToolkit.tools.scient_thread_send,
   ProjectToolkit.tools.scient_thread_launch,
   AttachmentToolkit.tools.scient_thread_send_attachments,
 );
 const handoffRegistration = McpHttpServer.toolkitRegistration(
   handoffToolkit,
   McpToolAccess.toLayer(handoffToolkit, {
+    scient_thread_inspect: McpToolAccess.reads(() =>
+      Effect.fail(ToolFailures.orchestrationFailure("timeline", "Read failed.")),
+    ),
+    scient_thread_send: McpToolAccess.reads(() =>
+      Effect.fail(ToolFailures.orchestrationFailure("dispatch", "Send failed.")),
+    ),
     scient_thread_launch: McpToolAccess.reads(() =>
       Effect.succeed({
         ...handoffResult,
@@ -611,7 +620,23 @@ const handoffRegistration = McpHttpServer.toolkitRegistration(
       Effect.succeed({ ...handoffResult, messageId: MessageId.make("private-message-id") }),
     ),
   }),
+).pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(layerLiveThreadShell),
+  Layer.provide(makeLayerMcpSupport("t3-mcp-handoff-")),
+  Layer.provide(NodeServices.layer),
 );
+
+it.effect.each([
+  { name: "scient_thread_inspect", args: { threadId }, stage: "timeline" },
+  { name: "scient_thread_send", args: { threadId, message: "Hello" }, stage: "dispatch" },
+])("records the orchestration failure stage for $name", ({ name, args, stage }) => {
+  const { analytics, recorded } = captureToolEvent();
+  return Effect.gen(function* () {
+    expect((yield* callTool(name, args)).isError).toBe(true);
+    expect((yield* Deferred.await(recorded)).errorCode).toBe(`orchestration_error_local_${stage}`);
+  }).pipe(Effect.provide(handoffRegistration.pipe(Layer.provide(analytics))));
+});
 
 it.effect.each([
   {
@@ -664,10 +689,6 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       handoffRegistration.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(layerLiveThreadShell),
-        Layer.provide(makeLayerMcpSupport("t3-mcp-handoff-")),
-        Layer.provide(NodeServices.layer),
         Layer.provide(analytics),
         Layer.provide(Layer.succeed(ScientAnalyticsAvailability, { available: true })),
         Layer.provide(Layer.succeed(ToolCalls, calls)),
@@ -969,6 +990,51 @@ it.effect("never cuts a tree that fills the room its reply has", () =>
   ).pipe(Effect.provide(layerTest)),
 );
 // SCIENT-FORK:END
+
+it.effect(
+  "keeps console problems and failed requests when a large ARIA tree fills the snapshot",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const problems = [
+          { level: "error", text: "boom-load", timestamp: "t" },
+          { level: "warning", text: "deprecated", timestamp: "t" },
+        ];
+        const request = { url: "http://localhost/", method: "GET", failed: false, timestamp: "t" };
+        const failures = [
+          { ...request, status: 404 },
+          { ...request, status: null, failed: true },
+        ];
+        yield* serveSnapshots("mcp-preserve-failures", {
+          ...snapshotResult,
+          accessibilityTree: '- button "Order" [ref=t3-snapshot-e0]\n'.repeat(2_000),
+          visibleText: "Order\n".repeat(2_000),
+          consoleEntries: [
+            ...problems,
+            ...Array.from({ length: 30 }, () => ({ level: "log", text: "ok", timestamp: "t" })),
+          ],
+          networkEntries: [
+            ...failures,
+            ...Array.from({ length: 30 }, () => ({ ...request, status: 200 })),
+          ],
+        });
+        const snapshot = yield* callSnapshot({ includeImage: false });
+        expect(snapshot.structuredContent).toMatchObject({
+          consoleEntries: problems,
+          networkEntries: failures,
+        });
+        const body = snapshot.content[1];
+        const text = body?.type === "text" ? body.text : "";
+        expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+          McpHttpServer.MAX_SNAPSHOT_TEXT_BYTES,
+        );
+        const { accessibilityTree } = decodeJsonText(text) as {
+          readonly accessibilityTree: string;
+        };
+        expect(accessibilityTree.length).toBeGreaterThan(5_000);
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(

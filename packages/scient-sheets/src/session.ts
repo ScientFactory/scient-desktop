@@ -279,6 +279,36 @@ interface Pending {
   readonly look?: Look | undefined;
 }
 
+interface FormulaPartAt {
+  readonly sheet: number;
+  readonly text: string;
+}
+
+/**
+ * A part of a formula as it can be worked out in another cell, or nothing when it could come to something else there:
+ * its place matters, it depends on chance, it has several values, or it uses a name only the whole formula knows.
+ */
+function standsAnywhere(
+  part: string,
+  { row, col }: CellPoint,
+  bound: ReadonlySet<string>,
+): string | undefined {
+  const quoted = /"(?:[^"]|"")*"|'(?:[^']|'')*'/g;
+  const text = part.replace(
+    /"(?:[^"]|"")*"|'(?:[^']|'')*'|(?<![\p{L}\p{N}_.])(ROW|COLUMN)\s*\(\s*\)/giu,
+    (all, own?: string) => (own ? `${(/^r/i.test(own) ? row : col) + 1}` : all),
+  );
+  const plain = text.replace(quoted, "_");
+  if (/[@{]|#This Row|(?<![\p{L}\p{N}_.])(?:CELL|SHEETS?|FORMULATEXT)\s*\(/iu.test(plain))
+    return undefined;
+  // A random number in a plain calculation is as good as another, one that something is chosen by is not.
+  const rest = plain.replace(/(?<![\p{L}\p{N}_.])RAND\s*\(\s*\)/giu, "1");
+  if (/(?<![\p{L}\p{N}_.])RAND/iu.test(rest)) return undefined;
+  if (rest !== plain && /[\p{L}\p{N}_.]\s*\(|[<>=&]/u.test(rest)) return undefined;
+  const words = bound.size > 0 ? plain.toLowerCase().match(/[\p{L}_\\][\p{L}\p{N}_.\\]*/gu) : [];
+  return words?.some((one) => bound.has(one.replace(/^_xlpm\./, ""))) ? undefined : text;
+}
+
 /** A formula going from one cell to another. */
 interface Move {
   readonly from: CellPoint;
@@ -1044,35 +1074,118 @@ export class SheetSession {
     const facts = new CellFacts({
       used: (sheet) => used[sheet],
       read: (sheet, box) => this.read(sheet, box),
+      hidden: (sheet, box) => this.locksOf(sheet)?.hiddenRows(box),
+      anyHidden: () =>
+        this.source.sheets.some(
+          (_, sheet) =>
+            this.locksOf(sheet)?.hiddenRows({ top: 0, left: 0, bottom: lastRow, right: 0 }) !==
+            undefined,
+        ),
+      date1904: this.source.date1904,
     });
     const sheets = new Map(
       this.source.sheets.map(({ name }, index) => [name.toLowerCase(), index] as const),
     );
-    for (const [key, formula] of check) {
-      const [on = "", cell = ""] = key.split("!");
-      const at = parseCell(cell);
-      if (!at) continue;
-      const bound = boundNames(formula);
-      const cells = facts.of((text) => {
-        const uses = this.usesOf(Number(on), text, bound);
-        const boxes = uses.cells.flatMap((used) => {
-          const sheet =
-            used.sheet === undefined ? Number(on) : sheets.get(used.sheet.toLowerCase());
-          return sheet === undefined ? [] : [{ sheet, box: used.box }];
-        });
-        return { boxes, uses };
-      });
-      const result = facts.value(Number(on), at);
-      const file = this.written.has(key) ? undefined : this.engine.formulas.get(key);
-      const holds = (text: string) => cells.values({ text, operator: false, calls: [] })[0];
-      if (
-        differsFromExcel(formula, result, cells) ||
-        namesDiffer(this.usesOf(Number(on), formula)) ||
-        (file?.plain !== false && needsArrayMark(formula, this.names(Number(on)), holds) !== false)
-      )
-        found.add(key);
+    const parts = new Map<string, CellValue | undefined>();
+    // What parts of a formula come to is asked for while looking at it, and worked out for all formulas together.
+    for (let left = check; left.size > 0;) {
+      const asked = new Map<string, FormulaPartAt>();
+      const again = new Map<string, string>();
+      for (const [key, formula] of left) {
+        const [on = "", cell = ""] = key.split("!");
+        const at = parseCell(cell);
+        if (!at) continue;
+        const sheet = Number(on);
+        const bound = boundNames(formula);
+        const file = this.written.has(key) ? undefined : this.engine.formulas.get(key);
+        const cells = facts.of(
+          (text) => {
+            const uses = this.usesOf(sheet, text, bound);
+            const boxes = uses.cells.flatMap((used) => {
+              const other = used.sheet === undefined ? sheet : sheets.get(used.sheet.toLowerCase());
+              return other === undefined ? [] : [{ sheet: other, box: used.box }];
+            });
+            return { boxes, uses };
+          },
+          (part) => {
+            const text = standsAnywhere(part, at, bound);
+            if (text === undefined || file?.plain === false) return undefined;
+            const uses = this.usesOf(sheet, text);
+            if (uses.chance && uses.definitions.length > 0) return undefined;
+            if (needsArrayMark(text, this.names(sheet)) !== false) return undefined;
+            const name = `${sheet}!${text}`;
+            if (parts.has(name)) return parts.get(name);
+            asked.set(name, { sheet, text });
+            again.set(key, formula);
+            return { kind: "empty" };
+          },
+        );
+        const result = facts.value(sheet, at);
+        const holds = (text: string) => cells.values({ text, operator: false, calls: [] })[0];
+        if (
+          differsFromExcel(formula, result, cells) ||
+          namesDiffer(this.usesOf(sheet, formula)) ||
+          (file?.plain !== false && needsArrayMark(formula, this.names(sheet), holds) !== false)
+        )
+          found.add(key);
+        if (again.has(key)) found.delete(key);
+      }
+      this.workOutParts(asked, parts);
+      left = again;
     }
     return found;
+  }
+
+  /** Has the engine work these out in the last cells of the sheet, which hardly anything uses, and takes them back. */
+  private workOutParts(
+    asked: ReadonlyMap<string, FormulaPartAt>,
+    parts: Map<string, CellValue | undefined>,
+  ): void {
+    const perColumn = 10_000;
+    const used = new Map<number, CellBox>();
+    const places = [...asked].flatMap(([name, { sheet, text }], index) => {
+      const at = {
+        row: lastRow - 1 - (index % perColumn),
+        col: lastCol - 1 - 2 * Math.floor(index / perColumn),
+      };
+      const usesItself = this.usesOf(sheet, text).cells.some(({ box }) => inBox(at, box));
+      const filled = used.get(sheet) ?? this.usedBox(sheet);
+      if (filled) used.set(sheet, filled);
+      if (!usesItself && !(filled && inBox(at, filled))) return [{ name, sheet, text, at }];
+      parts.set(name, undefined);
+      return [];
+    });
+    const work = (some: typeof places): void => {
+      const { undoDepth } = this.workbook.historyState();
+      try {
+        this.apply(
+          some.map(({ sheet, at, text }) => ({
+            type: "setCell",
+            sheet,
+            at,
+            cell: { value: { kind: "empty" }, formula: text },
+          })),
+        );
+        for (const sheet of new Set(some.map((one) => one.sheet))) {
+          const here = some.filter((one) => one.sheet === sheet);
+          const results = engineResults(
+            this.workbook,
+            sheet,
+            here.map(({ at }) => at),
+          );
+          for (const { name, at } of here) parts.set(name, results.get(pointKey(at)));
+        }
+      } catch {
+        // One the engine cannot read stops them all.
+        for (const { name } of some) parts.set(name, undefined);
+        if (some.length > 1) again = some;
+      } finally {
+        if (this.workbook.historyState().undoDepth > undoDepth) this.workbook.undo();
+      }
+    };
+    let again: typeof places = [];
+    if (places.length > 0) work(places);
+    for (const one of again) work([one]);
   }
 
   private expected(): Map<number, Map<string, Written>> {

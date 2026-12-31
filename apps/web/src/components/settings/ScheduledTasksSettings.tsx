@@ -1778,13 +1778,15 @@ function ScheduledTaskEditorForm({
       reviewedTask: session.reviewedTask,
     });
   }
-  // Pinned first. The chosen project stays listed after it is archived.
-  const projects = scopedProjects
+  // Pinned first. The chosen project stays listed after it is archived or leaves the Settings scope.
+  const projects = allProjects
     .filter(
       (project) =>
-        project.archivedAt == null ||
-        project.id === draft.projectId ||
-        project.id === session.task?.projectId,
+        project.environmentId === environmentId &&
+        ((project.archivedAt == null &&
+          matchesScheduledTaskScope(scope, environmentId, project.id)) ||
+          project.id === draft.projectId ||
+          project.id === session.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   // SCIENT-FORK:START — the account the task runs as, which Accounts keeps.

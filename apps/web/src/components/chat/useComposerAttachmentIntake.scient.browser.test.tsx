@@ -107,6 +107,7 @@ async function renderIntake(target: ComposerThreadTarget, overrides: Partial<Har
     <Harness
       input={{
         environmentId,
+        isPasteAsTextShortcutTaken: () => false,
         activeThreadId: threadId,
         activePendingProgress: null,
         activePendingIsResponding: false,

@@ -132,6 +132,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
+    socketOpened: Effect.void,
     closed: Effect.never,
   };
   return EnvironmentSupervisor.EnvironmentSupervisor.of({

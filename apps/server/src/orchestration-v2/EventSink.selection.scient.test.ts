@@ -50,13 +50,23 @@ it.effect.each([
           providerThreadUpdatedEvent("selected", selected),
         ],
       });
-      yield* sink.write({
+      const later = DateTime.add(now, { seconds: 1 });
+      const stored = yield* sink.write({
         keepNewerRunSelected: true,
         events: [
-          providerThreadUpdatedEvent("report", { ...reporting, pendingBackgroundTasks: [] }),
+          providerThreadUpdatedEvent("report", {
+            ...reporting,
+            updatedAt: later,
+            pendingBackgroundTasks: [],
+          }),
         ],
       });
-      const { thread } = yield* (yield* ProjectionStoreV2).getThreadProjection(threadId);
+      assert.lengthOf(stored, 1);
+      const { thread, providerThreads } = yield* (yield* ProjectionStoreV2).getThreadProjection(
+        threadId,
+      );
+      assert.deepEqual(providerThreads.find((row) => row.id === reporting.id)?.updatedAt, later);
+      assert.deepEqual(thread.updatedAt, kept ? now : later);
       assert.equal(thread.activeProviderThreadId, kept ? selected.id : reporting.id);
     }).pipe(Effect.provide(Layer.fresh(makePersistenceLayers().layerAll))),
 );

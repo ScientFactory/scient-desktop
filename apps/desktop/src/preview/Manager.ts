@@ -591,10 +591,9 @@ export const isPreviewEditingShortcut = (
   // logical value when it is Latin (important for remapped layouts), then use
   // `code` as the layout-independent fallback.
   const key = /^[a-z]$/.test(reportedKey) ? reportedKey : (physicalLetter ?? reportedKey);
-  // Scient exposes Cmd+Shift+V as Paste as Text, while macOS also uses
-  // Cmd+Option+Shift+V for Paste and Match Style. Both must reach the native
-  // Edit menu when the preview guest owns focus.
-  if (key === "v" && input.shift) return isMac || !input.alt;
+  // Option changes the DOM key for macOS Paste and Match Style (for example, to ◊).
+  if (isMac && input.alt && input.shift && input.code === "KeyV") return true;
+  if (key === "v" && input.shift) return !input.alt || isMac;
   if (input.alt) return false;
   if (key === "z") return !input.shift || platform !== "win32";
   if (input.shift) return false;

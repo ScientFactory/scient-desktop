@@ -45,6 +45,7 @@ vi.mock("../../state/presentation", async () => {
         Atom.make(
           environmentId === ENVIRONMENT
             ? {
+                connection: { phase: "connected" },
                 entry: { target: { label: environmentId } },
                 serverConfig: {
                   environment: {
