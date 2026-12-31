@@ -412,7 +412,7 @@ describe("assembled updater integration regressions", () => {
           }
           assert.equal(preventedWithoutAuth, true);
 
-          // 2) Real authorizedUpdaterQuit releases lock, emits before-quit-for-update, and quits cleanly.
+          // 2) The update quit event releases the lock and allows the following quit.
           yield* authorizedUpdaterQuit(electronApp);
 
           let preventedAfterAuth = false;

@@ -247,6 +247,7 @@ export const make = Effect.gen(function* () {
         logDir: environment.logDir,
         sessionPath: preReadySessionPath,
         session: updatedSession,
+        ownerWasShowingProgress: preReadyDecision.session.visibleProgress,
       });
       yield* electronApp.exit(0);
       return yield* Effect.interrupt;

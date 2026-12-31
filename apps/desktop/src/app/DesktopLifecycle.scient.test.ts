@@ -215,6 +215,41 @@ describe("Scient DesktopLifecycle background running", () => {
     },
   );
 
+  it.effect("keeps the Windows profile lock until the native updater commits to quit", () => {
+    const { layer } = makeHarness({ platform: "win32" });
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+    let released = 0;
+    const app = layerElectronApp(
+      listeners,
+      undefined,
+      undefined,
+      undefined,
+      Effect.sync(() => {
+        released += 1;
+      }),
+    );
+    return Effect.gen(function* () {
+      const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+      yield* lifecycle.register(Effect.succeed(true));
+      assert.equal(released, 0);
+      listeners.get("before-quit-for-update")?.();
+      assert.equal(released, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          DesktopLifecycle.layer,
+          DesktopShutdown.layer,
+          layerBackgroundDefault("win32"),
+          app,
+          layerElectronTheme,
+          layerDesktopWindow(),
+        ),
+      ),
+    );
+  });
+
   const closeLastWindow = Effect.fn("test.closeLastWindow")(function* (
     platform: NodeJS.Platform,
     keepRunningInBackground: boolean | null,

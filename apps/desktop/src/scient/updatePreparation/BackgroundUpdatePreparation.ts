@@ -123,10 +123,7 @@ export class BackgroundUpdatePreparation extends Context.Service<
 // The ordinary quit guard vetoes an active install. Only the updater can authorize
 // this exit, after a native helper has accepted the handoff.
 export const authorizedUpdaterQuit = (app: ElectronApp.ElectronApp["Service"]) =>
-  (app.releaseSingleInstanceLock ?? Effect.void).pipe(
-    Effect.andThen(app.emitBeforeQuitForUpdate ?? Effect.void),
-    Effect.andThen(app.quit),
-  );
+  (app.emitBeforeQuitForUpdate ?? Effect.void).pipe(Effect.andThen(app.quit));
 
 export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePreparation.make")(
   function* (overrides?: BackgroundUpdatePreparationOverrides) {
@@ -196,9 +193,9 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
             logDir: environment.logDir,
             sessionPath: defaultSessionPath,
             session,
+            ownerWasShowingProgress: false,
           });
         }
-        runFork((electronApp.releaseSingleInstanceLock ?? Effect.void).pipe(Effect.ignore));
       });
     }
 

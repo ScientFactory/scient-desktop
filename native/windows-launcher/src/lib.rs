@@ -697,6 +697,10 @@ fn lock_session(path: &Path) -> Option<SessionLock> {
                 }
                 thread::sleep(Duration::from_millis(12));
             }
+            // Windows can briefly deny creation while a previous lock is being removed.
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                thread::sleep(Duration::from_millis(12));
+            }
             Err(_) => return None,
         }
     }
@@ -738,16 +742,19 @@ pub fn update_session_stage_atomic(
     patch_stage_locked(session_path, stage, now, error_message);
 }
 
+/// Return false only for a late reopen request. Cleanup is best effort and never grants
+/// permission to launch. On lock contention we can still read the last atomic snapshot.
 pub fn finish_silent_install(path: &Path) -> bool {
-    let Some(_lock) = lock_session(path) else {
-        return false;
-    };
+    let lock = lock_session(path);
     if read_session_snapshot(path)
         .is_some_and(|s| s.reopen_after_install || s.explicit_reopen_requested)
     {
         return false;
     }
-    fs::remove_file(path).is_ok()
+    if lock.is_some() {
+        let _ = fs::remove_file(path);
+    }
+    true
 }
 
 /// NSIS writes the pointer after copying the complete payload. Never use the
@@ -941,6 +948,29 @@ mod tests {
         assert!(activate_staged_release(&dir, "0.6.99", 100).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn silent_quit_does_not_treat_cleanup_errors_as_reopen_requests() {
+        let root = temp_dir("quit-lock");
+        let path = root.join("session.json");
+        fs::write(&path, r#"{"reopenAfterInstall":false}"#).unwrap();
+        let lock = lock_session(&path).unwrap();
+        assert!(finish_silent_install(&path));
+        assert!(path.exists());
+        fs::write(
+            &path,
+            r#"{"reopenAfterInstall":false,"explicitReopenRequested":true}"#,
+        )
+        .unwrap();
+        assert!(!finish_silent_install(&path));
+        drop(lock);
+        assert!(!finish_silent_install(&path));
+        fs::write(&path, r#"{"reopenAfterInstall":false}"#).unwrap();
+        assert!(finish_silent_install(&path));
+        assert!(!path.exists());
+        assert!(finish_silent_install(&root));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

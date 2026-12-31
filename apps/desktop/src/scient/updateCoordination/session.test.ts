@@ -12,6 +12,7 @@ import {
   extendSessionForSleep,
   readUpdateInstallSessionSync,
   removeUpdateInstallSessionSync,
+  shouldStartProgressHelper,
   transitionSessionStage,
   writeUpdateInstallSessionSync,
   type UpdateInstallSession,
@@ -106,6 +107,20 @@ describe("updateCoordination session state machine", () => {
       isPidAlive: (pid) => pid === 5353,
     });
     expect(newLaunch.kind).toBe("active-new-version");
+  });
+
+  it("keeps a single progress owner on repeated launches and replaces a crashed helper", () => {
+    const session = makeSession();
+    const ownerAlive = (pid: number | undefined) => pid === session.ownerPid;
+    expect(shouldStartProgressHelper(session, true, ownerAlive)).toBe(false);
+    expect(shouldStartProgressHelper(session, false, ownerAlive)).toBe(true);
+    expect(shouldStartProgressHelper(session, true, () => false)).toBe(true);
+    expect(shouldStartProgressHelper(session, false, (pid) => pid === session.helperPid)).toBe(
+      false,
+    );
+    expect(
+      shouldStartProgressHelper({ ...session, progressHelperPid: 19 }, false, (pid) => pid === 19),
+    ).toBe(false);
   });
 
   it("expires a dead fallback installer even when progress is still visible", () => {

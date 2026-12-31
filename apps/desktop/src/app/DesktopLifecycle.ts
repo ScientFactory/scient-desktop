@@ -398,6 +398,12 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
       quit.phase = "allowed";
+      // SCIENT-FORK:START — native handoff has succeeded. Until this event the installer
+      // can still fail synchronously and the running app must keep its profile lock.
+      if (environment.platform === "darwin" || environment.platform === "win32") {
+        Effect.runSyncWith(context)(electronApp.releaseSingleInstanceLock ?? Effect.void);
+      }
+      // SCIENT-FORK:END
       // The updater's quit closes the windows too and waits for them. destroyAll
       // ends that wait when a page does not answer.
       void runEffect(

@@ -90,6 +90,18 @@ export function sessionFilePath(baseDir: string): string {
   return NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_SESSION_FILE);
 }
 
+/** A second launch may reveal a silent update, but must not duplicate an existing window.
+ * The owner itself can still hand progress off just before it exits.
+ */
+export function shouldStartProgressHelper(
+  session: UpdateInstallSession,
+  ownerWasShowingProgress: boolean,
+  isAlive: (pid: number | undefined) => boolean = isProcessAlive,
+): boolean {
+  if (isAlive(session.helperPid) || isAlive(session.progressHelperPid)) return false;
+  return !ownerWasShowingProgress || !isAlive(session.ownerPid);
+}
+
 export function isProcessAlive(pid: number | undefined): boolean {
   if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return false;
   try {

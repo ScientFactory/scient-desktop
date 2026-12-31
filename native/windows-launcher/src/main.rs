@@ -897,11 +897,16 @@ fn monitor_pending_health(
     ui: &mut Option<win_native::NativeProgressWindow>,
 ) -> bool {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(20) {
+    // Keep feedback on slower disks without extending the early-crash rollback window.
+    let rollback_window = Duration::from_secs(20);
+    let progress_window = Duration::from_secs(120);
+    while started.elapsed() < rollback_window
+        || (ui.is_some() && started.elapsed() < progress_window)
+    {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let code = status.code().unwrap_or(1);
-                if code != 0 {
+                if code != 0 && started.elapsed() < rollback_window {
                     let guard = state_dir.and_then(read_migration_guard);
                     if let Some(sp) = session_path {
                         update_session_stage_atomic(
@@ -923,9 +928,9 @@ fn monitor_pending_health(
                         );
                         relaunch_intact_previous(install_dir, relaunch_args);
                     }
-                    return false;
                 }
-                return true;
+                // A later failure still needs a failing exit status, even after rollback expires.
+                return code == 0;
             }
             Ok(None) => {
                 // Stop monitoring as soon as the app clears pendingHealthVersion or completes session.
@@ -970,7 +975,12 @@ fn run_show_progress(install_dir: Option<PathBuf>, args: &[String]) -> ExitCode 
         let Some(snap) = read_session_snapshot(&session_path) else {
             break;
         };
-        if snap.stage == "usable" || snap.new_app_pid.is_some() || snap.helper_pid.is_some() {
+        if snap.stage == "usable"
+            || snap.new_app_pid.is_some()
+            || snap
+                .helper_pid
+                .is_some_and(|pid| !win_native::wait_for_pid_exit_step(pid, 0))
+        {
             break;
         }
         if snap.progress_helper_pid.is_some_and(|pid| {

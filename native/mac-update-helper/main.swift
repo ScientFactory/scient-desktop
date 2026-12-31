@@ -903,7 +903,7 @@ case "progress":
                 break
             }
             // Electron owns progress from adoption. A display helper is never the installer.
-            if session.stage == "usable" || session.newAppPid != nil || session.helperPid != nil {
+            if session.stage == "usable" || session.newAppPid != nil || session.helperPid.map(isProcessAlive) == true {
                 break
             }
             if let owner = session.progressHelperPid, owner != getpid(), isProcessAlive(owner) { break }
@@ -1110,7 +1110,7 @@ case "apply":
         }
 
         // Wait until the new app claims the session (or exits) so native progress handoff is seamless.
-        let handoffDeadline = Date().addingTimeInterval(20.0)
+        let handoffDeadline = Date().addingTimeInterval(120.0)
         while Date() < handoffDeadline {
             if let latest = readSession(sessionPath) {
                 if latest.newAppPid != nil || latest.stage == "starting-backend" || latest.stage == "restoring-workspace" || latest.stage == "usable" {

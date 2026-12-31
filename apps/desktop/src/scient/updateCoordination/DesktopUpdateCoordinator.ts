@@ -44,6 +44,7 @@ import {
   readUpdateInstallSessionSync,
   removeUpdateInstallSessionSync,
   sessionFilePath,
+  shouldStartProgressHelper,
   transitionSessionStage,
   writeUpdateInstallSessionSync,
   type PendingUpdateActivation,
@@ -111,9 +112,10 @@ export function ensureDetachedNativeProgress(input: {
   readonly logDir: string;
   readonly sessionPath: string;
   readonly session: UpdateInstallSession;
+  readonly ownerWasShowingProgress: boolean;
 }): number | undefined {
   if (!input.isPackaged) return undefined;
-  if (isProcessAlive(input.session.helperPid) || isProcessAlive(input.session.progressHelperPid)) {
+  if (!shouldStartProgressHelper(input.session, input.ownerWasShowingProgress)) {
     return undefined;
   }
   let pid: number | undefined;
@@ -655,6 +657,7 @@ const make = Effect.gen(function* () {
             logDir: environment.logDir,
             sessionPath: path,
             session: effective,
+            ownerWasShowingProgress: decision.session.visibleProgress,
           });
           yield* logInfo("explicit launch intercepted during active update install; handing off", {
             attemptId: effective.attemptId,
