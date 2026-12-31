@@ -669,7 +669,6 @@
   "src/scient/visualizations/vegaLiteRuntime.test.ts",
   "src/scient/visualizations/vegaLiteSpec.test.ts",
   "src/scient/voice/catalogDictation.test.ts",
-  "src/scient/voice/chatGptDictation.test.ts",
   "src/scient/voice/useScientVoiceController.test.ts",
   "src/scient/voice/useVoiceRecorder.test.ts",
   "src/scient/voice/voiceComposerInsert.test.ts",
