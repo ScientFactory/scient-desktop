@@ -97,7 +97,7 @@ export interface KernelBridgeHost {
 
 /**
  * Allow cold interpreter/disk startup but bound silence so an arbitrary configured interpreter
- * cannot hold discovery forever.
+ * cannot hold a start forever. This bounds one try; a silent interpreter gets two.
  */
 const PROBE_TIMEOUT = Duration.seconds(20);
 
@@ -183,100 +183,122 @@ export const makeSpawnProbe = Effect.fn("PythonComputeRuntime.makeSpawnProbe")(f
   const runCounter = yield* Ref.make(0);
   const timeout = options.timeout ?? PROBE_TIMEOUT;
 
-  return (executable: string, acquireUsage?: Effect.Effect<() => void, ComputeRuntimeError>) =>
-    Effect.gen(function* () {
-      const count = yield* Ref.updateAndGet(runCounter, (value) => value + 1);
-      const start = processes
-        .start({
-          runId: ExecutionRunId.make(`scient-compute-probe-${String(count)}`),
-          executable,
-          args: PROBE_ARGS,
-          cwd: options.cwd,
-          environment: options.environment,
-          extendEnv: false,
-        })
-        .pipe(
-          Effect.mapError((cause) =>
-            probeError(spawnProblem(cause), `Unable to run ${executable}.`, cause),
-          ),
-        );
-      const handle = yield* acquireUsage === undefined
-        ? start
-        : Effect.uninterruptible(
-            Effect.gen(function* () {
-              const release = yield* acquireUsage;
-              const handle = yield* start.pipe(Effect.onError(() => Effect.sync(release)));
-              // Scope closure is not proof that the process tree stopped. Keep
-              // its generation reserved if cleanup fails, even on cancellation.
-              yield* Effect.addFinalizer(() =>
-                handle.cancel.pipe(
-                  Effect.andThen(Effect.sync(release)),
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning(
-                      "Python probe cleanup failed; its managed environment remains protected",
-                      { cause },
-                    ),
+  /** What one start printed, or none when it stayed silent and was stopped. */
+  const attempt = Effect.fn("PythonComputeRuntime.probeAttempt")(function* (
+    executable: string,
+    acquireUsage: Effect.Effect<() => void, ComputeRuntimeError> | undefined,
+  ) {
+    const count = yield* Ref.updateAndGet(runCounter, (value) => value + 1);
+    const start = processes
+      .start({
+        runId: ExecutionRunId.make(`scient-compute-probe-${String(count)}`),
+        executable,
+        args: PROBE_ARGS,
+        cwd: options.cwd,
+        environment: options.environment,
+        extendEnv: false,
+      })
+      .pipe(
+        Effect.mapError((cause) =>
+          probeError(spawnProblem(cause), `Unable to run ${executable}.`, cause),
+        ),
+      );
+    const handle = yield* acquireUsage === undefined
+      ? start
+      : Effect.uninterruptible(
+          Effect.gen(function* () {
+            const release = yield* acquireUsage;
+            const handle = yield* start.pipe(Effect.onError(() => Effect.sync(release)));
+            // Scope closure is not proof that the process tree stopped. Keep
+            // its generation reserved if cleanup fails, even on cancellation.
+            yield* Effect.addFinalizer(() =>
+              handle.cancel.pipe(
+                Effect.andThen(Effect.sync(release)),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "Python probe cleanup failed; its managed environment remains protected",
+                    { cause },
                   ),
                 ),
-              );
-              return handle;
+              ),
+            );
+            return handle;
+          }),
+        );
+    // Drained on its own fiber, so an interpreter that writes more than a
+    // pipe holds cannot block on a reader that is waiting for it to exit.
+    const stdoutRef = yield* Ref.make("");
+    const stdoutBytesRef = yield* Ref.make(0);
+    const outputExceeded = yield* Deferred.make<void>();
+    const drain = yield* handle.output.pipe(
+      Stream.runForEach((chunk) =>
+        chunk.stream !== "stdout"
+          ? Effect.void
+          : Effect.gen(function* () {
+              const bytes = Buffer.byteLength(chunk.text, "utf8");
+              const total = yield* Ref.updateAndGet(stdoutBytesRef, (current) => current + bytes);
+              if (total > MAXIMUM_PROBE_STDOUT_BYTES) {
+                yield* Deferred.succeed(outputExceeded, undefined);
+                return;
+              }
+              yield* Ref.update(stdoutRef, (text) => text + chunk.text);
             }),
-          );
-      // Drained on its own fiber, so an interpreter that writes more than a
-      // pipe holds cannot block on a reader that is waiting for it to exit.
-      const stdoutRef = yield* Ref.make("");
-      const stdoutBytesRef = yield* Ref.make(0);
-      const outputExceeded = yield* Deferred.make<void>();
-      const drain = yield* handle.output.pipe(
-        Stream.runForEach((chunk) =>
-          chunk.stream !== "stdout"
-            ? Effect.void
-            : Effect.gen(function* () {
-                const bytes = Buffer.byteLength(chunk.text, "utf8");
-                const total = yield* Ref.updateAndGet(stdoutBytesRef, (current) => current + bytes);
-                if (total > MAXIMUM_PROBE_STDOUT_BYTES) {
-                  yield* Deferred.succeed(outputExceeded, undefined);
-                  return;
-                }
-                yield* Ref.update(stdoutRef, (text) => text + chunk.text);
-              }),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.logDebug("compute probe output ended early", { cause }),
-        ),
-        Effect.forkScoped,
-      );
-      const exitCode = yield* Effect.raceFirst(
-        handle.exitCode.pipe(
-          Effect.mapError((cause) => runtimeError(`Unable to wait for ${executable}.`, cause)),
-          Effect.timeoutOption(timeout),
-        ),
-        Deferred.await(outputExceeded).pipe(Effect.as(Option.none<number>())),
-      );
-      // A silent interpreter is killed as a tree: the probe is isolated, but
-      // nothing stops it from having started something of its own.
-      if (Option.isNone(exitCode)) yield* handle.cancel.pipe(Effect.ignoreCause());
-      yield* Fiber.join(drain).pipe(Effect.timeoutOption(PROBE_DRAIN_GRACE), Effect.ignoreCause());
-      if (Option.isNone(exitCode)) {
-        if ((yield* Ref.get(stdoutBytesRef)) > MAXIMUM_PROBE_STDOUT_BYTES) {
-          return yield* probeError(
-            "probe-output",
-            `${executable} exceeded the ${String(MAXIMUM_PROBE_STDOUT_BYTES)}-byte probe output limit.`,
-          );
-        }
+      ),
+      Effect.catchCause((cause) => Effect.logDebug("compute probe output ended early", { cause })),
+      Effect.forkScoped,
+    );
+    const exitCode = yield* Effect.raceFirst(
+      handle.exitCode.pipe(
+        Effect.mapError((cause) => runtimeError(`Unable to wait for ${executable}.`, cause)),
+        Effect.timeoutOption(timeout),
+      ),
+      Deferred.await(outputExceeded).pipe(Effect.as(Option.none<number>())),
+    );
+    // A silent interpreter is killed as a tree: the probe is isolated, but
+    // nothing stops it from having started something of its own.
+    const stopped =
+      Option.isSome(exitCode) ||
+      (yield* handle.cancel.pipe(
+        Effect.as(true),
+        Effect.catchCause(() => Effect.succeed(false)),
+      ));
+    yield* Fiber.join(drain).pipe(Effect.timeoutOption(PROBE_DRAIN_GRACE), Effect.ignoreCause());
+    if (Option.isNone(exitCode)) {
+      if ((yield* Ref.get(stdoutBytesRef)) > MAXIMUM_PROBE_STDOUT_BYTES) {
         return yield* probeError(
-          "probe-timeout",
-          `${executable} did not answer the probe in ${Duration.format(timeout)}.`,
+          "probe-output",
+          `${executable} exceeded the ${String(MAXIMUM_PROBE_STDOUT_BYTES)}-byte probe output limit.`,
         );
       }
-      if (exitCode.value !== 0) {
-        return yield* probeError(
-          "probe-exit",
-          `${executable} exited with code ${String(exitCode.value)}.`,
-        );
-      }
-      return yield* Ref.get(stdoutRef);
-    }).pipe(Effect.scoped);
+      if (stopped) return Option.none<string>();
+      return yield* probeError(
+        "probe-timeout",
+        `${executable} did not answer the probe in ${Duration.format(timeout)} and could not be stopped.`,
+      );
+    }
+    if (exitCode.value !== 0) {
+      return yield* probeError(
+        "probe-exit",
+        `${executable} exited with code ${String(exitCode.value)}.`,
+      );
+    }
+    return Option.some(yield* Ref.get(stdoutRef));
+  }, Effect.scoped);
+
+  // A busy computer can stall one start of a Python that works, so silence gets a second try once
+  // the first process tree is stopped. Any answer, even a failing one, is final.
+  return Effect.fn("PythonComputeRuntime.probe")(function* (
+    executable: string,
+    acquireUsage?: Effect.Effect<() => void, ComputeRuntimeError>,
+  ) {
+    const first = yield* attempt(executable, acquireUsage);
+    const answer = Option.isSome(first) ? first : yield* attempt(executable, acquireUsage);
+    if (Option.isSome(answer)) return answer.value;
+    return yield* probeError(
+      "probe-timeout",
+      `${executable} did not answer the probe in ${Duration.format(timeout)}, on two tries.`,
+    );
+  });
 });
 
 /**
