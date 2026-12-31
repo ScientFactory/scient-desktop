@@ -1,6 +1,6 @@
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowRightIcon, RefreshCwIcon, XIcon } from "lucide-react";
+import { ArrowRightIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -328,7 +328,6 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
             size="compact-sm"
             variant="default"
           >
-            <RefreshCwIcon aria-hidden />
             <span>
               <T>Restart to update</T>
             </span>

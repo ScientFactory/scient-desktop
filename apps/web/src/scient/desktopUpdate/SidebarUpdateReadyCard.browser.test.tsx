@@ -96,9 +96,11 @@ function createDesktopBridgeFixture(initialState: DesktopUpdateState) {
 
 function checkCardLayout(card: HTMLElement) {
   const bounds = card.getBoundingClientRect();
-  const restart = Array.from(card.querySelectorAll("button"))
-    .find((button) => button.textContent?.includes("Restart to update"))!
-    .getBoundingClientRect();
+  const restartButton = Array.from(card.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes("Restart to update"),
+  )!;
+  expect(restartButton.querySelector("svg")).toBeNull();
+  const restart = restartButton.getBoundingClientRect();
   const version = card.querySelector("bdi")!.getBoundingClientRect();
   expect(Math.abs((restart.left + restart.right - bounds.left - bounds.right) / 2)).toBeLessThan(1);
   expect(version.top).toBeGreaterThanOrEqual(restart.bottom);
