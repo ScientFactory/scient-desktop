@@ -44,7 +44,8 @@ it.effect(
       yield* fs.symlink(outside, path.join(projectSkills, "team"));
       yield* fs.symlink(outside, path.join(home, "skills", "personal"));
       const nested = path.join(home, "skills", "nested");
-      yield* fs.makeDirectory(nested);
+      yield* fs.makeDirectory(path.join(nested, "tools"), { recursive: true });
+      yield* fs.writeFileString(path.join(nested, "tools", "SKILL.md"), "# Nested");
       yield* fs.symlink(outside, path.join(nested, "escape"));
       yield* fs.symlink(path.join(home, "skills"), path.join(home, "skills", "cycle"));
       const plugin = path.join(home, "plugins", "cache", "shop", "writing", "1");
@@ -64,7 +65,7 @@ it.effect(
       const discovered = yield* discoverClaudeSkills({ homePath: home }, project, {});
       assert.deepEqual(
         discovered.map((skill) => skill.name),
-        ["anthropic-skills:docs", "personal", "team", "writing:review"],
+        ["anthropic-skills:docs", "personal", "team", "tools", "writing:review"],
       );
       const skills = mergeClaudeReportedSkills(discovered, [
         { name: "anthropic-skills:docs" },

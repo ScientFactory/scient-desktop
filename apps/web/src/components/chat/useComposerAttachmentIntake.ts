@@ -95,6 +95,8 @@ export interface LocalFilePathFallbackEntry {
 export function useComposerAttachmentIntake(input: {
   // SCIENT-FORK: the other questions of a request share its attachment limits.
   readonly environmentId: ChatComposerProps["environmentId"];
+  /** Another command has the Paste as Text keys, so the large-paste toast must not suggest them. */
+  readonly isPasteAsTextShortcutTaken: () => boolean;
   readonly activeThreadId: ChatComposerProps["activeThreadId"];
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly activePendingIsResponding: boolean;
@@ -159,6 +161,7 @@ export function useComposerAttachmentIntake(input: {
 }) {
   const m = useMessages();
   const {
+    isPasteAsTextShortcutTaken,
     activeThreadId,
     activePendingProgress,
     activePendingIsResponding,
@@ -452,12 +455,15 @@ export function useComposerAttachmentIntake(input: {
       insertFileReferences(storedFiles, addition.later, options?.selection);
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
+        const size = formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale());
         toastManager.add({
           type: "info",
           title: m(msg`Large paste attached as ${{ name: attached.name }}`),
-          description: m(
-            msg`${{ size: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()) }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
-          ),
+          description: isPasteAsTextShortcutTaken()
+            ? size
+            : m(
+                msg`${{ size }} · Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+              ),
           data: { hideCopyButton: true },
         });
       }

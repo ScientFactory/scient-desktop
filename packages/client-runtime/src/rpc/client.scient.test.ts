@@ -43,6 +43,7 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),
+    socketOpened: Effect.void,
     closed: Effect.never,
   };
 }

@@ -101,6 +101,7 @@ const makeInventoryHarness = Effect.fn("TestInventory.makeHarness")(function* (
     subscribeServerConfig: () => Stream.fromQueue(events),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
     closed: Effect.never,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),

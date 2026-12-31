@@ -6,6 +6,7 @@ import {
   type PreviewListInput,
   type PreviewListResult,
   type PreviewOpenInput,
+  type PreviewReportOffscreenInput,
   type PreviewReportStatusInput,
   type PreviewResizeInput,
   type PreviewAdjustInput,
@@ -21,6 +22,7 @@ import {
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
@@ -51,7 +53,9 @@ export class PreviewManager extends Context.Service<
       },
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
     readonly reportStatus: (
-      input: PreviewReportStatusInput & { readonly serverControlled?: boolean },
+      input:
+        | (PreviewReportStatusInput & { readonly serverControlled?: boolean })
+        | PreviewReportOffscreenInput,
     ) => Effect.Effect<void, PreviewError>;
     /** Records that a server tab runs headless. It stays headless until it closes. */
     readonly markHeadless: (
@@ -72,7 +76,7 @@ export class PreviewManager extends Context.Service<
         readonly reveal?: boolean;
       },
       // SCIENT-FORK:END
-    ) => Effect.Effect<void, PreviewError>;
+    ) => Effect.Effect<{ readonly offscreen: Effect.Effect<void> }, PreviewError>;
     readonly resize: (
       input: PreviewResizeInput,
     ) => Effect.Effect<PreviewSessionSnapshot, PreviewError>;
@@ -177,7 +181,23 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     return tabId;
   });
   // SCIENT-FORK:END
-  const events: Stream.Stream<PreviewEvent> = Stream.fromPubSub(eventsPubSub);
+  // One desktop cannot answer for another client that may be opening a stream.
+  let previewClients = 0;
+  const events = Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        previewClients++;
+      }),
+      () =>
+        Effect.sync(() => {
+          previewClients--;
+        }),
+    ).pipe(Effect.as(Stream.fromPubSub(eventsPubSub))),
+  );
+  const offscreenReplies = new WeakMap<
+    NonNullable<PreviewSessionSnapshot["revealRequest"]>,
+    Deferred.Deferred<void>
+  >();
   const beforeClose = new Set<
     (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>
   >();
@@ -289,6 +309,14 @@ export const make = Effect.gen(function* PreviewManagerMake() {
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.reportSessionStatus")(function* (session) {
+        if ("offscreenRevealId" in input) {
+          const request = session.revealRequest;
+          if (request?.id === input.offscreenRevealId && previewClients === 1) {
+            const reply = offscreenReplies.get(request);
+            if (reply) yield* Deferred.succeed(reply, undefined);
+          }
+          return { next: session, emit: null, result: undefined };
+        }
         if (session.runtime === "server" && !input.serverControlled)
           return yield* new PreviewControlRequiredError({ tabId: input.tabId });
         const updatedAt = yield* currentIsoTimestamp;
@@ -520,7 +548,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const requestReveal: PreviewManager["Service"]["requestReveal"] = Effect.fn(
     "PreviewManager.requestReveal",
   )(function* (input) {
-    yield* mutateExistingSession(
+    return yield* mutateExistingSession(
       input.threadId,
       input.tabId,
       Effect.fn("PreviewManager.revealSession")(function* (session) {
@@ -535,6 +563,8 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           },
           updatedAt: yield* currentIsoTimestamp,
         };
+        const reply = input.force && previewClients === 1 ? yield* Deferred.make<void>() : null;
+        if (reply) offscreenReplies.set(snapshot.revealRequest, reply);
         return {
           next: snapshot,
           emit: {
@@ -544,7 +574,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
             createdAt: snapshot.updatedAt,
             snapshot,
           },
-          result: undefined,
+          result: { offscreen: reply ? Deferred.await(reply) : Effect.never },
         };
       }),
     );

@@ -31,7 +31,8 @@ import {
   type SetStateAction,
 } from "react";
 
-import { isScopedSelectAllEvent } from "~/components/files/fileSurfaceChrome";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
+import { isScopedSelectAllEvent } from "~/lib/selectAll";
 import type { MessageResolver } from "~/i18n/messages";
 import { DropdownMenuItem, DropdownMenuSeparator } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
@@ -616,6 +617,7 @@ function LoadedScientPdfReader(props: {
     reader.presentationCurrent &&
     reader.presentation?.revisionId === requestedRevisionId &&
     reader.presentation.sourceUrl === props.sourceAsset.url;
+  const thumbnailPixelRatio = Math.min(2, useOwnerPixelRatio());
   const thumbnailPages = Array.from({ length: state.pageCount }, (_, index) => index + 1);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prepares the edit session's page selection once the document is ready
   useEffect(() => {
@@ -956,6 +958,7 @@ function LoadedScientPdfReader(props: {
                     const selected = edit.frame.selection.includes(pageId ?? "");
                     return (
                       <PdfThumbnail
+                        pixelRatio={thumbnailPixelRatio}
                         pageNumber={pageNumber}
                         active={state.page === pageNumber}
                         runtime={reader.runtimeRef.current!}

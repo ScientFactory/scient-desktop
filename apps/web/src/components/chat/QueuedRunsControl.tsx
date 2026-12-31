@@ -1,5 +1,5 @@
 import { toastManager } from "../ui/toast";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -39,7 +39,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
+import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -143,7 +143,15 @@ export function QueuedRunsControl({
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
-  const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const threadKey = scopedThreadKey(props);
+  const pendingRef = useRef(new Map<string, RunId>());
+  const [pending, setPending] = useState<ReadonlyMap<string, RunId>>(() => new Map());
+  const busyRunId = pending.get(threadKey) ?? null;
+  const setBusyRunId = (runId: RunId | null) => {
+    if (runId === null) pendingRef.current.delete(threadKey);
+    else pendingRef.current.set(threadKey, runId);
+    setPending(new Map(pendingRef.current));
+  };
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
@@ -167,7 +175,9 @@ export function QueuedRunsControl({
     projection,
     workflow,
     error: props.error,
+    threadKey,
     setBusyRunId,
+    isBusy: () => pendingRef.current.has(threadKey),
   });
   // SCIENT-FORK:END queue-scient-parts
   const queuedImageUrlById = new Map(
@@ -261,8 +271,7 @@ export function QueuedRunsControl({
       ) {
         return true;
       }
-      // SCIENT-FORK: one queue command at a time (useScientQueueParts).
-      if (!repeat && !scient.isBusy()) void sendQueuedMessage(next.run.id);
+      if (!repeat) void sendQueuedMessage(next.run.id);
       return true;
     },
     // Leave the key to caret navigation while editing.

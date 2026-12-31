@@ -9,6 +9,7 @@ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -24,7 +25,7 @@ import {
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
-import type { PiAdapterOptions, PiAdapterDriverEnv } from "./adapter.ts";
+import type { PiAdapterOptions, PiAdapterDriverEnv, PiExtensionFreeModels } from "./adapter.ts";
 import { PiProviderCapabilities } from "./capabilities.ts";
 import { makePiRpcClient } from "./rpcClient.ts";
 import type { makePiRpcConnection } from "./rpc.ts";
@@ -223,6 +224,10 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
           Effect.provideService(Path.Path, path),
         ),
       );
+      const extensionFreeModels = yield* Ref.make<PiExtensionFreeModels>({
+        listed: undefined,
+        rejected: new Set(),
+      });
       const orchestrationAdapter = yield* makeLazyProviderAdapter({
         instanceId: input.instanceId,
         driver: DRIVER_KIND,
@@ -237,6 +242,7 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
           return yield* makePiAdapter({
             instanceId: input.instanceId,
             settings: effectiveConfig,
+            extensionFreeModels,
             environment: effectiveEnvironment,
             ...(runtime.makeConnection === undefined
               ? {}
@@ -275,6 +281,7 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
               probeCwd,
               makeRpcClient,
               host.compatibility,
+              (listed) => Ref.set(extensionFreeModels, { listed, rejected: new Set<string>() }),
             ),
           ),
           Effect.map(stampSnapshot),

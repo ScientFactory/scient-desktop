@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { themeRelativeLuminance } from "@t3tools/shared/themeColors";
+import { useOwnerPixelRatio } from "~/lib/pixelRatio";
 import { randomUUID } from "~/lib/utils";
 import {
   ReaderButton,
@@ -310,6 +311,7 @@ function Editor({
   const [past, setPast] = useState<Point[]>([]),
     [future, setFuture] = useState<Point[]>([]);
   const [view, setView] = useState<View>();
+  const pixelRatio = useOwnerPixelRatio();
   const [layout, setLayout] = useState<{
     slide: View["opened"]["slides"][number];
     boxes: ReadonlyMap<number, TextLayout>;
@@ -452,7 +454,7 @@ function Editor({
         if (!controller.signal.aborted) setLayout({ slide, boxes: new Map() });
       });
     void view.opened
-      .paint(page, target, 1, controller.signal)
+      .paint(page, target, 1, pixelRatio, controller.signal)
       .then(() => {
         if (!controller.signal.aborted) {
           setPainted(slide);
@@ -469,7 +471,7 @@ function Editor({
         }
       });
     return () => controller.abort();
-  }, [view, slide, page, analytics]);
+  }, [view, slide, page, pixelRatio, analytics]);
   const isReady = slide !== undefined && painted === slide;
   const [isOpened, setIsOpened] = useState(false);
   if (isReady && !isOpened) setIsOpened(true);

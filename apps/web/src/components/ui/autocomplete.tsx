@@ -6,6 +6,7 @@ import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
 // SCIENT-FORK: a popup opened from an English surface keeps its language and direction.
 import { usePortalInterfaceProps } from "~/scient/bidi/EnglishInterfaceScope";
+import { preventBaseUIModifiedNavKey } from "./combobox";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
 
@@ -21,6 +22,7 @@ const Autocomplete = ((props: AutocompletePrimitive.Root.Props<unknown>) => {
 
 function AutocompleteInput({
   className,
+  onKeyDown,
   showTrigger = false,
   showClear = false,
   startAddon,
@@ -58,6 +60,10 @@ function AutocompleteInput({
           className,
         )}
         data-slot="autocomplete-input"
+        onKeyDown={(event) => {
+          onKeyDown?.(event);
+          preventBaseUIModifiedNavKey(event);
+        }}
         render={<Input nativeInput size={sizeValue} />}
         {...props}
       />

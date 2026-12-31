@@ -12,6 +12,8 @@ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/serve
 import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
 // SCIENT-FORK:END
 
+import { openQuestionsOpening } from "../peer/remoteQuestion.ts";
+
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
     ? `Delegated task finished. Read the result with task_status ${JSON.stringify({ taskId: taskIds[0] })}`
@@ -58,7 +60,12 @@ export function withMessageReferences<Message extends PromptMessage>(
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
-    return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
+    return {
+      ...message,
+      text:
+        openQuestionsOpening(message.text) +
+        delegatedCompletionText(message.delegatedCompletion.taskIds),
+    };
   }
   if (!isThreadMessage(message, opensThread)) return message;
   const text = threadMessageReference(message);
