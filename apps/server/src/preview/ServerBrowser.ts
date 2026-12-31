@@ -3359,8 +3359,6 @@ const make = Effect.gen(function* () {
   // Any agent of the thread may act in the tab, so any is told.
   const intervention = (tab: ServerTab) => {
     const viewer = tab.temporaryViewer;
-    if (tab.human.paused && !tab.privateSignIn?.() && tab.control.controller !== null && !viewer)
-      return "held" as const;
     if (
       !tab.human.paused ||
       tab.privateSignIn?.() ||
@@ -3448,13 +3446,10 @@ const make = Effect.gen(function* () {
       title,
       loading: tab.loading,
       // SCIENT-FORK:START — Temporary gestures require a fresh observation.
-      ...(tab.human.paused && !tab.privateSignIn?.()
-        ? {
-            accountsNote:
-              intervention(tab) === "held"
-                ? "The person has taken control. Leave this tab until they hand it back, then take a fresh snapshot."
-                : tab.human.guidance,
-          }
+      ...(tab.human.paused &&
+      !tab.privateSignIn?.() &&
+      (tab.control.controller === null || tab.temporaryViewer)
+        ? { accountsNote: tab.human.guidance }
         : {}),
       // SCIENT-FORK:END
       ...(loadError ? { loadError } : {}),
@@ -6088,11 +6083,9 @@ const make = Effect.gen(function* () {
                 return;
               }
               const taking = tab.control.take(viewer.id);
-              // Only deliberate holds survive inactivity. Older viewers retain gesture semantics.
-              if (tab.control.agentId !== null && !temporary && message.hold === true) {
-                tab.temporaryViewer = null;
-                tab.human.holdForReview();
-              } else if (tab.control.agentId !== null) {
+              // Taking over an agent's tab ends by itself, like any gesture: nobody has to hand it
+              // back. The button alone says nothing about what comes next, so it waits longer.
+              if (tab.control.agentId !== null) {
                 tab.temporaryViewer = viewer;
                 tab.human.input(temporary ? {} : { editable: true });
               }

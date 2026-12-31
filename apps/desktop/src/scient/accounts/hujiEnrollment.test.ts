@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
+  failGuide: false,
   focusPage: vi.fn(),
   openMessages: vi.fn(async () => ""),
   uri: "",
@@ -55,6 +56,7 @@ vi.mock("electron", async () => {
   class BrowserWindow extends EventEmitter {
     webContents = Object.assign(new Contents(), {
       executeJavaScript: async (s: string) => {
+        if (fixture.failGuide) throw Error("Guide unavailable");
         this.messages.push(s);
       },
     });
@@ -146,6 +148,25 @@ const open = async (period: string, platform: NodeJS.Platform = "darwin") => {
   if (!host) throw Error("Missing window");
   return { host, result, stages };
 };
+it("keeps the original enrollment page if the retry prompt cannot render", async () => {
+  const { host, result, stages } = await open("&period=60");
+  try {
+    const data = await result;
+    fixture.failGuide = true;
+    const pending = finishHujiTrial(22, {
+      trialId: data!.trialId!,
+      success: false,
+      stop: "loading",
+    });
+    expect(await pending).toBeUndefined();
+    expect(host.closed).toBe(false);
+    expect(stages.has("guide-error")).toBe(true);
+  } finally {
+    fixture.failGuide = false;
+    if (!host.closed) host.destroy();
+  }
+});
+
 it("only the owner can offer a single retry after a load failure", async () => {
   const { host, result } = await open("&period=60");
   try {

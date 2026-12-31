@@ -508,7 +508,12 @@ export async function enrollHuji(
             choice.resolve(action);
           };
           void message(stop).catch(() => {
-            if (!host.isDestroyed()) host.destroy();
+            // Losing the guide must not discard the only copy of the new setup.
+            retry = undefined;
+            choice.resolve(undefined);
+            if (host.isDestroyed()) return;
+            record("guide-error");
+            void message("keep").catch(() => undefined);
           });
           return choice.promise;
         }

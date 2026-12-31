@@ -195,12 +195,6 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
           const intervention = status.control?.intervention;
           if (interrupted && (!intervention || status.tabId !== tabId)) return yield* interrupted;
           const tab = yield* authorizePreviewTab(accountScope, status, tabId);
-          if (snapshot && intervention === "held")
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message:
-                "The person has taken control. Leave this tab until they hand it back, then take a fresh snapshot. Do not repeat the interrupted action.",
-            });
           if (snapshot && intervention === "waiting")
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",

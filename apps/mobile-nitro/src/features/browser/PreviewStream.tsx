@@ -465,7 +465,7 @@ function PreviewStreamDocumentView(
               tone="secondary"
               compact
               disabled={control.controller === "another-viewer"}
-              onPress={() => command({ type: "takeControl", hold: true })}
+              onPress={() => command({ type: "takeControl" })}
             />
           ) : null}
         </View>

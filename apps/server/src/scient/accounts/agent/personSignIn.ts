@@ -115,12 +115,7 @@ export const awaitPersonSignIn = Effect.fn("AccountsAgent.awaitPersonSignIn")(fu
       passwordField: false,
       deniedText: false,
     });
-    if (
-      page !== "sign-in" &&
-      !status.loading &&
-      status.control?.intervention !== "waiting" &&
-      status.control?.intervention !== "held"
-    ) {
+    if (page !== "sign-in" && !status.loading && status.control?.intervention !== "waiting") {
       yield* clear;
       return { outcome: "done" as const, status };
     }

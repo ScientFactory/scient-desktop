@@ -77,7 +77,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
-  | { readonly type: "takeControl"; readonly hold?: true }
+  | { readonly type: "takeControl" }
   // SCIENT-FORK:START — Carry the observed generation with an implicit gesture.
   | { readonly type: "takeControl"; readonly temporary: true; readonly generation: number }
   | { readonly type: "composition"; readonly active: boolean }

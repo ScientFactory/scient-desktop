@@ -307,10 +307,9 @@ after a click, or three seconds after your last edit if the cursor stays in
 a text field. It waits while you compose text. Leave the tab to end the
 pause immediately.
 
-After a short pause the agent continues. After a longer interaction or a page change
-it looks again first. On a streamed agent page, choose **Take over** (on a phone, **Take control**) to keep control
-while you read. Choose **Hand back** to let the agent look again and continue.
-Closing the viewer releases its control. A page
+On an agent’s tab, **Take over** (on a phone, **Take control**) also ends automatically
+when you pause or leave. **Hand back** lets the agent continue right away. After a
+longer interaction or a page change, the agent looks again before acting. A page
 you opened yourself in Scient stays yours until you hand it over. Chrome tabs
 you used stay open, even if the agent opened them.
 

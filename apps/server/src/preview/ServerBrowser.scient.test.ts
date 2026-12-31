@@ -1862,17 +1862,6 @@ it.live(
         // A short use needs no fresh look, so the owner's plain snapshot hands the tab back.
         yield* look;
         expect((yield* status()).control?.owner).toBe("agent");
-        yield* viewer.input({ type: "takeControl", hold: true });
-        clock.mockReturnValue(65_000);
-        const held = yield* status();
-        expect(held.control?.intervention).toBe("held");
-        expect(held.accountsNote).toContain("hand it back");
-        yield* viewer.setPaused(true);
-        expect((yield* status()).control?.owner).toBe("human");
-        yield* viewer.setPaused(false);
-        yield* viewer.input({ type: "releaseControl" });
-        yield* look;
-        expect((yield* status()).control?.owner).toBe("agent");
         // Hand back only skips the wait.
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.input({ type: "releaseControl" });
