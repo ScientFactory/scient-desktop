@@ -27,6 +27,7 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
+  [/^native\/mac-modifier-pair\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
@@ -106,7 +107,7 @@ const GHOSTTY =
 // SCIENT-FORK:START — these run everything else, but the Ghostty job checks none of them out: it
 // builds from pinned sources with its own Zig and NDK.
 const NOT_GHOSTTY =
-  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|\.github\/scripts\/ci-changes\.[^/]+)$/;
+  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|scient-[a-z-]+-seams\.json|third-party-licenses\.config\.json|\.github\/scripts\/ci-changes\.[^/]+)$/;
 // SCIENT-FORK:END
 
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.

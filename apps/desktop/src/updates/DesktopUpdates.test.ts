@@ -630,6 +630,8 @@ describe("DesktopUpdates", () => {
       const actionStarted = yield* Deferred.make<void>();
       let disableDifferentialCalls = 0;
       const harness = makeHarness({
+        // SCIENT-FORK: Keep the automatic retry out of the manual retry's way.
+        metered: true,
         setDisableDifferentialDownload: Effect.suspend(() => {
           disableDifferentialCalls += 1;
           if (disableDifferentialCalls === 1) {
@@ -656,6 +658,10 @@ describe("DesktopUpdates", () => {
           const interruptedState = yield* updates.getState;
           assert.equal(interruptedState.status, "available");
           assert.isNull(interruptedState.message);
+
+          harness.emit("download-progress", { percent: 45 });
+          yield* flushCallbacks;
+          assert.deepEqual(yield* updates.getState, interruptedState);
 
           const retry = yield* updates.download;
           assert.isTrue(retry.accepted);

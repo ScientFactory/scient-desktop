@@ -13,6 +13,8 @@ those modes. Customize these shortcuts under **Settings → Shortcuts**.
 
 On mobile, open **Settings → Appearance**. Mobile has its own themes and text,
 code, and terminal preferences. It does not follow environment themes or defaults.
+Choose **Add theme** to create a theme, import a theme file or paste its JSON.
+You can edit or remove custom themes on that device. Mobile ignores custom CSS and syntax colors.
 
 On Android 12 or newer, choose the **Material You** theme in Appearance to use colors from
 your wallpaper. Selecting another theme replaces those colors. Like other themes, Material You

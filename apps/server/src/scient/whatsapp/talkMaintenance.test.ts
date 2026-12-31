@@ -38,7 +38,7 @@ const route = {
 };
 const scopes = ["a", "b"].map((id) => ({
   id,
-  route: { ...route, threadId: ThreadId.make(id) },
+  threadId: ThreadId.make(id),
   chat: id,
 }));
 const note: Note = {

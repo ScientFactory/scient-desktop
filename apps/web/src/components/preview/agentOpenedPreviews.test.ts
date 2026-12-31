@@ -393,6 +393,45 @@ describe("startAgentOpenedPreviews", () => {
       .map((surface) => surface.id);
 
   // SCIENT-FORK:START — use this suite's server event and thread fixtures.
+  it.each([
+    { selected: false, offscreen: true },
+    { selected: true, offscreen: false },
+    { selected: true, offscreen: true },
+  ])(
+    "reports a forced reveal from its chosen window only (selected=$selected, offscreen=$offscreen)",
+    async ({ selected, offscreen }) => {
+      setup();
+      const Effect = await import("effect/Effect");
+      const { previewEnvironment } = await import("../../state/preview");
+      const runtime = await import("../../browser/previewRuntime");
+      using _native = vi.spyOn(runtime, "rendersServerTabNatively").mockReturnValue(true);
+      using report = vi.spyOn(previewEnvironment.reportStatus, "run").mockReturnValue(Effect.void);
+      using _following = { [Symbol.dispose]: startAgentOpenedPreviews(() => offscreen) };
+      const election = Promise.withResolvers<boolean>();
+      const receivesPreviewReveal = vi.fn(() => election.promise);
+      vi.stubGlobal("window", { desktopBridge: { receivesPreviewReveal } });
+      try {
+        reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 1 });
+        navigated(2, serverTab({ revealRequest: { id: "forced", force: true } }));
+        await vi.waitFor(() => expect(receivesPreviewReveal).toHaveBeenCalledOnce());
+        expect(report).not.toHaveBeenCalled();
+        election.resolve(selected);
+        await new Promise<void>((resolve) =>
+          queueMicrotask(() => queueMicrotask(() => queueMicrotask(resolve))),
+        );
+        if (selected && offscreen) {
+          expect(report).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+            environmentId: ref.environmentId,
+            input: { threadId: ref.threadId, tabId: "tab_a", offscreenRevealId: "forced" },
+          });
+        } else {
+          expect(report).not.toHaveBeenCalled();
+        }
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
   it.each([true, false])(
     "routes a reveal while the renderer is unfocused (selected=%s)",
     async (selected) => {

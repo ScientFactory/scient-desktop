@@ -50,7 +50,7 @@ export interface WacliManifest {
   readonly assets: Readonly<Record<WacliPlatformArch, WacliAsset | null>>;
 }
 
-const VERSION = "0.26.1";
+const VERSION = "0.31.0";
 const RELEASE_BASE = `https://github.com/openclaw/wacli/releases/download/v${VERSION}`;
 
 /**
@@ -74,40 +74,40 @@ const WACLI_MANIFEST: WacliManifest = {
     "darwin-arm64": {
       fileName: `wacli_${VERSION}_darwin_arm64.tar.gz`,
       url: `${RELEASE_BASE}/wacli_${VERSION}_darwin_arm64.tar.gz`,
-      sha256: "20898523a70fb3ad992f8a20d786f70484bb53221df017cdafdcb7f7fc882d8f",
-      sizeBytes: 8_323_211,
+      sha256: "94210577de74639d34f463d84adc44b07d9b75c46043a981efbe70d2a39a275e",
+      sizeBytes: 8_654_746,
       archive: "tar-gz",
       executableRelativePath: "wacli",
     },
     "darwin-x64": {
       fileName: `wacli_${VERSION}_darwin_amd64.tar.gz`,
       url: `${RELEASE_BASE}/wacli_${VERSION}_darwin_amd64.tar.gz`,
-      sha256: "d5561a41534ec83be8bca611d1fcef12bbfb9967a3661dcc7d0328b929224a7d",
-      sizeBytes: 9_300_621,
+      sha256: "8f721f86a4b2425ac6636539a8c7b805c8436b59d73ef69dc2f29e344763610c",
+      sizeBytes: 9_646_907,
       archive: "tar-gz",
       executableRelativePath: "wacli",
     },
     "linux-x64": {
       fileName: `wacli_${VERSION}_linux_amd64.tar.gz`,
       url: `${RELEASE_BASE}/wacli_${VERSION}_linux_amd64.tar.gz`,
-      sha256: "515405c5a33c7f651a368484740db662736f50c275be5a0504fb0a84dce47013",
-      sizeBytes: 9_348_860,
+      sha256: "fc6cda6e09caa11512effd121388ea5395c5d54a748c0798a4dbe4704a83260d",
+      sizeBytes: 9_696_115,
       archive: "tar-gz",
       executableRelativePath: "wacli",
     },
     "linux-arm64": {
       fileName: `wacli_${VERSION}_linux_arm64.tar.gz`,
       url: `${RELEASE_BASE}/wacli_${VERSION}_linux_arm64.tar.gz`,
-      sha256: "9efe789b01e12462140089749d8b5ce0ad292521893f4166e13eca81f0acac4c",
-      sizeBytes: 8_541_128,
+      sha256: "0ab1108db10bb32c0e4e2d92766e4914b99958c634c2baa0276531f1aad4ec23",
+      sizeBytes: 8_872_777,
       archive: "tar-gz",
       executableRelativePath: "wacli",
     },
     "win32-x64": {
       fileName: `wacli_${VERSION}_windows_amd64.zip`,
       url: `${RELEASE_BASE}/wacli_${VERSION}_windows_amd64.zip`,
-      sha256: "7b7f760db4ab6f25233e24316348fa6ddaeea9122e6fdf4335ba779f710a981e",
-      sizeBytes: 9_504_879,
+      sha256: "b3c6dc67cd1734be131b58977fc4039b9036d66719e2bd53e308fa9f04f644e6",
+      sizeBytes: 9_857_928,
       archive: "zip",
       executableRelativePath: "wacli.exe",
     },

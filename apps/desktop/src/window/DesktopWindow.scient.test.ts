@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -48,7 +49,7 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import { ActivationWindow } from "../scient/multiWindow/appWindows.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
-import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
+import { QUIT_SHORTCUT_CHANNEL, SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
 
 // The text a startup splash data URL shows.
@@ -122,6 +123,7 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
     getBounds: vi.fn(() => MAIN_BOUNDS),
     getNormalBounds: vi.fn(() => MAIN_BOUNDS),
     isDestroyed: vi.fn(() => false),
+    isFocused: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
@@ -504,6 +506,37 @@ describe("DesktopWindow.openNewWindow", () => {
         yield* Effect.yieldNow;
         assert.deepEqual(vi.mocked(first.window.webContents.setZoomLevel).mock.lastCall, [0.5]);
         assert.equal(vi.mocked(other.window.webContents.setZoomLevel).mock.calls.length, 0);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a refocused pop-out sends the capture to its own renderer", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const [first, other, popout] = harness.fakes;
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        first.emitContents("did-create-window", popout.window, { frameName: "t3-thread-popout:1" });
+        assert.isTrue(yield* windows.openNewWindow());
+        other.listener("focus")();
+        popout.listener("focus")();
+        yield* Effect.yieldNow;
+        const event = {
+          type: "started",
+          id: DesktopSnapShotId.make("11111111-1111-4111-8111-111111111111"),
+        } as const;
+        yield* windows.dispatchSnapShotEvent(event);
+        assert.deepEqual(vi.mocked(first.window.webContents.send).mock.lastCall, [
+          SNAP_SHOT_EVENT_CHANNEL,
+          event,
+        ]);
+        assert.isFalse(
+          vi
+            .mocked(other.window.webContents.send)
+            .mock.calls.some(([channel]) => channel === SNAP_SHOT_EVENT_CHANNEL),
+        );
+        assert.strictEqual((yield* Ref.get(harness.revealed)).at(-1), popout.window);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

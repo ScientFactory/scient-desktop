@@ -6,6 +6,7 @@ import {
   type WhatsAppChat,
   type WhatsAppChatKind,
   type WhatsAppContact,
+  type WhatsAppGroup,
   type WhatsAppMessage,
   WhatsAppToolError,
 } from "@t3tools/contracts/scient/whatsapp";
@@ -354,6 +355,7 @@ const ShownMessage = Schema.Struct({
   Text: OptionalText,
   quoted_msg_id: OptionalText,
   quoted_sender_jid: OptionalText,
+  mentioned_jids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
   Buttons: Schema.optional(Schema.NullOr(Schema.Array(Schema.Unknown))),
   IsForwarded: OptionalFlag,
   ForwardingScore: Schema.optional(Schema.NullOr(Schema.Finite)),
@@ -383,6 +385,7 @@ export interface WacliShownMessage {
   readonly caption: string;
   readonly quotedId: string | undefined;
   readonly quotedSender: string | undefined;
+  readonly mentions: ReadonlyArray<string>;
   readonly mediaType: string | undefined;
   readonly filename: string | undefined;
   readonly mimeType: string | undefined;
@@ -407,6 +410,7 @@ export function readShownMessage(data: unknown): WacliShownMessage | undefined {
     caption: row.MediaCaption ?? "",
     quotedId: nonEmpty(row.quoted_msg_id),
     quotedSender: nonEmpty(row.quoted_sender_jid),
+    mentions: row.mentioned_jids ?? [],
     mediaType: nonEmpty(row.MediaType),
     filename: nonEmpty(row.Filename),
     mimeType: nonEmpty(row.MimeType),
@@ -456,12 +460,14 @@ export function readGroups(data: unknown): Array<WacliGroup> {
 const ParticipantRow = Schema.Struct({
   group_jid: Schema.String,
   user_jid: Schema.String,
+  role: OptionalText,
   updated_at: OptionalText,
 });
 const decodeParticipantRow = Schema.decodeUnknownOption(ParticipantRow);
 
 export interface WacliGroupParticipant {
   readonly jid: string;
+  readonly role: WhatsAppGroup["members"][number]["role"];
   /** When wacli last wrote the group's member list from a live answer, in epoch milliseconds. */
   readonly updatedAt: number | undefined;
 }
@@ -478,9 +484,88 @@ export function readGroupParticipants(
     const participant = Option.getOrUndefined(decodeParticipantRow(row));
     // One row it can't read makes the whole list unreadable: membership is all or nothing.
     if (participant === undefined || participant.group_jid !== chat) return undefined;
-    out.push({ jid: participant.user_jid, updatedAt: epochMillis(participant.updated_at) });
+    out.push({
+      jid: participant.user_jid,
+      role:
+        participant.role === "superadmin"
+          ? "creator"
+          : participant.role === "admin"
+            ? "admin"
+            : "member",
+      updatedAt: epochMillis(participant.updated_at),
+    });
   }
   return out;
+}
+
+// The running sync's `group_info` reply carries whatsmeow's own group, with Go's field names.
+const LiveGroup = Schema.Struct({
+  ok: Schema.Literal(true),
+  group: Schema.Struct({
+    JID: Schema.String,
+    Name: OptionalText,
+    Topic: OptionalText,
+    IsAnnounce: OptionalFlag,
+    Participants: Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          JID: Schema.String,
+          PhoneNumber: OptionalText,
+          IsAdmin: OptionalFlag,
+          IsSuperAdmin: OptionalFlag,
+          DisplayName: OptionalText,
+        }),
+      ),
+    ),
+  }),
+});
+const decodeLiveGroup = Schema.decodeUnknownOption(LiveGroup);
+
+/** A group as WhatsApp describes it now, its members still without the owner's names for them. */
+export function readLiveGroup(reply: unknown, chat: string) {
+  const group = Option.getOrUndefined(decodeLiveGroup(reply))?.group;
+  if (group === undefined || group.JID !== chat) return undefined;
+  return {
+    name: group.Name ?? "",
+    description: nonEmpty(group.Topic),
+    adminsOnly: group.IsAnnounce === true,
+    members: (group.Participants ?? []).map((member) => ({
+      // The phone address when WhatsApp gives one: the same person as in every other chat.
+      jid: nonEmpty(member.PhoneNumber) ?? member.JID,
+      role: member.IsSuperAdmin
+        ? ("creator" as const)
+        : member.IsAdmin
+          ? ("admin" as const)
+          : ("member" as const),
+      name: nonEmpty(member.DisplayName),
+    })),
+  };
+}
+
+const ResolvedContacts = Schema.Array(
+  Schema.Struct({
+    input: Schema.String,
+    jid: OptionalText,
+    phone: OptionalText,
+    lid: OptionalText,
+    name: OptionalText,
+  }),
+);
+const decodeResolvedContacts = Schema.decodeUnknownOption(ResolvedContacts);
+
+/** `contacts resolve`: each address given, with the phone address, number and name known for it. */
+export function readResolvedContacts(data: unknown) {
+  return new Map(
+    (Option.getOrUndefined(decodeResolvedContacts(data)) ?? []).map((row) => [
+      row.input,
+      {
+        jid: nonEmpty(row.jid),
+        phone: nonEmpty(row.phone),
+        lid: nonEmpty(row.lid),
+        name: nonEmpty(row.name),
+      },
+    ]),
+  );
 }
 
 const MediaDownload = Schema.Struct({
@@ -514,6 +599,10 @@ const DelegateReply = Schema.Struct({
   to: OptionalText,
   chat: OptionalText,
   action: OptionalText,
+  target: OptionalText,
+  sent: Schema.optional(Schema.Boolean),
+  deleted_for_me: Schema.optional(Schema.Boolean),
+  group: Schema.optional(Schema.NullOr(Schema.Struct({ JID: Schema.String }))),
 });
 const decodeDelegateReply = Schema.decodeUnknownOption(DelegateReply);
 export const readDelegateReply = (reply: unknown) =>
@@ -566,8 +655,19 @@ export const sendUncertainError = () =>
 /** A failed send, from wacli's error text. */
 export function sendFailure(error: string, to: string, retryUnsent = false): WhatsAppToolError {
   // A lost confirmation can include a nested "not connected" error.
-  if (/may still have gone through|uncertain|store edited message text/iu.test(error))
+  if (
+    /may still have gone through|uncertain|store edited message text|outcome unknown/iu.test(error)
+  )
     return sendUncertainError();
+  if (/not deleted|nothing was deleted/iu.test(error))
+    return new WhatsAppToolError({
+      code: "failed",
+      message: "WhatsApp didn't delete the message. Try again.",
+    });
+  // wacli says exactly what a sticker file must be.
+  const sticker = /stickers? must be [^:]+/iu.exec(error)?.[0];
+  if (sticker !== undefined)
+    return new WhatsAppToolError({ code: "invalid-input", message: `WhatsApp ${sticker}.` });
   if (/not sent by me/iu.test(error))
     return new WhatsAppToolError({
       code: "invalid-input",
@@ -582,12 +682,6 @@ export function sendFailure(error: string, to: string, retryUnsent = false): Wha
     return new WhatsAppToolError({
       code: "first-message-from-phone",
       message: `WhatsApp only lets this account message ${to} after you send them a first message from your phone.`,
-    });
-  }
-  if (/linked account itself/iu.test(error)) {
-    return new WhatsAppToolError({
-      code: "invalid-input",
-      message: "Scient can't send WhatsApp messages to your own number.",
     });
   }
   // wacli refuses a request it never dispatched in so many words.

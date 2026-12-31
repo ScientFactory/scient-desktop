@@ -20,6 +20,8 @@ export class WacliInstall extends Context.Service<
   {
     /** Scient pins a build for this platform and architecture. */
     readonly supported: boolean;
+    /** The pinned release: a store another release last wrote is copied before it opens it. */
+    readonly version: string;
     /** The verified executable, installing the pinned release first when it is missing or damaged. */
     readonly executable: Effect.Effect<string, WacliInstallError>;
   }

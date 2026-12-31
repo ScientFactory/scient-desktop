@@ -432,6 +432,21 @@
       "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
     },
     {
+      "path": "apps/web/src/components/threadActionMenu.logic.ts",
+      "anchor": "SCIENT-FORK:START — the conversation's WhatsApp chats.",
+      "purpose": "Place the conversation's WhatsApp item in the thread menu while Talk to Scient is on."
+    },
+    {
+      "path": "apps/web/src/hooks/useThreadActionMenu.ts",
+      "anchor": "whatsAppMenuItem(threadRef, m)",
+      "purpose": "Offer and open the conversation's WhatsApp item from its menu."
+    },
+    {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<WhatsAppConnectDialogHost />",
+      "purpose": "Host the dialog that connects a conversation to a WhatsApp chat on any route."
+    },
+    {
       "path": "apps/server/src/cli/thread.ts",
       "anchor": "ThreadToolSessionConnector",
       "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."

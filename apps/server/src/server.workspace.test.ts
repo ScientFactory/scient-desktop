@@ -902,6 +902,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                       ),
                     ),
                   ),
+                listCheckpointRefs: () => Effect.die("Unexpected checkpoint listing"),
                 hasCheckpointRef: () => Effect.die("A running fork must capture its own baseline"),
                 // Nothing to copy from, so the capture runs and fails.
                 markCheckpointScope: () => Effect.void,

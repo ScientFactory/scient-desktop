@@ -2,99 +2,69 @@
  * Bounded, read-only discovery of native Claude skill files through the Effect file system, so
  * discovery stays interruptible and follows the file system the caller provides.
  */
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 
-const MAX_SKILL_BYTES = 256 * 1024;
 const MAX_DEPTH = 8;
 const MAX_DIRECTORIES = 2000;
 
-/** A skill file's text, or undefined when it is missing, not a file or over 256 KB. */
-export const readClaudeSkillText = Effect.fn("readClaudeSkillText")(function* (
-  fileSystem: FileSystem.FileSystem,
-  file: string,
-) {
-  const info = yield* fileSystem.stat(file).pipe(Effect.option);
-  if (Option.isNone(info) || info.value.type !== "File") return undefined;
-  if (Number(info.value.size) > MAX_SKILL_BYTES) return undefined;
-  return yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
-});
-
-/**
- * Skill folders under `root`, nested like Claude's own loader, as paths relative to `root`.
- * Recursive discovery stays inside `root`. Direct entries follow T3’s skill lookup.
- */
+/** Add nested skill folders without following links outside the root or into plugin trees. */
 export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   root: string,
   personal: boolean,
+  entries: ReadonlyArray<string>,
 ) {
-  // The root is listed first, exactly as Claude's loader does; a missing root lists nothing.
-  let realRoot: string | undefined;
-  const inside = (real: string) => {
-    const relative = path.relative(realRoot!, real);
-    return !(
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
-    );
-  };
-  const result: string[] = [];
-  const pending = [{ directory: root, relative: "", depth: 0 }];
-  const visited = new Set<string>();
+  // Direct links use T3's lookup. Only the extra recursive search is bounded.
+  const result = entries.filter((name) => !personal || name !== "synced");
+  if (!result.length) return result;
+  const resolved = yield* fileSystem.realPath(root).pipe(Effect.option);
+  if (Option.isNone(resolved)) return result;
+  const realRoot = resolved.value;
+  const visited = new Set([realRoot]);
+  const pending = result
+    .filter((name) => !name.startsWith("."))
+    .sort()
+    .map((relative) => ({ relative, depth: 1 }));
   let steps = 0;
   while (pending.length > 0 && visited.size < MAX_DIRECTORIES && steps++ < MAX_DIRECTORIES * 4) {
-    const current = pending.shift()!;
-    if (current.depth > 0) {
-      if (realRoot === undefined) {
-        const resolved = yield* fileSystem.realPath(root).pipe(Effect.option);
-        if (Option.isNone(resolved)) return result;
-        realRoot = resolved.value;
-        visited.add(realRoot);
-      }
-      const real = yield* fileSystem.realPath(current.directory).pipe(Effect.option);
-      if (Option.isNone(real) || visited.has(real.value)) continue;
-      if (!inside(real.value)) {
-        // T3 checks SKILL.md on direct links. Never recurse outside the root.
-        if (current.depth === 1) result.push(current.relative);
-        continue;
-      }
-      visited.add(real.value);
-      if (
-        (yield* readClaudeSkillText(fileSystem, path.join(current.directory, "SKILL.md"))) !==
-        undefined
-      ) {
-        result.push(current.relative);
-        continue;
-      }
+    const { relative, depth } = pending.shift()!;
+    const directory = path.join(root, relative);
+    const real = yield* fileSystem.realPath(directory).pipe(Effect.option);
+    if (Option.isNone(real) || visited.has(real.value)) continue;
+    const fromRoot = path.relative(realRoot, real.value);
+    if (fromRoot === ".." || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot))
+      continue;
+    visited.add(real.value);
+    if (
+      yield* fileSystem
+        .exists(path.join(directory, "SKILL.md"))
+        .pipe(Effect.orElseSucceed(() => false))
+    ) {
+      if (depth > 1) result.push(relative);
+      continue;
     }
-    // Claude decides which plugins to load. Never expose their children a second time as
-    // personal skills, even when the plugin is disabled or its manifest is invalid.
+    // Claude decides which plugins to load. Never expose their children a second time.
     if (
       personal &&
-      current.depth === 1 &&
+      depth === 1 &&
       (yield* fileSystem
-        .exists(path.join(current.directory, ".claude-plugin", "plugin.json"))
+        .exists(path.join(directory, ".claude-plugin", "plugin.json"))
         .pipe(Effect.orElseSucceed(() => false)))
     )
       continue;
-    if (current.depth >= MAX_DEPTH) continue;
-    const names = yield* fileSystem
-      .readDirectory(current.directory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (depth >= MAX_DEPTH) continue;
+    const names = yield* fileSystem.readDirectoryEntries(directory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     for (const name of [...names].sort()) {
-      if (name.startsWith(".") || (personal && current.depth === 0 && name === "synced")) continue;
-      const child = path.join(current.directory, name);
-      const info = yield* fileSystem.stat(child).pipe(Effect.option);
-      if (Option.isNone(info) || info.value.type !== "Directory") continue;
-      pending.push({
-        directory: child,
-        relative: current.relative ? path.join(current.relative, name) : name,
-        depth: current.depth + 1,
-      });
+      if (!name.startsWith("."))
+        pending.push({ relative: path.join(relative, name), depth: depth + 1 });
     }
   }
   return result;

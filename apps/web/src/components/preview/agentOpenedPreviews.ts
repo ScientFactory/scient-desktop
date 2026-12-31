@@ -3,6 +3,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { DeviceServiceState } from "@t3tools/contracts/device";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -18,6 +19,7 @@ import { followPreviewThreads } from "../../scient/previewPresentation/followPre
 import { requestActiveSurfaceDeparture } from "../../scient/fileSurfaces/activeSurfaceDeparture";
 // SCIENT-FORK:END
 
+import { rendersServerTabNatively } from "../../browser/previewRuntime";
 import { getClientSettings } from "../../hooks/useSettings";
 import {
   browserMiniPlayerSource,
@@ -42,6 +44,8 @@ import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
+import { previewEnvironment } from "../../state/preview";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 
@@ -215,7 +219,13 @@ function freshlyRevealedServerTabs(
   });
 }
 
-function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void {
+type IsOffscreen = (host: ScopedThreadRef) => boolean;
+
+function followThread(
+  threadKey: string,
+  threadRef: ScopedThreadRef,
+  isOffscreen?: IsOffscreen,
+): () => void {
   const atom = previewStateAtom(threadKey);
   let previous = appAtomRegistry.get(atom);
   // SCIENT-FORK:START — service disposal and newer requests invalidate delayed activation.
@@ -254,6 +264,32 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
         },
         // SCIENT-FORK:END
       });
+      for (const session of revealed) {
+        if (
+          !session.revealRequest?.force ||
+          appAtomRegistry.get(atom).desktopByTabId[session.tabId]?.pictureInPicture ||
+          !rendersServerTabNatively(
+            threadRef.environmentId,
+            appAtomRegistry.get(primaryEnvironmentIdAtom),
+            session,
+          ) ||
+          !isOffscreen?.(rightPanelHostRef(threadRef))
+        )
+          continue;
+        void runAtomCommand(
+          appAtomRegistry,
+          previewEnvironment.reportStatus,
+          {
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              tabId: session.tabId,
+              offscreenRevealId: session.revealRequest.id,
+            },
+          },
+          { reportFailure: false },
+        );
+      }
     };
     if (revealed.length) {
       const generation = ++revealGeneration;
@@ -622,9 +658,9 @@ export function startEnvironmentDeviceWatches(deps: {
  * agent device access is enabled (or that currently float a device): an agent
  * in a background thread can open either.
  */
-export function startAgentOpenedPreviews(): () => void {
+export function startAgentOpenedPreviews(isOffscreen?: IsOffscreen): () => void {
   // SCIENT-FORK:START — retiring a thread also invalidates any in-flight reveal election.
-  const stopIndex = followPreviewThreads(followThread);
+  const stopIndex = followPreviewThreads((key, ref) => followThread(key, ref, isOffscreen));
   // SCIENT-FORK:END
   const stopDeviceWatches = startEnvironmentDeviceWatches({
     registry: appAtomRegistry,

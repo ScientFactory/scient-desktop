@@ -69,6 +69,7 @@ import { OverleafSync } from "../scient/overleaf/OverleafSync.ts";
 import { OfficeStore } from "../scient/office/OfficeStore.ts";
 import { WorkspaceBindingResolver } from "../scient/projectScope/WorkspaceBindingResolver.ts";
 import { WhatsAppService } from "../scient/whatsapp/WhatsAppService.ts";
+import { WhatsAppTalk } from "../scient/whatsapp/WhatsAppTalk.ts";
 import { ScientServerSettings } from "../scientServerSettings.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -172,6 +173,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(OverleafSync)({}),
   Layer.mock(OfficeStore)({}),
   Layer.mock(WhatsAppService)({}),
+  Layer.mock(WhatsAppTalk)({}),
   Layer.mock(ScientServerSettings)({
     committedCustomModels: () => ({ revision: 0, connections: [] }),
   }),
@@ -331,11 +333,13 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
     "scient_thread_group",
     // WhatsApp writes act on the linked account, just like whatsapp_send.
     "whatsapp_chat_state",
+    "whatsapp_connection",
     "whatsapp_create_poll",
     "whatsapp_delete",
     "whatsapp_edit",
     "whatsapp_forward",
     "whatsapp_history",
+    "whatsapp_pin",
     "whatsapp_react",
     "whatsapp_vote",
   ] as ReadonlyArray<string>,

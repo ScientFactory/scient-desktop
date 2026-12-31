@@ -19,6 +19,7 @@ import {
 } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 
 import { observeResize } from "~/lib/observeResize";
+import { observePixelRatio } from "~/lib/pixelRatio";
 
 import { repairPdfReadingOrder } from "./pdfReadingOrder";
 import { ScientPdfFindController } from "./pdfFindController";
@@ -209,6 +210,9 @@ export function createPdfRuntime(input: {
   const refreshForContainerSize = () => {
     if (!destroyed) resizeSettlement.schedule();
   };
+  // A move between displays can change the raster scale without changing the pane's CSS width.
+  const owner = input.container.ownerDocument.defaultView ?? window;
+  const stopPixelRatio = observePixelRatio(owner, () => viewer.refresh());
   let observedWidth = input.container.getBoundingClientRect().width;
   const stopResize = observeResize(
     input.container,
@@ -257,6 +261,7 @@ export function createPdfRuntime(input: {
       destroyed = true;
       viewerLifetime.abort();
       stopResize();
+      stopPixelRatio();
       resizeSettlement.cancel();
       viewer.cleanup();
       // PDF.js supports null to reset/cancel its page views; its declaration

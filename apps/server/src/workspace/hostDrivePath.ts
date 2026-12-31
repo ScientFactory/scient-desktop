@@ -1,15 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isWindowsDrivePath } from "@t3tools/shared/path";
+import { gitBashPathToWindows, isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
-// Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
-const GIT_BASH_DRIVE_PATTERN = /^\/([a-zA-Z])(?:\/|$)/;
-
-/** `/c/x` as Windows names it. Only for a Windows host: elsewhere `/c` is an ordinary folder. */
-export const fromGitBashDrive = (path: string) =>
-  path.replace(GIT_BASH_DRIVE_PATTERN, (_, drive: string) => `${drive.toUpperCase()}:/`);
 
 // Maps a drive path written for the other side of a Windows host to this host's form.
 // WSL mounts Windows drives under a configurable automount root, so only wslpath knows where.
@@ -17,9 +10,7 @@ export const fromGitBashDrive = (path: string) =>
 // Untraced: it runs for every chip path, and only drive paths on Linux spawn anything.
 export const toHostDrivePath = Effect.fnUntraced(function* (requestedPath: string) {
   const platform = yield* HostProcess.Platform;
-  if (platform === "win32") {
-    return fromGitBashDrive(requestedPath);
-  }
+  if (platform === "win32") return gitBashPathToWindows(requestedPath);
   // spawn throws on a NUL byte instead of failing.
   if (!isWindowsDrivePath(requestedPath) || requestedPath.includes("\0")) return requestedPath;
   if (platform !== "linux") return requestedPath;

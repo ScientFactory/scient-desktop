@@ -63,6 +63,7 @@ export const make = Effect.gen(function* () {
     pasteAndMatchStyle: Effect.sync(() => {
       const focused = Electron.webContents.getFocusedWebContents();
       // A mounted guest can report focus while the host owns the focused frame.
+      // Chromium forwards the host's paste to the guest that has the keyboard, if any.
       const target = previewOwner(focused) ?? focused;
       if (target && !target.isDestroyed()) {
         target.pasteAndMatchStyle();

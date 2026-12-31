@@ -229,6 +229,8 @@ describe("OrchestratorMcpService delegate target recovery", () => {
           provider(scientInstanceId, "scient", slugs, unavailable),
         ],
         threads: {
+          delegatedWaitState: (_, { subagents }) =>
+            Effect.succeed({ limitedRunIds: new Set(), subagents }),
           hasReceipt: () => Effect.succeed(retry === true),
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>

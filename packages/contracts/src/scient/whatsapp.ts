@@ -127,10 +127,42 @@ export const WhatsAppContact = Schema.Struct({
 });
 export type WhatsAppContact = typeof WhatsAppContact.Type;
 
+export const WhatsAppGroup = Schema.Struct({
+  jid: NonEmptyText,
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+  /** Only admins can send messages. */
+  adminsOnly: Schema.optional(Schema.Boolean),
+  members: Schema.Array(
+    Schema.Struct({
+      jid: NonEmptyText,
+      /** Empty when neither the contacts nor WhatsApp gave a name. */
+      name: Schema.String,
+      phone: Schema.optional(Schema.String),
+      role: Schema.Literals(["creator", "admin", "member"]),
+      /** The linked account itself. */
+      you: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  /** WhatsApp answered just now; otherwise the list this computer last saved. */
+  live: Schema.Boolean,
+});
+export type WhatsAppGroup = typeof WhatsAppGroup.Type;
+
 export const WhatsAppSendResult = Schema.Struct({
+  /** Scient's own number, as `+<digits>`, when it was sent from there. */
+  from: Schema.optional(Schema.String),
   /** WhatsApp accepted the message and gave it this id. Acceptance is not delivery. */
   messageId: NonEmptyText,
   to: NonEmptyText,
+  /** Several files, in order: each one's id. */
+  messageIds: Schema.optional(Schema.Array(NonEmptyText)),
+  /** A file WhatsApp didn't confirm: it may have arrived, so check the chat before resending it. */
+  unconfirmed: Schema.optional(Schema.String),
+  /** The files left when one failed; the ones before it went. */
+  notSent: Schema.optional(
+    Schema.Struct({ files: Schema.Array(Schema.String), reason: Schema.String }),
+  ),
 });
 export type WhatsAppSendResult = typeof WhatsAppSendResult.Type;
 
@@ -171,8 +203,13 @@ export const SCIENT_WHATSAPP_WS_METHODS = {
   whatsappUnlink: "whatsapp.unlink",
 } as const;
 
+/** Scient's own number, when the owner gave it one; the owner's WhatsApp when absent. */
+export const WhatsAppAccountInput = Schema.Struct({
+  account: Schema.optionalKey(Schema.Literal("scient")),
+});
+
 export const WsWhatsAppStatusRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappStatus, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
@@ -180,25 +217,25 @@ export const WsWhatsAppStatusRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappS
 /** The current status first, then every change. */
 export const WsWhatsAppSubscribeStatusRpc = Rpc.make(
   SCIENT_WHATSAPP_WS_METHODS.whatsappSubscribeStatus,
-  { payload: Schema.Struct({}), success: WhatsAppStatus, error: WhatsAppRpcError, stream: true },
+  { payload: WhatsAppAccountInput, success: WhatsAppStatus, error: WhatsAppRpcError, stream: true },
 );
 
 /** Start linking: QR codes and progress arrive through the status stream. Replaces a broken or removed link. */
 export const WsWhatsAppStartLinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappStartLink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
 
 export const WsWhatsAppCancelLinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappCancelLink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
 
 /** Log this device out of WhatsApp and delete Scient's local copy of the chats. */
 export const WsWhatsAppUnlinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappUnlink, {
-  payload: Schema.Struct({}),
+  payload: WhatsAppAccountInput,
   success: WhatsAppStatus,
   error: WhatsAppRpcError,
 });
@@ -206,6 +243,16 @@ export const WsWhatsAppUnlinkRpc = Rpc.make(SCIENT_WHATSAPP_WS_METHODS.whatsappU
 /** Only the server knows the linked identity and the outstanding challenge. */
 export const WhatsAppReplySpeed = Schema.Literals(["balanced", "fast", "default"]);
 export type WhatsAppReplySpeed = typeof WhatsAppReplySpeed.Type;
+
+/** When Scient answers in a chat: on a tag or a reply to it, when a quick check says it can help, or always. */
+export const WhatsAppAnswers = Schema.Literals(["mention", "helpful", "always"]);
+export type WhatsAppAnswers = typeof WhatsAppAnswers.Type;
+/** Who besides the owner may ask in a chat. */
+export const WhatsAppAskers = Schema.Union([
+  Schema.Literal("everyone"),
+  Schema.Array(Schema.Struct({ jid: NonEmptyText, name: Schema.String })),
+]);
+export type WhatsAppAskers = typeof WhatsAppAskers.Type;
 
 export const WhatsAppTalkCommand = Schema.Union([
   Schema.Struct({ action: Schema.Literal("inspect") }),
@@ -217,27 +264,48 @@ export const WhatsAppTalkCommand = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
   }),
+  /** Settings for the whole number; only what is given changes. */
   Schema.Struct({
-    action: Schema.Literal("turnOffOption"),
-    option: Schema.Literals(["anywhere", "notify"]),
+    action: Schema.Literal("settings"),
+    anywhere: Schema.optionalKey(Schema.Boolean),
+    notify: Schema.optionalKey(Schema.Boolean),
+    memory: Schema.optionalKey(Schema.Boolean),
+    maintenance: Schema.optionalKey(Schema.Boolean),
+    /** Where a chat's first request opens its thread; null for the home chat's project. */
+    workspace: Schema.optionalKey(Schema.NullOr(NonEmptyText)),
+  }),
+  /** Requests in this chat go to this thread, in any project, from now on. */
+  Schema.Struct({ action: Schema.Literal("connect"), chat: NonEmptyText, threadId: ThreadId }),
+  /** Back to the thread the chat had before. */
+  Schema.Struct({ action: Schema.Literal("disconnect"), chat: NonEmptyText }),
+  /** Settings for one chat; only what is given changes. */
+  Schema.Struct({
+    action: Schema.Literal("chat"),
     chat: NonEmptyText,
+    answers: Schema.optionalKey(WhatsAppAnswers),
+    people: Schema.optionalKey(WhatsAppAskers),
+    /** A thread that gets the chat's messages but never answers in it. */
+    watch: Schema.optionalKey(Schema.NullOr(ThreadId)),
   }),
   Schema.Struct({
+    action: Schema.Literal("findChats"),
+    query: Schema.String.check(Schema.isMaxLength(200)),
+  }),
+  /** Who is in a chat, to choose who may ask. */
+  Schema.Struct({ action: Schema.Literal("people"), chat: NonEmptyText }),
+  Schema.Struct({
     action: Schema.Literal("search"),
-    projectId: NonEmptyText,
+    /** Every project when absent. */
+    projectId: Schema.optionalKey(NonEmptyText),
     query: Schema.String.check(Schema.isMaxLength(200)),
     offset: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   }),
-  Schema.Struct({
-    action: Schema.Literal("test"),
-    chat: NonEmptyText,
-    anywhere: Schema.optionalKey(Schema.Boolean),
-  }),
+  /** Turns Talk on with the usual settings, or as it was before it was turned off. */
+  Schema.Struct({ action: Schema.Literal("start") }),
   Schema.Struct({
     action: Schema.Literal("enable"),
     anywhere: Schema.optionalKey(Schema.Boolean),
     chat: NonEmptyText,
-    code: NonEmptyText.check(Schema.isMaxLength(6)),
     memory: Schema.optionalKey(Schema.Boolean),
     maintenance: Schema.optionalKey(Schema.Boolean),
     assistant: Schema.optionalKey(
@@ -251,31 +319,62 @@ export const WhatsAppTalkCommand = Schema.Union([
         runtimeMode: Schema.Literal("full-access"),
       }),
     ),
-    threadIds: Schema.Array(NonEmptyText).check(Schema.isMaxLength(24)),
-    reviews: Schema.Array(NonEmptyText).check(Schema.isMaxLength(24)),
+    /** An existing thread for the home chat, instead of a new assistant. */
+    threadId: Schema.optionalKey(ThreadId),
     notify: Schema.Boolean,
   }),
   Schema.Struct({ action: Schema.Literal("disable") }),
 ]);
 export type WhatsAppTalkCommand = typeof WhatsAppTalkCommand.Type;
 
+/** A WhatsApp number of Scient's own. It answers in every chat it is in. */
+export const WhatsAppNumber = Schema.Struct({
+  /** `+<digits>`. */
+  account: NonEmptyText,
+  /** Whose number it is, once they confirmed it. */
+  owner: Schema.optionalKey(NonEmptyText),
+  /**
+   * A link that opens the owner's message to the number, ready to send. Absent while Scient writes
+   * it from the owner's linked account.
+   */
+  confirm: Schema.optionalKey(NonEmptyText),
+  /** The message came from Scient's own account, or from someone else's than the linked one. */
+  problem: Schema.optionalKey(Schema.Literals(["same-number", "other-number"])),
+});
+export type WhatsAppNumber = typeof WhatsAppNumber.Type;
+
 export const WhatsAppTalkStatus = Schema.Struct({
+  number: Schema.optionalKey(WhatsAppNumber),
   conversations: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        threadId: ThreadId,
+        /** Absent until the chat's first request opens one. */
+        threadId: Schema.optionalKey(ThreadId),
         name: Schema.String,
         kind: Schema.Literals(["group", "direct", "home"]),
         chat: NonEmptyText,
+        /** The owner chose this thread for the chat. */
+        linked: Schema.optionalKey(Schema.Boolean),
+        answers: Schema.optionalKey(WhatsAppAnswers),
+        people: Schema.optionalKey(WhatsAppAskers),
+        watch: Schema.optionalKey(ThreadId),
       }),
     ),
   ),
+  /** Answers `people`. */
+  people: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ jid: NonEmptyText, name: Schema.String })),
+  ),
+  /** The project new chats open in, when not the home chat's. */
+  workspace: Schema.optionalKey(NonEmptyText),
   memory: Schema.optionalKey(Schema.Boolean),
   maintenance: Schema.optionalKey(Schema.Boolean),
-  suggestedThreadId: Schema.optionalKey(NonEmptyText),
+  suggestedThreadId: Schema.optionalKey(ThreadId),
   homeProjectId: Schema.optionalKey(NonEmptyText),
   anywhere: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.Boolean,
+  /** The number was just linked, so Talk is about to turn on by itself. */
+  starting: Schema.optionalKey(Schema.Boolean),
   projects: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -298,7 +397,8 @@ export const WhatsAppTalkStatus = Schema.Struct({
   ),
   more: Schema.optionalKey(Schema.Boolean),
   chat: Schema.optional(NonEmptyText),
-  threadIds: Schema.Array(NonEmptyText),
+  /** The home chat's thread. */
+  threadId: Schema.optionalKey(ThreadId),
   notify: Schema.Boolean,
   threads: Schema.Array(
     Schema.Struct({
@@ -306,7 +406,6 @@ export const WhatsAppTalkStatus = Schema.Struct({
       title: Schema.String,
       project: Schema.String,
       projectId: NonEmptyText,
-      review: NonEmptyText,
       agent: Schema.String,
       permissions: Schema.String,
     }),

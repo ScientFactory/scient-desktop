@@ -64,9 +64,6 @@ function FormattingMenus({ onSave }: { readonly onSave: () => void }) {
         key === "dialogs.paragraph.menuRow" ? gt`Line spacing options…` : translate(key)
       }
     >
-      <Menu.Insert icon={<Plus size={15} />}>
-        <WordTableMenu />
-      </Menu.Insert>
       <Menu.Format icon={<Alignment size={17} />} label={gt`Align`} preset={false}>
         <Menu.Item slotId="alignment.left" />
         <Menu.Item slotId="alignment.center" />
@@ -79,6 +76,9 @@ function FormattingMenus({ onSave }: { readonly onSave: () => void }) {
         {/* This slot launches a dialog through the menu host, not a formatting command. */}
         <Menu.Entry entry={{ kind: "item", slot: "paragraph.dialog" }} />
       </Menu.Format>
+      <Menu.Insert icon={<Plus size={15} />}>
+        <WordTableMenu />
+      </Menu.Insert>
     </Menu>
   );
 }

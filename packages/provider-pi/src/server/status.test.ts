@@ -367,9 +367,14 @@ describe("PiProvider", () => {
   it.effect("maps Pi RPC inventory into selectable models, commands, and skills", () =>
     Effect.gen(function* () {
       const spawns: Array<PiSpawn> = [];
+      const listed: Array<ReadonlyArray<string>> = [];
       const snapshot = yield* checkPiProviderStatus(
         { ...settings, binaryPath: "fake-pi" },
         { PI_TOKEN: "test" },
+        undefined,
+        undefined,
+        undefined,
+        (slugs) => Effect.sync(() => listed.push([...slugs])),
       ).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -455,6 +460,8 @@ describe("PiProvider", () => {
         provider: "team/provider %",
         modelId: "org/model with space%2F",
       });
+
+      assert.deepEqual(listed, [["anthropic/claude", "team/provider %/org/model with space%2F"]]);
 
       assert.deepEqual(
         snapshot.slashCommands?.map((command) => [command.name, command.description]),
@@ -588,18 +595,25 @@ describe("PiProvider", () => {
 
   it.effect("marks models that only load with Pi extensions as unusable for text generation", () =>
     Effect.gen(function* () {
-      const spawner = yield* piDiscoverySpawner(
-        {
-          models: [
-            { provider: "anthropic", id: "claude-sonnet-4" },
-            { provider: "demo", id: "demo-model" },
-          ],
-        },
-        { models: [{ provider: "anthropic", id: "claude-sonnet-4" }] },
-      );
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      const inventory = {
+        models: [
+          { provider: "anthropic", id: "claude-sonnet-4" },
+          { provider: "demo", id: "demo-model" },
+        ],
+      };
+      const listed: Array<ReadonlyArray<string>> = [];
+      const check = (extensionFreeInventory: unknown) =>
+        checkPiProviderStatus(settings, undefined, undefined, undefined, undefined, (slugs) =>
+          Effect.sync(() => listed.push([...slugs])),
+        ).pipe(
+          Effect.provideServiceEffect(
+            ChildProcessSpawner.ChildProcessSpawner,
+            piDiscoverySpawner(inventory, extensionFreeInventory),
+          ),
+        );
+      const snapshot = yield* check({
+        models: [{ provider: "anthropic", id: "claude-sonnet-4" }],
+      });
       assert.deepEqual(
         snapshot.models.map((model) => [model.slug, model.supportsTextGeneration]),
         [
@@ -609,6 +623,10 @@ describe("PiProvider", () => {
         ],
       );
       assert.equal(snapshot.supportsTextGeneration, undefined);
+
+      // A probe that exits unanswered rules out text generation, not background compaction.
+      assert.equal((yield* check(exitsWithoutExtensions)).supportsTextGeneration, false);
+      assert.deepEqual(listed, [["anthropic/claude-sonnet-4"]]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

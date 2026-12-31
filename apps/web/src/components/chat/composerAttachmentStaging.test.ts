@@ -97,7 +97,7 @@ describe("composer attachment limits", () => {
     );
   });
 
-  it("counts a retained image file, and a live image once with its saved copy", () => {
+  it("counts a live image once with its saved copy and leaves file attachments outside the inline quota", () => {
     const images = Array.from({ length: 7 }, (_, index) => image(index));
     addDraftImages(draftId, images);
     const store = useComposerDraftStore.getState();
@@ -129,7 +129,8 @@ describe("composer attachment limits", () => {
       uploadedAttachmentId: "pending-queued-photo",
     };
     store.addFiles(draftId, [retained]);
-    expect(pasteError([image(7)])).toContain("80 MiB");
+    expect(pasteError([image(7)])).toBeNull();
+    expect(pasteError([image(7), image(8)])).toContain("80 MiB");
   });
 
   it("counts an oversized image at the 10 MiB it compresses to, not its raw size", () => {

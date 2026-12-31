@@ -55,7 +55,7 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const m = yield* makeTalkMemory;
-        const id = memoryKey("a", "p", "t", "self");
+        const id = memoryKey("a", "self");
         const review = yield* m.review(
           id,
           samples,
@@ -76,12 +76,7 @@ it.effect(
         assert.include(memory, "short answers");
         assert.include(memory, "אני אוהב קפה");
         assert.include(memory, "Call back");
-        for (const other of [
-          memoryKey("b", "p", "t", "self"),
-          memoryKey("a", "x", "t", "self"),
-          memoryKey("a", "p", "u", "self"),
-          memoryKey("a", "p", "t", "group"),
-        ])
+        for (const other of [memoryKey("b", "self"), memoryKey("a", "group")])
           assert.isUndefined(yield* again.context(other));
         const rejected = yield* again.command(
           id,

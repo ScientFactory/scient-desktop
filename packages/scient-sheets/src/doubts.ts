@@ -1,9 +1,19 @@
+import { numberOf } from "./arithmetic.ts";
 import { isLine, takesCells } from "./arrayMark.ts";
-import { callsIn, type FormulaCall, type FormulaPart } from "./calls.ts";
+import { callsIn, type FormulaCall, type FormulaPart, powersIn } from "./calls.ts";
 import type { CellValue } from "./choices.ts";
 import { isLost } from "./formulas.ts";
 import type { CellPoint } from "./refs.ts";
 import { excelWouldConvert } from "./reading.ts";
+
+/** What is looked for among cells. `logical` is TRUE or FALSE, `empty text` what a formula such as ="" gives. */
+export type FoundKind =
+  | "error"
+  | "number as text"
+  | "wildcard"
+  | "logical"
+  | "logical as text"
+  | "empty text";
 
 /** What the cells an argument names hold. */
 export interface ArgumentCells {
@@ -16,7 +26,13 @@ export interface ArgumentCells {
   single(arg: FormulaPart): boolean;
   /** The rows and columns of its cells, when all it names more than one cell of have the same. */
   size(arg: FormulaPart): string | undefined;
-  has(arg: FormulaPart, what: "error" | "number as text" | "wildcard"): boolean;
+  has(arg: FormulaPart, what: FoundKind): boolean;
+  /** What hides rows of its cells, when any is hidden or can be. */
+  hidden(arg: FormulaPart): "filter" | "hand" | undefined;
+  /** What the engine makes of a part of the formula by itself, or nothing when that cannot be told. */
+  result(text: string): CellValue | undefined;
+  /** Whether the workbook counts its days from 1904. */
+  readonly date1904: boolean;
   /** Where in the cells there is an error, counted from the first. `like` gives them another argument's size. */
   errors(arg: FormulaPart, like?: FormulaPart): readonly CellPoint[];
   at(arg: FormulaPart, place: CellPoint): CellValue;
@@ -26,19 +42,26 @@ export interface ArgumentCells {
   sorted(arg: FormulaPart, along: "column" | "row" | "longest", down: boolean): boolean;
 }
 
-/** The engine does not know these. */
+/** The engine does not know these, or counts the days between two payments in its own way. */
 const unknown = new Set(
   (
     "FILTERXML FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT REGEXEXTRACT " +
-    "REGEXREPLACE REGEXTEST USDOLLAR"
+    "REGEXREPLACE REGEXTEST USDOLLAR " +
+    "ACCRINT MDURATION ODDLPRICE ODDLYIELD PRICE VDB"
   ).split(" "),
+);
+/** It gives an error for some of what Excel works out. */
+const failing = new Set(
+  "CHISQ.TEST CHITEST GROWTH HYPGEOM.DIST HYPGEOMDIST LINEST LOGEST TREND".split(" "),
 );
 const checked = new Set([
   ...unknown,
+  ...failing,
   ...(
-    "AGGREGATE AVERAGEIF AVERAGEIFS CELL COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
-    "DSUM DVAR DVARP HLOOKUP ISOWEEKNUM LET LOOKUP MATCH MAXIFS MINIFS NUMBERVALUE RANK " +
-    "RANK.AVG RANK.EQ ROWS SEARCH SEARCHB SUMIF SUMIFS SUMPRODUCT TEXTJOIN VALUE VLOOKUP XLOOKUP XMATCH"
+    "AGGREGATE AVERAGEIF AVERAGEIFS CELL CHOOSE COLUMNS CONCAT CONVERT COUNTIF COUNTIFS DATEDIF DAVERAGE DCOUNT DCOUNTA DGET DMAX DMIN DPRODUCT DSTDEV DSTDEVP " +
+    "DSUM DVAR DVARP FLOOR GCD HLOOKUP HOUR INT ISOWEEKNUM LCM LET LOOKUP MATCH MAXIFS MINIFS MINUTE NETWORKDAYS NETWORKDAYS.INTL NUMBERVALUE POWER RANK " +
+    "RANK.AVG RANK.EQ ROUNDDOWN ROWS SEARCH SEARCHB SECOND SUBTOTAL SUMIF SUMIFS SUMPRODUCT TEXT TEXTAFTER TEXTBEFORE " +
+    "TEXTJOIN TIME TRUNC VALUE VLOOKUP WORKDAY WORKDAY.INTL XLOOKUP XMATCH"
   ).split(" "),
 ]);
 const word =
@@ -56,6 +79,11 @@ const totals = names(
   "AVERAGE COUNT COUNTA MAX MEDIAN MIN PRODUCT STDEV STDEV.P STDEV.S SUM SUMPRODUCT VAR VAR.P VAR.S",
 );
 const matching = names("COUNTIF MATCH VLOOKUP");
+/** Excel takes an argument left out for zero here: AVERAGE(4,) is 2. The engine goes without it. */
+const countsOmitted = names(
+  "AND AVEDEV AVERAGE AVERAGEA COUNT COUNTA DEVSQ FIXED MAX MAXA MEDIAN MIN MINA OR SKEW STDEV STDEV.P STDEV.S STDEVA STDEVP STDEVPA VAR VAR.P " +
+    "VAR.S VARP XOR",
+);
 /** What these give can hold a wildcard or a comparison that no cell or text shows. */
 const makesText = /\b(?:FORMULATEXT|(?:UNI)?CHAR)\s*\(/i;
 const anyChecked = new RegExp(
@@ -65,7 +93,13 @@ const anyChecked = new RegExp(
 
 /** Whether the engine can get another result than Excel for this formula, depending on the cells it uses. */
 export const canDiffer = (formula: string): boolean =>
-  anyChecked.test(formula) || valuesAndTotals.test(formula);
+  anyChecked.test(formula) ||
+  valuesAndTotals.test(formula) ||
+  omitted.test(formula) ||
+  root.test(formula);
+const omitted = /[(,]\s*,|,\s*\)/;
+/** A power that is not simply a whole number, as in A1^(1/3) or A1^0. */
+const root = /\^(?!\s*\+?[1-9]\d*(?![\d.%E]))/i;
 /** The engine takes nothing from the values of a table without totals here. */
 const valuesAndTotals = /\[#Data\]\s*,\s*\[#Totals\]/i;
 
@@ -79,12 +113,22 @@ export function differsFromExcel(
   cells: ArgumentCells,
 ): boolean {
   return (
-    valuesAndTotals.test(formula) || callsIn(formula).some((call) => differs(call, result, cells))
+    valuesAndTotals.test(formula) ||
+    [...callsIn(formula), ...(root.test(formula) ? powersIn(formula) : [])].some((call) =>
+      differs(call, () => (call.text === formula.trim() ? result : cells.result(call.text)), cells),
+    )
   );
 }
 
-function differs({ name, args }: FormulaCall, result: CellValue, cells: ArgumentCells): boolean {
+/** `result` gives what the call itself came to, or nothing when that cannot be told. */
+function differs(
+  { name, args }: FormulaCall,
+  result: () => CellValue | undefined,
+  cells: ArgumentCells,
+): boolean {
   if (unknown.has(name)) return true;
+  if (countsOmitted.has(name) && args.length > 1 && args.some(({ text }) => text === ""))
+    return true;
   const [first, second, third] = args;
   if (!first || !checked.has(name)) return false;
   if (args.some((one, index) => isLost(one.text) && failsWithout(name, index + 1))) return false;
@@ -93,10 +137,39 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     makesText.test(first.text) ||
     cells.has(first, "wildcard") ||
     cells.unsure(first);
-  const empty = () => {
-    const values = cells.values(first);
-    const unseen = values.length === 0 && cells.count(first) > 0;
-    return unseen || cells.unsure(first) || values.some(({ kind }) => kind === "empty");
+  /** Whether the engine gives an error, or can. A `code` tells that only this error is meant. */
+  const failed = (code?: string) => {
+    const own = result();
+    return own === undefined || (own.kind === "error" && (code ?? own.value) === own.value);
+  };
+  /** One value: written out, in a cell, or worked out by the engine. */
+  const valueOf = (arg: FormulaPart): CellValue | undefined => {
+    const [written, ...others] = stringsIn(arg.text);
+    if (written !== undefined && others.length === 0 && /^"(?:[^"]|"")*"$/.test(arg.text))
+      return { kind: "text", value: written };
+    const [cell] = cells.exact(arg) && cells.single(arg) ? cells.values(arg) : [];
+    return cell ?? cells.result(arg.text);
+  };
+  /** Not a number when Excel cannot take it for one either, and nothing when that cannot be told. */
+  const numberIn = (arg: FormulaPart): number | undefined => {
+    if (arg.text === "") return 0;
+    const simple = numberOf(arg.text, (text) => {
+      const [value, ...more] = cells.values({ text, operator: false, calls: [] });
+      if (more.length > 0) return undefined;
+      return value?.kind === "empty" ? 0 : value?.kind === "number" ? value.value : undefined;
+    });
+    if (simple !== undefined) return simple;
+    let value = valueOf(arg);
+    // A date or a number in a text counts as one.
+    if (value?.kind === "text") value = cells.result(`(${arg.text})+0`);
+    if (value === undefined) return undefined;
+    if (value.kind === "empty") return 0;
+    return value.kind === "number" || value.kind === "bool" ? Number(value.value) : NaN;
+  };
+  const empty = (arg: FormulaPart = first) => {
+    const values = cells.values(arg);
+    const unseen = values.length === 0 && cells.count(arg) > 0;
+    return unseen || cells.unsure(arg) || values.some(({ kind }) => kind === "empty");
   };
   /** The engine finds a wildcard nowhere, and looks through all of a list that Excel searches by halves. */
   const search = (mode: FormulaPart | undefined, along: "column" | "row" | "longest") => {
@@ -107,12 +180,25 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
       !(cells.exact(second) && cells.sorted(second, along, mode?.text === "-1"))
     );
   };
+  /** It looks only through cells, not through a list written out or made by another function. */
+  const noList = () => second !== undefined && !cells.exact(second) && failed();
   switch (name) {
     case "AGGREGATE":
-      return !args.slice(2, 3).every((one) => ofEach(one, cells));
+      return (
+        !args.slice(2, 3).every((one) => ofEach(one, cells)) ||
+        // The engine counts hidden rows whatever is asked. Only the odd options leave them out.
+        (args.slice(2).some((one) => cells.hidden(one)) &&
+          second !== undefined &&
+          (numberIn(second) ?? 1) % 2 !== 0)
+      );
+    case "SUBTOTAL": {
+      const hidden = new Set(args.slice(1).map((one) => cells.hidden(one)));
+      // Up to 11 it leaves out what a filter hides, from 101 on also what was hidden by hand.
+      return hidden.has("filter") || (hidden.has("hand") && !((numberIn(first) ?? 101) < 100));
+    }
     // It knows only some of what this can tell.
     case "CELL":
-      return result.kind === "error";
+      return failed();
     case "COLUMNS":
     case "ROWS":
       return (
@@ -142,9 +228,9 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     case "MATCH":
       return first.text.includes("{") || search(third, "longest");
     case "VLOOKUP":
-      return first.text.includes("{") || search(args[3], "column");
+      return first.text.includes("{") || noList() || search(args[3], "column");
     case "HLOOKUP":
-      return first.text.includes("{") || search(args[3], "row");
+      return first.text.includes("{") || noList() || search(args[3], "row");
     case "LOOKUP":
       // Excel goes on past the end of a shorter list of results.
       return (
@@ -164,18 +250,102 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
         !/^(?:-?1)?$/.test(args[5]?.text ?? "")
       );
     case "XMATCH":
-      return !/^(?:0|-?1)?$/.test(third?.text ?? "") || !/^(?:-?1)?$/.test(args[3]?.text ?? "");
+      return (
+        noList() ||
+        !/^(?:0|-?1)?$/.test(third?.text ?? "") ||
+        !/^(?:-?1)?$/.test(args[3]?.text ?? "")
+      );
     case "RANK":
     case "RANK.AVG":
     case "RANK.EQ":
       return second !== undefined && !(cells.exact(second) && !cells.has(second, "error"));
     case "CONVERT":
-      return result.kind === "error";
+      // It has the pica of a page for the one of print, six times as long.
+      return (
+        failed() ||
+        args.slice(1).some((one) => {
+          const unit = valueOf(one);
+          return unit === undefined || (unit.kind === "text" && unit.value === "pica");
+        })
+      );
     case "NUMBERVALUE":
       return empty();
     case "ISOWEEKNUM":
     case "VALUE":
-      return empty() || result.kind === "error";
+      return empty() || failed();
+    case "DATEDIF": {
+      const unit = third && valueOf(third);
+      return third !== undefined && (!unit || (unit.kind === "text" && /^yd$/i.test(unit.value)));
+    }
+    case "CHOOSE":
+      return args.slice(1).some((one) => !cells.single(one)) && failed();
+    case "INT":
+      return justBelow(numberIn(first));
+    case "ROUNDDOWN":
+    case "TRUNC": {
+      const [value, digits] = [numberIn(first), second ? numberIn(second) : 0];
+      if (value === undefined || digits === undefined) return true;
+      return justBelow(Math.abs(value) * 10 ** Math.trunc(digits));
+    }
+    case "FLOOR": {
+      const [value, step] = [numberIn(first), second && numberIn(second)];
+      if (value === undefined || step === undefined) return true;
+      if (Number.isNaN(value + step)) return !failed();
+      return step === 0 ? Math.abs(value) > 0 : justBelow(value / step);
+    }
+    // It does not take a number or a date written as text here.
+    case "GCD":
+    case "NETWORKDAYS":
+    case "NETWORKDAYS.INTL":
+      return failed("#VALUE!");
+    case "LCM":
+      // An empty cell counts for nothing in Excel, for zero in the engine.
+      return args.some((one) => one.text === "" || empty(one)) || failed("#VALUE!");
+    case "POWER": {
+      if (second && /^\+?[1-9]\d*$/.test(second.text)) return false;
+      const [base, power] = [numberIn(first), second ? numberIn(second) : 0];
+      if (base === undefined || power === undefined) return true;
+      // Excel gives an error for 0^0, and takes the odd root of a number below zero.
+      const root = Math.round(1 / power);
+      const odd = !Number.isInteger(power) && Math.abs(root % 2) === 1;
+      return (base === 0 && power <= 0) || (base < 0 && odd && Math.abs(1 / power - root) < 1e-9);
+    }
+    case "HOUR":
+    case "MINUTE":
+    case "SECOND": {
+      const value = valueOf(first);
+      if (value?.kind !== "text") return value === undefined;
+      // It does not see the time in "2025-01-31 7:45".
+      const text = value.value.slice(0, 60);
+      return /\d:\d/.test(text) && /\d[-/]\d|\d\s+\d/.test(text);
+    }
+    case "TIME":
+      return args.some((one) => {
+        const value = numberIn(one);
+        return value === undefined || value < 0 || value % 1 > 0;
+      });
+    case "TEXT": {
+      const own = result();
+      if (own?.kind !== "text") return own === undefined;
+      // Excel gives no minus to what is rounded to zero.
+      if (/-(?=[.,]*0)[0.,]+(?![\d.,]*[1-9])/.test(own.value)) return true;
+      if (!excelWouldConvert(own.value)) return false;
+      const given = valueOf(first);
+      return given === undefined || (given.kind === "text" && given.value === own.value);
+    }
+    case "TEXTAFTER":
+    case "TEXTBEFORE":
+      return args.length > 4 || (second?.text.includes("{") ?? false);
+    case "WORKDAY":
+    case "WORKDAY.INTL": {
+      if (name === "WORKDAY.INTL" && third && third.text !== "" && numberIn(third) !== 1)
+        return true;
+      const [from, days] = [numberIn(first), second && numberIn(second)];
+      if (from === undefined || days === undefined || days % 1 !== 0) return true;
+      // From a day off it counts whole weeks to a day off. Day 0 is a Saturday, or in 1904 a Friday.
+      const off = Math.floor(from + (cells.date1904 ? 6 : 0)) % 7 < 2;
+      return (off && days !== 0 && days % 5 === 0) || failed("#VALUE!");
+    }
     case "SUMIF":
     case "AVERAGEIF": {
       if (!second) return false;
@@ -200,8 +370,19 @@ function differs({ name, args }: FormulaCall, result: CellValue, cells: Argument
     }
     // Those over a database, with their criteria in cells.
     default:
+      if (failing.has(name)) return failed();
       return third === undefined || cells.unsure(first) || criteriaDiffer(first, third, cells);
   }
+}
+
+/**
+ * Whether it is a whole number but for the last of its digits: Excel takes it for that, the engine for less. Also when
+ * the number is not known.
+ */
+function justBelow(value: number | undefined): boolean {
+  if (value === undefined) return true;
+  const missing = Math.ceil(value) - value;
+  return missing > 0 && missing < 1e-12 * Math.max(1, Math.abs(value));
 }
 
 /** Whether both give an error once the cells in this argument were deleted, whatever is in the others. */
@@ -294,22 +475,44 @@ function criterionDiffers(
   if (cells.unsure(range) || cells.unsure(criterion)) return true;
   // Excel does not compare text with a number, even where the text is one.
   const comparesText = () => cells.has(range, "number as text");
+  // To Excel TRUE is neither 1 nor the text "TRUE". The engine finds them alike.
+  const logicals = () => cells.has(range, "logical") || cells.has(range, "logical as text");
   const written = stringsIn(criterion.text);
   if (criterion.operator || criterion.calls.length > 0) {
     // Put together while calculating, as ">"&A1 is. Only a number after a sign is sure to be read as in Excel.
-    if (comparesText() || cells.has(criterion, "error")) return true;
+    if (comparesText() || logicals() || cells.has(criterion, "error")) return true;
     if (!callsIn(criterion.text).every(({ name }) => givesNumber.has(name))) return true;
     const texts = cells.values(criterion).flatMap((one) => (one.kind === "text" ? one.value : []));
-    return [...written, ...texts].some((text) => /[\d#]/.test(text));
+    if ([...written, ...texts].some((text) => /[\d#]/.test(text))) return true;
   }
-  const values = written.map((value): CellValue => ({ kind: "text", value }));
-  return [...values, ...(values.length === 0 ? cells.values(criterion) : [])].some((value) => {
-    if (value.kind === "error") return true;
-    if (value.kind !== "text") return false;
+  const simple = criterion.operator || criterion.calls.length > 0 ? [] : cells.values(criterion);
+  const literal = /^"(?:[^"]|"")*"$/.test(criterion.text)
+    ? written.map((value): CellValue => ({ kind: "text", value }))
+    : simple;
+  // A number, or a list of values in braces.
+  const listed = /^(?:\d+(?:\.\d+)?|\{[^{}]*\})$/.test(criterion.text)
+    ? (criterion.text.match(/"(?:[^"]|"")*"|[^{},;\s]+/g) ?? []).map((one): CellValue => {
+        if (one.startsWith('"'))
+          return { kind: "text", value: one.slice(1, -1).replaceAll('""', '"') };
+        if (/^(?:TRUE|FALSE)$/i.test(one)) return { kind: "bool", value: /^t/i.test(one) };
+        const value = Number(one);
+        return Number.isNaN(value) ? { kind: "error", value: one } : { kind: "number", value };
+      })
+    : literal;
+  const values = listed.length > 0 ? listed : [cells.result(criterion.text)];
+  return values.some((value) => {
+    if (value === undefined || value.kind === "error") return true;
+    if (value.kind === "bool") return cells.has(range, "logical as text");
+    if (value.kind !== "text") return logicals();
+    if (value.value === "") return cells.has(range, "empty text");
     const [, sign = "", rest = ""] = /^(<=|>=|<>|<|>|=)?(.*)$/s.exec(value.value) ?? [];
     if (rest.startsWith("#")) return true;
+    // An empty cell is not less, equal or more than nothing.
+    if (rest === "") return /^[<>]=?$/.test(sign);
+    if (/^(?:TRUE|FALSE)$/i.test(rest.trim()))
+      return cells.has(range, "logical as text") || /^[<>]=?$/.test(sign);
     if (/^[-+]?\d+(?:\.\d*)?(?:E[-+]?\d+)?$/i.test(rest.trim()))
-      return sign !== "" && sign !== "=" && comparesText();
+      return logicals() || (sign !== "" && sign !== "=" && comparesText());
     // The engine does not see the date in ">=2025-01-31" or the number in ">1,000".
     return /\d/.test(rest) && excelWouldConvert(rest);
   });

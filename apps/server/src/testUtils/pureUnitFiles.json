@@ -208,7 +208,6 @@
   "src/orchestration-v2/Adapters/AcpAdapter.test.ts",
   "src/orchestration-v2/Adapters/AcpRegistryAdapter.test.ts",
   "src/orchestration-v2/Adapters/AdapterContract.test.ts",
-  "src/orchestration-v2/Adapters/ClaudeAdapter.backgroundWait.scient.test.ts",
   "src/orchestration-v2/Adapters/ClaudeAdapter.scient.test.ts",
   "src/orchestration-v2/Adapters/ClaudeProcessGroup.scient.test.ts",
   "src/orchestration-v2/Adapters/ClaudeTaskOutputTail.test.ts",

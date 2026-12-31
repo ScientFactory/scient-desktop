@@ -19,8 +19,11 @@ const END = "<!-- /scient-whatsapp-about -->";
 export const hasAboutSection = (text: string) =>
   text.includes(START) || /^#{1,6}[ \t]+About this chat[ \t#]*$/imu.test(text);
 
-export const chatNotesPath = (chat: string) =>
-  SAFE_CHAT.test(chat) ? `chats/${chat}.md` : undefined;
+/** Someone's chat with Scient's own number keeps notes apart from the owner's chat with them. */
+export const chatNotesPath = (chat: string) => {
+  const name = chat.replace(":", "-");
+  return SAFE_CHAT.test(name) ? `chats/${name}.md` : undefined;
+};
 
 export const makeTalkChatNotes = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -101,7 +104,10 @@ export const makeTalkChatNotes = Effect.gen(function* () {
       block +
       "\n";
     // Next to the file, so the rename stays on one disk and leaves no folder behind.
-    const temp = path.join(directory, `.about-${chat}-${(yield* Random.nextInt).toString(36)}.tmp`);
+    const temp = path.join(
+      directory,
+      `.about-${chat.replace(":", "-")}-${(yield* Random.nextInt).toString(36)}.tmp`,
+    );
     // Created exclusively and filled through the same handle, without interruption, then
     // removed whatever happens after: never a file this call didn't create, never one left behind.
     const created = Effect.scoped(
@@ -166,13 +172,15 @@ export function conversationRows(
 export function aboutBrief(input: {
   readonly requestHistory: boolean;
   readonly chat: string;
+  /** The account to read it with, when that isn't the owner's. */
+  readonly account?: "scient" | undefined;
   readonly name: string;
   readonly groups: ReadonlyArray<{ readonly jid: string; readonly name: string }>;
 }) {
   const group = input.chat.endsWith("@g.us");
   return [
     "Background task, no reply to anyone: get to know one of the owner's WhatsApp chats so Scient can help better when the owner asks for help there later.",
-    `Chat: ${JSON.stringify(input.name)} (${input.chat}), a ${group ? "group" : "direct chat"}.`,
+    `Chat: ${JSON.stringify(input.name)} (${input.chat}), a ${group ? "group" : "direct chat"}${input.account ? ' of Scient\'s own number: give the WhatsApp tools account "scient"' : ""}.`,
     "Read its history with whatsapp_messages, up to 100 messages a call, paging with before and after. See first how long and how old the conversation is, then decide how much to read: all of it when it is short, however old; when it is long, how it began, the recent months, and anything else that matters.",
     input.requestHistory
       ? "Check the oldest stored messages with oldestFirst. If the beginning seems missing, use whatsapp_history once for this chat and check again. If busy or unanswered, say so and use what's here. Never assume the stored history is complete."

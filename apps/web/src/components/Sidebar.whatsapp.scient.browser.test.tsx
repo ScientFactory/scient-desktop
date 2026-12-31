@@ -81,7 +81,6 @@ const status: WhatsAppTalkStatus = {
     { threadId: ThreadId.make("journal"), name: "Journal club", kind: "group", chat: "j@g.us" },
     { threadId: ThreadId.make("ana"), name: "Ana", kind: "direct", chat: "ana@s.whatsapp.net" },
   ],
-  threadIds: [],
   notify: true,
   threads: [],
   chats: [],

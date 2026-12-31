@@ -140,6 +140,14 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
+  /** The folder's checkpoint refs whose full name starts with `prefix`, with their commit times. */
+  readonly listCheckpointRefs: (input: {
+    readonly cwd: string;
+    readonly prefix: string;
+  }) => Effect.Effect<
+    ReadonlyArray<{ readonly checkpointRef: CheckpointRef; readonly committedAtSeconds: number }>,
+    VcsError
+  >;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
    * record the files that commit holds, for the price of one status instead of staging them all.

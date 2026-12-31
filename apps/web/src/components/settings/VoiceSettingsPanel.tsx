@@ -1410,7 +1410,7 @@ function TranscriptionTest(props: {
               onCancel={() => speech.cancel()}
               onSkipPostProcessing={() => speech.skipPostProcessing()}
             />
-            {speech.available ? (
+            {speech.available && !speech.destinationDisconnected ? (
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"

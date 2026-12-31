@@ -16,7 +16,7 @@ function readRow(bar: HTMLElement, group: Element) {
     .filter((item) => item.offsetWidth > 0)
     .map((item) => item.dataset.toolbarItem as ChromeSlotId);
   const contextual = !!bar.querySelector<HTMLElement>(".docx-toolbar__contextual")?.offsetWidth;
-  // Leave the engine's measured widths alone. Use only the space between Align
+  // Leave the engine's measured widths alone. Use only the space between Insert
   // and More, reserving the 40px picker and a 4px gap on either side.
   const pinned = group.getBoundingClientRect();
   const end = more?.getBoundingClientRect();
