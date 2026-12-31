@@ -83,8 +83,8 @@ interface VoiceJob {
   waiting: boolean;
   phase: VoiceJobPhase;
   active: boolean;
-  /** False once its draft was discarded. */
-  keepsRecording: boolean;
+  /** Who may retry the recording if this fails; a closing draft hands it to another. */
+  recordingOwnerKey: string;
   requestId: string | null;
   readonly startedAt: number;
   transcriptionDurationMs?: number;
@@ -208,9 +208,8 @@ export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording 
 const MAX_FAILED_RECORDINGS = 5;
 
 function keepFailedVoiceRecording(job: VoiceJob, clip: VoiceWavClip): void {
-  if (!job.keepsRecording) return;
-  const { ownerKey, engineClass } = job.input;
-  const recordings = new Map(snapshot.recordings).set(ownerKey, { clip, engineClass });
+  const { engineClass } = job.input;
+  const recordings = new Map(snapshot.recordings).set(job.recordingOwnerKey, { clip, engineClass });
   for (const key of recordings.keys()) {
     if (recordings.size <= MAX_FAILED_RECORDINGS) break;
     recordings.delete(key);
@@ -225,18 +224,40 @@ export function discardFailedVoiceRecording(ownerKey: string): void {
   publish({ recordings });
 }
 
+const draftOwnerKey = (draftKey: string) => `draft:${draftKey}`;
+
 /**
- * A discarded draft takes its failed recording along, and a job still running for it: its text would
- * reappear in the emptied draft. `deliver` lets that job finish, for a draft that closes by itself.
+ * Ends the dictation of discarded drafts: a failed recording, and a job still running, whose text
+ * would reappear in the emptied draft or in a new one with the same key.
  */
-export function forgetVoiceDraft(draftKey: string, running: "cancel" | "deliver" = "cancel"): void {
-  const ownerKey = `draft:${draftKey}`;
-  if (running === "cancel") cancelVoiceJobsForOwner(ownerKey);
+export function forgetVoiceDrafts(discarded: (draftKey: string) => boolean): void {
+  const prefix = draftOwnerKey("");
+  const matches = (ownerKey: string) =>
+    ownerKey.startsWith(prefix) && discarded(ownerKey.slice(prefix.length));
   for (const job of jobsById.values()) {
-    if (job.input.ownerKey === ownerKey) job.keepsRecording = false;
+    if (matches(job.recordingOwnerKey)) void cancelVoiceJob(job.id);
   }
-  clearVoiceJobError(ownerKey);
-  discardFailedVoiceRecording(ownerKey);
+  for (const key of snapshot.errors.keys()) if (matches(key)) clearVoiceJobError(key);
+  for (const key of snapshot.recordings.keys()) if (matches(key)) discardFailedVoiceRecording(key);
+}
+
+/**
+ * Hands the recordings of a draft that closes by itself to another one, for a retry there. A job
+ * still running finishes, and its text is offered to copy.
+ */
+export function moveVoiceDraft(fromDraftKey: string, toDraftKey: string): void {
+  const from = draftOwnerKey(fromDraftKey);
+  const to = draftOwnerKey(toDraftKey);
+  for (const job of jobsById.values()) {
+    if (job.recordingOwnerKey === from) job.recordingOwnerKey = to;
+  }
+  clearVoiceJobError(from);
+  const recording = snapshot.recordings.get(from);
+  if (!recording) return;
+  const recordings = new Map(snapshot.recordings);
+  recordings.delete(from);
+  if (!recordings.has(to)) recordings.set(to, recording);
+  publish({ recordings });
 }
 
 /** Ends the job exactly once; later results, cancels and fallbacks become no-ops. */
@@ -461,7 +482,7 @@ export function startVoiceJob(input: VoiceJobInput): {
     waiting: false,
     abortController: new AbortController(),
     active: true,
-    keepsRecording: true,
+    recordingOwnerKey: input.ownerKey,
     requestId: null,
     startedAt: performance.now(),
     correction: null,

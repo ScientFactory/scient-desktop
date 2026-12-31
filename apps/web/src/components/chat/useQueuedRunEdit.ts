@@ -38,6 +38,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
+  composerTargetKey,
   composerDraftHasUserContent,
   queuedRunEditDraftId,
   useComposerDraftStore,
@@ -70,6 +71,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { forgetVoiceDrafts, moveVoiceDraft } from "../../scient/voice/voiceProcessing";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -361,6 +363,7 @@ export function useQueuedRunEdit(input: {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
+      forgetVoiceDrafts((draftKey) => draftKey === target);
     } else discardQueuedEditDraft(target);
   };
 
@@ -573,7 +576,10 @@ export function useQueuedRunEdit(input: {
     if (finishRemoval(!changedDuringCancel) && !changedDuringCancel) {
       // Clears the draft without releasing the uploads the stash entry now holds.
       move.clearComposer();
-      discardQueuedEditDraft(queuedRunEditDraftId(routeThreadRef, runId));
+      const target = queuedRunEditDraftId(routeThreadRef, runId);
+      // SCIENT-FORK: the stash cannot hold a dictation, so the thread's draft offers its retry.
+      moveVoiceDraft(target, composerTargetKey(threadDraftTarget));
+      discardQueuedEditDraft(target);
       focusComposerSoon();
     }
     return true;

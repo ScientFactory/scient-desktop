@@ -1,14 +1,28 @@
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 
-import { composerTargetKey, type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { forgetVoiceDraft } from "../scient/voice/voiceProcessing";
+import {
+  composerTargetKey,
+  DraftId,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+} from "../composerDraftStore";
+import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+
+// SCIENT-FORK:START — dictation still running or kept for a retry, also in edits of queued messages.
+function forgetDictation(target: ScopedThreadRef | DraftId): void {
+  const key = composerTargetKey(target);
+  const edits = typeof target === "string" ? null : queuedRunEditDraftId(target, "");
+  forgetVoiceDrafts(
+    (draftKey) => draftKey === key || (edits !== null && draftKey.startsWith(edits)),
+  );
+}
+// SCIENT-FORK:END
 
 /** Releases what a deleted thread's draft holds outside the draft store. */
 export function releaseComposerDraftUploads(target: ScopedThreadRef | DraftId): void {
-  // SCIENT-FORK: its dictation, running or kept for a retry.
-  forgetVoiceDraft(composerTargetKey(target));
+  forgetDictation(target);
   const draft = useComposerDraftStore.getState().getComposerDraft(target);
   if (draft) {
     releaseDraftAttachments([...draft.images, ...draft.files]);
@@ -25,13 +39,13 @@ export function releaseProjectDraftUploads(
       session.environmentId === projectRef.environmentId &&
       session.projectId === projectRef.projectId
     ) {
-      forgetVoiceDraft(draftKey);
+      forgetDictation(DraftId.make(draftKey));
       const draft = store.draftsByThreadKey[draftKey];
       releaseDraftAttachments(draft ? [...draft.images, ...draft.files] : []);
     }
   }
   for (const threadRef of projectThreadRefs) {
-    forgetVoiceDraft(scopedThreadKey(threadRef));
+    forgetDictation(threadRef);
     const draft = store.draftsByThreadKey[scopedThreadKey(threadRef)];
     if (draft) {
       releaseDraftAttachments([...draft.images, ...draft.files]);

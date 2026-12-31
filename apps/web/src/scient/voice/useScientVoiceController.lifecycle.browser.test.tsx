@@ -1,5 +1,5 @@
 import type { VoiceSetupSnapshot } from "./voiceClient";
-import { render as _fixtureRender, type Screen, act } from "../../../test/render";
+import { render as _fixtureRender, type Screen, act, stubGlobal } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { VoiceDictationEngine, VoiceTranscript } from "@t3tools/contracts/voice";
 import { useLayoutEffect } from "react";
@@ -66,6 +66,7 @@ describe("voice operation ownership", () => {
   let pending: ReturnType<typeof deferred<VoiceTranscript>>;
 
   let delivered = vi.fn<(owner: string, text: string) => void>();
+  const submitted = vi.fn();
   let correctionClient: VoiceTranscriptCorrectionClient | undefined;
   /** Set to dictate with ChatGPT; null when no provider is signed in to it. */
   let chatGpt: VoiceJobTranscriber | null | undefined;
@@ -81,6 +82,7 @@ describe("voice operation ownership", () => {
     const control = useScientVoiceController({
       client,
       onTranscript: (text) => delivered(owner, text),
+      onRequestSubmit: submitted,
       environmentId: EnvironmentId.make("test"),
       correctionEnabled: !!correctionClient,
       ...(correctionClient ? { correctionClient } : {}),
@@ -132,10 +134,10 @@ describe("voice operation ownership", () => {
     await act(() => control(_fixture, owner).activate());
     now += 300;
   }
-  async function stop(_fixture: _Fixture, owner = "owner") {
+  async function stop(_fixture: _Fixture, owner = "owner", send = false) {
     let completion!: Promise<void>;
     await act(async () => {
-      completion = control(_fixture, owner).stop(false);
+      completion = control(_fixture, owner).stop(send);
     });
     return { completion };
   }
@@ -244,7 +246,7 @@ describe("voice operation ownership", () => {
     await show(signedIn);
     expect(control(_fixture).retry).toBeNull();
     await start(_fixture);
-    const { completion } = await stop(_fixture);
+    const { completion } = await stop(_fixture, "owner", true);
     await act(async () => await completion);
     expect(control(_fixture).errorMessage).toContain("isn't responding");
 
@@ -256,10 +258,16 @@ describe("voice operation ownership", () => {
     expect(transcribe).toHaveBeenCalledOnce();
 
     await show(signedIn);
+    // A send follows the inserted text by a frame.
+    using _frames = stubGlobal("requestAnimationFrame", (send: FrameRequestCallback) => {
+      send(0);
+      return 0;
+    });
     await act(async () => await control(_fixture).retry!());
     expect(transcribe.mock.calls[1]![0].audioBase64).toBe("synthetic");
     expect(recorder.start).toHaveBeenCalledOnce();
     expect(delivered).toHaveBeenCalledExactlyOnceWith("owner", "said once");
+    expect(submitted).not.toHaveBeenCalled();
     expect(control(_fixture).retry).toBeNull();
     expect(control(_fixture).errorMessage).toBeNull();
   });

@@ -7,7 +7,6 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   isFollowUpDraft,
-  isQueuedRunEditDraftId,
   markFollowUpDraft,
   resolveComposerDraftKey,
   useComposerDraftStore,
@@ -19,17 +18,15 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { previewEnvironment } from "../state/preview";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 import { cancelRawRecordingMatching } from "../speech/voiceInputSession";
-import { forgetVoiceDraft } from "../scient/voice/voiceProcessing";
+import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
 
 // A draft may have become a thread since the attachment started preparing.
 function cancelPendingAttachments(target: ComposerThreadTarget, key: string | null) {
   const targetKey = composerTargetKey(target);
   cancelPreparingComposerImages(targetKey);
   if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
-  // SCIENT-FORK: a queued-message edit can close by itself; its running dictation is offered to copy.
-  const running = isQueuedRunEditDraftId(targetKey) ? "deliver" : "cancel";
-  forgetVoiceDraft(targetKey, running);
-  if (key !== null && key !== targetKey) forgetVoiceDraft(key, running);
+  // SCIENT-FORK: its dictation, running or kept for a retry.
+  forgetVoiceDrafts((draftKey) => draftKey === targetKey || draftKey === key);
   cancelRawRecordingMatching((owner) => {
     if (owner === targetKey || owner === key) return true;
     const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];

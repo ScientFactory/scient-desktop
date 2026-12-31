@@ -7,7 +7,8 @@ import {
   finishVoiceJobWithOriginal,
   resetVoiceProcessingForTests,
   startVoiceJob,
-  forgetVoiceDraft,
+  forgetVoiceDrafts,
+  moveVoiceDraft,
   readFailedVoiceRecording,
   type VoiceJobInput,
 } from "./voiceProcessing.ts";
@@ -240,7 +241,7 @@ it("distinguishes an empty recognition from a recording that never flushed", asy
   ]);
 });
 
-it("forgets a discarded draft's recording, even when its transcription fails afterwards", async () => {
+it("hands a closing draft's recordings on, and drops them when that draft is discarded", async () => {
   const pending = deferred<{ text: string }>();
   const f = fixture({
     ownerKey: "draft:edit",
@@ -251,15 +252,19 @@ it("forgets a discarded draft's recording, even when its transcription fails aft
   const failed = { ...f.input, voiceBridge: { transcribe: () => Promise.reject(new Error("x")) } };
   await startVoiceJob(failed).done;
   expect(readFailedVoiceRecording("draft:edit")).not.toBeNull();
-  forgetVoiceDraft("edit");
+  moveVoiceDraft("edit", "thread");
   expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+  expect(readFailedVoiceRecording("draft:thread")).not.toBeNull();
+  forgetVoiceDrafts((key) => key === "thread");
+  expect(readFailedVoiceRecording("draft:thread")).toBeNull();
 
   const { done } = startVoiceJob(f.input);
-  forgetVoiceDraft("edit", "deliver");
+  moveVoiceDraft("edit", "thread");
   pending.resolve({ text: "" });
   await done;
   expect(f.fail).toHaveBeenCalledTimes(2);
   expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+  expect(readFailedVoiceRecording("draft:thread")).not.toBeNull();
 });
 
 it("does not write a running dictation back into a draft the user discarded", async () => {
@@ -276,7 +281,7 @@ it("does not write a running dictation back into a draft the user discarded", as
   });
   const { done } = startVoiceJob(f.input);
   await vi.waitFor(() => expect(signals).toHaveLength(1));
-  forgetVoiceDraft("thread");
+  forgetVoiceDrafts((key) => key === "thread");
   pending.resolve({ text: "too late" });
   await done;
   expect(signals[0]!.aborted).toBe(true);

@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
   shells: new Map<string, unknown>(),
+  dictations: new Set<string>(),
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
   confirmTerminalClose: (labels: readonly string[]) => fixture.confirm(labels),
@@ -46,6 +47,11 @@ vi.mock("../state/entities", () => ({
   useProject: () => null,
   readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
   waitForThreadShellRemoval: async () => true,
+}));
+vi.mock("../scient/voice/voiceProcessing", () => ({
+  forgetVoiceDrafts: (discarded: (draftKey: string) => boolean) => {
+    for (const key of fixture.dictations) if (discarded(key)) fixture.dictations.delete(key);
+  },
 }));
 vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
 vi.mock("../composerDraftStore", async () => {
@@ -163,3 +169,27 @@ it.each([
     ).toHaveLength(1);
   },
 );
+
+// SCIENT-FORK:START
+it("drops the dictation of an unused side chat its tab deletes, and no other", async () => {
+  const { original } = setup("single");
+  const sideChat = { ...original, threadId: ThreadId.make("side-chat") };
+  fixture.shells = new Map([[sideChat.threadId, { lineage: { sideChat: true } }]]);
+  fixture.dictations = new Set([scopedThreadKey(original), scopedThreadKey(sideChat)]);
+  useRightPanelStore.getState().openThread(original, sideChat.threadId);
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    original,
+  ).surfaces.find((entry) => entry.kind === "thread")!;
+  function Side() {
+    const { closeSurface } = useRightPanelSurfaceClose({
+      threadRef: original,
+      terminalLabelsById: new Map(),
+    });
+    return <button onClick={() => closeSurface(surface)}>Close side chat</button>;
+  }
+  await using screen = await render(<Side />);
+  await screen.getByRole("button").click();
+  await vi.waitFor(() => expect([...fixture.dictations]).toEqual([scopedThreadKey(original)]));
+});
+// SCIENT-FORK:END
