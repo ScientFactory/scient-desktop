@@ -8,6 +8,7 @@ import {
 import type { WordTree } from "./ordered/tree.ts";
 import type { ServerWindow } from "./serverWindow.ts";
 import { isText, type WordNode } from "./word/tree.ts";
+import { EditRefused } from "./refusal.ts";
 
 const protectedContent = new Map([
   ["sdt", "content control"],
@@ -21,7 +22,8 @@ export function keepInlineObjects(node: WordNode | undefined, after: WordTree): 
   if (!node || isText(node)) return;
   const name = protectedContent.get(node.localName);
   if (name && !after.node(node.id))
-    throw new Error(
+    throw new EditRefused(
+      "linked-content",
       `This would remove a Word ${name}. Replace its text separately. Nothing was changed.`,
     );
   for (const child of node.children) keepInlineObjects(child, after);
@@ -66,13 +68,15 @@ export function replaceBookmarked(
   for (const name of affected) {
     const mark = marks.get(name);
     if (!mark || mark.copies !== 1)
-      throw new Error(
+      throw new EditRefused(
+        "bookmark",
         "This bookmark is ambiguous. Resolve the duplicate in Word first. Nothing was changed.",
       );
     if (mark.start.offset === mark.end.offset) points.add(mark.start.offset);
     else if (mark.start.offset <= start && mark.end.offset === end && text) holdEnd = true;
     else
-      throw new Error(
+      throw new EditRefused(
+        "bookmark",
         `This would erase bookmark “${name}”. Replace just the bookmarked text or edit outside it. Nothing was changed.`,
       );
   }
@@ -80,7 +84,7 @@ export function replaceBookmarked(
   const before = paragraphTextOf(part, paragraphId);
   const unsafe = "Could not preserve the Word bookmark. Edit a smaller range. Nothing was changed.";
   if (!before || before.slice(start, end) !== old || /[\r\n\uFFFC]/u.test(old + text))
-    throw new Error(unsafe);
+    throw new EditRefused("bookmark", unsafe);
   const replace = (a: number, b: number, value: string) =>
     view.run([
       {
@@ -124,7 +128,7 @@ export function replaceBookmarked(
   const now = new Map(listBookmarks(after).map((mark) => [mark.name, mark]));
   const inserted = author === undefined ? text : old + text;
   if (paragraphTextOf(after, paragraphId) !== before.slice(0, start) + inserted + before.slice(end))
-    throw new Error(unsafe);
+    throw new EditRefused("bookmark", unsafe);
   for (const name of affected) {
     const was = marks.get(name)!;
     const mark = now.get(name);
@@ -139,7 +143,7 @@ export function replaceBookmarked(
           mark.end.offset !== (author === undefined ? start + inserted.length : was.end.offset)
         : mark.start.offset !== was.start.offset || mark.end.offset !== start + inserted.length)
     )
-      throw new Error(unsafe);
+      throw new EditRefused("bookmark", unsafe);
   }
   return true;
 }

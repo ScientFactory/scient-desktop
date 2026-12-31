@@ -128,10 +128,12 @@ export function editIssueCommentDraft(
 export function beginIssueCommentPost(
   registry: AtomRegistry.AtomRegistry,
   atom: IssueCommentDraftAtom,
-  dictatedBody?: string,
+  requested?: Pick<IssueCommentDraft, "body" | "audience">,
 ) {
   const draft = registry.get(atom);
-  const body = dictatedBody ?? draft.body;
+  // SCIENT-FORK: a deferred submit only authorizes posting to the audience at the click.
+  if (requested && requested.audience !== draft.audience) return null;
+  const body = requested?.body ?? draft.body;
   if (draft.posting || body.trim().length === 0) return null;
   const pending = { ...draft, body, posting: true };
   registry.set(atom, pending);

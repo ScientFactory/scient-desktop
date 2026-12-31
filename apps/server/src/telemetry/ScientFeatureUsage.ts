@@ -281,6 +281,7 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "whatsapp_messages",
   "whatsapp_chats",
   "whatsapp_contacts",
+  "whatsapp_group",
   "scient_compute_run",
   // Running a project file is as much a run as a snippet; before this only its failures counted.
   "scient_compute_run_file",
@@ -295,6 +296,9 @@ export const SCIENT_ACTION_TOOLS: ReadonlySet<string> = new Set([
   "scient_latex_build",
   "scient_pdf_build",
   "scient_document_export",
+  // Edits in Scient's Word editor. The editor that shows them records nothing for them.
+  "scient_word_edit",
+  "scient_word_undo",
   "scient_overleaf_connect",
   "scient_overleaf_sync",
   "scient_overleaf_undo",

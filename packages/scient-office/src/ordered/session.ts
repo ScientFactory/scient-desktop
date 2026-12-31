@@ -37,7 +37,7 @@ import {
   wordsIn,
   writes,
 } from "./drafts.ts";
-import { type Group, type HandledEditor, Hands } from "./hands.ts";
+import { type Acted, type Group, type HandledEditor, Hands } from "./hands.ts";
 import { rememberInputRuns, withInputRuns } from "./inputRuns.ts";
 import { ParagraphDirection } from "./paragraphDirection.ts";
 import { type Mode, saysOf } from "./suggestions.ts";
@@ -233,6 +233,8 @@ export class OrderedSession implements EditorCollaborationSession {
     readonly onDrafts: () => void;
     /** An edit of this person was not made. What they wrote with it is a draft now. */
     readonly onBlocked?: (why: Blocked) => void;
+    /** What this person did with a command, and whether it was done. */
+    readonly onAct?: ((acted: Acted) => void) | undefined;
   }) {
     this.#options = options;
     this.documentId = options.documentId;
@@ -245,6 +247,7 @@ export class OrderedSession implements EditorCollaborationSession {
       isBusy: () =>
         this.#later !== null || this.#hands?.isSlow === true || Date.now() < this.#dragUntil,
       whenFree: (run) => void (this.#later === null ? run() : this.#later.push(run)),
+      onWaiting: () => options.onDrafts(),
     });
   }
 
@@ -260,6 +263,17 @@ export class OrderedSession implements EditorCollaborationSession {
   }
   get isWaiting() {
     return this.#wordless > 0;
+  }
+  /** Whether anything this person did still waits for the turn, with words or without. */
+  get hasUndone() {
+    return this.isWaiting || this.turn.isWaiting;
+  }
+  /** A comment that is being written. The editor's form has it, and it is a draft if that goes. */
+  unsent: WordDraft | null = null;
+  write(comment: string | null) {
+    const { edit = this.#edit(), paragraph = this.#at?.head.paragraph } = this.unsent ?? {};
+    this.unsent = comment === null ? null : draftOf(comment, edit, paragraph);
+    this.#options.onDrafts();
   }
   get attached() {
     return this.window !== null;
@@ -296,7 +310,7 @@ export class OrderedSession implements EditorCollaborationSession {
     for (const each of this.window.unread) this.unread.add(each);
     // From an earlier window, or from this one before the editor let go of it.
     if (this.turn.number !== null) this.window.resend();
-    else if (this.window.pending.length > 0) this.turn.do({ run: () => {} });
+    else if (this.window.pending.length > 0) this.turn.do({ run: () => {}, isRequest: true });
     this.#setStatus("ready");
     return () => {
       if (this.window === null) return;
@@ -430,6 +444,7 @@ export class OrderedSession implements EditorCollaborationSession {
       says: () => (this.window === null ? new Map() : saysOf(this.window.shown.pkg)),
       onCompose: (isComposing) => this.#compose(isComposing),
       onBlocked: (why) => this.#options.onBlocked?.(why),
+      onAct: this.#options.onAct,
       onWait: (by) => {
         this.#wordless += by;
         this.#options.onDrafts();
@@ -629,7 +644,7 @@ export class OrderedSession implements EditorCollaborationSession {
     return {
       begin: () => {
         this.#dragUntil = Date.now() + 10_000;
-        this.turn.do({ run: () => {} });
+        this.turn.do({ run: () => {}, isRequest: true });
       },
       end: () => {
         // Count the release as activity too, so an immediate Undo stays with
@@ -788,6 +803,8 @@ export class OrderedSession implements EditorCollaborationSession {
     if (this.window?.drafts.some(({ over, waits }) => over || waits) !== true) return;
     this.turn.do({
       patient: true,
+      // The drafts say what is left.
+      isRequest: true,
       run: () => {
         const { window } = this;
         const done = window?.drafts.filter(({ edit, over }) => over && edit !== this.#pad?.edit);

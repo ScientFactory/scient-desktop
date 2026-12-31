@@ -7,7 +7,6 @@ import {
 } from "react";
 import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -20,7 +19,8 @@ import { Toggle } from "~/components/ui/toggle";
 import diffThemeCss from "~/lib/diffTheme.css?inline";
 import fileLinkRevealCss from "./fileLinkReveal.css?inline";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { isScopedSelectAllEvent } from "~/lib/selectAll";
+import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
@@ -231,20 +231,6 @@ export function FileSurfaceFailure(props: {
   readonly children?: ReactNode;
 }) {
   return <FileSurfaceMessage {...props} role="alert" />;
-}
-
-export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
-  if (event.defaultPrevented || event.nativeEvent.isComposing) return false;
-  const mac = isMacPlatform(navigator.platform);
-  // React bubbles keys from portaled children (the image dialog) through this surface.
-  return (
-    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
-    !event.shiftKey &&
-    !event.altKey &&
-    resolveEventKeys(event).has("a") &&
-    isElementOfAnyWindow(event.target) &&
-    event.currentTarget.contains(event.target)
-  );
 }
 
 /** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */

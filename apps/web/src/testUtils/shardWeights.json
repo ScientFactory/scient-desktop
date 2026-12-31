@@ -1600,8 +1600,6 @@
   "src/scient/voice/useScientVoiceController.lifecycle.browser.test.tsx": 0.46,
   "src/scient/voice/useScientVoiceController.permission.browser.test.tsx": 0.711,
   "src/scient/voice/useScientVoiceController.test.ts": 0.004,
-  "src/scient/voice/useVoiceRecorder.lifecycle.browser.test.tsx": 0.448,
-  "src/scient/voice/useVoiceRecorder.test.ts": 0.009,
   "src/scient/voice/voiceComposerInsert.test.ts": 0.007,
   "src/scient/voice/voiceDraftDelivery.test.ts": 0.07,
   "src/scient/voice/voiceMedia.test.ts": 0.005,

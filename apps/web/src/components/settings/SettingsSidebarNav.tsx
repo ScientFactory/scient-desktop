@@ -1,13 +1,3 @@
-// SCIENT-FORK:START — Scient Accounts: discover supported Accounts environments.
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { useAtomValue } from "@effect/atom-react";
-import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
-import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
-import { defaultAccountsEnvironmentIdAtom } from "~/scient/accounts/defaultAccountsEnvironment";
-// SCIENT-FORK:END
-// SCIENT-FORK:START — the MCP notice counts servers, not the projects that reported them.
-import { mcpFailureServerCount } from "~/scient/settings/mcpFailureServerCount";
-// SCIENT-FORK:END
 import {
   lazy,
   Suspense,
@@ -23,29 +13,20 @@ import {
   ArchiveIcon,
   FlaskConicalIcon,
   BotIcon,
-  BrainCircuitIcon,
+  PlugIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
-  FileTextIcon,
-  // SCIENT-FORK:START — Synced folders
-  FolderSyncIcon,
-  // SCIENT-FORK:END
   FolderTreeIcon,
   GitBranchIcon,
   GlobeIcon,
   InfoIcon,
   MessageSquareTextIcon,
   MessagesSquareIcon,
-  Mic2Icon,
   PanelsTopLeftIcon,
   KeyboardIcon,
   KeyRoundIcon,
-  Layers3Icon,
   PaletteIcon,
-  // SCIENT-FORK:START — Scient Extensions
-  PlugIcon,
-  // SCIENT-FORK:END
   SearchIcon,
   ServerIcon,
   Settings2Icon,
@@ -57,14 +38,15 @@ import {
 import { isHiddenSettingsPhrase } from "@t3tools/client-runtime/hidden-settings";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { isElectron } from "~/env";
-import { useScientSettingsNavigation } from "../../scient/settings/useScientSettingsNavigation";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { isLayerOpenAboveAppModal } from "../chat/composerFocusRedirect";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
@@ -92,10 +74,13 @@ import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
-// SCIENT-FORK: Scient Accounts reads the settings machine scope.
-import { validateSettingsScopeSearch } from "./settingsScope";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+// SCIENT-FORK:START — Scient's pages, their visibility and page outlines live in scient/settings.
+import { mcpFailureServerCount } from "../../scient/settings/mcpFailureServerCount";
+import { SCIENT_SETTINGS_SECTION_ICONS } from "../../scient/settings/settingsNavigationIcons";
+import { useScientSettingsNavigation } from "../../scient/settings/useScientSettingsNavigation";
+// SCIENT-FORK:END
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -108,20 +93,6 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
   ["rect", { width: "10", height: "8", x: "7", y: "8", rx: "2", key: "window" }],
   ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
 ]);
-
-function ScientificComputingSidebarIcon({ className }: { className?: string }) {
-  return (
-    <svg aria-hidden="true" className={className} fill="none" focusable="false" viewBox="0 0 14 14">
-      <path
-        d="M10.5 4V3a.625.625 0 0 0-.625-.625H3.75a.3125.3125 0 0 0-.25.5l2.625 3.5a1.125 1.125 0 0 1 0 1.35l-2.625 3.5a.3125.3125 0 0 0 .25.5h6.125a.625.625 0 0 0 .625-.625V10"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="1.25"
-      />
-    </svg>
-  );
-}
 
 const T3ConnectSidebarSignIn = lazy(() =>
   import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
@@ -146,20 +117,6 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/keybindings": KeyboardIcon,
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
-  "/settings/custom-models": BrainCircuitIcon,
-  "/settings/transcription": Mic2Icon,
-  "/settings/skills": Layers3Icon,
-  // SCIENT-FORK:START — Scient Extensions
-  "/settings/extensions": PlugIcon,
-  // SCIENT-FORK:END
-  // SCIENT-FORK:START — Scient Accounts: place Accounts next to Extensions.
-  "/settings/accounts": AccountsIcon,
-  // SCIENT-FORK:END
-  "/settings/scientific-computing": ScientificComputingSidebarIcon,
-  "/settings/documents": FileTextIcon,
-  // SCIENT-FORK:START — Synced folders
-  "/settings/synced-folders": FolderSyncIcon,
-  // SCIENT-FORK:END
   "/settings/tools": PlugIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
@@ -174,24 +131,9 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/labs": FlaskConicalIcon,
   "/settings/about": InfoIcon,
   "/settings/archived": ArchiveIcon,
+  // SCIENT-FORK: Scient's own pages; T3's Voice page is replaced by Voice & Transcription.
+  ...SCIENT_SETTINGS_SECTION_ICONS,
 };
-
-// SCIENT-FORK:START — Voice settings need the desktop app.
-const settingsNavGroupsWithoutVoice = (hasSecretProvidersEnvironment: boolean) =>
-  // SCIENT-FORK: the MCP gateway stays off, so T3's Tools page never joins the sidebar.
-  settingsNavGroups(hasSecretProvidersEnvironment).map((group) => ({
-    ...group,
-    paths: group.paths.filter((to) => isElectron || to !== "/settings/transcription"),
-  }));
-const SETTINGS_NAV_GROUPS_WITH_SECRETS = settingsNavGroupsWithoutVoice(true);
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = settingsNavGroupsWithoutVoice(false);
-const settingsNavGroupsForPlatform = (hasSecretProvidersEnvironment: boolean) =>
-  hasSecretProvidersEnvironment
-    ? SETTINGS_NAV_GROUPS_WITH_SECRETS
-    : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
-// Every page, so a page section list follows whichever page is open.
-const SETTINGS_NAV_PATHS = SETTINGS_NAV_GROUPS_WITH_SECRETS.flatMap((group) => group.paths);
-// SCIENT-FORK:END
 
 // Detail pages without a nav entry highlight the page that links to them.
 const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, SettingsPath>> = {
@@ -216,16 +158,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const preloadSection = useSettingsSectionPrefetch();
   const currentHash = useLocation({ select: (location) => location.hash });
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
-  // SCIENT-FORK:START — Scient Accounts: hide account navigation on older servers.
-  const currentSearch = useLocation({ select: (location) => location.search });
-  const scopeSearch = validateSettingsScopeSearch(currentSearch);
-  const defaultAccountsEnvironmentId = useAtomValue(defaultAccountsEnvironmentIdAtom);
-  const accountsEnvironmentId = scopeSearch.machine
-    ? EnvironmentId.make(scopeSearch.machine)
-    : defaultAccountsEnvironmentId;
-  const accountsAvailable = useAtomValue(accountsAvailability(accountsEnvironmentId));
-  const accountsWaiting = useAtomValue(accountsNeedYou(accountsEnvironmentId));
-  // SCIENT-FORK:END
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
@@ -236,12 +168,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroupsForPlatform(useHasSecretProvidersEnvironment());
-  const renderPageSections = useScientSettingsNavigation(pathname, SETTINGS_NAV_PATHS);
-  // SCIENT-FORK:START — Scient Accounts: search follows server availability.
-  const results = searchSettings(query, searchableItems, m).filter(
-    (item) => item.to !== "/settings/accounts" || accountsAvailable,
+  // SCIENT-FORK:START — hide the pages this window or server cannot use.
+  const scientNavigation = useScientSettingsNavigation(pathname);
+  const navGroups = scientNavigation.visibleGroups(
+    settingsNavGroups(useHasSecretProvidersEnvironment()),
   );
+  const results = scientNavigation.visibleResults(searchSettings(query, searchableItems, m));
   // SCIENT-FORK:END
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
@@ -269,13 +201,16 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
         !event.altKey;
       if (!isFindShortcut && !isSlashShortcut) return;
 
+      if (isCommandPaletteOpen() || isLayerOpenAboveAppModal()) return;
+
       const target = event.target;
       if (
-        target instanceof HTMLElement &&
-        ((isSlashShortcut &&
+        (isSlashShortcut &&
+          target instanceof HTMLElement &&
           (target.tagName === "INPUT" ||
             target.tagName === "TEXTAREA" ||
             target.isContentEditable)) ||
+        (target instanceof Element &&
           target.closest(
             '[role="dialog"]:not([data-app-modal]), [aria-modal="true"]:not([data-app-modal]), [data-slot$="popup"]:not([data-app-modal]), [data-context-menu="true"], [data-keybinding-capture]',
           ) !== null)
@@ -596,7 +531,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       </SidebarMenu>
                     );
                   })}
-                  {/* SCIENT-FORK: Voice settings need the desktop app. */}
                   {navGroups.map((group, index) => (
                     <div
                       key={group.heading}
@@ -614,59 +548,38 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       {/* The heading stays outside the group it names so NVDA does not read the name twice. */}
                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
                         <SidebarMenu>
-                          {/* SCIENT-FORK: Scient Accounts omits unsupported navigation, and holds Secrets under Password stores. */}
-                          {group.paths
-                            .filter((to) =>
-                              to === "/settings/accounts"
-                                ? accountsAvailable
-                                : to !== "/settings/secrets" || !accountsAvailable,
-                            )
-                            .map((to) => {
-                              const Icon = SETTINGS_SECTION_ICONS[to];
-                              const isActive = activePath === to || activePath.startsWith(`${to}/`);
-                              return (
-                                <SidebarMenuItem key={to}>
-                                  <SidebarMenuButton
-                                    data-settings-section={to}
-                                    aria-current={isActive ? "page" : undefined}
-                                    isActive={isActive}
-                                    onPointerEnter={() => preloadSection(to)}
-                                    onFocus={() => preloadSection(to)}
-                                    onClick={() => handleSectionClick(to)}
-                                  >
-                                    <Icon />
-                                    <span
-                                      className={cn(
-                                        "truncate",
-                                        !compactSearchOpen && "max-md:sr-only",
-                                      )}
-                                    >
-                                      {m(SETTINGS_NAV_LABELS[to])}
-                                    </span>
-                                    {/* SCIENT-FORK: Scient Accounts marks a wait for the person. */}
-                                    {to === "/settings/accounts" && accountsWaiting ? (
-                                      <span
-                                        role="img"
-                                        aria-label={gt`Needs you`}
-                                        className="ms-auto size-1.5 shrink-0 rounded-full bg-primary"
-                                      />
-                                    ) : null}
-                                  </SidebarMenuButton>
-                                  {/* SCIENT-FORK: page section outline, hidden while the nav is an icon rail. */}
-                                  <div
+                          {group.paths.map((to) => {
+                            const Icon = SETTINGS_SECTION_ICONS[to];
+                            const isActive = activePath === to || activePath.startsWith(`${to}/`);
+                            return (
+                              <SidebarMenuItem key={to}>
+                                <SidebarMenuButton
+                                  data-settings-section={to}
+                                  aria-current={isActive ? "page" : undefined}
+                                  isActive={isActive}
+                                  onPointerEnter={() => preloadSection(to)}
+                                  onFocus={() => preloadSection(to)}
+                                  onClick={() => handleSectionClick(to)}
+                                >
+                                  <Icon />
+                                  <span
                                     className={cn(
-                                      "contents",
-                                      !compactSearchOpen && "max-md:hidden",
+                                      "truncate",
+                                      !compactSearchOpen && "max-md:sr-only",
                                     )}
                                   >
-                                    {renderPageSections({
-                                      to,
-                                      label: m(SETTINGS_SECTION_LABELS[to]),
-                                    })}
-                                  </div>
-                                </SidebarMenuItem>
-                              );
-                            })}
+                                    {m(SETTINGS_NAV_LABELS[to])}
+                                  </span>
+                                  {/* SCIENT-FORK: marks Accounts while it waits for the person. */}
+                                  {scientNavigation.renderAttention(to)}
+                                </SidebarMenuButton>
+                                {/* SCIENT-FORK: page section outline. */}
+                                {scientNavigation.renderPageSections(to, {
+                                  expanded: compactSearchOpen,
+                                })}
+                              </SidebarMenuItem>
+                            );
+                          })}
                         </SidebarMenu>
                       </div>
                     </div>

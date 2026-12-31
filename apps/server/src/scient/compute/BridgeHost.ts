@@ -5,6 +5,7 @@ import { ComputeRuntimeError } from "@scientfactory/compute";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
 import * as Effect from "effect/Effect";
 
+import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 import type { ComputeRecipeSource } from "./ComputeRecipeSource.ts";
 import {
   type ManagedPythonEnvironmentDependencies,
@@ -17,11 +18,14 @@ import bundledRecipeData from "./managed-python/bundled-recipes.json" with { typ
 const bundledRecipe = bundledRecipeData.recipes.find((entry) => entry.purpose === "bridge-host")!;
 
 function hostError(message: string, cause?: unknown): ComputeRuntimeError {
-  return new ComputeRuntimeError({
-    operation: "prepare",
-    message,
-    ...(cause === undefined ? {} : { cause }),
-  });
+  return markComputeFailure(
+    new ComputeRuntimeError({
+      operation: "prepare",
+      message,
+      ...(cause === undefined ? {} : { cause }),
+    }),
+    { problem: "host-install" },
+  );
 }
 
 /**

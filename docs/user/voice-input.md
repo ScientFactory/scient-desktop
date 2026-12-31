@@ -108,7 +108,10 @@ while you record; models with built-in long-form support transcribe when you sto
 
 ## Dictate
 
-Press the microphone in the composer, or `mod+shift+d` (`mod` is Command on
+In the desktop app, dictation has no fixed length and you can keep typing while you speak. See
+[Voice dictation](./voice-dictation.md). This section describes the other clients.
+
+Press the microphone in the composer, or `mod+shift+space` (`mod` is Command on
 macOS and Ctrl elsewhere). Press again, or the check mark, to finish; `Esc`
 discards the recording and leaves your draft unchanged. Recordings last up to
 five minutes. Text is inserted at the cursor or replaces the selection you had

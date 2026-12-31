@@ -10,17 +10,16 @@ const recorder = vi.hoisted(() => ({
   start: vi.fn(),
   stop: vi.fn(),
   cancel: vi.fn(),
-  status: "idle" as const,
   errorKind: null,
-  levels: [],
 }));
 const recordAnalytics = vi.hoisted(() => vi.fn());
-vi.mock("./useVoiceRecorder.ts", () => ({ useVoiceRecorder: () => recorder }));
+vi.mock("./voiceRecorder.ts", () => ({ createVoiceRecorder: () => recorder }));
 vi.mock("../analytics/client.ts", () => ({
   useRecordScientAnalytics: () => recordAnalytics,
   useBeginVoiceAnalytics: () => () => recordAnalytics,
 }));
 
+import { resetVoiceRecordingForTests } from "./voiceRecording.ts";
 import {
   useScientVoiceController,
   type ScientVoiceController,
@@ -86,6 +85,7 @@ describe("voice native permission lifecycle", () => {
   async function _cleanupFixture1(_fixture: _Fixture) {
     await act(async () => await _fixture.root0.unmount());
     _fixture.container.remove();
+    resetVoiceRecordingForTests();
     vi.unstubAllGlobals();
   }
 
@@ -125,7 +125,7 @@ describe("voice native permission lifecycle", () => {
     await act(() => _fixture.controller.activate());
     expect(recorder.start).not.toHaveBeenCalled();
     expect(_fixture.controller.phase).toBe("idle");
-    expect(_fixture.controller.microphonePermissionDenied).toBe(access === "denied");
+    expect(_fixture.controller.errorKind).toBe(access === "denied" ? "microphone" : "other");
     expect(_fixture.controller.errorMessage).toContain(
       access === "denied" ? "restart Scient" : "administrator",
     );

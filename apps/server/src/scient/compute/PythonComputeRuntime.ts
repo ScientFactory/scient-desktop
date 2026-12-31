@@ -27,6 +27,11 @@ import * as Stream from "effect/Stream";
 
 import { ServerConfig } from "../../config.ts";
 import { OwnedLocalEndpointRegistry } from "../../localEndpoints/OwnedLocalEndpointRegistry.ts";
+import {
+  markComputeFailure,
+  spawnProblem,
+  type ComputeRuntimeProblem,
+} from "../../telemetry/ComputeFailures.ts";
 import { ExecutionProcess } from "../execution/LocalExecutionProcess.ts";
 import { DuplexProcess } from "../execution/LocalDuplexProcess.ts";
 import { sanitizeHostEnvironment } from "./ComputeEnvironmentPolicy.ts";
@@ -109,6 +114,9 @@ const PROBE_ARGS: ReadonlyArray<string> = ["-I", "-c", PROBE_SCRIPT];
 
 const runtimeError = (message: string, cause?: unknown) =>
   computeRuntimeError("discover", message, cause);
+/** A failed check marked with why, for telemetry; the message names the person's own path. */
+const probeError = (problem: ComputeRuntimeProblem, message: string, cause?: unknown) =>
+  markComputeFailure(runtimeError(message, cause), { problem });
 
 /**
  * The directory this module was loaded from.
@@ -187,7 +195,11 @@ export const makeSpawnProbe = Effect.fn("PythonComputeRuntime.makeSpawnProbe")(f
           environment: options.environment,
           extendEnv: false,
         })
-        .pipe(Effect.mapError((cause) => runtimeError(`Unable to run ${executable}.`, cause)));
+        .pipe(
+          Effect.mapError((cause) =>
+            probeError(spawnProblem(cause), `Unable to run ${executable}.`, cause),
+          ),
+        );
       const handle = yield* acquireUsage === undefined
         ? start
         : Effect.uninterruptible(
@@ -247,16 +259,21 @@ export const makeSpawnProbe = Effect.fn("PythonComputeRuntime.makeSpawnProbe")(f
       yield* Fiber.join(drain).pipe(Effect.timeoutOption(PROBE_DRAIN_GRACE), Effect.ignoreCause());
       if (Option.isNone(exitCode)) {
         if ((yield* Ref.get(stdoutBytesRef)) > MAXIMUM_PROBE_STDOUT_BYTES) {
-          return yield* runtimeError(
+          return yield* probeError(
+            "probe-output",
             `${executable} exceeded the ${String(MAXIMUM_PROBE_STDOUT_BYTES)}-byte probe output limit.`,
           );
         }
-        return yield* runtimeError(
+        return yield* probeError(
+          "probe-timeout",
           `${executable} did not answer the probe in ${Duration.format(timeout)}.`,
         );
       }
       if (exitCode.value !== 0) {
-        return yield* runtimeError(`${executable} exited with code ${String(exitCode.value)}.`);
+        return yield* probeError(
+          "probe-exit",
+          `${executable} exited with code ${String(exitCode.value)}.`,
+        );
       }
       return yield* Ref.get(stdoutRef);
     }).pipe(Effect.scoped);

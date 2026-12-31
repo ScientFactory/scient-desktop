@@ -16,7 +16,19 @@ import * as Stream from "effect/Stream";
 
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
-import { computeToolFailure } from "../../../telemetry/ComputeFailures.ts";
+import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
+import {
+  atComputeStep,
+  computeSessionFacts,
+  forgetComputeSession,
+  noteComputeCall,
+  type ComputeCallFacts,
+} from "../../../telemetry/ComputeCallFacts.ts";
+import { computeSessionKind } from "../../../telemetry/ComputeSessionAnalytics.ts";
+import {
+  computeToolFailure,
+  UNCLASSIFIED_COMPUTE_FAILURE,
+} from "../../../telemetry/ComputeFailures.ts";
 import { withFailureClass } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import {
@@ -31,27 +43,55 @@ const LANGUAGE_ALIASES: Readonly<Record<string, string>> = { py: "python", jl: "
 type ToolErrorCode = ConstructorParameters<typeof ScientComputeToolError>[0]["code"];
 export const toolError = (code: ToolErrorCode, message: string) =>
   new ScientComputeToolError({ code, message });
+/** Why these tools refuse a call themselves. The caller can correct each unless it has an owner. */
+export type ComputeRefusal =
+  | "compute_options_conflict"
+  | "compute_parameters_invalid"
+  | "compute_path_outside_workspace"
+  | "compute_file_missing"
+  | "compute_file_unreadable"
+  | "compute_file_unsupported"
+  | "compute_script_size"
+  | "compute_language_mismatch"
+  | "compute_publish_unsupported"
+  | "compute_notebook_unreadable"
+  | "compute_notebook_empty"
+  | "compute_saved_run_missing"
+  | "compute_result_missing"
+  | "compute_column_missing";
+export const refused = (failureClass: ComputeRefusal, message: string) =>
+  withFailureClass(toolError("compute-failed", message), failureClass, "input");
 const isToolError = Schema.is(ScientComputeToolError);
 /**
  * Any failure as this toolkit's own; one that already is keeps its code and class. A compute
  * failure keeps its typed reason as a closed class with its owner, so the tool's outcome says why
- * without reading its message.
+ * without reading its message. One of no known kind says that, so it differs from the missing
+ * class of an older version.
  */
-export const computeFailed = (error: { readonly message: string }): ScientComputeToolError => {
+export const computeFailed = (error: {
+  readonly message: string;
+  readonly cause?: unknown;
+}): ScientComputeToolError => {
   if (isToolError(error)) return error;
   const failure = toolError("compute-failed", error.message);
   const known = computeToolFailure(error);
   return known === undefined
-    ? failure
-    : withFailureClass(failure, known.failureClass, known.failureOwner);
+    ? withFailureClass(failure, UNCLASSIFIED_COMPUTE_FAILURE, "unknown")
+    : withFailureClass(failure, known.failureClass, known.failureOwner, known.facts);
 };
+
+/** Notes the session a call uses, for its telemetry. */
+export const noteSession = (session: ComputeSessionRecord, facts: ComputeCallFacts = {}) =>
+  noteComputeCall({ ...computeSessionFacts(session, chosenRuntime(session)), ...facts });
 
 /** The thread's project and identity; every compute tool acts in the caller's own project. */
 export const agentScope = Effect.fn("ScientComputeToolkit.scope")(function* () {
+  yield* atComputeStep("workspace");
   const invocation = yield* AgentInvocationContext.AgentInvocationContext;
   const workspace = yield* consumeAgentWorkspace().pipe(
     Effect.mapError((error) => toolError(error.code, error.message)),
   );
+  yield* atComputeStep("operation");
   return {
     cwd: workspace.binding.canonicalRoot,
     threadId: invocation.threadId as string,
@@ -182,11 +222,19 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
       isLive(session) && session.lifetime !== "fresh" && session.languageId === languageId,
   );
   const existing = open.find((session) => session.status !== "stopping");
-  if (existing !== undefined) return { session: existing, previous: null };
+  if (existing !== undefined) {
+    yield* noteSession(existing, { sessionUse: "reused" });
+    return { session: existing, previous: null };
+  }
   if (open.length > 0) {
     yield* Effect.forEach(open, (session) => awaitClosed(scope, session), { discard: true });
     sessions = yield* find;
   }
+  yield* noteComputeCall({
+    language: languageId,
+    sessionKind: computeSessionKind({ owner }),
+    sessionUse: "started",
+  });
   // The same order as a person's Run: the project's environment comes first.
   const session = yield* scope.gateway.startSession({
     cwd: scope.cwd,
@@ -196,6 +244,7 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
     owner,
     requester: "agent",
   });
+  yield* noteSession(session);
   return { session, previous: endedPredecessor(sessions, session, owner) };
 });
 
@@ -209,6 +258,8 @@ export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(funct
   owner: ComputeSessionOwner,
 ) {
   const languageId = agentComputeLanguageId(requestedLanguage);
+  yield* atComputeStep("start");
+  yield* noteComputeCall({ language: languageId });
   const key = ownerKey(scope, languageId, owner);
   return yield* oneAtATime(
     key,
@@ -246,7 +297,12 @@ export const useOwnedSession = <A, E extends { readonly message: string }, R>(
 ) => {
   const attempt = ownedSession(scope, requestedLanguage, owner).pipe(Effect.flatMap(use));
   return attempt.pipe(
-    Effect.catchIf(sessionClosed, () => attempt),
+    Effect.catchIf(sessionClosed, () =>
+      forgetComputeSession().pipe(
+        Effect.andThen(noteComputeCall({ sessionRetried: true })),
+        Effect.andThen(attempt),
+      ),
+    ),
     Effect.mapError(computeFailed),
   );
 };

@@ -129,7 +129,7 @@ actions menu. **Reset to default** brings it back.
 
 ## Composer controls
 
-`mod+shift+d` starts dictation in the focused editor, or the composer, and finishes it on the next press;
+`mod+shift+space` starts dictation in the focused editor, or the composer, and finishes it on the next press;
 `Esc` discards the recording. Change the chord under **Composer: Start or Finish
 Dictation**, and the hold or toggle behavior in **Settings → Voice & Transcription** on desktop. See
 [Voice input](./voice-input.md).
@@ -276,7 +276,9 @@ Each rule has:
 modifier names include `cmd`, `meta`, `ctrl`, `control`, `shift`,
 `alt`, and `option`.
 
-Scient ignores an invalid rule. If the complete JSON file is invalid, it keeps
+Scient skips an invalid rule and tells you which shortcut needs attention. In
+**Settings → Shortcuts**, check the key, command or condition and remove the
+rule if you no longer need it. If the complete JSON file is invalid, Scient keeps
 the app usable with the valid built-in configuration and reports the problem
 in the server log.
 
@@ -428,6 +430,7 @@ Many defaults include `!terminalFocus` so they do not intercept terminal input.
 Keep that condition when remapping them if you want the same behavior.
 `sidebar.toggle` never takes a Ctrl chord from a focused terminal, so tmux's `Ctrl+B`
 prefix reaches it. On macOS, `Cmd+B` still toggles the sidebar there.
+While you edit the text of a Word document, `mod+b`, `mod+i` and `mod+u` format it instead.
 
 ## Find on a browser page
 

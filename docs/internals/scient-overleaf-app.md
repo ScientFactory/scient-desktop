@@ -35,9 +35,9 @@ is deleted on either side).
 Hooks in upstream files, each between `SCIENT-FORK` markers: `FileBrowserPanel.tsx` (Connect
 button, right-click **Connect to ▸ Overleaf…**, row marks, icon sprite), `FilePreviewPanel.tsx`
 (the chip), `CommandPalette.tsx` (palette items, Add project ▸ Overleaf project), `ProjectSettingsPanel.tsx`
-(settings), the settings registry (`settingsSearch.ts`, `SettingsSidebarNav.tsx`: the Synced folders
-page, beside Source Control, drawn by `scient/settings/SyncedFoldersSettings.tsx` and scoped to one
-computer in `settingsPageScopes.ts`), `__root.tsx` (the new-project dialog's host). Scient-owned files changed in place: the right-panel
+(settings), the settings registry (`settingsSearch.ts`: the Synced folders
+page, beside Source Control, drawn by `scient/settings/SyncedFoldersSettings.tsx`, with its nav icon
+in `settingsNavigationIcons.tsx`, and scoped to one computer in `settingsPageScopes.ts`), `__root.tsx` (the new-project dialog's host). Scient-owned files changed in place: the right-panel
 surface list, content and icon, `ScientFileVersionHistory.tsx`, `ScientLatexSurface.tsx`
 (conflict notice), `FileBrowserToolbarActions.tsx` and `useScientLazyWorkspaceTree.ts`.
 

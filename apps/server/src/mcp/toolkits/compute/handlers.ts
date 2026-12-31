@@ -38,6 +38,8 @@ import {
   agentComputeLanguageId,
   agentScope,
   computeFailed,
+  noteSession,
+  refused,
   isLive,
   namedSession,
   ownedSession,
@@ -65,7 +67,24 @@ import {
 } from "./dataHandlers.ts";
 import { SAVED_SESSION_REPEATS_WRITES } from "../../../scient/compute/ComputeConsoleNotebook.ts";
 import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
-import { withFailureClass } from "../../../telemetry/ScientMcpAnalytics.ts";
+import {
+  atComputeStep,
+  computeRunStatus,
+  forgetComputeSession,
+  noteComputeCall,
+  noteFreshRun,
+} from "../../../telemetry/ComputeCallFacts.ts";
+import {
+  failedStartOf,
+  refusedRun,
+  unstartedProgramOf,
+} from "../../../telemetry/ComputeFailures.ts";
+import { programRunAttribution } from "../../../telemetry/FailureAttribution.ts";
+import {
+  noteToolFailureClass,
+  noteToolFailureOwner,
+  withFailureClass,
+} from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
@@ -240,7 +259,9 @@ const requireSession = Effect.fn("ScientComputeToolkit.requireSession")(function
   sessionId: string,
   need: "live" | "existing" = "live",
 ) {
+  yield* atComputeStep("session");
   const session = yield* findSession(scope, sessionId);
+  if (session !== null) yield* noteSession(session, { sessionUse: "named" });
   if (session !== null && (need === "existing" || isLive(session))) return session;
   return yield* toolError(
     "session-not-found",
@@ -393,6 +414,32 @@ function missingInSession(
   });
 }
 
+/**
+ * Notes how a run stands, and why it never ran when its session did not start or refused it, so
+ * that differs from code that failed.
+ */
+const noteRun = Effect.fn("ScientComputeToolkit.noteRun")(function* (
+  session: ComputeSessionRecord,
+  execution: ComputeExecutionRecord,
+) {
+  yield* atComputeStep("output");
+  const { result } = execution;
+  const runStatus = computeRunStatus(result?.status);
+  const unstarted =
+    result !== null && result.startedAt === null && runStatus !== "failed"
+      ? failedStartOf(session.sessionId)
+      : undefined;
+  yield* noteSession(session, { runStatus, ...unstarted?.facts });
+  if (unstarted !== undefined)
+    yield* noteToolFailureClass(unstarted.failureClass, unstarted.failureOwner);
+  if (result === null || runStatus !== "failed") return;
+  // A run Scient refused also ends in "failed", though none of its code ran.
+  const refusal = refusedRun(result);
+  if (refusal === undefined) return;
+  yield* noteComputeCall({ ...refusal.facts });
+  yield* noteToolFailureClass(refusal.failureClass, refusal.failureOwner);
+});
+
 /** Reads a run back as text plus figure images the model can look at. */
 const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   scope: AgentScope,
@@ -401,6 +448,7 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   includeImages: boolean,
 ) {
   const executionId = execution.request.executionId;
+  yield* noteRun(session, execution);
   const { outputs, corruptLineCount } = yield* scope.gateway
     .listOutputs({ cwd: scope.cwd, sessionId: session.sessionId, executionId })
     .pipe(Effect.mapError(computeFailed));
@@ -471,9 +519,15 @@ const describeUnstartedRun = Effect.fn("ScientComputeToolkit.describeUnstartedRu
   setup: Pick<ComputeToolRun, "parameters" | "inputs"> = {},
 ) {
   if (!isLive(session)) {
-    return yield* toolError(
-      "compute-failed",
-      session.lostReason ?? "The runtime stopped before the script ran.",
+    const known = failedStartOf(session.sessionId);
+    return yield* withFailureClass(
+      toolError(
+        "compute-failed",
+        session.lostReason ?? "The runtime stopped before the script ran.",
+      ),
+      known?.failureClass ?? "compute_session_ended",
+      known?.failureOwner ?? (session.status === "stopped" ? "cancelled" : "unknown"),
+      known?.facts,
     );
   }
   const run: ComputeToolRun = {
@@ -504,6 +558,7 @@ const submitAgentExecution = Effect.fn("ScientComputeToolkit.submitAgentExecutio
   },
 ) {
   const executionId = ComputeExecutionId.make(NodeCrypto.randomUUID());
+  yield* atComputeStep("submit");
   const submitted = yield* Effect.scoped(
     Effect.gen(function* () {
       // Subscribe before submitting so a fast run cannot finish unobserved.
@@ -522,6 +577,7 @@ const submitAgentExecution = Effect.fn("ScientComputeToolkit.submitAgentExecutio
         source: input.source,
         actor: { _tag: "agent", threadId: scope.threadId },
       });
+      yield* atComputeStep("execution");
       if (isFinished(execution)) return execution;
       const done = yield* Fiber.join(finished);
       return Option.getOrElse(done, () => execution);
@@ -540,12 +596,17 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
   readonly includeImages?: boolean | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* noteComputeCall({ entry: "console" });
   const requestedSession =
     input.session === undefined ? undefined : yield* requireSession(scope, input.session);
+  yield* atComputeStep("request");
   const language =
     requestedSession?.languageId ??
     (input.language === undefined ? undefined : agentComputeLanguageId(input.language));
+  // A session the call names decides the language, so an argument it ignores is never read.
+  yield* noteComputeCall({ language: language ?? agentComputeLanguageId() });
   const file = yield* matchSavedScript(scope, input.code, language);
+  if (file !== undefined) yield* noteComputeCall({ entry: "file" });
   const { held, execution } = yield* inAgentSession(
     scope,
     requestedSession,
@@ -571,6 +632,28 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
 const MAXIMUM_FILE_RUN_OUTPUT = 64 * 1024;
 
 const isFinishedRun = (run: AnalysisRunSnapshot) => TERMINAL_RUN_STATUSES.has(run.receipt.status);
+
+/** Notes how a program run stands and whose failure it was, as its own `compute-run` says it. */
+const noteFileRun = Effect.fn("ScientComputeToolkit.noteFileRun")(function* (
+  run: AnalysisRunSnapshot,
+) {
+  const { runId, status, exitCode } = run.receipt;
+  const unstarted = unstartedProgramOf(runId);
+  const failure =
+    status === "failed" || status === "lost"
+      ? programRunAttribution(status, exitCode, unstarted)
+      : undefined;
+  yield* noteComputeCall({
+    entry: "run-file",
+    language: run.runtime.kind,
+    runStatus: computeRunStatus(status),
+    ...(failure === undefined ? {} : { failureCategory: failure.failureCategory }),
+  });
+  if (failure === undefined) return;
+  if (unstarted === undefined) return yield* noteToolFailureOwner(failure.failureOwner);
+  yield* noteComputeCall({ failureStep: "start" });
+  yield* noteToolFailureClass(`compute_${unstarted}`, failure.failureOwner);
+});
 
 const describeFileRun = (run: AnalysisRunSnapshot) => {
   const output = run.receipt.output.map((chunk) => chunk.text).join("");
@@ -661,7 +744,10 @@ const cleanRunPublication = Effect.fn("ScientComputeToolkit.cleanRunPublication"
   const outcome = yield* scope.gateway
     .resultPublication({ cwd: scope.cwd, sessionId, executionId, scriptPath })
     .pipe(Effect.orElseSucceed(() => ({ _tag: "unavailable" as const })));
-  if (outcome._tag === "failed") return { unpublished: outcome.message };
+  if (outcome._tag === "failed") {
+    yield* noteFreshRun(outcome);
+    return { unpublished: outcome.message };
+  }
   if (outcome._tag === "unavailable" || outcome.revision === undefined) return unread;
   const { revision } = outcome;
   const { scripts } = yield* scope.gateway
@@ -750,6 +836,7 @@ const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(fu
     ),
     "compute_capacity_reached",
     "scient",
+    { failureStep: "admission", failureCategory: "capacity-reached" },
   );
 });
 
@@ -764,6 +851,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
   const { gateway } = scope;
   const parameters =
     input.parameters === undefined
@@ -776,25 +864,27 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
             ]),
           ),
         ).pipe(
-          Effect.mapError(() => toolError("compute-failed", "The run parameters are too large.")),
+          Effect.mapError(() =>
+            refused("compute_parameters_invalid", "The run parameters are too large."),
+          ),
         );
   const hasSetup = parameters !== undefined || input.inputs !== undefined;
   if (hasSetup && (input.session !== undefined || input.run !== undefined)) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_options_conflict",
       "Parameters and declared inputs start a new one-shot run, so they cannot go with session or run. Call again with path, parameters and inputs only.",
     );
   }
   if (input.run !== undefined && input.session !== undefined) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_options_conflict",
       `Pass run without session: scient_compute_run_file finds run '${input.run}' by its id. Or call scient_compute_output with session '${input.session}' and run '${input.run}'.`,
     );
   }
   const publish = input.publish === true;
   if (publish && (input.session !== undefined || input.run !== undefined)) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_options_conflict",
       input.run === undefined
         ? "Only a run from a clean start can publish, because anyone can repeat it. Omit session to publish."
         : "publish starts a new run, so it cannot go with run. A run that published says so when you read it.",
@@ -829,14 +919,17 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     );
   if (input.run !== undefined) {
     // A run id names one run in the project, so it is found wherever it ran; path is not needed.
+    yield* atComputeStep("session");
     const found = yield* findRun(scope, input.run);
     if (found?._tag === "file") {
+      yield* atComputeStep("execution");
       const { runId } = found.run.receipt;
       const run = yield* waited(
         found.run.source.relativePath,
         runId,
         gateway.getFileRun({ cwd: scope.cwd, runId }),
       ).pipe(Effect.mapError(computeFailed));
+      yield* noteFileRun(run);
       return describeFileRun(run);
     }
     if (found?._tag === "session") {
@@ -864,23 +957,28 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     .readFile({ cwd: scope.cwd, relativePath: requestedPath, allowMissing: true })
     .pipe(
       Effect.mapError((error) =>
-        toolError("compute-failed", unreadableFileMessage(scope, input.path, error._tag)),
+        refused("compute_file_unreadable", unreadableFileMessage(scope, input.path, error._tag)),
       ),
     );
   if (file.outsideWorkspace) {
-    return yield* toolError("compute-failed", outsideWorkspaceMessage(scope, input.path));
+    return yield* refused(
+      "compute_path_outside_workspace",
+      outsideWorkspaceMessage(scope, input.path),
+    );
   }
   if (file.exists === false) {
     const similar = yield* similarProjectFiles(scope, requestedPath);
-    return yield* toolError("compute-failed", missingFileMessage(scope, input.path, similar));
+    return yield* refused("compute_file_missing", missingFileMessage(scope, input.path, similar));
   }
   const relativePath = file.relativePath;
   const language = fileSessionLanguage(relativePath);
+  yield* noteComputeCall({ entry: "file", ...(language === undefined ? {} : { language }) });
   const requestedSession =
     input.session === undefined ? undefined : yield* requireSession(scope, input.session);
+  yield* atComputeStep("request");
   if (requestedSession !== undefined && requestedSession.languageId !== language) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_language_mismatch",
       `Session '${requestedSession.sessionId}' runs ${requestedSession.languageId}, but '${relativePath}' ${language === undefined ? "does not run in a session" : `is ${language}`}. Omit session to run the file from a clean start.`,
     );
   }
@@ -913,7 +1011,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     (requestedSession !== undefined || runtime === undefined || !preferAlternative);
   if (useSession) {
     if (file.truncated || file.contents.length > 1024 * 1024 || file.contents.trim().length === 0) {
-      return yield* toolError("compute-failed", "Choose a nonempty saved script up to 1 MiB.");
+      return yield* refused("compute_script_size", "Choose a nonempty saved script up to 1 MiB.");
     }
     const source = {
       _tag: "document",
@@ -930,6 +1028,8 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       const sessionId = ComputeSessionId.make(NodeCrypto.randomUUID());
       const executionId = ComputeExecutionId.make(NodeCrypto.randomUUID());
       const waitSeconds = input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS;
+      yield* atComputeStep("start");
+      yield* noteComputeCall({ sessionKind: "run-once", sessionUse: "fresh" });
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const finished = yield* awaitFinished(
@@ -984,8 +1084,10 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
                 : Effect.fail(computeFailed(error)),
             ),
           );
+          yield* atComputeStep("execution");
           const done = yield* Fiber.join(finished);
           const current = yield* refreshed(scope, session);
+          yield* noteSession(current);
           const execution = Option.isSome(done)
             ? done.value
             : yield* gateway.listExecutions({ cwd: scope.cwd, sessionId, limit: 1 }).pipe(
@@ -1033,18 +1135,25 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     );
   }
   if (runtime === undefined) {
-    return yield* toolError(
-      "compute-failed",
-      `Nothing on this computer runs '${relativePath}'. scient_compute_inventory lists what is installed.`,
+    return yield* withFailureClass(
+      toolError(
+        "compute-failed",
+        `Nothing on this computer runs '${relativePath}'. scient_compute_inventory lists what is installed.`,
+      ),
+      "compute_runtime_missing",
+      "environment",
+      { failureStep: "discovery", runtimeProblem: "none-found" },
     );
   }
   if (publish) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_publish_unsupported",
       `Runs of '${relativePath}' use ${runtime.label}, which cannot publish linked results. Linked results come from Python, R, Julia and DuckDB SQL. Omit publish to run it.`,
     );
   }
   const runId = AnalysisRunId.make(NodeCrypto.randomUUID());
+  yield* atComputeStep("execution");
+  yield* noteComputeCall({ entry: "run-file", language: runtime.kind });
   const run = yield* waited(
     relativePath,
     runId,
@@ -1058,6 +1167,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       ...setup,
     }),
   ).pipe(Effect.mapError(computeFailed));
+  yield* noteFileRun(run);
   return describeFileRun(run);
 });
 
@@ -1074,14 +1184,16 @@ export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(f
   readonly session?: string | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("request");
   const relativePath = yield* projectFilePath(scope, input.path);
   const fileLanguage = isNotebookPath(relativePath) ? null : fileSessionLanguage(relativePath);
   if (fileLanguage === undefined) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_file_unsupported",
       "Save as .ipynb or as a script in a Compute language: .py, .r, .jl, .sql or .m.",
     );
   }
+  yield* atComputeStep("session");
   const sessions: ReadonlyArray<ComputeSessionRecord> =
     input.session !== undefined
       ? [yield* requireSession(scope, input.session, "existing")]
@@ -1108,17 +1220,18 @@ export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(f
     );
   }
   if (fileLanguage !== null && language !== fileLanguage) {
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_language_mismatch",
       `Session '${sessions[0]?.sessionId}' runs ${language}. Save it as .ipynb or with that language's extension.`,
     );
   }
+  yield* atComputeStep("output");
   const saved = yield* scope.gateway
     .saveSessionFile({ cwd: scope.cwd, sessions, relativePath })
     .pipe(
       Effect.mapError((error) =>
         isOutsideWorkspace(error.cause)
-          ? toolError("compute-failed", outsideWorkspaceMessage(scope, input.path))
+          ? refused("compute_path_outside_workspace", outsideWorkspaceMessage(scope, input.path))
           : computeFailed(error),
       ),
     );
@@ -1147,7 +1260,9 @@ export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(
   readonly includeImages?: boolean | undefined;
 }) {
   const scope = yield* agentScope();
+  yield* atComputeStep("session");
   const named = yield* findSession(scope, input.session);
+  if (named !== null) yield* noteSession(named, { sessionUse: "named" });
   const waitSeconds = input.waitSeconds ?? 0;
   const includeImages = input.includeImages ?? true;
   if (input.run === undefined) {
@@ -1178,6 +1293,7 @@ export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(
   // A run id is unique in the project and reading it changes nothing, so the right session is used.
   const found = yield* findRun(scope, input.run);
   if (found?._tag === "session" && Option.isSome(runId)) {
+    yield* forgetComputeSession();
     return yield* describeSessionRun(scope, found.session, runId.value, waitSeconds, includeImages);
   }
   if (found?._tag === "file") {
@@ -1201,6 +1317,8 @@ const describeSessionRun = Effect.fn("ScientComputeToolkit.describeSessionRun")(
   waitSeconds: number,
   includeImages: boolean,
 ) {
+  yield* atComputeStep("execution");
+  yield* noteSession(session);
   const { session: current, execution } = yield* waitedRun(scope, session, runId, waitSeconds);
   return {
     ...(execution === null
@@ -1286,6 +1404,7 @@ const listScientComputeVariables = Effect.fn("ScientComputeToolkit.variables")(f
 }) {
   const scope = yield* agentScope();
   const session = yield* requireSession(scope, input.session);
+  yield* atComputeStep("operation");
   const snapshot = yield* scope.gateway
     .inspectVariables({
       cwd: scope.cwd,
@@ -1311,6 +1430,7 @@ const controlScientCompute = Effect.fn("ScientComputeToolkit.control")(function*
 }) {
   const scope = yield* agentScope();
   const session = yield* requireSession(scope, input.session);
+  yield* atComputeStep("operation");
   const command = {
     cwd: scope.cwd,
     sessionId: session.sessionId,
@@ -1353,8 +1473,8 @@ const packageSession = Effect.fn("ScientComputeToolkit.packageSession")(function
         (yield* ownedSession(scope, "python", { _tag: "agent", threadId: scope.threadId })).session
       : yield* requireSession(scope, sessionId, "existing");
   if (session.languageId !== PYTHON)
-    return yield* toolError(
-      "compute-failed",
+    return yield* refused(
+      "compute_language_mismatch",
       `Session '${session.sessionId}' runs ${session.languageId}, not Python.`,
     );
   for (
@@ -1365,13 +1485,20 @@ const packageSession = Effect.fn("ScientComputeToolkit.packageSession")(function
     yield* Effect.sleep(Duration.seconds(1));
     session = yield* requireSession(scope, session.sessionId, "existing");
   }
-  if (chosenRuntime(session) === null && session.status !== "starting")
-    return yield* toolError(
-      "compute-failed",
-      `Session '${session.sessionId}' could not start a Python${
-        session.lostReason === null ? "" : `: ${session.lostReason}`
-      }. Call scient_compute_inventory to see the Pythons Scient can use.`,
+  if (chosenRuntime(session) === null && session.status !== "starting") {
+    const known = failedStartOf(session.sessionId);
+    return yield* withFailureClass(
+      toolError(
+        "compute-failed",
+        `Session '${session.sessionId}' could not start a Python${
+          session.lostReason === null ? "" : `: ${session.lostReason}`
+        }. Call scient_compute_inventory to see the Pythons Scient can use.`,
+      ),
+      known?.failureClass ?? "compute_session_ended",
+      known?.failureOwner ?? "unknown",
+      known?.facts,
     );
+  }
   return session;
 });
 
@@ -1386,6 +1513,8 @@ export const addPythonPackage = Effect.fn("ScientComputeToolkit.addPythonPackage
   },
 ) {
   const session = yield* packageSession(scope, input.session, input.waitSeconds);
+  yield* noteSession(session);
+  yield* atComputeStep("operation");
   const added = yield* scope.gateway
     .addPythonLibrary({
       cwd: scope.cwd,
@@ -1444,6 +1573,7 @@ const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (in
 
 export const listScientComputeInventory = Effect.fn("ScientComputeToolkit.inventory")(
   function* () {
+    yield* atComputeStep("operation");
     const gateway = yield* ComputeMcpGateway;
     const cwd = yield* consumeAgentWorkspace().pipe(
       Effect.map((workspace) => workspace.binding.canonicalRoot),
@@ -1453,8 +1583,11 @@ export const listScientComputeInventory = Effect.fn("ScientComputeToolkit.invent
     const inspection = yield* gateway.inspectRuntimes({ cwd, refresh: false });
     return inventorySummary(inventory, inspection);
   },
-  Effect.mapError(() =>
-    toolError("compute-failed", "The Scient Compute runtime inventory could not be read."),
+  Effect.mapError((error) =>
+    computeFailed({
+      message: "The Scient Compute runtime inventory could not be read.",
+      cause: error,
+    }),
   ),
 );
 

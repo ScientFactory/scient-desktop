@@ -176,6 +176,8 @@ export type SpeechStream = {
 export type SpeechStreamWire = {
   readonly audioEncoding: SpeechAudioEncoding;
   readonly partialText: boolean;
+  // SCIENT-FORK: the installed model dictation chose; without it the selected one streams.
+  readonly modelId?: string;
 };
 const DEFAULT_STREAM_WIRE: SpeechStreamWire = { audioEncoding: "float32", partialText: true };
 
@@ -645,6 +647,7 @@ const make = Effect.gen(function* () {
       supportsBufferedStreaming: true,
       supportsModelLinking: true,
       supportsStreamPcm16: true,
+      supportsStreamModel: true, // SCIENT-FORK
       supportsConcurrentPreparation: true,
       supportsTranslation: definition.supportsTranslation,
       languages: definition.languages,
@@ -1035,7 +1038,8 @@ const make = Effect.gen(function* () {
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
-    const usedModelId = selectedModel(yield* readSettings(operation)).id;
+    // SCIENT-FORK: dictation streams with the model it names.
+    const usedModelId = wire.modelId ?? selectedModel(yield* readSettings(operation)).id;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (activeOperation !== released.promise) return;
@@ -1084,14 +1088,19 @@ const make = Effect.gen(function* () {
       }),
     );
     const settings = yield* readSettings(operation);
-    const definition = selectedModel(settings);
+    // SCIENT-FORK:START — a named model is used as `dictateLocal` uses it.
+    const definition = wire.modelId ? getSpeechModel(wire.modelId) : selectedModel(settings);
+    if (!definition) return yield* new SpeechModelNotFoundError({ modelId: usedModelId });
+    // SCIENT-FORK:END
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
     const language = effectiveSpeechLanguage(definition, options.speechLanguage);
-    const { hints: recognitionWords, spell } = legacyUploadVocabulary(
-      options,
-      settings.transcriptionWords,
-      language,
-    );
+    // SCIENT-FORK:START
+    if (wire.modelId && options.speechLanguage !== "auto" && language !== options.speechLanguage)
+      return yield* new SpeechUnsupportedLanguageError({ language: options.speechLanguage });
+    const { hints: recognitionWords, spell } = wire.modelId
+      ? legacyDictationVocabulary(options)
+      : legacyUploadVocabulary(options, settings.transcriptionWords, language);
+    // SCIENT-FORK:END
     const [modelPath, installedVadPath] = yield* Effect.all(
       [installedModelPath(definition), store.installedPath(SILERO_VAD)],
       { concurrency: "unbounded" },

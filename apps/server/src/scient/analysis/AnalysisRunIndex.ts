@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { runScientMigrations } from "../../orchestration-v2/scient-fork/scientMigrator.ts";
+import { ensureScientSchemaReady } from "../../orchestration-v2/scient-fork/scientMigrationFastCheck.ts";
 
 const SummaryJson = Schema.fromJsonString(AnalysisRunSummary);
 const CursorJson = Schema.fromJsonString(
@@ -118,7 +118,7 @@ const make = Effect.gen(function* () {
   // route tests. Enforce the same fail-closed Scient migration ledger on the
   // exact connection used by this service; production startup normally makes
   // this an idempotent no-op.
-  yield* runScientMigrations(sql);
+  yield* ensureScientSchemaReady(sql);
   // Seventeen bound columns per row. Keep rebuilds below SQLite's conservative
   // 999-parameter builds while still avoiding one statement per receipt.
   const rebuildBatchSize = 50;

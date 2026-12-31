@@ -404,7 +404,11 @@ describe("compute tool failures", () => {
         reason: "operation-failed",
         cause,
       }),
-    ).toEqual({ failureClass: "compute_operation_failed", failureOwner: "external" });
+    ).toEqual({
+      failureClass: "compute_operation_failed",
+      failureOwner: "external",
+      facts: { failureCategory: "network" },
+    });
   });
 });
 

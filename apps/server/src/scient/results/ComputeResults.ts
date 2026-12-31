@@ -24,6 +24,13 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { rememberBounded } from "../../telemetry/BoundedMap.ts";
+import { computeRunStatus } from "../../telemetry/ComputeCallFacts.ts";
+import {
+  markFreshRunAs,
+  markFreshRunEnded,
+  scriptResultsFailure,
+} from "../../telemetry/NotebookRunAnalytics.ts";
 import { computeResultsStagingFolder } from "../compute/LocalComputeStore.ts";
 import * as ComputeSessionService from "../compute/ComputeSessionService.ts";
 import { inferTextColumnType } from "../data/cellText.ts";
@@ -140,13 +147,18 @@ export class ComputeResults extends Context.Service<
   }
 >()("t3/scient/results/ComputeResults") {}
 
+const publicationKey = (projectId: string, sessionId: string, executionId: string) =>
+  JSON.stringify([projectId, sessionId, executionId]);
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const compute = yield* ComputeSessionService.ComputeSessionService;
   const layout: ResultsLayout = { computeDir: config.computeDir };
   const publications = new Map<string, Deferred.Deferred<PublishOutcome>>();
+  /** Failed outcomes as telemetry marked them; the attempt on disk keeps only the message. */
+  const failedPublications = new Map<string, object>();
   const publicationFor = (projectId: string, sessionId: string, executionId: string) => {
-    const key = JSON.stringify([projectId, sessionId, executionId]);
+    const key = publicationKey(projectId, sessionId, executionId);
     const existing = publications.get(key);
     if (existing !== undefined) return existing;
     const created = Deferred.makeUnsafe<PublishOutcome>();
@@ -168,6 +180,7 @@ const make = Effect.gen(function* () {
     const { request, result } = settled.execution;
     const source = request.source;
     if (source._tag !== "document" || source.origin !== "file" || result === null) return;
+    const runStatus = computeRunStatus(result.status);
     const publication = publicationFor(settled.projectId, request.sessionId, request.executionId);
     const stagingFolder = computeResultsStagingFolder(
       config.computeDir,
@@ -184,10 +197,16 @@ const make = Effect.gen(function* () {
         ),
       ));
     if (stagingFolder === null || !staged) {
-      yield* Deferred.succeed(publication, {
-        _tag: "failed",
-        message: "Only a whole saved script run from scratch publishes results.",
-      });
+      yield* Deferred.succeed(
+        publication,
+        markFreshRunEnded(
+          {
+            _tag: "failed",
+            message: "Only a whole saved script run from scratch publishes results.",
+          },
+          runStatus,
+        ),
+      );
       return;
     }
     const { session } = settled;
@@ -242,6 +261,20 @@ const make = Effect.gen(function* () {
       executionId: request.executionId,
       scriptPath: source.path,
     };
+    if (outcome._tag === "failed") {
+      const unpublished =
+        "empty" in outcome && outcome.empty === "nothing-written"
+          ? "no-results"
+          : "publication-failed";
+      markFreshRunEnded(outcome, runStatus, scriptResultsFailure(result, unpublished));
+      // Before the attempt is on disk, where a reader can find it at once.
+      rememberBounded(
+        failedPublications,
+        publicationKey(run.projectId, run.sessionId, run.executionId),
+        outcome,
+        MAXIMUM_REMEMBERED_PUBLICATIONS,
+      );
+    }
     yield* Effect.tryPromise({
       try: () =>
         outcome._tag === "published"
@@ -433,6 +466,12 @@ const make = Effect.gen(function* () {
       try: () => read.findPublication(run),
       catch: resultsError("The run's publication could not be read."),
     });
+    if (stored._tag === "failed") {
+      const known = failedPublications.get(
+        publicationKey(project.projectId, run.sessionId, run.executionId),
+      );
+      return known === undefined ? stored : markFreshRunAs(stored, known);
+    }
     if (stored._tag !== "pending") return stored;
     const outcome = yield* Deferred.await(
       publicationFor(project.projectId, run.sessionId, run.executionId),

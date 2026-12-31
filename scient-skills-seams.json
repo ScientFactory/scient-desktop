@@ -177,8 +177,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "/settings/skills",
-      "purpose": "Link the fork-owned skill management page from the maintained Settings shell."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Skills among them, into the maintained Settings shell."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",
@@ -292,6 +292,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/skills",
+      "purpose": "Give the fork-owned skill management page its Settings navigation icon."
+    },
     {
       "path": "apps/server/src/scient/extensions/plugins/BundleSnapshot.ts",
       "anchor": "digestReleaseFiles(files)",

@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import {
   findOwnedDevelopmentProcesses,
+  PS_OPTIONS,
   readOwnedDevelopmentAppProcess,
   removeDevelopmentLaunchFiles,
   resolveDevelopmentAppDisplayName,
@@ -399,9 +400,11 @@ export async function startAppInBackground({
       role: paths.role,
     });
     const binary = NodePath.join(paths.appBundlePath, "Contents", "MacOS", "Electron");
-    const command = spawnSync("ps", ["-p", String(coldClaim.receipt.coldPid), "-o", "command="], {
-      encoding: "utf8",
-    });
+    const command = spawnSync(
+      "ps",
+      ["-p", String(coldClaim.receipt.coldPid), "-o", "command="],
+      PS_OPTIONS,
+    );
     if (
       processStartToken(coldClaim.receipt.coldPid, { spawnSync }) !== coldClaim.receipt.coldStart ||
       command.status !== 0 ||

@@ -118,7 +118,12 @@ import {
 import { makeComputeOutputAnalytics } from "../../telemetry/ComputeOutputAnalytics.ts";
 import {
   computeStartFailure,
+  computeRuntimeProblem,
   markComputeFailure,
+  markComputeStep,
+  rememberFailedStart,
+  type ComputeRuntimeProblem,
+  type ComputeStartStep,
   type ComputeFailureMark,
   type ComputeStartFailure,
 } from "../../telemetry/ComputeFailures.ts";
@@ -213,6 +218,15 @@ const STORAGE_FAILURE = {
   failureOwner: "scient",
   failureCategory: "persistence-failed",
 } as const;
+/** Why a check refused a runtime, when its adapter gave no more exact reason. */
+const READINESS_PROBLEMS: Readonly<
+  Record<ComputeRuntimeVerification["readiness"], ComputeRuntimeProblem>
+> = {
+  ready: "unusable",
+  unusable: "unusable",
+  "missing-requirement": "missing-requirement",
+  "unsupported-version": "unsupported-version",
+};
 /** Looking for runtimes failed, which says nothing about whether the computer has one. */
 const SEARCH_FAILED: ComputeFailureMark = {
   step: "discovery",
@@ -525,6 +539,8 @@ interface LiveComputeSession {
   chosenRuntime?: ComputeRuntimeProfile;
   /** Whose failure an unsuccessful start was, for the session's telemetry and its run's. */
   startFailure?: ComputeStartFailure;
+  /** How a start decided its runtime, for the telemetry of its failure. */
+  startChoice?: Pick<ComputeFailureMark, "runtimeChoice" | "runtimesFound">;
   /** What telemetry says about the end beyond the record; none of it changes the session. */
   readonly ending: { finished?: true; appQuit?: true; idleMs?: number };
   packageEvidence?: ComputeRuntimePackageEvidence;
@@ -1533,7 +1549,7 @@ const make = Effect.gen(function* () {
       }),
       actor: input.requester === "agent" ? "agent" : "user",
       lifetime: fresh ? "fresh" : "session",
-      failure: { failureStep: "admission", ...computeStartFailure(error) },
+      failure: computeStartFailure(error),
       waiting: input.waitsForRoom === true && error.reason === "capacity-reached",
     });
   });
@@ -2702,8 +2718,16 @@ const make = Effect.gen(function* () {
   ) =>
     markComputeFailure(computeError("start", reason, message, cause), {
       managed: live.chosenRuntime?.source === "managed",
+      ...(live.chosenRuntime === undefined ? {} : { runtime: live.chosenRuntime }),
+      ...live.startChoice,
       ...mark,
     });
+
+  /** Keeps why a start failed, for its session's telemetry, its run's and the tool that asked. */
+  const noteFailedStart = (live: LiveComputeSession, error: ComputeOperationError) => {
+    live.startFailure = computeStartFailure(error);
+    rememberFailedStart(live.sessionId, error);
+  };
 
   /**
    * The first terminal lease winner settles once. An end during requested Stop is stopped; every
@@ -2725,7 +2749,8 @@ const make = Effect.gen(function* () {
         shortText(reason),
       );
       // A runtime that ends before it is ready is a failed start, for the session and its run alike.
-      if (current.status === "starting") live.startFailure ??= computeStartFailure(unready);
+      if (current.status === "starting" && live.startFailure === undefined)
+        noteFailedStart(live, unready);
       yield* cancelEverything("stop", live, reason, stopping ? "cancelled" : "lost");
       const settled = yield* Ref.get(live.recordRef);
       const storage = yield* measureStorage(live, settled.storage);
@@ -2870,7 +2895,7 @@ const make = Effect.gen(function* () {
             "capability-missing",
             `This ${live.adapter.languageId} runtime cannot ${missing.join(", ")}, which a session needs.`,
           );
-          live.startFailure = computeStartFailure(unsupported);
+          noteFailedStart(live, unsupported);
           yield* setSessionStatus("start", live, "failed", (record) => ({
             ...record,
             identity: event.runtime,
@@ -3266,9 +3291,11 @@ const make = Effect.gen(function* () {
     live: LiveComputeSession,
     input: ComputeStartSessionInput,
   ) {
-    if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent;
+    const inStep = <E extends object>(step: ComputeStartStep) =>
+      Effect.mapError((error: E) => markComputeStep(error, step));
+    if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent.pipe(inStep("project"));
     yield* bindNewLanguages(input.workingDirectory);
-    const binding = yield* requireBinding("start", input.languageId);
+    const binding = yield* requireBinding("start", input.languageId).pipe(inStep("discovery"));
     // Removal admission shares the start lock. Once admitted, its background
     // operation must finish before another session can claim this runtime.
     if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage)
@@ -3366,6 +3393,7 @@ const make = Effect.gen(function* () {
           startError(live, SEARCH_FAILED, "runtime-missing", cause.message, cause),
         ),
       );
+    live.startChoice = { runtimesFound: profiles.length };
     const verifyCandidate = (profile: ComputeRuntimeProfile) =>
       binding.adapter.verify({ profile, cwd: projectRoot, environment }).pipe(
         Effect.map((verification) => ({ profile, verification })),
@@ -3389,7 +3417,7 @@ const make = Effect.gen(function* () {
     if (input.requestedExecutable !== undefined && requested == null) {
       return yield* startError(
         live,
-        { step: "discovery" },
+        { step: "discovery", problem: "selected-missing", runtimeChoice: "explicit" },
         "runtime-missing",
         "The selected runtime is no longer available. Refresh runtimes and choose it again.",
       );
@@ -3416,13 +3444,28 @@ const make = Effect.gen(function* () {
         : yield* chooseRuntime(profiles, explicit, verifyCandidate, {
             chosenForProject: input.chosenForProject === true,
           });
+    const runtimeChoice = "mode" in choice ? choice.mode : "explicit";
+    live.startChoice = { ...live.startChoice, runtimeChoice };
     if (choice.selected === null) {
       const blocker = "blocker" in choice ? choice.blocker : null;
       return yield* startError(
         live,
         blocker == null
-          ? { step: "discovery" }
-          : { step: "verification", managed: blocker.profile.source === "managed" },
+          ? {
+              step: "discovery",
+              problem:
+                runtimeChoice === "explicit"
+                  ? "selected-missing"
+                  : (computeRuntimeProblem(profiles) ?? "none-found"),
+            }
+          : {
+              step: "verification",
+              managed: blocker.profile.source === "managed",
+              problem:
+                computeRuntimeProblem(blocker.verification) ??
+                READINESS_PROBLEMS[blocker.verification.readiness],
+              runtime: blocker.profile,
+            },
         blocker == null ? "runtime-missing" : "runtime-unusable",
         choice.problem ??
           (blocker == null
@@ -3459,7 +3502,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.orElseSucceed(() => null),
       );
-    if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent;
+    if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent.pipe(inStep("project"));
     const channel = yield* binding.transport
       .open({
         sessionId: input.sessionId,
@@ -3486,7 +3529,7 @@ const make = Effect.gen(function* () {
           runtime: verification.profile,
           environmentFingerprint,
         };
-        yield* persistSession("start", record);
+        yield* persistSession("start", record).pipe(inStep("connection"));
         yield* Ref.set(live.recordRef, record);
         live.channel = channel;
       }),
@@ -3649,7 +3692,7 @@ const make = Effect.gen(function* () {
                 if (current.status !== "starting") return;
                 const closedAt = yield* nowIso;
                 // The run waiting for this session fails with it, so it needs the same answer.
-                live.startFailure = computeStartFailure(error);
+                noteFailedStart(live, error);
                 yield* cancelEverything("start", live, error.message, "lost");
                 yield* setSessionStatus("start", live, "failed", (record) => ({
                   ...record,
@@ -3750,6 +3793,8 @@ const make = Effect.gen(function* () {
           }).pipe(Effect.uninterruptible);
         }).pipe(startLock.withPermits(1)),
       ),
+      // A start refused before its session existed failed at admission, whatever refused it.
+      Effect.mapError((error) => markComputeStep(error, "admission")),
       Effect.tapError((error) => observeRefusedStart(input, error)),
     );
     // Fresh execution is server-owned once admitted. Returning the starting
@@ -4927,6 +4972,7 @@ const make = Effect.gen(function* () {
     const receipt = yield* ComputeWorkspaceAdmission;
     if (receipt)
       yield* receipt.assertCurrent.pipe(
+        Effect.mapError((error) => markComputeStep(error, "admission")),
         Effect.tapError((error) => observeRefusedStart(input, error)),
       );
     const existing = yield* getSession(input);

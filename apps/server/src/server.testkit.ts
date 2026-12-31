@@ -504,6 +504,7 @@ export const buildAppUnderTest = (options?: {
     const defaultVcsDriver: VcsDriver.VcsDriver["Service"] = {
       checkpoints: {
         captureCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        listCheckpointRefs: () => Effect.die("Unexpected checkpoint listing"),
         hasCheckpointRef: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         markCheckpointScope: () => Effect.void,
         copyCheckpointRefIfUnchanged: () =>

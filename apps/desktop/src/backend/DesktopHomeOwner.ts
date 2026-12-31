@@ -73,12 +73,21 @@ export const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnership
 // A quitting app's backend holds the lock until it exits, which can outlast the relaunch of an update.
 const HOME_OWNERSHIP_RELEASE_GRACE = Duration.sum(BACKEND_QUIT_STOP_TIMEOUT, Duration.seconds(3));
 const HOME_OWNERSHIP_RELEASE_POLL_INTERVAL = Duration.millis(250);
+// SCIENT-FORK:START — fast adaptive polling reacts to old-backend lock release in <=20ms on quick restarts.
+const homeOwnershipPollDelay = (attempt: number): Duration.Duration =>
+  attempt < 10
+    ? Duration.millis(20)
+    : attempt < 20
+      ? Duration.millis(75)
+      : HOME_OWNERSHIP_RELEASE_POLL_INTERVAL;
+// SCIENT-FORK:END
 
 /** Whether the ownership lock is free, or frees within the grace a shutting-down server needs. */
 export const awaitHomeOwnershipRelease = Effect.fn("DesktopHomeOwner.awaitHomeOwnershipRelease")(
   function* () {
+    let attempt = 0;
     while (yield* isHomeOwnershipLocked()) {
-      yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+      yield* Effect.sleep(homeOwnershipPollDelay(attempt++));
     }
     return true;
   },
@@ -237,10 +246,11 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
 export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {
   const deadline =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  let attempt = 0;
   while (yield* isHomeOwnershipLocked()) {
     if (yield* reclaimHomeFromSshServer()) return true;
     if ((yield* Clock.currentTimeMillis) >= deadline) return false;
-    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+    yield* Effect.sleep(homeOwnershipPollDelay(attempt++));
   }
   return true;
 });

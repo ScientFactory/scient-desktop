@@ -1235,6 +1235,120 @@ Older builds keep their earlier owners, so compare owners by `appVersion`.
 Compute runs also carry `actor` (`user` or `agent`), `entry` (`console`, `file`, `selection`,
 `cell`, `run-file`) and `runtimeSource`.
 
+## Word, PowerPoint and Excel
+
+One recorder ([`officeAnalytics.ts`](../../apps/web/src/scient/office/officeAnalytics.ts)) serves the
+three editors and their readers. `app` is `word`, `powerpoint` or `excel`; the closed lists of
+actions, reasons and file contents are in
+[`officeEvents.ts`](../../packages/scient-analytics/src/officeEvents.ts), and the event normalizer
+drops everything else. A name that is not listed becomes `other`, which means the list needs an
+entry.
+
+| Event                    | Sent                                                                                                                        | Properties                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `office.switch.observed` | By the server, once per app when it starts, once a day while it runs, and at each change                                    | `app`, `enabled`, `change` (`none`, `on`, `off`)                                                                                                                                                                                                                                                                                                                                                                                       |
+| `office.opened`          | Once per opening of a file in a reader or an editor, when it is ready, fails or is left before either                       | `app`, `surface` (`reader`, `editor`), `outcome` (`ready`, `failed`, `left`), `switch` (`on`, `off`, `unavailable`), `readyMs`, `waitedMs`, `kept`, `limited`, `afterFailure`, `reason`, `failureOwner`, _file_, _client_                                                                                                                                                                                                              |
+| `office.session.started` | When an editor is ready and on screen, and again when someone goes on after a session ended by itself                       | `app`, `sessionRef`, `continued`, _client_                                                                                                                                                                                                                                                                                                                                                                                             |
+| `office.session.ended`   | One summary per session: the editor was left or closed, ten minutes passed without a key, click or scroll, or the app quits | `app`, `sessionRef`, `endedBy` (`reader`, `closed`, `idle`, `hidden`, `quit`), `visibleMs`, `activeMs`, `actions` with `actionVia` (`toolbar`, `menu`, `keyboard`, `page`) and `actionCounts` item by item, `otherActions`, for each step (`edit`, `save`, `draft`, `merge`, `copy`, `draw`) `<step>Ok`, `<step>Problems` and `<step>Recovered`, `saveP50Ms`, `saveMaxMs`, `typedKeys`, `typingP50Ms`, `typingP95Ms`, _file_, _client_ |
+| `office.problem`         | When a step fails or is refused, at most three times per session for one step, action and reason                            | `app`, `surface`, `sessionRef`, `step`, `result` (`failed`, `refused`, `withheld`), `reason`, `failureOwner`, `action`, `shown`, _file_, _client_                                                                                                                                                                                                                                                                                      |
+| `office.gave_up`         | Someone went to the reader, another program or a copy within two minutes of a problem that nothing had put right            | `app`, `sessionRef`, `how` (`reader`, `other-program`, `copy`), `step`, `result`, `reason`, `failureOwner`, `action`, `afterMs`, _client_                                                                                                                                                                                                                                                                                              |
+
+_File_ is `fileSize` (`under-100kb` to `over-20mb`), `items` (slides, sheets or, as the file itself
+says, pages: `1` to `over-50`), `contains` (a list from a closed set, such as `charts`,
+`pivot-tables`, `tracked-changes`, `comments`, `macros` or `right-to-left`) and `containsPartial`
+when a part was too large to look at. _Client_ is `route`, `clientOs` and `clientDeviceType`.
+
+**Contents never leave.** No text, value, formula, comment, name (file, folder, sheet, style,
+object, author), document or thread identifier, or error text is read into an event. `sessionRef`
+is random and made for one session. The file's facts are read in a worker from the names of its
+parts and a few fixed XML marks; only the closed names come back.
+
+**What the numbers mean**
+
+- `readyMs` is from the request until the document is laid out and its pages are known (`reader`,
+  just before the first page is painted, or for a project workbook when its first rows are read), it
+  takes edits (`editor`, Word) or the first slide or cells are painted (`editor`, PowerPoint and
+  Excel). It is not sent when the window was hidden meanwhile, or for a try
+  after a failure that nobody saw begin. `kept` marks a document still in memory from a moment
+  before: leave those out of speed. `limited` says that the reader was already known to leave
+  something out; pages left out later are not reported.
+- `editOk` counts accepted actions. A run of typing is one `type` action, ended by a pause of two
+  seconds or another action. `copy`, `find` and `save` are actions but not edits. Edits of an agent
+  are not here: `mcp.tool.invoked` has them (below).
+- `<step>Problems` counts every problem of the session, including those over the cap of
+  `office.problem`. Use it for rates and `office.problem` for reasons; never add the two.
+  `<step>Recovered` counts problems after which the same step, and for an edit the same action,
+  worked in that session. Word's saves that go on failing for the same reason are one problem until
+  one works. A problem that comes after the summary, such as a late failed save of an editor left
+  for the reader, is an `office.problem` with that `sessionRef` and in no summary.
+- A file that does not open is only in `office.opened`, never in `office.problem`.
+- `withheld` is something the person was not offered and not told about, such as an object on a
+  slide that cannot be selected. Nobody tried it, so it is in `office.problem` only and in no
+  `<step>Problems`. `shown` says whether there was a message.
+- `office.gave_up` can also name the step `open`: the file did not open and they went elsewhere.
+- `typingP50Ms` and `typingP95Ms` come from the browser's own Event Timing: from the key to the next
+  frame, in steps of 8 ms. The browser does not report frames within 16 ms, so `16` means 16 ms or
+  less. `typedKeys` is how many
+  keys were timed: not those in Find, a dialog or the toolbar, and not those Word held until it had
+  the turn and then played again, as after each pause. A browser without
+  Event Timing sends neither.
+- Going to the reader ends the session, after the save that comes with it. The editor may stay in
+  memory: coming back is a `continued` session and no new `office.opened`.
+- A chart brings its data as an embedded workbook, so such a file has `embedded-files` as well.
+- `activeMs` adds up the time between keys and clicks in the editor when it is under 30 seconds.
+- Word saves by itself. `saveOk` counts each time the file caught up with edits made in this editor;
+  saves of an agent's or another window's edits are not counted, unless one write held both.
+  `saveP50Ms` is how long the server took to write it. In PowerPoint and Excel the action `save`
+  counts presses and `saveOk` the saves that were confirmed, also when that came later.
+- `copyOk` means that the download was started. Whether it was kept is not known.
+- `draw` counts slides and areas of a sheet painted after the first, which belongs to the opening.
+- Word's shortcuts reach the document without a command, so a change right after one is counted as
+  that shortcut's action, and as `other` when the shortcut is not listed in `wordAnalytics.ts`.
+
+**Excel** ([`sheetAnalytics.ts`](../../apps/web/src/scient/sheets/sheetAnalytics.ts)) is told by the
+open workbook of each command and what came of it.
+
+- Every cell that is entered is one `type`, or one `formula` when it starts with `=`; there are no
+  runs of typing. A cell chosen from its list is `choose-item`. Whether a text starts with `=` is
+  all that is looked at, and it stays in the window. Which functions are used is not recorded.
+- An edit that changes nothing, such as entering what is already there, counts as neither. One that
+  is left out because the one before it was refused is not a second problem.
+- The reason of a refusal is `why`, a closed code beside its text (`RefusalWhy` in
+  [`session.ts`](../../packages/scient-sheets/src/session.ts)). The text can quote the file, as a
+  rule's own message does, and is never sent. A refusal added later must name its code to compile.
+  `conditional-format` also stands for a validation rule that cannot be moved, and `chart` for a
+  picture.
+- A workbook that can only be read, or that another window has open, shows in the editor all the
+  same. For editing it did not open: `failed` with `unsupported` or `other-window`.
+- A file that changed outside is a `merge` problem once, when the person is asked, and `mergeOk`
+  when edits of theirs went into it. Discarding them is no `mergeOk`. A second one, `refused`, says
+  that not all of them had a place there. `unconfirmed` is a file that is as they left it, with a
+  save in between that got no answer. Opening the file anew for this is no new `office.opened`, and
+  the session goes on.
+- `draftOk` is an opening that brought back edits from before, or edits that could be stored on the
+  computer after all. Saving them to the file instead is neither.
+- `copy` and `cut` count once the cells are on the clipboard, and are no edits: cut cells that are
+  pasted are `cells-move`. When one fails (`engine`, `too-many`) that is in `editProblems` all the
+  same.
+- However many things go wrong with one opening, it is one `failed`. A workbook unlocked with a
+  password is only shown, so for editing it is `failed` with `protected`.
+- The reader of a project workbook gets rows from the server, not the file, so it reports no _file_.
+- The cell being typed in when the file is closed is kept, but not counted.
+
+**Agents** edit Word through `scient_word_edit` and `scient_word_undo`. Both are in
+`SCIENT_ACTION_TOOLS`, so each call is one `mcp.tool.invoked` with the reason of a refusal in
+`failureClass`; a call that changed the document but not yet the file has `outcome: ok` and
+`failureClass: word_not_saved`. The editor that shows the same document records nothing for it.
+
+**What stays uncounted.** A crash, a kill or a power cut loses the summary of the session in
+progress. It leaves an `office.session.started` without an `office.session.ended`, so the share of
+lost sessions is known and their contents are not. Quitting sends the summary first
+(`scient:quit`, `pagehide`), as far as the server still answers. A server restart or a change of consent ends what an open
+session can report. An opening or a session counts from the moment the client knows that it may
+collect, so the first ones after a connection can be missed; what was done before is not sent. A key that the Word engine itself ignores (in a locked field, say) is not a
+refusal here, as the engine does not say so. File actions outside the file panel, and what someone
+then does in Word, PowerPoint or Excel, are not seen.
+
 ## Compute sessions, packages, notebook runs and worktrees
 
 These answer whether Compute works for agents and people, and whose failure it is when it does not.
@@ -1249,7 +1363,8 @@ Each comes from the service that owns the outcome, at a seam other changes shoul
   such as `conda`, `venv`, `pyenv`, `homebrew`, `jupyter-kernel`; never an environment's name),
   `runtimeArchitecture` and `privateKernel` (Python launched with Scient's own ipykernel). A
   failed start adds `failureStep`: `admission`, `project`, `discovery`, `verification`, `setup`,
-  `launch`, `connection` or `handshake`. A start refused before any session existed is reported
+  `launch`, `connection` or `handshake`, and the runtime facts listed under
+  [An agent's Compute call](#an-agents-compute-call). A start refused before any session existed is reported
   once from `startSession`. A clean run that waits for room reports one start, with
   `waitedForRoom: true`; its earlier refusals are not failures. A start stopped before it was ready
   is `cancelled`. One a server crash interrupted is `failed` (`app-restart`) when the next server
@@ -1292,7 +1407,8 @@ Each comes from the service that owns the outcome, at a seam other changes shoul
   `empty-notebook`, `project-changed`, `not-a-notebook`, `notebook-busy` (`input`),
   `output-copy-failed`, `publication-failed` (`scient`), `no-results` (a sweep setting that wrote
   none, `code`), `notebook-not-saved` (`unknown`: the file may have been edited meanwhile) or
-  `cells-incomplete` (the session ended first; its own end says why). A run whose cells finished
+  `cells-incomplete` (the session ended first; its own end says why). Up to 0.6.45 a session that
+  never started was reported as `cancelled` or `cells-incomplete`. A run whose cells finished
   but whose results or notebook could not be saved is `failed`. A sweep that saved any setting
   completes. Stop, and interrupting a cell, is `cancelled`. Cells run interactively stay
   `compute-run` events with `entry: cell`; cells of a fresh run carry `lifetime: fresh`.
@@ -1314,9 +1430,59 @@ Once it passed, a failure to launch, connect or become ready may be either's fau
 `unknown`. Adding Scient's private kernel is `scient` (or `external` when the index is unreachable),
 and a full host is `scient`/`capacity-reached`. Prefer `unknown` to a guess when adding a step.
 
-Agents' compute tool failures keep the typed Compute reason as `failureClass`
-(`compute_capacity_reached`, `compute_runtime_missing`, `compute_session_not_running`, ...) with the
-owner from the same rule; the error code stays `compute_failed` so older reports still group.
+### An agent's Compute call
+
+`mcp.tool.invoked` says by itself why a Compute, notebook, results or data tool failed and at what
+step, since no identifier joins it to the session's own events. Handlers note what they learn in
+[`ComputeCallFacts.ts`](../../apps/server/src/telemetry/ComputeCallFacts.ts); every field is
+optional, and a field that is not known is left out rather than guessed.
+
+- **Whether the tool or the code failed:** `outcome: error` is the tool failing. `outcome: ok` with
+  `runStatus: failed` is code that ran and failed. `runStatus` is `succeeded`, `failed`,
+  `cancelled`, `lost`, `queued` or `running` (still going when the wait ended); a notebook run
+  reports its worst cell. A run whose session never started is `ok` with `cancelled` or `lost` and
+  carries the start's `failureStep`, `failureClass` and owner. Count runs that never started by that
+  step, not by `failureClass` alone: `ok` with `compute_notebook_failed` is a fresh notebook run
+  whose code may have succeeded but whose notebook or results could not be saved, with the
+  `notebook-run` reason in `failureCategory`. `compute_results_failed` is the same for a script that
+  was to publish results: `no-results` when it wrote none, else `publication-failed`.
+- **Code that never ran:** a run Scient refused also has `runStatus: failed`. `ok` with any
+  `failureStep` means none of its code ran: `start` for a program whose file changed or whose
+  runtime is missing, `submit` for a session's run whose source changed or that was not accepted. A
+  program run that failed also has the owner and category of its `compute-run`. Why a program did
+  not start is kept in memory for recent runs only, so a call that reads it after Scient restarts
+  says `not-started`. Cells run in a person's notebook session report only their worst `runStatus`.
+- **Why:** the typed reason is `failureClass` (`compute_capacity_reached`, `compute_runtime_missing`,
+  `compute_session_not_running`, ...), with the owner and `failureCategory` from the rule above. A
+  call Scient's tools refuse themselves has a class from `ComputeRefusal`
+  (`compute_file_missing`, `compute_options_conflict`, ...) and is `input`. `compute_unclassified` is
+  a failure of no known kind: give its error a typed reason. The error code stays `compute_failed`
+  so older reports still group.
+- **Where:** `failureStep` is a session start's own step when it was one, else how far the call had
+  got: `workspace`, `request` (arguments and the file they name), `session` (finding the one named),
+  `start` (a start whose step is not known), `submit`, `execution`, `output`, or `operation` for a
+  tool's work that runs no code. A new tool step calls `atComputeStep`.
+- **Which runtime:** `runtimeProblem` says why none could be used or the chosen one did not start:
+  `none-found`, `store-alias` (only the Microsoft Store shortcuts), `selected-missing`,
+  `environment-broken`, `managed-unavailable`, `unsupported-version`, `missing-requirement`,
+  `unusable`; `spawn-missing`, `spawn-denied`, `spawn-failed`; `probe-timeout`, `probe-exit`,
+  `probe-output`; `kernel-install`, `host-install`; `start-timeout`, `start-exited`,
+  `kernel-failed`, `ports-taken`, `bridge-mismatch`. Code that fails marks its error with
+  `markComputeFailure`. `runtimeChoice` is how the runtime was decided (`automatic`, `explicit` or
+  `project`) and `runtimesFound` how many there were. When a check refused the runtime that should
+  have run, `runtimeSource`, `runtimeOrigin` and `runtimeVersion` describe that one, on the failed
+  `compute-session` too, which up to 0.6.45 said `unresolved`.
+- **What it asked for:** `language`, `entry` (`console`, `file`, `cell`, `run-file`), `sessionKind`
+  and `sessionUse` (`reused`, `started`, `named` by the agent, or `fresh`).
+- **Retry and recovery:** `priorFailures` is how many calls of the same tool failed in this turn
+  since it last answered, counted when the call starts, so `ok` with `priorFailures` is a recovery. An
+  answer resets it even when `runStatus` is `failed`, because the tool worked. Another tool's
+  failures, a new turn and calls from outside clients are not counted. `sessionRetried` is Scient
+  itself asking again because the session closed under the call.
+
+These facts were added after 0.6.45. An older version lacks them, and 0.6.44 and earlier also lack
+`failureClass` and `compute-session`, so a missing field there says nothing about the cause.
+
 Successful `scient_compute_run_file` and `scient_compute_save` calls are counted like
 `scient_compute_run`. A Run File whose program
 failed before its figures could be collected reports that capture failure with the program's own
@@ -1326,8 +1492,8 @@ owner and category instead of Scient's `artifact-collection-failed`.
 
 Never sent: code, cell sources, outputs, error messages or names of exceptions, interpreter and
 environment paths or names, notebook and file names, package names outside the public list, and
-git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin` and
-`runtimeVersion` are closed by the contract itself, so a caller cannot widen them.
+git or file system error text. `missingPackage`, `packageName`, `runtimeOrigin`,
+`runtimeVersion` and an agent call's facts are closed by the contract itself, so a caller cannot widen them.
 
 ## Why a turn or delegated task failed
 
@@ -1887,6 +2053,8 @@ These additions use the existing revision 12 `work.observed` envelope on enabled
 The recording clock ends at stop. The next clock starts there and includes the final audio flush, vocabulary preparation, transcription, optional correction and delivery. A stored draft has different evidence from a mounted insertion. Local speech reports its own wait, load, inference, acceleration and CPU retry measurements on explicit-model jobs. The category `other` covers the catalog cloud path. Spell changes compare the returned text to the renderer's local spelling pass, so changes already made in the engine are invisible.
 
 An ordinary mounted composer tracks only offsets and totals for up to 32 clips. A range crossed by an edit, an unobserved length mismatch or a very long prompt makes edit effort unknown. Edits before or after a dictated range count as mixed typing. Punctuation-only changes are separate. Minor lexical changes affect up to 20% of original UTF-16 units cumulatively. Repeated edits count repeatedly. An expired or unmounted draft can lose attribution. The attribution window is 30 minutes from the latest insertion. Accepted and queued require command or streamed admission. Only a matching durable rejection proves rejection. A dispatch without a matching turn request is counted separately as blocked. Ambiguous command responses remain unconfirmed. A restored draft can be credited on a successful retry. No audio, transcript, vocabulary, per-keystroke event, device label, model identifier or draft identifier enters these summaries.
+
+`route` is where the chat runs. `transcribedOn` (`local` or `linked`) is the computer that made the last transcription attempt, on `transcribed`, `failed` and the steps after them. `switchedComputer` says another computer failed first, and `recognitionMs` then covers both attempts.
 
 **Responsiveness.** Measure the first visible ready composer in each renderer and explicit sidebar switches after two animation frames. Sample input paint at most once per 30 seconds. Command round trip includes server processing. First visible requires an assistant element for the corresponding run in the viewport. Match keys stay in a bounded renderer map for up to two minutes. Queued turns, missing rows, a hidden window or navigation can censor a wait. Record first paint independently of collection status arrival and omit the duration when the renderer starts hidden. Report disconnection and reconnection together once the same context is available again. Gaps of a minute or more omit duration because the computer may have slept. A permanent disconnection or server restart can leave no report.
 

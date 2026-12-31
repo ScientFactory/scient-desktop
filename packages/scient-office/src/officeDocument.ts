@@ -18,6 +18,7 @@ import { attributeOf } from "./word/props.ts";
 import { paragraphsIn, paragraphContent, type WordParagraph } from "./word/read.ts";
 import { stylesOf } from "./word/styles.ts";
 import type { WordPackage } from "./word/tree.ts";
+import { EditRefused } from "./refusal.ts";
 
 /** Who did something: `person:…`, `agent:…`, or `outside` when the file changed on disk. */
 export type OfficeActor = string;
@@ -112,14 +113,18 @@ export function refuseOverlaps(
       const two = `Two edits of this command are about`;
       if (a.op === "delete" || b.op === "delete") {
         if (a.op === "insert" || b.op === "insert") continue;
-        throw new Error(`${two} paragraph ${a.paragraph}, and one of them deletes it.`);
+        throw new EditRefused(
+          "overlap",
+          `${two} paragraph ${a.paragraph}, and one of them deletes it.`,
+        );
       }
       if (a.op === "style" && b.op === "style")
-        throw new Error(`${two} the style of paragraph ${a.paragraph}.`);
+        throw new EditRefused("overlap", `${two} the style of paragraph ${a.paragraph}.`);
       if (a.op !== "replace" && b.op !== "replace") continue;
       if (a.start === undefined || b.start === undefined) continue;
       if (Math.max(a.start, b.start) < Math.min(a.end!, b.end!) || a.start === b.start)
-        throw new Error(
+        throw new EditRefused(
+          "overlap",
           `${two} the same words of paragraph ${a.paragraph}. Put them in one edit, or quote less.`,
         );
     }
@@ -152,7 +157,10 @@ function threadHandle(
   ) as { text: string }[];
   const matches = list.handles.filter((_, index) => ids[index]?.text === id);
   if (matches.length !== 1)
-    throw new Error("Cannot identify the comment thread. Read the paragraph again.");
+    throw new EditRefused(
+      "not-there",
+      "Cannot identify the comment thread. Read the paragraph again.",
+    );
   return matches[0]!;
 }
 
@@ -160,7 +168,7 @@ function threadHandle(
 function styleName(pkg: WordPackage, style: string): string {
   const { names } = stylesOf(pkg);
   const name = names.get(style) ?? [...names.values()].find((each) => each === style);
-  if (name === undefined) throw new Error(`This document has no style "${style}".`);
+  if (name === undefined) throw new EditRefused("style", `This document has no style "${style}".`);
   return name;
 }
 
@@ -338,7 +346,10 @@ export class OfficeDocument {
       jobs
         .shift()!
         .fail(
-          new Error("Someone has been writing in this document all the time. Nothing was changed."),
+          new EditRefused(
+            "busy",
+            "Someone has been writing in this document all the time. Nothing was changed.",
+          ),
         );
     this.#work();
   }
@@ -432,11 +443,13 @@ export class OfficeDocument {
         });
       else hand.view.receive(log, turn);
       const [change, more] = work(hand.view);
-      if (more !== undefined) throw new Error("The edit was refused, because it is not whole.");
+      if (more !== undefined)
+        throw new EditRefused("would-damage", "The edit was refused, because it is not whole.");
       if (change === undefined) return null;
       const no = this.#room.submit(change, by);
       this.#answered(actor);
-      if (no !== null) throw new Error(`The edit was refused, because ${no.why}.`);
+      if (no !== null)
+        throw new EditRefused("would-damage", `The edit was refused, because ${no.why}.`);
       this.#before.set(change.id, before);
       return change;
     } catch (cause) {
@@ -459,19 +472,28 @@ export class OfficeDocument {
           !change.rows[0]?.length ||
           change.rows.some((row) => row.length !== change.rows[0]!.length)
         )
-          throw new Error("Provide a rectangular table with at least one cell.");
+          throw new EditRefused("table", "Provide a rectangular table with at least one cell.");
         if (change.rows.some((row) => row.some((text) => !isValidXmlText(text))))
-          throw new Error("A table cell has a character that a Word file cannot hold.");
+          throw new EditRefused(
+            "characters",
+            "A table cell has a character that a Word file cannot hold.",
+          );
       }
       for (const text of "text" in change ? [change.text].flat() : [])
         if (!isValidXmlText(text))
-          throw new Error("The new text has a character that a Word file cannot hold.");
+          throw new EditRefused(
+            "characters",
+            "The new text has a character that a Word file cannot hold.",
+          );
     }
     const { pkg } = this;
     const now = this.read();
     for (const { paragraph } of changes)
       if (now.filter(({ id }) => id === paragraph).length !== 1)
-        throw new Error(`Paragraph ${paragraph} cannot be edited here. Read it again.`);
+        throw new EditRefused(
+          "not-there",
+          `Paragraph ${paragraph} cannot be edited here. Read it again.`,
+        );
     const styles = new Map(
       changes.flatMap((change) =>
         "style" in change && change.style !== undefined
@@ -501,12 +523,16 @@ export class OfficeDocument {
       const paragraph = handles.get(change.paragraph);
       const read = paragraphs.get(change.paragraph);
       if (paragraph === undefined || read === undefined)
-        throw new Error(`Paragraph ${change.paragraph} cannot be edited here. Read it again.`);
+        throw new EditRefused(
+          "not-there",
+          `Paragraph ${change.paragraph} cannot be edited here. Read it again.`,
+        );
       const { offsets, within } = read;
       // What a citation shows can only go, or be marked, with the whole citation.
       const outside = (at: number) => {
         if (within.has(at))
-          throw new Error(
+          throw new EditRefused(
+            "citation-or-field",
             `"${read.text.slice(at, at + 20)}" in paragraph ${read.id} belongs to a citation or field, which can only be changed as a whole.`,
           );
         return at;
@@ -633,7 +659,8 @@ export class OfficeDocument {
         this.#insertions.get(pending.nodeId) !== actor ||
         attributeOf(this.#room.tree.node(pending.nodeId), "author") !== by
       )
-        throw new Error(
+        throw new EditRefused(
+          "pending-suggestion",
           "This is part of someone else's suggestion. Accept or reject that first, or comment on it.",
         );
       return undefined;
@@ -702,7 +729,10 @@ export class OfficeDocument {
               after[i]!.text !== (id === expected.paragraph ? expected.text : text),
           )
         )
-          throw new Error("Could not replace just the selected text. Nothing was changed.");
+          throw new EditRefused(
+            "selection",
+            "Could not replace just the selected text. Nothing was changed.",
+          );
       }
       return result;
     });
@@ -917,7 +947,7 @@ export class OfficeDocument {
     this.#listeners.clear();
     for (const hand of this.#hands.values()) {
       for (const { fail } of hand.jobs.splice(0))
-        fail(new Error("The file was replaced by another version. Read it again."));
+        fail(new EditRefused("stale", "The file was replaced by another version. Read it again."));
       this.#close(hand);
     }
   }

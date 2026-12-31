@@ -3,6 +3,7 @@ import {
   type NativeModelCapacityOwner,
 } from "./scient-fork/NativeModelContextWindow.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
+import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -1049,7 +1050,7 @@ export const layer: Layer.Layer<
         readonly pendingStartOwner?: EventSink.PendingStartOwner;
         readonly failedStartReceipt?: OrchestrationV2ProviderTurn;
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
-        // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
+        // Stored root tool calls whose endings can no longer be recorded; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly openStreamedSteps?: OpenStreamedSteps | undefined;
         readonly handoffTool?: WorktreeHandoffTool;
@@ -2607,6 +2608,8 @@ export const layer: Layer.Layer<
                     : cooldown;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  cwd: input.runtimePolicy.cwd,
+                  isUsageReportCurrent: input.session.usageLoginForEvent?.(event),
                   isUsageLoginCurrent: input.session.isUsageLoginCurrent,
                   model:
                     (event.type === "turn_item.updated" && event.retryModel) ||
@@ -2723,6 +2726,34 @@ export const layer: Layer.Layer<
             yield* trackChildLifecycle(event, true);
           }
           yield* scheduleIdleFlush;
+        });
+        // Untraced: DelegateLaunches.finish already has a span.
+        const finishLaunch = Effect.fnUntraced(function* (succeeded: boolean) {
+          const { isUsageLoginCurrent } = input.session;
+          // A command the adapter answers itself has no native turn, so its
+          // success says nothing about the account's quota.
+          const rootTurn = yield* Ref.get(observedRootProviderTurn);
+          const usage = rootTurn?.turnTokenUsage;
+          const startedAt = rootTurn?.startedAt ?? input.attempt.startedAt;
+          yield* launches.finish(
+            input.attempt.id,
+            succeeded,
+            startedAt &&
+              isUsageLoginCurrent &&
+              rootTurn?.nativeTurnRef != null &&
+              rootTurn.model &&
+              !rootTurn.promptDropped &&
+              usage?.usageStatus === "complete" &&
+              !usage.localCommand &&
+              ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0)
+              ? {
+                  instanceId: input.run.providerInstanceId,
+                  model: rootTurn.model,
+                  startedAt,
+                  isUsageLoginCurrent,
+                }
+              : undefined,
+          );
         });
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
@@ -2929,7 +2960,7 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finishLaunch(event.status === "completed");
             yield* finalizeRootRun(
               event,
               (yield* Ref.get(terminalObservedAt)) ?? DateTime.makeUnsafe(now),
@@ -3049,7 +3080,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.gen(function* () {
                   const terminal = yield* Ref.get(terminalEvent);
-                  yield* launches.finish(input.attempt.id, terminal?.status === "completed");
+                  yield* finishLaunch(terminal?.status === "completed");
                   const failureObservedAt = yield* DateTime.now;
                   const completedAt = (yield* Ref.get(terminalObservedAt)) ?? failureObservedAt;
                   const routing = yield* Ref.get(eventRouting);
@@ -3116,10 +3147,12 @@ export const layer: Layer.Layer<
                   });
                   // An adapter fails its stream when its runtime is gone. A failed write, or a session T3
                   // released or saw end, leaves work that can still report or that the releaser settles.
-                  const runtimeLost =
+                  const streamError =
                     isRunExecutionIngestError(squashed) &&
-                    isProviderEventStreamError(squashed.cause) &&
-                    squashed.cause.raisedByT3 !== true;
+                    isProviderEventStreamError(squashed.cause)
+                      ? squashed.cause
+                      : undefined;
+                  const runtimeLost = streamError !== undefined && streamError.raisedByT3 !== true;
                   if (yield* Ref.get(rootRunFinalized)) {
                     if (runtimeLost) yield* endWorkLostAfterRootRun(failureObservedAt);
                     return;
@@ -3129,12 +3162,13 @@ export const layer: Layer.Layer<
                   const providerThread = yield* Ref.get(latestProviderThread);
                   const rootTerminalPersisted = yield* Ref.get(rootTerminalSeen);
                   // Native frames authorize interruption; only committed receipts authorize repair.
+                  const openRootTurnId = routing.rootTurnEnded ? null : routing.rootProviderTurnId;
                   const interrupted =
-                    routing.rootProviderTurnId !== null && !routing.rootTurnEnded
+                    openRootTurnId !== null
                       ? yield* input.session
                           .interruptTurn({
                             providerThread,
-                            providerTurnId: routing.rootProviderTurnId,
+                            providerTurnId: openRootTurnId,
                             requestRuntimeRestart: true,
                             onlyIfActive: true,
                           })
@@ -3150,6 +3184,7 @@ export const layer: Layer.Layer<
                             ),
                           )
                       : false;
+                  const interruptUnconfirmed = openRootTurnId !== null && !interrupted;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const receipt = rootProviderTurn;
@@ -3181,18 +3216,27 @@ export const layer: Layer.Layer<
                     droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
                       ? yield* input.loadDroppedInlineHandoffs()
                       : undefined;
-                  const lostToolCalls = runtimeLost
-                    ? yield* loadLostRootToolCalls.pipe(
+                  // After a failed write, the interrupt above ends the open turn's tool calls unrecorded.
+                  // A turn that had already ended keeps its background work for the next run to track.
+                  const toolCallsLost =
+                    runtimeLost || (streamError === undefined && openRootTurnId !== null);
+                  let toolCallsReadFailureLogged = false;
+                  // Read again on each write retry: the database that failed the run may fail this too.
+                  const loadLostToolCalls = toolCallsLost
+                    ? loadLostRootToolCalls.pipe(
                         Effect.catchCauseIf(
                           (loadCause) => !Cause.hasInterruptsOnly(loadCause),
-                          (loadCause) =>
-                            Effect.logWarning(
-                              "orchestration V2 failed to read tool calls lost with the provider runtime",
+                          (loadCause) => {
+                            if (toolCallsReadFailureLogged) return Effect.succeed([]);
+                            toolCallsReadFailureLogged = true;
+                            return Effect.logWarning(
+                              "orchestration V2 failed to read tool calls cut off by a failed run",
                               { runId: input.run.id, cause: loadCause },
-                            ).pipe(Effect.as([])),
+                            ).pipe(Effect.as([]));
+                          },
                         ),
                       )
-                    : [];
+                    : Effect.succeed([]);
                   let nextRetryWarningAt = completedAt;
                   const failedTerminal = makeFailedTerminalEvent(
                     makeProviderFailure({
@@ -3238,11 +3282,24 @@ export const layer: Layer.Layer<
                   const writeFailedRun = Effect.fnUntraced(function* (
                     snapshot: typeof abandonedProviderTurn,
                   ) {
+                    const lostToolCalls = yield* loadLostToolCalls;
                     return yield* writeOwnedFinalRunEvents({
                       run: input.run,
                       rootNode: input.rootNode,
                       checkpointScope: input.checkpointScope,
-                      providerThread,
+                      // Work the provider never confirmed stopping stays listed, so Stop can reach it
+                      // again. Unlike the ended items, the provider's next roster replaces the list.
+                      providerThread:
+                        interruptUnconfirmed && !runtimeLost && lostToolCalls.length > 0
+                          ? {
+                              ...providerThread,
+                              pendingBackgroundTasks: derivePendingBackgroundWork({
+                                latestRun: { ...input.run, status: "failed" },
+                                providerThreads: [providerThread],
+                                turnItems: lostToolCalls,
+                              }),
+                            }
+                          : providerThread,
                       attempt: input.attempt,
                       ...(snapshot === undefined ? {} : { abandonedProviderTurn: snapshot }),
                       writeIfRunCurrent: {

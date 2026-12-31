@@ -366,6 +366,7 @@ const makeHarness = Effect.fn("ProjectCommandsTest.makeHarness")(function* (
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
+    socketOpened: Effect.void,
     closed: Effect.never,
     inboundFrames: Effect.succeed(0),
     awaitingReply: Effect.succeed(false),

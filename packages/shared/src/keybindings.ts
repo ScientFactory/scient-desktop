@@ -85,7 +85,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // SCIENT-FORK:END
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
   { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
-  // SCIENT-FORK: T3 dictation has no default while it is dormant; mod+shift+d stays Duplicate tab.
+  // SCIENT-FORK: mod+shift+d, T3's dictation chord, stays Duplicate tab.
+  { key: "mod+shift+space", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
   { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
@@ -199,10 +200,21 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+4", command: "usage.period.quarter", when: "usagePageOpen && isMac" },
 ];
 
+// Names people write for keys that a browser reports under another name, including the arrow
+// names the shortcut labels show.
+const KEY_TOKEN_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["space", " "],
+  ["esc", "escape"],
+  ["up", "arrowup"],
+  ["down", "arrowdown"],
+  ["left", "arrowleft"],
+  ["right", "arrowright"],
+  ["return", "enter"],
+  ["del", "delete"],
+]);
+
 function normalizeKeyToken(token: string): string {
-  if (token === "space") return " ";
-  if (token === "esc") return "escape";
-  return token;
+  return KEY_TOKEN_ALIASES.get(token) ?? token;
 }
 
 export function parseKeybindingShortcut(value: string): KeybindingShortcut | null {

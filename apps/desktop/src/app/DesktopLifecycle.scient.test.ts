@@ -19,6 +19,8 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopBackgroundDefault from "../scient/backgroundRunning/DesktopBackgroundDefault.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
 import { backgroundRunningInEffect } from "../scient/backgroundRunning/backgroundRunningInEffect.ts";
+import { authorizedUpdaterQuit } from "../scient/updatePreparation/BackgroundUpdatePreparation.ts";
+import { makeHarness } from "../updates/updatesTestHarness.ts";
 import { vi } from "vite-plus/test";
 
 const quitGuard = vi.hoisted(() => ({
@@ -35,6 +37,12 @@ vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
     return source === "update" || source === "unsaved" ? quitGuard.second : quitGuard.prompt;
   },
 }));
+
+const announced = vi.hoisted(() => ({ by: () => {} }));
+vi.mock("../scient/quitGuard/announceQuit.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { announceQuit: sync(() => announced.by()) };
+});
 
 /** This computer's background default; a Linux desktop has a tray area only when told so. */
 const layerBackgroundDefault = (platform: NodeJS.Platform, linuxTrayHost = false) =>
@@ -64,6 +72,7 @@ function layerElectronApp(
   quit: Effect.Effect<void> = Effect.void,
   exit: (code: number) => Effect.Effect<void> = () => Effect.void,
   relaunch: (options: Electron.RelaunchOptions) => Effect.Effect<void> = () => Effect.void,
+  releaseSingleInstanceLock: Effect.Effect<void> = Effect.void,
 ) {
   const registerListener = (eventName: string, listener: (...args: readonly unknown[]) => void) =>
     Effect.acquireRelease(
@@ -82,6 +91,10 @@ function layerElectronApp(
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
     requestSingleInstanceLock: () => Effect.succeed(true),
+    releaseSingleInstanceLock,
+    emitBeforeQuitForUpdate: Effect.sync(() => {
+      appListeners.get("before-quit-for-update")?.();
+    }),
     quit,
     exit,
     relaunch,
@@ -145,6 +158,8 @@ function layerDesktopWindow(
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: input.flushMainWindowBounds ?? Effect.void,
     prepareCaptureReveal: Effect.void,
+    activateForCapture: Effect.void,
+    workingThreadPopout: Effect.succeedNone,
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
     zoomMain: () => Effect.void,
@@ -153,11 +168,88 @@ function layerDesktopWindow(
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
     syncAppearance: Effect.void,
+    setQuietRelaunchMode: () => Effect.void,
     openNewWindow: () => Effect.die("unexpected window creation"),
   });
 }
 
 describe("Scient DesktopLifecycle background running", () => {
+  it.effect.each(["darwin", "win32"] as const)(
+    "allows a prepared updater quit on %s without asking to quit again",
+    (platform) => {
+      const { layer } = makeHarness({ platform });
+      const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const events: string[] = [];
+      const app = layerElectronApp(
+        listeners,
+        Effect.sync(() => {
+          events.push("quit");
+          listeners.get("before-quit")?.({ preventDefault: () => events.push("prevented") });
+        }),
+        undefined,
+        undefined,
+        Effect.sync(() => {
+          events.push("release");
+        }),
+      );
+      return Effect.gen(function* () {
+        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+        yield* lifecycle.register(Effect.succeed(true));
+        assert.isTrue(listeners.has("before-quit"));
+        yield* authorizedUpdaterQuit(yield* ElectronApp.ElectronApp);
+        assert.deepEqual(events, ["release", "quit"]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            layer,
+            DesktopLifecycle.layer,
+            DesktopShutdown.layer,
+            layerBackgroundDefault(platform),
+            app,
+            layerElectronTheme,
+            layerDesktopWindow(),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect("keeps the Windows profile lock until the native updater commits to quit", () => {
+    const { layer } = makeHarness({ platform: "win32" });
+    const listeners = new Map<string, (...args: readonly unknown[]) => void>();
+    let released = 0;
+    const app = layerElectronApp(
+      listeners,
+      undefined,
+      undefined,
+      undefined,
+      Effect.sync(() => {
+        released += 1;
+      }),
+    );
+    return Effect.gen(function* () {
+      const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+      yield* lifecycle.register(Effect.succeed(true));
+      assert.equal(released, 0);
+      listeners.get("before-quit-for-update")?.();
+      assert.equal(released, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layer,
+          DesktopLifecycle.layer,
+          DesktopShutdown.layer,
+          layerBackgroundDefault("win32"),
+          app,
+          layerElectronTheme,
+          layerDesktopWindow(),
+        ),
+      ),
+    );
+  });
+
   const closeLastWindow = Effect.fn("test.closeLastWindow")(function* (
     platform: NodeJS.Platform,
     keepRunningInBackground: boolean | null,
@@ -307,6 +399,108 @@ describe("Scient DesktopLifecycle background running", () => {
         second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
       );
     }),
+  );
+
+  it.effect("tells the pages that Scient quits before their windows are destroyed", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      announced.by = () => events.push("announce");
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const quitRequested = yield* Deferred.make<void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Deferred.succeed(quitRequested, undefined).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.sync(() => void events.push("destroy")))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(layerBackgroundDefault("linux")),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const shutdown = yield* DesktopShutdown.DesktopShutdown;
+          yield* shutdown.awaitRequest;
+          assert.deepEqual(events, ["announce", "destroy"]);
+          yield* shutdown.markComplete;
+          yield* Deferred.await(quitRequested);
+        }),
+      ).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => (announced.by = () => {}))));
+    }),
+  );
+
+  it.effect.each([false, true])(
+    "tells the pages of a relaunch only when nothing can call it off, in development: %s",
+    (isDevelopment) =>
+      Effect.gen(function* () {
+        for (const fails of isDevelopment ? [false] : [false, true]) {
+          const events: string[] = [];
+          announced.by = () => events.push("announce");
+          const done = yield* Deferred.make<void>();
+          const finish = Deferred.succeed(done, undefined).pipe(Effect.asVoid);
+          const layer = DesktopLifecycle.layer.pipe(
+            Layer.provideMerge(
+              layerElectronApp(
+                new Map(),
+                Effect.void,
+                (code) =>
+                  Effect.sync(() => events.push(`exit ${code}`)).pipe(Effect.andThen(finish)),
+                () =>
+                  Effect.sync(() => events.push("relaunch")).pipe(
+                    Effect.andThen(
+                      fails ? finish.pipe(Effect.andThen(Effect.die("no"))) : Effect.void,
+                    ),
+                  ),
+              ),
+            ),
+            Layer.provideMerge(layerElectronTheme),
+            Layer.provideMerge(layerElectronWindow()),
+            Layer.provideMerge(layerDesktopWindow()),
+            Layer.provideMerge(
+              Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                platform: "linux",
+                isDevelopment,
+              } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+            Layer.provideMerge(DesktopShutdown.layer),
+            Layer.provideMerge(DesktopState.layer),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(layerBackgroundDefault("linux")),
+          );
+          yield* Effect.gen(function* () {
+            const shutdown = yield* DesktopShutdown.DesktopShutdown;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("a setting changed");
+            yield* shutdown.awaitRequest;
+            // Scient's own server is still stopping. What is open may be connected to another one, and save.
+            assert.deepEqual(events, []);
+            yield* shutdown.markComplete;
+            yield* Deferred.await(done);
+            yield* Effect.yieldNow;
+          }).pipe(Effect.provide(layer));
+          assert.deepEqual(
+            events,
+            isDevelopment
+              ? ["announce", "exit 75"]
+              : fails
+                ? ["relaunch"]
+                : ["relaunch", "announce", "exit 0"],
+          );
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => (announced.by = () => {})))),
   );
 
   it.effect.each([

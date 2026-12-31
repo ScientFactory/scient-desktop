@@ -109,6 +109,8 @@ export const SCIENT_TOOL_FACT_DECLARATIONS: Readonly<Record<string, ToolFactsDec
     load: "core",
     openWorld: false,
   },
+  // Can let other people ask in a chat, with a thread's permissions.
+  whatsapp_connection: { effect: "external-write", approval: "ask", openWorld: true },
   scient_pending_request: {
     effect: "external-write",
     approval: "ask",

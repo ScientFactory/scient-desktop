@@ -1,15 +1,50 @@
 # Voice dictation
 
-Scient desktop transcribes a short voice recording with a local model, ChatGPT, or a configured cloud speech engine. You can optionally ask the selected AI provider to correct the
+Scient desktop transcribes a voice recording with a local model, ChatGPT, Apple Speech, or a configured cloud speech engine. You can optionally ask the selected AI provider to correct the
 resulting transcript text before Scient inserts or sends it.
 
-1. Select the microphone in the chat composer.
+1. Select the microphone in the chat composer, or press `⌘⇧Space` on macOS or
+   `Ctrl+Shift+Space` elsewhere.
 2. On first use, choose a model. Scient suggests a local model for your
    language and offers ChatGPT if you are signed in. A local model is downloaded
    once. You can cancel and resume the download later.
 3. Allow microphone access if asked.
 4. While recording, choose cancel, insert the transcript, or transcribe and
-   send. `Esc` cancels and `Enter` inserts.
+   send. `Esc` cancels. `Enter`, the shortcut or a second press of the
+   microphone inserts. Only **Transcribe and send** sends. You can choose it
+   while Scient is transcribing and undo that choice before the text is ready.
+   Retry always inserts the text for review.
+
+There is no fixed length. In a long recording Scient looks for a pause every
+two to three minutes, transcribes the parts in order after you stop, and joins
+them. You can keep typing and use the other composer controls meanwhile. The
+transcript goes after what you typed.
+
+With a local model that can stream, on a computer fast enough for it, the words
+appear muted in the composer as you speak. They are provisional. They are not
+part of your draft and are replaced by the final transcript when you stop.
+
+To change the shortcut, open **Settings → Keybindings** and edit
+**Composer: Start or Finish Dictation**. It does not run in the terminal.
+
+## Go to another thread while you dictate
+
+The recording goes on when you open another thread or Settings. A small bar at
+the top shows the thread you are dictating to. Select its name to go back, or
+its stop button to insert the transcript there. The microphone is off
+elsewhere until you finish. `Esc` does not discard a recording you started in
+another thread. When the text is ready, Scient says which thread it was added
+to. If you chose **Transcribe and send** and then left the thread, the text
+waits in its draft for you to send.
+
+## Dictate comments
+
+The microphone is also in quote comments, diff and file comments, pull request
+comments and reviews, issues, and the browser's annotation box. It appears once
+dictation is set up. `Enter` or the microphone inserts the words. The form's own
+button, such as **Comment**, **Save** or **Attach**, finishes the recording and
+then submits it. If you cancel or the transcription fails, nothing is submitted.
+A recording for a comment ends when you close the comment.
 
 If access is blocked, select **Microphone settings** beside the microphone.
 You can also open **Settings → General → Permissions → Review access** to
@@ -51,6 +86,41 @@ is unavailable. You can also select a specific connection. Dictation with
 ChatGPT needs an internet connection, and through Scient Agent it needs
 version 0.1.9 or newer.
 
+In a chat on another computer, Scient uses the ChatGPT sign-in on the computer
+you are using first. If that one is signed out, not responding or taking too long,
+it sends the recording to the chat's computer, whose sign-in can be a different
+ChatGPT account. If you select a specific connection, Scient uses only that one. You can
+keep dictating a draft while the chat's computer is disconnected, as long as this
+computer can transcribe.
+
+## Dictate with Apple Speech
+
+On a Mac with macOS 26 or later you can choose **Apple Speech** under **Dictate
+with**. The audio stays on your Mac. macOS may download a language the first
+time you use it. The text appears after you stop.
+
+## When transcription fails
+
+The message beside the microphone offers what fixes the problem: **Sign in**,
+**Settings**, **Record again** or **Retry**. If Scient heard nothing, it says so
+for a moment and leaves the draft unchanged.
+
+When only part of a long recording fails, **Retry** sends just the missing
+parts. **Recover text** inserts the words up to the first missing part. You can
+also copy those words. Retry keeps later words in order and avoids repeating
+anything you already recovered. Scient never changes your clipboard by itself.
+
+If the microphone disconnects, Scient stops recording. When audio is available,
+**Retry** transcribes what was captured. Review the ending before sending, since
+the interruption may have cut it short.
+
+Scient keeps the recording until you retry it, start another one, discard the
+draft or close the app. In a new chat, retry before you send the first message.
+It holds the five most recent failed recordings. Select **Retry** beside the
+microphone to transcribe one again. Retry uses the engine selected now, so you
+can sign in again or choose another engine first. It adds the text to your draft
+without sending it.
+
 **Clean up** in **Settings → Voice & Transcription** is off by default.
 When it remains off, a local model's transcript stays on your computer. When
 you turn it on, Scient sends the transcript text—not the recording—to the
@@ -65,10 +135,11 @@ The card shows where audio goes. Its keys are in **Accounts & secrets**; **Keys*
 opens them.
 
 Voice dictation is available in the desktop app. The macOS voice runtime
-requires macOS 12 or newer. A recording is limited to three minutes. If no
-speech is detected, Scient leaves the draft unchanged.
+requires macOS 12 or newer.
 
-To change models later, open **Settings → Voice & Transcription**. The page shows which model
+To change models later, open **Settings → Voice & Transcription**. **Dictate with** lists what
+you can use now and changes it at once. If no local model is installed it offers to download one,
+and if ChatGPT is signed out it leads to the sign-in. The page shows which model
 is recommended for your language, which model is in use, download
 progress, and removal controls.
 

@@ -88,6 +88,14 @@ export interface ScientDesktopBridge {
   getAutomaticUpdates?: () => boolean;
   setAutomaticUpdates?: (enabled: boolean) => Promise<void>;
   onUpdateNotice?: (listener: (visible: boolean) => void) => () => void;
+  /** Scient: dismiss the inline sidebar update ready card for 24h across all windows and restarts. */
+  dismissUpdateReadyCard?: (version: string) => Promise<void>;
+  /** Scient: notified when Scient returns to the foreground after being away/unfocused/sleeping. */
+  onForegroundReturn?: (
+    listener: (event: { readonly awayMs: number; readonly returnedAt: number }) => void,
+  ) => () => void;
+  /** Scient: reports recent in-app user interaction so background inactivity timers reset accurately. */
+  reportUserActivity?: () => Promise<void>;
   /** Scient: this machine's "Keep Scient running in the background" switch. */
   getKeepRunningInBackground?: () => boolean;
   setKeepRunningInBackground?: (enabled: boolean) => Promise<void>;

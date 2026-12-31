@@ -1018,15 +1018,12 @@ export function PreviewView({
     let submitted = false;
     pickActiveRef.current = pickRequest;
     setPickActive(true);
-    // Scient owns desktop dictation. The web preview forwards only its dictation chords.
-    const voice: DesktopPreviewAnnotationVoiceConfig | null = isElectron
-      ? null
-      : {
-          sessionId: randomUUID(),
-          shortcuts: effectiveShortcutsForCommand(keybindings, "composer.dictation", {
-            context: { previewFocus: true, previewOpen: true, editableFocus: true },
-          }),
-        };
+    const voice: DesktopPreviewAnnotationVoiceConfig = {
+      sessionId: randomUUID(),
+      shortcuts: effectiveShortcutsForCommand(keybindings, "composer.dictation", {
+        context: { previewFocus: true, previewOpen: true, editableFocus: true },
+      }),
+    };
     setAnnotationVoice(voice);
     const finishPick = () => {
       const isCurrentPick = pickActiveRef.current === pickRequest;
@@ -1146,6 +1143,7 @@ export function PreviewView({
           return;
         case "focus-url":
           urlInputRef.current?.focus();
+          urlInputRef.current?.select();
           return;
         case "zoom-in":
           handleZoomIn();
@@ -1250,7 +1248,7 @@ export function PreviewView({
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
     >
-      {!isElectron && pickActive && runtimeTabId && annotationVoice ? (
+      {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
           key={annotationVoice.sessionId}
           threadRef={threadRef}
@@ -1300,7 +1298,7 @@ export function PreviewView({
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
-        onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
+        onOpenInBrowser={tabId && url ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={recordingRuntimeTabId === null && pageUnavailable}
         recording={recordingRuntimeTabId !== null}

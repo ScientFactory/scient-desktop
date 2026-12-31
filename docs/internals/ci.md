@@ -158,9 +158,17 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   on nightly and manual runs and on main pushes that cannot reuse a queue result.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
-  real LibreOffice on Linux, Windows, and Apple/Intel macOS, skipping PR runs when `pnpm-lock.yaml`
+  real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
+  from a cache keyed on its SHA-256, then [Scient's mirror](../operations/document-lab-office-mirror.md),
+  then The Document Foundation's servers, and only main saves that cache. The gate skips PR runs when `pnpm-lock.yaml`
   changed only outside the `t3` + `@t3tools/scripts` closure. Weekly `schedule` and manual
   `workflow_dispatch` runs always execute every platform.
+
+Inputs that several of these gates share, such as `vite.config.ts` and `vite.package.config.ts`, are
+listed once in `.github/scripts/ci-gate-inputs.mjs`. Add a path there when it can change what every
+gate using that list runs, and otherwise in the gate concerned. GitHub reads the Document Lab
+workflow's `paths` before any script runs, so that list repeats its gate's inputs;
+`scripts/ci-gate-soundness.test.ts` fails when the two differ.
 
 Every change gate diffs the tested commit against one comparison base
 (`.github/scripts/ci-comparison-base.cjs`): the group's base for a queue run, `main` before the

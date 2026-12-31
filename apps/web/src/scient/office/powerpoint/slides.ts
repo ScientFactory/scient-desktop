@@ -8,6 +8,7 @@ import {
   put,
   read,
   required,
+  SlideRefused,
   shape,
   tree,
   type Parts,
@@ -21,7 +22,7 @@ const elements = (doc: XMLDocument) => Array.from(doc.documentElement.children);
 const target = (source: string, rel: Element) => {
   const value = required(rel.getAttribute("Target"));
   if (rel.getAttribute("TargetMode") === "External" || value.includes("\\"))
-    throw new Error("External part");
+    throw new SlideRefused("linked-objects", "External part");
   return decodeURIComponent(new URL(value, "https://package.invalid/" + source).pathname.slice(1));
 };
 function nextName(parts: Parts, stem: string, ext: string) {
@@ -84,7 +85,7 @@ function ensureUnreferenced(parts: Parts, part: string, except: Set<string>) {
         (r) => r.getAttribute("TargetMode") !== "External" && target(owner, r) === part,
       )
     )
-      throw new Error("Other slides link here");
+      throw new SlideRefused("linked-objects", "Other slides link here");
   }
 }
 export type SlideAction = "add" | "duplicate" | "delete" | "earlier" | "later";
@@ -97,7 +98,7 @@ export function editSlides(parts: Parts, index: number, part: string, action: Sl
     doc.getElementsByTagNameNS("*", "sectionLst").length ||
     doc.getElementsByTagNameNS(P, "custShowLst").length
   )
-    throw new Error("Sections and custom shows are unsupported");
+    throw new SlideRefused("sections", "Sections and custom shows are unsupported");
   if (action === "earlier" || action === "later") {
     const at = index + (action === "earlier" ? -1 : 1);
     const other = required(slides[at]);
@@ -111,16 +112,17 @@ export function editSlides(parts: Parts, index: number, part: string, action: Sl
   const layout = required(elements(links).find((r) => kind(r) === "slideLayout"));
   const notes = elements(links).find((r) => kind(r) === "notesSlide");
   const note = notes ? target(part, notes) : undefined;
-  if (note && !/^ppt\/notesSlides\/[^/]+\.xml$/.test(note)) throw new Error("Unsupported notes");
+  if (note && !/^ppt\/notesSlides\/[^/]+\.xml$/.test(note))
+    throw new SlideRefused("linked-objects", "Unsupported notes");
   if (
     action !== "add" &&
     elements(links).some(
       (r) => !["slideLayout", "notesSlide", "image", "hyperlink", "slide"].includes(kind(r) ?? ""),
     )
   )
-    throw new Error("Cannot safely copy or remove linked objects");
+    throw new SlideRefused("linked-objects", "Cannot safely copy or remove linked objects");
   if (action === "delete") {
-    if (slides.length <= 1) throw new Error("Last slide");
+    if (slides.length <= 1) throw new SlideRefused("last-slide", "Last slide");
     ensureUnreferenced(parts, part, new Set([rels(main), ...(note ? [rels(note)] : [])]));
     if (note) ensureUnreferenced(parts, note, new Set([rels(part)]));
     item.el.remove();
@@ -134,7 +136,7 @@ export function editSlides(parts: Parts, index: number, part: string, action: Sl
         ?.remove();
     }
   } else {
-    if (slides.length >= 500) throw new Error("Too many slides");
+    if (slides.length >= 500) throw new SlideRefused("too-many", "Too many slides");
     const name = nextName(parts, "ppt/slides/slide", ".xml");
     const file = name.slice(4);
     const newSlide = action === "add" ? blank() : read(parts, part);

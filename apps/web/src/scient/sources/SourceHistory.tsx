@@ -26,7 +26,7 @@ import { settleAfter } from "./settleAfter";
 type Revision = ScientSourceRevisionsResult["revisions"][number];
 
 /** What a restore keeps as it is now (the server's `revertScientSource`). */
-const KEPT_BY_RESTORE = new Set(["note", "attachments", "citationKey"]);
+const KEPT_BY_RESTORE = new Set(["note", "attachments", "citationKey", "externalReferences"]);
 
 /**
  * A version that changed only what a restore keeps brings nothing back; the version before it

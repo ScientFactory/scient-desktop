@@ -591,10 +591,9 @@ export const isPreviewEditingShortcut = (
   // logical value when it is Latin (important for remapped layouts), then use
   // `code` as the layout-independent fallback.
   const key = /^[a-z]$/.test(reportedKey) ? reportedKey : (physicalLetter ?? reportedKey);
-  // Scient exposes Cmd+Shift+V as Paste as Text, while macOS also uses
-  // Cmd+Option+Shift+V for Paste and Match Style. Both must reach the native
-  // Edit menu when the preview guest owns focus.
-  if (key === "v" && input.shift) return isMac || !input.alt;
+  // Option changes the DOM key for macOS Paste and Match Style (for example, to ◊).
+  if (isMac && input.alt && input.shift && input.code === "KeyV") return true;
+  if (key === "v" && input.shift) return !input.alt || isMac;
   if (input.alt) return false;
   if (key === "z") return !input.shift || platform !== "win32";
   if (input.shift) return false;
@@ -2957,17 +2956,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (settled || !voice || Option.isNone(decoded)) return;
           if (decoded.value.sessionId !== voice.sessionId) return;
           runFork(
+            // SCIENT-FORK:START — to the window that shows the page, whichever opened last.
             Effect.gen(function* () {
-              const window = yield* Ref.get(mainWindowRef);
-              if (Option.isNone(window) || window.value.isDestroyed()) return;
+              const host = previewOwner(wc);
+              if (!host || host.isDestroyed()) return;
               yield* attempt({ operation: "annotationVoice.forward", tabId }, () =>
-                window.value.webContents.send(
-                  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-                  tabId,
-                  decoded.value,
-                ),
+                host.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value),
               ).pipe(Effect.ignore);
             }),
+            // SCIENT-FORK:END
           );
         };
         const onDestroyed = () => settle(null);

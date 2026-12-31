@@ -3,6 +3,7 @@ import { CompactSpeechModelCard, MoreSpeechModels } from "./CompactSpeechModelCa
 // SCIENT-FORK:END
 import { VoiceLanguagePicker } from "../../scient/voice/VoiceLanguagePicker";
 import { useVoiceLanguageLabels } from "../../scient/voice/useVoiceLanguageLabels";
+import { chooseDictationEngine, chosenDictationEngine } from "../../scient/voice/dictationEngine"; // SCIENT-FORK
 import { WordsSettingsSection } from "~/scient/transcription/WordsPanel";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
@@ -1047,7 +1048,7 @@ export function DictationEngineCatalog({
   const formatSize = useSpeechModelSizeFormatter();
   const { status, models, run, controlsDisabled, canCancel, requestedDownload } = catalog;
   const selectedModelId = useClientSettings((settings) =>
-    settings.voiceDictationEngine === "local" ? settings.voiceCatalogModelId : null,
+    chosenDictationEngine(settings) === "local" ? settings.voiceCatalogModelId : null,
   );
   const [preferred] = useState(preferredSpeechLanguages);
   const [compareLanguage, setCompareLanguage] = useState("");
@@ -1132,12 +1133,7 @@ export function DictationEngineCatalog({
           model.id,
         )
       }
-      onSelect={() =>
-        void updateClientSettings({
-          voiceCatalogModelId: model.id,
-          voiceDictationEngine: "local",
-        })
-      }
+      onSelect={() => void chooseDictationEngine("local", { voiceCatalogModelId: model.id })}
       onCancel={() =>
         void run(gt`Could not cancel the download`, () =>
           runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, model.id)),
@@ -1410,7 +1406,7 @@ function TranscriptionTest(props: {
               onCancel={() => speech.cancel()}
               onSkipPostProcessing={() => speech.skipPostProcessing()}
             />
-            {speech.available ? (
+            {speech.available && !speech.destinationDisconnected ? (
               speech.state.phase === "idle" ? (
                 <Button
                   size="sm"

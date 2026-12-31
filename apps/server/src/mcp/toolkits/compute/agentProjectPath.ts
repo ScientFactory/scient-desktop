@@ -2,13 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { isNetworkPath } from "@t3tools/shared/path";
+import { gitBashPathToWindows, isNetworkPath } from "@t3tools/shared/path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { fromGitBashDrive } from "../../../workspace/hostDrivePath.ts";
-import { toolError, type AgentScope } from "./agentComputeScope.ts";
+import { refused, type AgentScope } from "./agentComputeScope.ts";
 
 /**
  * Relative paths start at the chat's workspace root (project folder or the chat's worktree),
@@ -50,7 +49,7 @@ export async function resolveAgentProjectPath(
 ): Promise<AgentProjectPath> {
   const windows = path.sep === "\\";
   // Git Bash, where many agents run commands on Windows, names C:\x as /c/x.
-  const requested = windows ? fromGitBashDrive(requestedPath) : requestedPath;
+  const requested = windows ? gitBashPathToWindows(requestedPath) : requestedPath;
   if (!path.isAbsolute(requested)) return { _tag: "inside", relativePath: requested };
   const plain = projectRelativePath(root, requested, path.sep);
   if (!path.isAbsolute(plain)) return { _tag: "inside", relativePath: plain };
@@ -89,7 +88,9 @@ export const projectFilePath = (scope: AgentScope, path: string, what = "") =>
     Effect.flatMap((located) =>
       located._tag === "inside"
         ? Effect.succeed(located.relativePath)
-        : Effect.fail(toolError("compute-failed", outsideWorkspaceMessage(scope, path, what))),
+        : Effect.fail(
+            refused("compute_path_outside_workspace", outsideWorkspaceMessage(scope, path, what)),
+          ),
     ),
   );
 

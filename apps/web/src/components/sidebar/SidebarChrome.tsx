@@ -66,8 +66,14 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 import { APP_BASE_NAME } from "../../branding";
+// SCIENT-FORK:START — a development candidate goes by its own name, so that several can be told apart.
+const DEV_APP_LABEL = import.meta.env.DEV
+  ? import.meta.env.VITE_SCIENT_DEV_APP_LABEL || undefined
+  : undefined;
+// SCIENT-FORK:END
 // SCIENT-FORK:START — the What's new card; its dialog is mounted at app level.
 import { ScientReleaseCard } from "../../scient/releaseNotes/ScientReleaseNotes";
+import { SidebarUpdateReadyCard } from "../../scient/desktopUpdate/SidebarUpdateReadyCard";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Send feedback to Scient.
 import { FeedbackIcon } from "../../scient/feedback/FeedbackCoordinator";
@@ -269,7 +275,9 @@ function SidebarBrand({
       <ScientSymbol className="size-4" />
       {/* SCIENT-FORK:START */}
       {withName ? (
-        <span className="truncate text-base font-semibold tracking-tight">{APP_BASE_NAME}</span>
+        <span className="truncate text-base font-semibold tracking-tight">
+          {DEV_APP_LABEL ?? APP_BASE_NAME}
+        </span>
       ) : null}
       {/* SCIENT-FORK:END */}
       {stageLabel ? (
@@ -491,8 +499,9 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       {/* SCIENT-FORK: hidden in the collapsed icon sidebar. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden group-data-[collapsible=icon]:hidden">
-        {/* SCIENT-FORK:START — What's new card. */}
+        {/* SCIENT-FORK:START — What's new card and inline ready card (above footer when rail is off). */}
         <ScientReleaseCard />
+        {utilities ? <SidebarUpdateReadyCard placement="footer" /> : null}
         {/* SCIENT-FORK:END */}
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />

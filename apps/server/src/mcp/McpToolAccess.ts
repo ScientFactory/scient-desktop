@@ -31,6 +31,7 @@ import {
   assertSameLink,
   callerLinkOrigin,
 } from "./linkOrigin.ts";
+import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
@@ -271,20 +272,54 @@ export const writesOwnerWork = <P, A, E, R>(
 
 /**
  * Requires handler capability checks, not thread control; linked work is refused the same way.
- * `fullAccessFor` names a refusal for calls that reach past the caller's own limits, such as
- * reading any file on this computer; those need full access.
+ * `approvalFor` names the question for a call that reaches past the caller's own limits, such as
+ * sending any file on this computer: below full access the person answers it first.
  */
 export const writesWithCapability = <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
-  options?: { readonly fullAccessFor?: (params: P) => string | undefined },
+  options?: {
+    readonly approvalFor?: (params: P) =>
+      | {
+          readonly key: string;
+          /** What is being approved: an answer counts only for this. */
+          readonly state: string;
+          readonly message: string;
+          /** Told to the agent when its client can't ask the person. */
+          readonly unavailable: string;
+        }
+      | undefined;
+  },
 ) =>
   declare(
     (params: P) =>
       writingCaller.pipe(
         Effect.tap((caller) => assertNotLinked(caller, "start work here that is not its link's")),
         Effect.tap((caller) => {
-          const refusal = options?.fullAccessFor?.(params);
-          return refusal === undefined ? Effect.void : assertFullAccess(caller, refusal);
+          const request = options?.approvalFor?.(params);
+          if (request === undefined) return Effect.void;
+          const access: Effect.Effect<void, OrchestratorMcpFailure> = assertFullAccess(
+            caller,
+            request.unavailable,
+          );
+          return access.pipe(
+            Effect.catch((refused) =>
+              Effect.flatMap(McpClientInput.askApproval(request), (answer) => {
+                if (answer === "accepted") return Effect.void;
+                return Effect.fail(
+                  answer === "unavailable"
+                    ? refused
+                    : new OrchestratorMcpFailure({
+                        code: "capability_denied",
+                        // While the person is asked, the question is this call's answer.
+                        message:
+                          answer === "asked"
+                            ? "Waiting for approval."
+                            : "The user didn't allow it.",
+                      }),
+                );
+              }),
+            ),
+          );
         }),
         Effect.flatMap(() => handle(params)),
       ),
@@ -304,7 +339,7 @@ export const writesThreads = <P, A, E, R>(
           if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
           const target = yield* caller.threads
             .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
+            .pipe(Effect.mapError(() => ToolFailures.atStage(unavailable(), "target")));
           if (target !== null && target.deletedAt === null) {
             yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             yield* assertSameLink(caller, target);
@@ -582,6 +617,8 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
+        const failure = yield* ToolFailures.ToolCallFailure;
+        if (failure !== undefined) failure.linked = true;
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
@@ -602,7 +639,16 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;
             const code = ToolFailures.declaredFailureCode(error);
-            if (failure !== undefined && code !== undefined) failure.code = code;
+            if (failure === undefined || code === undefined) return;
+            failure.code = code;
+            if (
+              code === "orchestration_error" &&
+              (name === "scient_thread_inspect" ||
+                name === "scient_thread_send" ||
+                name === "html_preview")
+            ) {
+              failure.stage = ToolFailures.orchestrationStage(error);
+            }
           }),
         ),
       );

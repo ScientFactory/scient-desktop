@@ -3,11 +3,15 @@ import { qualifyPackagedOverleaf } from "./qualify-overleaf-packaged.mjs";
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import { runDesktopSmokeWithOutputFiles } from "../apps/desktop/scripts/smoke-test.mjs";
 
-const packageRoot = NodePath.resolve(process.argv[2] ?? "");
+const installRoot = NodePath.resolve(process.argv[2] ?? "");
+const launcher = NodePath.join(installRoot, "Scient.exe");
+const active = resolveWindowsActiveExecutable(launcher);
+const packageRoot = NodePath.dirname(active.executable);
 // eslint-disable-next-line t3code/no-global-process-runtime -- Standalone target-host probe runs outside the Effect application runtime.
 NodeAssert.equal(process.platform, "win32", "Run this probe on the target Windows host");
 NodeAssert.ok(process.argv[2], "Pass the isolated packaged app directory");
@@ -20,6 +24,7 @@ const { join } = require('node:path');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
 const resources = process.argv[1];
+assert.equal(process.execPath.toLowerCase(), process.argv[2].toLowerCase(), "Launcher selected the wrong Electron release");
 const serverRequire = createRequire(join(resources, 'server.asar/node_modules/node-pty/package.json'));
 const { spawn } = serverRequire('node-pty');
 const cursor = join(resources, 'node_modules/@cursor/sdk-win32-x64');
@@ -50,8 +55,14 @@ for (let i = 0; i < 10; i++) {
 setTimeout(() => { assert.equal(finished, 10, 'All packaged terminals must finish'); }, 15000).unref();
 `;
 const probe = NodeChildProcess.spawnSync(
-  NodePath.join(packageRoot, "Scient.exe"),
-  ["--no-global-search-paths", "--eval", source, NodePath.join(packageRoot, "resources")],
+  launcher,
+  [
+    "--no-global-search-paths",
+    "--eval",
+    source,
+    NodePath.join(packageRoot, "resources"),
+    active.executable,
+  ],
   { cwd: packageRoot, env, encoding: "utf8", timeout: 30000 },
 );
 process.stdout.write(probe.stdout ?? "");
@@ -60,6 +71,14 @@ NodeAssert.equal(probe.status, 0, probe.error?.message ?? "Packaged runtime prob
 NodeAssert.match(probe.stdout, /10 concurrent terminals.*passed/);
 
 if (process.argv.includes("--launch-smoke")) {
+  NodeAssert.ok(active.versioned, "The installer did not activate a versioned release");
+  NodeAssert.deepEqual(
+    NodeFS.readFileSync(launcher),
+    NodeFS.readFileSync(
+      NodePath.join(packageRoot, "resources", "windows-launcher", "scient-win-launcher.exe"),
+    ),
+    "Installed launcher differs from the packaged launcher",
+  );
   qualifyPackagedOverleaf({
     executable: NodePath.join(packageRoot, "Scient.exe"),
     electron: true,
@@ -86,7 +105,7 @@ if (process.argv.includes("--launch-smoke")) {
       },
     );
     const rows = out.trim() ? JSON.parse(out) : [];
-    const root = `${packageRoot.toLowerCase()}${NodePath.sep}`;
+    const root = `${installRoot.toLowerCase()}${NodePath.sep}`;
     return (Array.isArray(rows) ? rows : [rows]).filter((row) =>
       (row.ExecutablePath ?? "").toLowerCase().startsWith(root),
     );
@@ -125,6 +144,9 @@ if (process.argv.includes("--launch-smoke")) {
     const smokeEnv = {
       ...process.env,
       SCIENT_NEXT_HOME: home,
+      SCIENT_INSTALL_DIR: installRoot,
+      SCIENT_LAUNCHER_PATH: launcher,
+      SCIENT_ACTIVE_VERSION: active.activeVersion,
       APPDATA: NodePath.join(profileRoot, "appdata"),
       ELECTRON_ENABLE_LOGGING: "1",
     };

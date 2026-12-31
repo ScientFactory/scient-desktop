@@ -20,6 +20,7 @@ import {
   readShownChat,
   readShownMessage,
   readMessageIds,
+  readResolvedContacts,
   readMessages,
   readOwnerMessageKeys,
   type WacliDoctor,
@@ -28,8 +29,10 @@ import {
   type WacliShownMessage,
 } from "./wacliJson.ts";
 
-/** One message the user wrote themselves; `at` in epoch milliseconds. */
+/** One message the user wrote themselves, or `from` someone else; `at` in epoch milliseconds. */
 export type TalkMessage = {
+  /** The sender's JID when it isn't the user. */
+  readonly from?: string;
   readonly chat: string;
   readonly id: string;
   readonly at: number;
@@ -39,11 +42,25 @@ export type TalkMessage = {
   readonly media?: string;
   readonly filename?: string;
   readonly mimeType?: string;
+  /** Everyone tagged in it, by JID. */
+  readonly mentions?: ReadonlyArray<string>;
   /** Forwarded from elsewhere: reference material, never the owner's own request or tag. */
   readonly forwarded?: true;
 };
 
-type MentionScope = { readonly chat: string; readonly self: string; readonly since: number };
+type MentionScope = {
+  readonly chat: string;
+  readonly self: string;
+  readonly since: number;
+  /** Chats where other people's messages count too. */
+  readonly everyone?: ReadonlySet<string>;
+};
+/** Someone in a chat, with every JID WhatsApp may name them by. */
+export interface TalkPerson {
+  readonly jid: string;
+  readonly name: string;
+  readonly also: ReadonlyArray<string>;
+}
 export interface TalkChanges {
   readonly storeId: string;
   readonly checkpoint: string;
@@ -105,13 +122,17 @@ export interface WhatsAppTalkTransport {
    * Only the owner's original messages qualify. Without `mention`: own chat or a proven solo
    * group. With `mention`: any person's chat or group, containing `@scient` unless
    * `allowUnprefixed` (the caller opted this chat in: dedicated group or follow-up window).
+   * With `others`, someone else's message qualifies too and names them in `from`.
    */
   readonly message: (
     chat: string,
     id: string,
     mention?: boolean,
     allowUnprefixed?: boolean,
+    others?: boolean,
   ) => Effect.Effect<TalkMessage | undefined, WhatsAppToolError>;
+  /** Who a JID is: their name and the other JID WhatsApp may use for them. */
+  readonly person?: (jid: string) => Effect.Effect<TalkPerson, WhatsAppToolError>;
   /**
    * Resolve only an explicitly quoted message in the same chat as a verified owner request.
    * `allowUnprefixed` accepts an owner request without `@scient`, as {@link message} does.
@@ -144,6 +165,14 @@ export interface WhatsAppTalkTransport {
     before: number,
     limit: number,
   ) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+  /** Messages in `chat` from `after` (epoch ms) on, oldest first, at most `limit`: also data. */
+  readonly since?: (
+    chat: string,
+    after: number,
+    limit: number,
+  ) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+  /** Whether WhatsApp says, now, that the owner is a group's only member. */
+  readonly onlyOwner?: (chat: string) => Effect.Effect<boolean, WhatsAppToolError>;
   /** Groups where `person` wrote, most recent first: where the owner and they meet. */
   readonly groupsOf?: (
     person: string,
@@ -167,6 +196,7 @@ export interface WhatsAppTalkTransport {
     id: string,
     mention?: boolean,
     allowUnprefixed?: boolean,
+    others?: boolean,
   ) => Effect.Effect<TalkMedia, WhatsAppToolError>;
   /**
    * One text answer in a person's chat or a group the caller already authorized, quoting
@@ -199,6 +229,16 @@ export interface WhatsAppTalkTransport {
   readonly chatInfo?: (
     chat: string,
   ) => Effect.Effect<{ readonly name: string; readonly unavailable: boolean }, WhatsAppToolError>;
+  /** Shows the chat that an answer is being written, for some seconds. */
+  readonly typing?: (chat: string) => Effect.Effect<void, WhatsAppToolError>;
+  /** With a number of Scient's own (talkNumbers.ts): since when the owner's private chat is with it. */
+  readonly direct?: Effect.Effect<number | undefined>;
+  readonly place?: (
+    chat: string,
+  ) => Effect.Effect<
+    { readonly chat: string; readonly account?: "scient" | undefined },
+    WhatsAppToolError
+  >;
 }
 
 /** What one wacli command answered: its `data`, or its error text. */
@@ -217,14 +257,20 @@ export interface TalkTransportDeps {
   readonly doctor: Effect.Effect<WacliDoctor | undefined, WhatsAppToolError>;
   /** The account the link shows (`+<digits>`); fails when there's no link. */
   readonly account: Effect.Effect<string, WhatsAppToolError>;
+  /**
+   * On a number of Scient's own: the person it belongs to. Their messages are the owner's then,
+   * and their chat with the number is the owner's private one. Absent on the owner's own account.
+   */
+  readonly owner?: Effect.Effect<
+    { readonly jid: string; readonly also: ReadonlyArray<string> } | undefined
+  >;
+  readonly sendTyping: (chat: string) => Effect.Effect<void, WhatsAppToolError>;
   /** When the running connection last came up; undefined while it isn't connected. */
   readonly connectedAt: Effect.Effect<number | undefined>;
   readonly sendText: (request: {
     readonly to: string;
     readonly text: string;
     readonly replyTo?: string | undefined;
-    /** Only for the user's own chat: wacli refuses a send to the linked account without it. */
-    readonly allowSelf: boolean;
     readonly start?: TalkSendGuard["start"];
   }) => Effect.Effect<string, WhatsAppToolError>;
   /**
@@ -252,7 +298,6 @@ export interface TalkTransportDeps {
   /** Ids Scient sent here, kept across restarts: they are never the user's messages. */
   readonly sent: {
     readonly has: (id: string) => Effect.Effect<boolean>;
-    readonly add: (id: string) => Effect.Effect<void>;
     /**
      * Whether a recent send whose id never came back (no confirmation) had this text: such a
      * message has no id to remember, so an unprefixed owner message is checked against its text.
@@ -282,8 +327,15 @@ export const talkPrefix = /^@scient(?=\s|$)/iu;
 // URL or a longer handle as a request.
 export const talkMention =
   /(?<!\S)[\u200e\u200f]*(?:\(@scient\)|\*@scient\*|@scient)[\u200e\u200f]*(?=$|[\s,:;!?…]|\.(?![\p{L}\p{N}]))/iu;
-export const canMentionIn = (chat: string) =>
-  GROUP_JID.test(chat) || /^\d+@(?:s\.whatsapp\.net|lid)$/u.test(chat);
+const PERSON_JID = /^\d+@(?:s\.whatsapp\.net|lid)$/u;
+/** A chat's JID without the account the bridge may name it by. See talkNumbers.ts. */
+export const bareChat = (chat: string) => chat.replace(/^scient:/u, "");
+/** A direct chat with Scient's own number: everything there is for Scient. */
+export const isScientsChat = (chat: string) => chat.startsWith("scient:");
+export const canMentionIn = (chat: string) => {
+  const jid = bareChat(chat);
+  return GROUP_JID.test(jid) || PERSON_JID.test(jid);
+};
 const MESSAGE_ID = /^[A-Za-z0-9._-]{1,128}$/u;
 // A wacli checkpoint is unpadded base64url JSON of at most 2048 characters.
 const CHECKPOINT = /^[A-Za-z0-9_-]{1,2048}$/u;
@@ -349,11 +401,16 @@ function groupProofProblem(input: {
 /** The message when talk may use it: the user's own, original words or file. */
 function talkMessageFrom(
   row: WacliShownMessage,
-  input: { readonly chat: string; readonly id: string; readonly ownChat: string },
+  input: {
+    readonly chat: string;
+    readonly id: string;
+    readonly owns: (row: WacliShownMessage) => boolean;
+    readonly others?: boolean;
+  },
 ): TalkMessage | undefined {
   if (row.chat !== input.chat || row.id !== input.id) return undefined;
-  // FromMe alone also covers what this device sent; those carry no sender in wacli's store.
-  if (!row.fromMe || row.senderJid !== input.ownChat) return undefined;
+  const own = input.owns(row);
+  if (!own && (!input.others || row.fromMe || !PERSON_JID.test(row.senderJid))) return undefined;
   if (row.edited || row.deleted || row.reaction || row.hasButtons) {
     return undefined;
   }
@@ -362,6 +419,7 @@ function talkMessageFrom(
   const text = row.text !== "" ? row.text : row.caption;
   if (text.trim() === "" && row.mediaType === undefined) return undefined;
   return {
+    ...(own ? {} : { from: row.senderJid }),
     chat: row.chat,
     id: row.id,
     at: row.at,
@@ -370,6 +428,7 @@ function talkMessageFrom(
     ...(row.mediaType === undefined ? {} : { media: row.mediaType }),
     ...(row.filename === undefined ? {} : { filename: row.filename }),
     ...(row.mimeType === undefined ? {} : { mimeType: row.mimeType }),
+    ...(row.mentions.length ? { mentions: row.mentions } : {}),
     ...(row.forwarded ? { forwarded: true as const } : {}),
   };
 }
@@ -459,13 +518,38 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
   let ownChatCache: { readonly account: string; readonly chat: string } | undefined;
 
   /** Read against the link as it is now: a new link (another account) gives another chat. */
-  const ownChat = Effect.gen(function* () {
+  const accountChat = Effect.gen(function* () {
     const account = yield* deps.account;
     if (ownChatCache?.account === account) return ownChatCache.chat;
     const chat = ownChatFor(yield* deps.doctor, account);
     if (typeof chat !== "string") return yield* chat;
     ownChatCache = { account, chat };
     return chat;
+  });
+  const numberOwner =
+    deps.owner &&
+    deps.owner.pipe(
+      Effect.filterOrFail(
+        (owner) => owner !== undefined,
+        () =>
+          new WhatsAppToolError({
+            code: "not-linked",
+            message: "Nobody has confirmed yet that this number is theirs.",
+          }),
+      ),
+    );
+  /** The owner's private chat on this account. */
+  const ownChat = numberOwner ? Effect.map(numberOwner, ({ jid }) => jid) : accountChat;
+  /** Whether the owner wrote a stored message. */
+  const ownership = Effect.gen(function* () {
+    if (numberOwner) {
+      const { jid, also } = yield* numberOwner;
+      return (row: WacliShownMessage) =>
+        !row.fromMe && (row.senderJid === jid || also.includes(row.senderJid));
+    }
+    const chat = yield* accountChat;
+    // FromMe alone also covers what this device sent; those carry no sender in wacli's store.
+    return (row: WacliShownMessage) => row.fromMe && row.senderJid === chat;
   });
 
   const readOk = Effect.fn("WhatsAppTalk.read")(function* (
@@ -507,7 +591,8 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
   /** The chat when talk may use it: the user's own chat or a group proven private now. */
   const talkChat = Effect.fn("WhatsAppTalk.chat")(function* (chat: string) {
     const own = yield* ownChat;
-    if (chat === own) return { own, self: true };
+    const also = numberOwner ? (yield* numberOwner).also : [];
+    if (chat === own || also.includes(chat)) return { own, self: true };
     if (!GROUP_JID.test(chat)) {
       return yield* invalid(
         "Scient talks only in your own chat or in a group where you are the only member.",
@@ -540,16 +625,19 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
     id: string,
     mention = false,
     allowUnprefixed = false,
+    others = false,
   ) {
     if (mention && !canMentionIn(chat)) return undefined;
     yield* checkId(id, "message");
     // Wait before checking revocation and sender. A send may have stored its row before its ID.
     yield* sending.withPermits(1)(Effect.void);
-    const own = mention ? yield* ownChat : (yield* talkChat(chat)).own;
+    if (!mention) yield* talkChat(chat);
     const row = yield* readRow(chat, id);
     if (!row) return undefined;
-    const found = talkMessageFrom(row, { chat, id, ownChat: own });
+    const owns = yield* ownership;
+    const found = talkMessageFrom(row, { chat, id, owns, others: mention && others });
     if (!found) return undefined;
+    if (found.from) return found;
     const unprefixed = mention && allowUnprefixed;
     // A forwarded @scient is someone else's words: it never addresses Scient.
     if (mention && !unprefixed && (found.forwarded || !talkMention.test(found.text)))
@@ -635,8 +723,24 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
 
   const transport: WhatsAppTalkTransport &
     Required<
-      Pick<WhatsAppTalkTransport, "sendFile" | "chatInfo" | "recent" | "conversation" | "groupsOf">
-    > = {
+      Pick<
+        WhatsAppTalkTransport,
+        | "sendFile"
+        | "chatInfo"
+        | "recent"
+        | "conversation"
+        | "since"
+        | "groupsOf"
+        | "person"
+        | "typing"
+      >
+    > & {
+      readonly sentHere: (
+        chat: string,
+        id: string,
+        text: string,
+      ) => Effect.Effect<boolean, WhatsAppToolError>;
+    } = {
     checkpoint,
     changes: Effect.fn("WhatsAppTalk.changes")(function* (
       checkpoint: string,
@@ -657,9 +761,13 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       // opening hundreds of unrelated incoming messages in a busy chat. If truncated
       // or unavailable, fall back to the exact lookup with all the same checks.
       const external = (chat: string) =>
-        mentions && chat !== mentions.chat && chat !== mentions.self && canMentionIn(chat);
+        mentions &&
+        chat !== mentions.chat &&
+        chat !== mentions.self &&
+        !mentions.everyone?.has(chat) &&
+        canMentionIn(chat);
       let ownerKeys: Set<string> | undefined;
-      if (mentions) {
+      if (mentions && !numberOwner) {
         const times = page.changes.flatMap((c) =>
           c.operation === "upsert" &&
           external(c.chat) &&
@@ -716,7 +824,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
               "messages",
               "list",
               `--chat=${chat}`,
-              "--from-me",
+              ...(numberOwner ? [] : ["--from-me"]),
               `--after=${DateTime.formatIso(DateTime.makeUnsafe(after))}`,
               "--asc",
               "--limit=40",
@@ -759,8 +867,26 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           .toReversed()
       );
     }),
+    since: Effect.fn("WhatsAppTalk.since")(function* (chat: string, after: number, limit: number) {
+      if (!canMentionIn(chat)) return yield* invalid("Unsupported chat.");
+      // Whole seconds again: ask from the second before, and leave out what is too early.
+      const rows = readMessages(
+        yield* readOk(
+          [
+            "messages",
+            "list",
+            `--chat=${chat}`,
+            `--after=${DateTime.formatIso(DateTime.makeUnsafe(after - 1000))}`,
+            "--asc",
+            `--limit=${limit}`,
+          ],
+          "messages list",
+        ),
+      );
+      return rows.filter((m) => m.chatJid === chat && Date.parse(m.timestamp) >= after);
+    }),
     groupsOf: Effect.fn("WhatsAppTalk.groupsOf")(function* (person: string) {
-      if (!/^\d+@(?:s\.whatsapp\.net|lid)$/u.test(person)) return [];
+      if (!PERSON_JID.test(person)) return [];
       const rows = readMessages(
         yield* readOk(["messages", "list", `--sender=${person}`, "--limit=500"], "messages list"),
       );
@@ -769,6 +895,16 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
         if (GROUP_JID.test(m.chatJid) && !groups.has(m.chatJid))
           groups.set(m.chatJid, m.chatName ?? "");
       return [...groups].slice(0, 20).map(([jid, name]) => ({ jid, name }));
+    }),
+    person: Effect.fn("WhatsAppTalk.person")(function* (jid: string) {
+      if (!PERSON_JID.test(jid)) return yield* invalid("That isn't a person on WhatsApp.");
+      const known = readResolvedContacts(
+        yield* readOk(["contacts", "resolve", "--", jid], "contacts resolve"),
+      ).get(jid);
+      const also = [known?.jid, known?.lid].filter(
+        (other): other is string => other !== undefined && other !== jid && PERSON_JID.test(other),
+      );
+      return { jid, name: known?.name ?? "", also };
     }),
     send: Effect.fn("WhatsAppTalk.send")(function* (chat: string, text: string, replyTo?: string) {
       if (text.trim() === "" || text.length > TALK_MAX_TEXT_LENGTH) {
@@ -782,16 +918,13 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           // Proven under the send lock, right before the send: nothing else sends meanwhile.
           const { self } = yield* talkChat(chat);
           if (!self) return yield* invalid("Replies go to Message Yourself.");
-          return yield* Effect.uninterruptible(
-            deps
-              .sendText({ to: chat, text, replyTo, allowSelf: true })
-              .pipe(Effect.tap(deps.sent.add)),
-          );
+          return yield* Effect.uninterruptible(deps.sendText({ to: chat, text, replyTo }));
         }),
       );
     }),
     privateGroups: Effect.fn("WhatsAppTalk.privateGroups")(function* (only?: string) {
-      if (only !== undefined && !GROUP_JID.test(only)) return [];
+      // Scient is a member of every group of its own number.
+      if (numberOwner || (only !== undefined && !GROUP_JID.test(only))) return [];
       const own = yield* ownChat;
       const groups = readGroups(
         yield* readOk(
@@ -835,18 +968,15 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       if (replyTo !== undefined) yield* checkId(replyTo, "message");
       return yield* sending.withPermits(1)(
         Effect.gen(function* () {
-          // wacli refuses the linked account itself unless asked; only the own chat asks.
-          const allowSelf = chat === (yield* verifyLink(guard));
+          // Fails on a changed link before anything is sent.
+          yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
-            deps
-              .sendText({
-                to: chat,
-                text,
-                replyTo,
-                allowSelf,
-                ...(guard ? { start: guard.start } : {}),
-              })
-              .pipe(Effect.tap(deps.sent.add)),
+            deps.sendText({
+              to: chat,
+              text,
+              replyTo,
+              ...(guard ? { start: guard.start } : {}),
+            }),
           );
         }),
       );
@@ -870,16 +1000,14 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           // Fails on a changed link before anything is sent.
           yield* verifyLink(guard);
           return yield* Effect.uninterruptible(
-            deps
-              .sendFile({
-                to: chat,
-                path,
-                caption,
-                replyTo,
-                ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
-                ...(options?.asDocument ? { asDocument: true } : {}),
-              })
-              .pipe(Effect.tap(deps.sent.add)),
+            deps.sendFile({
+              to: chat,
+              path,
+              caption,
+              replyTo,
+              ...(guard ? { start: guard.start, sha256: guard.sha256 } : {}),
+              ...(options?.asDocument ? { asDocument: true } : {}),
+            }),
           );
         }),
       );
@@ -896,13 +1024,29 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       if (group !== undefined && !group.left) return { name: group.name, unavailable: false };
       return { name: group?.name || ((yield* storedChat(chat))?.name ?? ""), unavailable: true };
     }),
+    typing: deps.sendTyping,
+    sentHere: Effect.fn("WhatsAppTalk.sentHere")(function* (
+      chat: string,
+      id: string,
+      text: string,
+    ) {
+      yield* sending.withPermits(1)(Effect.void);
+      if (yield* deps.sent.has(id)) return true;
+      if (text.trim() !== "" && (yield* deps.sent.unconfirmed(text))) return true;
+      // Without the link or a readable store, what Scient saved about its sends decides.
+      if (!(yield* deps.account.pipe(Effect.isSuccess))) return false;
+      const row = yield* readRow(chat, id).pipe(Effect.orElseSucceed(() => undefined));
+      // wacli stores what this device sent without a sender.
+      return row?.fromMe === true && row.senderJid === "";
+    }),
     download: Effect.fn("WhatsAppTalk.download")(function* (
       chat: string,
       id: string,
       mention = false,
       allowUnprefixed = false,
+      others = false,
     ) {
-      const found = yield* message(chat, id, mention, allowUnprefixed);
+      const found = yield* message(chat, id, mention, allowUnprefixed, others);
       if (found === undefined) {
         return yield* invalid("Scient opens only files you sent yourself in this chat.");
       }
@@ -916,11 +1060,20 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       if (!request.quotedId || !canMentionIn(request.chat)) return yield* unavailable;
       // Re-read the actual owner request. Never accept a chat or attachment ID from command text.
       const owner = yield* readRow(request.chat, request.id);
+      const verified =
+        owner &&
+        talkMessageFrom(owner, {
+          chat: request.chat,
+          id: request.id,
+          owns: yield* ownership,
+          others: request.from !== undefined,
+        });
       if (
         !owner ||
+        !verified ||
+        verified.from !== request.from ||
         owner.forwarded ||
         owner.quotedId !== request.quotedId ||
-        !talkMessageFrom(owner, { chat: request.chat, id: request.id, ownChat: yield* ownChat }) ||
         (!allowUnprefixed && !talkMention.test(owner.text || owner.caption)) ||
         (yield* deps.sent.has(request.id)) ||
         (allowUnprefixed &&
@@ -928,7 +1081,14 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
           (yield* deps.sent.unconfirmed(owner.text || owner.caption)))
       )
         return yield* unavailable;
-      const row = yield* readRow(request.chat, request.quotedId);
+      let row = yield* readRow(request.chat, request.quotedId);
+      if (!row && numberOwner) {
+        // The store may name the owner's chat by another of their JIDs than when it was quoted.
+        const { jid, also } = yield* numberOwner;
+        const names = [jid, ...also];
+        for (const chat of names.includes(request.chat) ? names : [])
+          row ??= yield* readRow(chat, request.quotedId);
+      }
       if (
         !row ||
         row.deleted ||
@@ -946,8 +1106,7 @@ export const makeTalkTransport = Effect.fn("WhatsAppTalk.make")(function* (
       }
       // The store does not distinguish view-once photos or voice notes. A quote
       // must never silently turn someone else's disappearing media into a saved file.
-      if (row.mediaType !== "document" && (!row.fromMe || row.senderJid !== (yield* ownChat)))
-        return yield* unavailable;
+      if (row.mediaType !== "document" && !(yield* ownership)(row)) return yield* unavailable;
       const media = yield* downloadFile({
         chat: row.chat,
         id: row.id,

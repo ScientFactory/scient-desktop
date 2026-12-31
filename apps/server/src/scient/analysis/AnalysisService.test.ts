@@ -36,6 +36,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as ScientificRuntimePreferences from "../compute/ScientificRuntimePreferences.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { unstartedProgramOf } from "../../telemetry/ComputeFailures.ts";
 import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
@@ -820,6 +821,8 @@ describe("analysis service coordination", () => {
             .getRun({ cwd: harness.projectRoot, runId: waiting.receipt.runId })
             .pipe(Effect.repeat({ until: (run) => run.receipt.status === "failed" }));
           expect(refused.receipt.failureMessage).toContain("changed while the run was waiting");
+          // The receipt keeps only text; an agent's call reads the closed reason here.
+          expect(unstartedProgramOf(waiting.receipt.runId)).toBe("source-changed");
           expect(yield* Ref.get(harness.processStartCount)).toBe(1);
         }).pipe(Effect.provide(harness.analysisLayer)),
       );

@@ -35,10 +35,12 @@
     "apps/server/scripts/qualify-compute-backend.ts",
     "apps/server/src/assets/ScientAssetAccess.ts",
     "apps/server/src/assets/ScientAssetClaims.ts",
+    "apps/server/src/telemetry/ComputeCallFacts.ts",
     "apps/server/src/telemetry/ComputeFailures.ts",
     "apps/server/src/telemetry/ComputeOutputAnalytics.ts",
     "apps/server/src/telemetry/ComputeSessionAnalytics.ts",
     "apps/server/src/telemetry/FailureAttribution.ts",
+    "apps/server/src/telemetry/NotebookRunAnalytics.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/005_AnalysisRunIndex.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/006_AnalysisRunProjectionState.ts",
     "apps/server/src/orchestration-v2/scient-fork/migrations/007_AnalysisRunStorageStatus.ts",
@@ -267,8 +269,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "scientific-computing",
-      "purpose": "Mount Scientific Computing in inherited settings navigation."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Scientific Computing among them, into inherited settings navigation."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",
@@ -423,9 +425,19 @@
   ],
   "scientMounts": [
     {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/scientific-computing",
+      "purpose": "Give the Scientific Computing page its Settings navigation icon."
+    },
+    {
       "path": "apps/server/src/telemetry/OperationAnalytics.ts",
       "anchor": "readonly capture?: ComputeCaptureSummary",
       "purpose": "Carry bounded Run File capture receipts through the shared Scient operation observer while preserving its consent fence and terminal deduplication."
+    },
+    {
+      "path": "packages/scient-analytics/src/contract.ts",
+      "anchor": "function computeCallProperties",
+      "purpose": "Reduce an agent's Compute call to closed steps, runtime problems and run states in the shared analytics contract."
     },
     {
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",

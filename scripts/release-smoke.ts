@@ -56,6 +56,7 @@ const workspaceFiles = [
   "packages/scient-operations/package.json",
   "packages/scient-pdf-validation/package.json",
   "packages/scient-provider-runtime/package.json",
+  "packages/scient-sheets/package.json",
   "packages/scient-project-init/package.json",
   "packages/scient-citations/package.json",
   "packages/scient-cloud/package.json",

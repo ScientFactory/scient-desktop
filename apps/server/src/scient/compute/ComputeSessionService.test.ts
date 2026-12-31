@@ -46,7 +46,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
-import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { failedStartOf, markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 import { markPackageInstallFailure } from "../../telemetry/PackageInstallAnalytics.ts";
 import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import {
@@ -1303,6 +1303,12 @@ describe("compute session analytics", () => {
           yield* waitForExecution(ComputeExecutionId.make("waiting"), "cancelled");
         }),
       );
+      // What the agent's own call reports, though the session's record never got its runtime.
+      expect(failedStartOf(SESSION_ID)?.facts).toMatchObject({
+        failureStep: "connection",
+        runtimeSource: entry.source,
+        runtimeVersion: "3.12.0",
+      });
       const failure = {
         runtimeSource: entry.source,
         runtimeVersion: "3.12.0",
@@ -1351,6 +1357,37 @@ describe("compute session analytics", () => {
         },
       });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "says which runtime a check refused and how it was chosen, or that none was found",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const refused = yield* harness({
+          analytics: f.service,
+          adapter: { verify: adapterFor("missing-requirement").verify },
+        });
+        yield* refused.use(Effect.flip(start));
+        expect(named(f.events, "compute-session").at(-1)?.properties).toMatchObject({
+          failureStep: "verification",
+          failureCategory: "runtime-unusable",
+          runtimeProblem: "missing-requirement",
+          runtimeChoice: "automatic",
+          runtimesFound: 1,
+          runtimeSource: "path",
+          runtimeVersion: "3.12.0",
+        });
+        const none = yield* harness({ analytics: f.service, runtimeProfiles: [] });
+        yield* none.use(Effect.flip(start));
+        expect(named(f.events, "compute-session").at(-1)?.properties).toMatchObject({
+          failureStep: "discovery",
+          failureCategory: "runtime-missing",
+          runtimeProblem: "none-found",
+          runtimesFound: 0,
+          runtimeSource: "unresolved",
+        });
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   // The real store may wait before retrying a locked file on Windows.

@@ -233,8 +233,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "/settings/extensions",
-      "purpose": "Link Settings → Extensions from the maintained Settings shell."
+      "anchor": "SCIENT_SETTINGS_SECTION_ICONS",
+      "purpose": "Spread Scient's page icons, Extensions among them, into the maintained Settings navigation."
     },
     {
       "path": "apps/server/src/mcp/toolkits/environment/tools.ts",
@@ -432,6 +432,21 @@
       "purpose": "Send a finished assistant answer to a WhatsApp chat Talk to Scient uses, after the user picks and sees the destination."
     },
     {
+      "path": "apps/web/src/components/threadActionMenu.logic.ts",
+      "anchor": "SCIENT-FORK:START — the conversation's WhatsApp chats.",
+      "purpose": "Place the conversation's WhatsApp item in the thread menu while Talk to Scient is on."
+    },
+    {
+      "path": "apps/web/src/hooks/useThreadActionMenu.ts",
+      "anchor": "whatsAppMenuItem(threadRef, m)",
+      "purpose": "Offer and open the conversation's WhatsApp item from its menu."
+    },
+    {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<WhatsAppConnectDialogHost />",
+      "purpose": "Host the dialog that connects a conversation to a WhatsApp chat on any route."
+    },
+    {
       "path": "apps/server/src/cli/thread.ts",
       "anchor": "ThreadToolSessionConnector",
       "purpose": "T3's thread CLI MCP session hook; its name matches the connector signal but it carries no Scient connector."
@@ -458,6 +473,11 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "/settings/extensions",
+      "purpose": "Give the Extensions page its Settings navigation icon."
+    },
     {
       "path": "evals/mcp-tool-use/cases/accounts.ndjson",
       "anchor": "account-explicit-signin",

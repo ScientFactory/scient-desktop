@@ -301,7 +301,6 @@
   "src/orchestration-v2/Adapters/AntigravityAdapter.scient.test.ts": 4.809,
   "src/orchestration-v2/Adapters/AntigravityAdapter.test.ts": 3.178,
   "src/orchestration-v2/Adapters/AntigravityLifecycleV2.test.ts": 5.203,
-  "src/orchestration-v2/Adapters/ClaudeAdapter.backgroundWait.scient.test.ts": 0.145,
   "src/orchestration-v2/Adapters/ClaudeAdapter.scient.test.ts": 1.035,
   "src/orchestration-v2/Adapters/ClaudeAdapter.test.ts": 7.334,
   "src/orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.scient.test.ts": 0.148,

@@ -14,29 +14,96 @@ interface Preparation {
   status: "pending" | "ready" | "failed";
 }
 
+// SCIENT-FORK:START — reversible early staging is completely separate from Squirrel authorization.
+// Staging never calls Electron.autoUpdater.checkForUpdates(), never arms install-on-quit, never
+// overrides automaticUpdates=false, and never blocks supersession before explicit consent.
+export interface StagedMacRelease {
+  readonly version: string;
+  readonly stagedAppPath: string;
+  readonly zipPath: string;
+  readonly verifiedAtMs: number;
+}
+
+export interface MacFastActivator {
+  readonly canActivate: (staged: StagedMacRelease) => Promise<boolean>;
+  /** Spawns detached native helper and initiates authorized quit. Returns false if helper could not launch. */
+  readonly activate: (staged: StagedMacRelease, relaunch: boolean) => boolean;
+}
+// SCIENT-FORK:END
+
 /** Electron's native preparation arms install-on-quit, so prepare is called only after consent. */
 export class MacUpdatePreparation {
   readonly #native: NativeUpdater;
+  #fastActivator: MacFastActivator | undefined;
+  #fallbackProgressLauncher: ((version: string, relaunch: boolean) => void) | undefined;
   #receipt: Receipt | undefined;
   #preparation: Preparation | undefined;
+  // SCIENT-FORK:START — reversible stage vs consented fast-activation authorization.
+  #staged: StagedMacRelease | undefined;
+  #authorizedFast: StagedMacRelease | undefined;
+  // SCIENT-FORK:END
 
-  constructor(native: NativeUpdater) {
+  constructor(native: NativeUpdater, fastActivator?: MacFastActivator) {
     this.#native = native;
+    this.#fastActivator = fastActivator;
   }
 
+  // SCIENT-FORK:START — attach or detach fast activator / fallback progress without discarding receipts.
+  setFastActivator(fastActivator: MacFastActivator | undefined): void {
+    this.#fastActivator = fastActivator;
+  }
+
+  setFallbackProgressLauncher(
+    launcher: ((version: string, relaunch: boolean) => void) | undefined,
+  ): void {
+    this.#fallbackProgressLauncher = launcher;
+  }
+  // SCIENT-FORK:END
+
   get authorizedVersion(): string | null {
+    if (this.#authorizedFast !== undefined) return this.#authorizedFast.version;
     return this.#preparation !== undefined && this.#preparation.status !== "failed"
       ? this.#preparation.receipt.version
       : null;
   }
 
-  // SCIENT-FORK: authorization alone does not prove that Squirrel can install on exit.
+  // SCIENT-FORK: authorization alone does not prove that Squirrel or fast activation can install on exit.
   get readyVersion(): string | null {
+    if (this.#authorizedFast !== undefined) return this.#authorizedFast.version;
     return this.#preparation?.status === "ready" &&
       this.#receipt?.nativeUpdateUrl === this.#preparation.receipt.nativeUpdateUrl
       ? this.#preparation.receipt.version
       : null;
   }
+
+  // SCIENT-FORK:START — reversibly staged version (does NOT arm quit install or block supersession).
+  get stagedVersion(): string | null {
+    return this.#staged?.version ?? null;
+  }
+
+  recordStaged(staged: StagedMacRelease): boolean {
+    if (this.#preparation !== undefined && this.#preparation.status !== "failed") {
+      if (this.#preparation.receipt.version !== staged.version) return false;
+    }
+    if (this.#authorizedFast !== undefined && this.#authorizedFast.version !== staged.version) {
+      return false;
+    }
+    this.#staged = staged;
+    return true;
+  }
+
+  clearStaged(): void {
+    this.#staged = undefined;
+  }
+
+  /**
+   * Disarms a consented fast-activation authorization if an automatic install aborts before
+   * spawning the native helper, keeping any reversible stage intact without arming install-on-quit.
+   */
+  clearFastAuthorization(): void {
+    this.#authorizedFast = undefined;
+  }
+  // SCIENT-FORK:END
 
   recordDownloaded(raw: unknown): void {
     const decoded = decodeReceipt(raw);
@@ -62,20 +129,50 @@ export class MacUpdatePreparation {
     if (this.#preparation?.status !== "failed" && this.#preparation !== undefined) {
       if (this.#preparation.receipt.nativeUpdateUrl !== receipt.nativeUpdateUrl) return;
     }
+    // SCIENT-FORK: a newer download before consent cleanly supersedes any older reversible stage.
+    if (this.#staged !== undefined && this.#staged.version !== receipt.version) {
+      this.#staged = undefined;
+    }
     this.#receipt = receipt;
   }
 
   assertCanDownload(): void {
-    if (this.#preparation !== undefined && this.#preparation.status !== "failed") {
+    if (
+      this.#authorizedFast !== undefined ||
+      (this.#preparation !== undefined && this.#preparation.status !== "failed")
+    ) {
       throw new Error(
         "A native update was already authorized. Retry that update or restart Scient before downloading another release.",
       );
     }
     this.#receipt = undefined;
     this.#preparation = undefined;
+    this.#staged = undefined;
   }
 
   prepare(expectedVersion: string): Promise<void> {
+    // SCIENT-FORK:START — if reversibly staged & natively verified, authorize fast helper activation
+    // after consent without invoking Squirrel's 30-120s re-extract/re-verify path.
+    if (this.#authorizedFast !== undefined) {
+      return this.#authorizedFast.version === expectedVersion
+        ? Promise.resolve()
+        : Promise.reject(new Error("Another native update is already authorized."));
+    }
+    const staged = this.#staged;
+    if (staged !== undefined && staged.version === expectedVersion && this.#fastActivator) {
+      return this.#fastActivator.canActivate(staged).then((canFast) => {
+        if (canFast) {
+          this.#authorizedFast = staged;
+          return;
+        }
+        return this.#prepareWithSquirrel(expectedVersion);
+      });
+    }
+    // SCIENT-FORK:END
+    return this.#prepareWithSquirrel(expectedVersion);
+  }
+
+  #prepareWithSquirrel(expectedVersion: string): Promise<void> {
     const receipt = this.#receipt;
     if (receipt === undefined || receipt.version !== expectedVersion) {
       return Promise.reject(
@@ -130,8 +227,20 @@ export class MacUpdatePreparation {
     return promise;
   }
 
-  // SCIENT-FORK: a prepared Squirrel update applies on exit without requesting a relaunch.
+  // SCIENT-FORK: a prepared Squirrel update applies on exit without requesting a relaunch;
+  // a fast-staged helper update spawns the detached helper and quits cleanly.
   quitAndInstall(expectedVersion: string, relaunch = true): void {
+    if (this.#authorizedFast !== undefined) {
+      if (this.#authorizedFast.version !== expectedVersion || !this.#fastActivator) {
+        throw new Error("The authorized update is not natively ready to install.");
+      }
+      const started = this.#fastActivator.activate(this.#authorizedFast, relaunch);
+      if (!started) {
+        this.#authorizedFast = undefined;
+        throw new Error("The native macOS update helper could not be launched.");
+      }
+      return;
+    }
     const preparation = this.#preparation;
     if (
       preparation?.status !== "ready" ||
@@ -140,7 +249,11 @@ export class MacUpdatePreparation {
     ) {
       throw new Error("The authorized update is not natively ready to install.");
     }
-    // SCIENT-FORK: normal quit continues through DesktopLifecycle.
-    if (relaunch) this.#native.quitAndInstall();
+    // SCIENT-FORK: normal quit continues through DesktopLifecycle; visible Squirrel fallback
+    // spawns the detached native progress helper before Electron exits.
+    this.#fallbackProgressLauncher?.(expectedVersion, relaunch);
+    if (relaunch) {
+      this.#native.quitAndInstall();
+    }
   }
 }

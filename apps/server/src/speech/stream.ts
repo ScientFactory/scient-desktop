@@ -57,6 +57,8 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
             .startStream(command.options, {
               audioEncoding: command.audioEncoding,
               partialText: command.partialText,
+              // SCIENT-FORK: dictation names its model.
+              ...(command.modelId === undefined ? {} : { modelId: command.modelId }),
             })
             .pipe(Scope.provide(scope));
           yield* send({ type: "ready" });

@@ -787,6 +787,38 @@ describe("V2 thread find", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reloads only uncached message bodies when the Find snapshot exceeds its budget", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      yield* putItems([
+        item("before", 1, "An earlier needle"),
+        item("oversized", 2, `A large needle. ${"progress ".repeat(120_000)}Done.`),
+        item("after", 3, "A later needle"),
+      ]);
+      yield* projection.searchThread({ threadId, query: "large" });
+
+      const loadedIds: string[] = [];
+      const result = yield* projection.searchThread({ threadId, query: "needle", index: 1 }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query, params] = statement.compile();
+          // SCIENT-FORK:START — Find reads bodies through the shared timeline reader.
+          const rows = timelinePayloadSources(query, params);
+          if (rows) loadedIds.push(...rows.map((row) => row.id));
+          // SCIENT-FORK:END
+          return Effect.succeed(statement);
+        }),
+      );
+
+      assert.deepEqual(loadedIds, ["oversized"]);
+      assert.equal(result.totalMatches, 3);
+      assert.deepEqual(
+        result.navigation?.map(({ entryId }) => entryId),
+        ["before", "oversized", "after"],
+      );
+      assert.equal(result.match?.entryId, "oversized");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("reuses the timeline index a page already built", () =>
     Effect.gen(function* () {
       const projection = yield* setup;
@@ -952,7 +984,12 @@ describe("V2 history materialization", () => {
         const originals = [
           item("frozen-user-item", 0, "original needle user", "user_message"),
           {
-            ...item("frozen-answer-item", 1, "original needle answer"),
+            // This body exceeds the rendered cache so a new query must read the frozen row again.
+            ...item(
+              "frozen-answer-item",
+              1,
+              `original needle answer ${"progress ".repeat(120_000)}`,
+            ),
             messageId: MessageId.make("frozen-answer-message"),
             providerThreadId: ProviderThreadId.make("provider:source"),
             providerTurnId: ProviderTurnId.make("turn:source"),

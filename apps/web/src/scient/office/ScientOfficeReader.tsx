@@ -91,7 +91,6 @@ function locate(hits: readonly OfficeFindHit[], current: number) {
  */
 export function ScientOfficeReader(props: {
   readonly document: OfficeReaderDocument;
-  readonly actions?: ReactNode;
   readonly scrollRef: RefObject<((index: number, y?: number) => void) | null>;
   readonly overlay?: ((index: number) => ReactNode) | undefined;
   readonly footer?: ((index: number) => ReactNode) | undefined;
@@ -314,7 +313,6 @@ export function ScientOfficeReader(props: {
         onToggleSearch={() => setFocusRequest((request) => request + 1)}
         onShowSearch={() => setFocusRequest((request) => request + 1)}
         shortcutLabel={shortcutLabel}
-        contextControls={props.actions}
         moreActions={
           checkable ? (
             <>

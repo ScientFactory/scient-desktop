@@ -7,6 +7,7 @@ import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
 import { use, lazy, Suspense } from "react";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import type { TextLayout } from "~/scient/office/powerpoint/textLayout";
 import { EditPresentationButton } from "~/scient/office/powerpoint/EditPresentationButton";
@@ -57,6 +58,7 @@ export function openPresentationSession(
     index: number,
     canvas: HTMLCanvasElement,
     scale: number,
+    pixelRatio: number,
     signal: AbortSignal,
     again = false,
     // A thumbnail's paint must not withdraw the slide's own.
@@ -64,7 +66,7 @@ export function openPresentationSession(
   ): Promise<void> => {
     const result = await engine.call(
       "paint",
-      { index, density: (window.devicePixelRatio || 1) * scale },
+      { index, density: pixelRatio * scale },
       { key: `${kind}:${index}`, signal },
     );
     if (signal.aborted || result.kind === "cancelled") {
@@ -95,7 +97,7 @@ export function openPresentationSession(
       transfer: bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : [])),
       signal,
     });
-    if (!signal.aborted) await paint(index, canvas, scale, signal, true, kind);
+    if (!signal.aborted) await paint(index, canvas, scale, pixelRatio, signal, true, kind);
   };
   const bytes = source.slice(0);
   void engine
@@ -109,8 +111,8 @@ export function openPresentationSession(
           slides,
           paint,
           reader: {
-            thumbnail: (index, canvas, scale, signal) =>
-              paint(index, canvas, scale, signal, false, "thumbnail"),
+            thumbnail: (index, canvas, scale, pixelRatio, signal) =>
+              paint(index, canvas, scale, pixelRatio, signal, false, "thumbnail"),
             find: (query, signal) => engine.call("find", { query }, { signal }),
           },
           editLayout: (index, signal) => engine.call("editLayout", { index }, { signal }),
@@ -155,6 +157,10 @@ export default function Presentation(props: {
     file && "path" in file && /\.pptx$/i.test(file.path) && !/^([a-z]:|[\\/])/i.test(file.path)
       ? file
       : null;
+  const configs = useServerConfigs();
+  const editable =
+    file !== null &&
+    configs.get(file.citeThread.environmentId)?.settings.powerPointEditingEnabled !== false;
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState<ArrayBuffer>();
   const [state, setState] = useState<SlideState>({ failed: {} });
@@ -192,6 +198,7 @@ export default function Presentation(props: {
           file={project}
           source={original}
           writable={writable}
+          retire={!editable}
           onClose={(bytes) => {
             if (bytes) setSaved(bytes);
             setEditing(false);
@@ -204,15 +211,13 @@ export default function Presentation(props: {
   return (
     // SCIENT-FORK:START — Scient's reader draws the slides with its controls, sidebar and find.
     <div className="flex min-h-0 flex-1 flex-col">
+      {project && editable && writable && original ? (
+        <EditPresentationButton
+          fileKey={officeReaderPlaceKey(project)}
+          onEdit={() => setEditing(true)}
+        />
+      ) : null}
       <ScientOfficeReader
-        actions={
-          project && writable && original ? (
-            <EditPresentationButton
-              fileKey={officeReaderPlaceKey(project)}
-              onEdit={() => setEditing(true)}
-            />
-          ) : undefined
-        }
         document={{
           kind: "presentation",
           pages: opened.slides,

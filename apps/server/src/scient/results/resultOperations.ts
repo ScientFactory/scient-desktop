@@ -29,6 +29,8 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
 import type * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
+import { failedStartOf } from "../../telemetry/ComputeFailures.ts";
+import { unstartedFreshRun } from "../../telemetry/NotebookRunAnalytics.ts";
 import type { ComputeRpcGateway } from "../compute/ComputeRpcGateway.ts";
 import type { makeNotebookRuns } from "../notebook/notebookRuns.ts";
 import type { ComputeRuntimeDescriptor } from "../compute/ComputeSessionService.ts";
@@ -378,10 +380,14 @@ export function makeResultOperations(input: {
         ),
       ),
     );
-    return yield* Effect.raceFirst(
+    const outcome = yield* Effect.raceFirst(
       input.results.publication(resultsProject.projectId, sessionId, executionId),
       stopped,
     );
+    if (outcome._tag !== "failed") return outcome;
+    // Telemetry only: a script whose session never started did not fail in its own code.
+    const unstarted = failedStartOf(sessionId);
+    return unstarted === undefined ? outcome : unstartedFreshRun(unstarted, outcome.message);
   });
 
   /** Every linked result in a Markdown manuscript, with the state the editor would show. */

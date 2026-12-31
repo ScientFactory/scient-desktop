@@ -37,7 +37,9 @@ const recordBackground = (
   );
 // SCIENT-FORK:END
 // SCIENT-FORK:START — quitting stops running work, so it asks first.
+import { announceQuit } from "../scient/quitGuard/announceQuit.ts";
 import { confirmQuitStopsRunningWork } from "../scient/quitGuard/quitGuard.ts";
+import * as DesktopUpdateCoordinator from "../scient/updateCoordination/DesktopUpdateCoordinator.ts";
 // SCIENT-FORK:END
 
 export class DesktopLifecycleRelaunchError extends Schema.TaggedError<DesktopLifecycleRelaunchError>()(
@@ -58,11 +60,11 @@ export type DesktopLifecycleRuntimeServices =
   | DesktopState.DesktopState
   | DesktopWindow.DesktopWindow
   | ElectronApp.ElectronApp
-  | ElectronTheme.ElectronTheme;
+  | ElectronTheme.ElectronTheme
+  | ElectronWindow.ElectronWindow; // SCIENT-FORK: a relaunch tells the app windows.
 
 type DesktopLifecycleRegistrationServices =
   | DesktopLifecycleRuntimeServices
-  | ElectronWindow.ElectronWindow
   // SCIENT-FORK: Scient keeps running in the background.
   | DesktopAppSettings.DesktopAppSettings
   | DesktopBackgroundDefault.DesktopBackgroundDefault;
@@ -116,8 +118,13 @@ function addScopedListener<Args extends ReadonlyArray<unknown>>(
 
 const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdownAndWait")(
   function* (
-    afterBoundsFlush: Effect.Effect<void> = Effect.void,
-  ): Effect.fn.Return<void, never, DesktopShutdown.DesktopShutdown | DesktopWindow.DesktopWindow> {
+    // SCIENT-FORK: ElectronWindow, to tell the app windows first.
+    afterBoundsFlush: Effect.Effect<void, never, ElectronWindow.ElectronWindow> = Effect.void,
+  ): Effect.fn.Return<
+    void,
+    never,
+    DesktopShutdown.DesktopShutdown | DesktopWindow.DesktopWindow | ElectronWindow.ElectronWindow
+  > {
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     yield* desktopWindow.flushMainWindowBounds;
@@ -284,7 +291,8 @@ function shutDownForQuit(
       if (!wasQuitting) yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("before-quit received");
       yield* requestDesktopShutdownAndWait(
-        electronWindow.destroyAll.pipe(
+        announceQuit.pipe(
+          Effect.andThen(electronWindow.destroyAll),
           Effect.catchCause((cause) =>
             logLifecycleError("failed to destroy windows before shutdown", { cause }),
           ),
@@ -342,6 +350,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       const shutdown = requestDesktopShutdownAndWait();
       yield* channelSwitch ? shutdown.pipe(Effect.timeout(SHUTDOWN_STALL_THRESHOLD)) : shutdown;
       if (environment.isDevelopment && !channelSwitch) {
+        yield* announceQuit; // SCIENT-FORK: exiting tells the pages nothing either.
         yield* electronApp.exit(75);
         return;
       }
@@ -354,6 +363,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           ? []
           : args.slice(1).filter((arg) => !arg.toLowerCase().startsWith(appLinkPrefix)),
       });
+      yield* announceQuit; // SCIENT-FORK
       yield* electronApp.exit(0);
     }).pipe(
       Effect.catchCause((cause) => {
@@ -388,6 +398,12 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // Cancelling the following app "before-quit" event breaks that sequence,
       // most visibly on macOS where the native updater performs the relaunch.
       quit.phase = "allowed";
+      // SCIENT-FORK:START — native handoff has succeeded. Until this event the installer
+      // can still fail synchronously and the running app must keep its profile lock.
+      if (environment.platform === "darwin" || environment.platform === "win32") {
+        Effect.runSyncWith(context)(electronApp.releaseSingleInstanceLock ?? Effect.void);
+      }
+      // SCIENT-FORK:END
       // The updater's quit closes the windows too and waits for them. destroyAll
       // ends that wait when a page does not answer.
       void runEffect(
@@ -413,6 +429,19 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       void runEffect(
         Effect.gen(function* () {
           const state = yield* DesktopState.DesktopState;
+          // SCIENT-FORK:START — during an active update install, never open the old workspace;
+          // record the activation and show progress instead.
+          const coordinator = yield* Effect.serviceOption(
+            DesktopUpdateCoordinator.DesktopUpdateCoordinator,
+          );
+          if (Option.isSome(coordinator) && (yield* coordinator.value.hasOutgoingSession)) {
+            yield* coordinator.value.recordActivation(
+              { kind: "activate", source: "dock" },
+              { revealProgress: true },
+            );
+            return;
+          }
+          // SCIENT-FORK:END
           if (yield* Ref.get(state.quitting)) return;
           // SCIENT-FORK: the Dock icon, or opening Scient again on macOS.
           yield* desktopWindow.activate.pipe(

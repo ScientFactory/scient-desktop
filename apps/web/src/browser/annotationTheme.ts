@@ -66,6 +66,10 @@ export async function readAnnotationLabels() {
     msg("Start voice input"),
     msg("Stop voice input"),
     msg("Open voice settings"),
+    // SCIENT-FORK:START
+    msg("Cancel dictation"),
+    msg("Retry voice input"),
+    // SCIENT-FORK:END
     msg("Expand annotation editor"),
     msg("Collapse annotation editor"),
     msg("Move annotation editor"),

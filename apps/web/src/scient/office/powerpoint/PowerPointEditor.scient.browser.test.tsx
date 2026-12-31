@@ -1,3 +1,5 @@
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+import { useState, type ComponentProps } from "react";
 import { observeResize } from "~/lib/observeResize";
 import { addObject } from "./slides";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
@@ -10,14 +12,26 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../../test/render";
-import { officeRevision } from "../saveOfficeFile";
+import { officeRevision } from "../officeRevision";
 import { A, P, main, openParts, pack, read, shape, shapeText, R } from "./package";
-import PowerPointEditor from "./PowerPointEditor";
+import Editor from "./PowerPointEditor";
+import { ShelfHeaderContext } from "~/scient/documentShelf/ScientDocumentShelf";
 import "~/index.css";
 
 import { drafts } from "./recovery";
 import { officeReaderPlaceKey } from "../officeReaderPlace";
 const part = "ppt/slides/slide1.xml";
+
+/** The editor as the file panel shows it, with a header for its Read button. */
+function PowerPointEditor(props: ComponentProps<typeof Editor>) {
+  const [header, setHeader] = useState<HTMLElement | null>(null);
+  return (
+    <ShelfHeaderContext value={header}>
+      <div ref={setHeader} style={{ position: "fixed", bottom: 0, right: 0 }} />
+      <Editor {...props} />
+    </ShelfHeaderContext>
+  );
+}
 
 const media = new Uint8Array([1, 2, 3]);
 function example(text: string, center = false, rtl = true) {
@@ -159,7 +173,7 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   expect(shapeText(shape(read(saved, part), 2))).toBe("Results • שלום");
   expect(saved.get("ppt/media/image.png")).toEqual(media);
   await expect.element(save).toBeEnabled();
-  await button("Done").click();
+  await button("Read").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
 });
@@ -261,7 +275,7 @@ it("isolates slide paint failure from verified edits and allows navigation and r
   await button("Next slide").click();
   await button("Retry slide").click();
   await expect.element(button("Edit Title")).toBeEnabled();
-  await button("Done").click();
+  await button("Read").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toEqual([]));
 });
@@ -308,7 +322,7 @@ const saveUnconfirmed = async () => {
   await vi.waitFor(() =>
     expect(page.getByRole("status").query()?.textContent).toContain("Save unconfirmed"),
   );
-  await expect.element(button("Done")).toBeEnabled();
+  await expect.element(button("Read")).toBeEnabled();
 };
 it.each(["before publication", "after publication", "during the second save", "external change"])(
   "keeps the guarded base and exact retry after losing a reply and a failure %s",
@@ -349,7 +363,7 @@ it.each(["before publication", "after publication", "during the second save", "e
       await enterTitle("AB");
       await button("Save").click();
       await vi.waitFor(() => expect(calls).toHaveLength(2));
-      await expect.element(button("Done")).toBeEnabled();
+      await expect.element(button("Read")).toBeEnabled();
       if (mode === "external change") {
         await expect.element(button("Save")).toBeDisabled();
         await vi.waitFor(() =>
@@ -361,7 +375,7 @@ it.each(["before publication", "after publication", "during the second save", "e
       await expect.element(button("Save")).toBeEnabled();
       await button("Save").click();
       await vi.waitFor(() => expect(calls).toHaveLength(3));
-      await expect.element(button("Done")).toBeEnabled();
+      await expect.element(button("Read")).toBeEnabled();
       await expect.element(button("Save")).toBeDisabled();
       const [first, second, last] = calls;
       expect(last!.expectedRevision).toBe((await saved(first!)).revision);
@@ -426,7 +440,7 @@ it("removes the last durable draft after an aborted intermediate edit and a conf
   );
   await enterTitle("three");
   await button("Save").click();
-  await expect.element(button("Done")).toBeEnabled();
+  await expect.element(button("Read")).toBeEnabled();
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
 });
 
@@ -454,7 +468,7 @@ it.each([false, true])(
           "Local recovery unavailable",
         ),
       );
-      await button("Done").click();
+      await button("Read").click();
       await button("Discard").click();
       if (stored) {
         await vi.waitFor(() =>
@@ -588,7 +602,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
         await vi.waitFor(() =>
           expect(page.getByRole("status").query()?.textContent).toContain("project file changed"),
         );
-        await expect.element(button("Done")).toBeEnabled();
+        await expect.element(button("Read")).toBeEnabled();
         await expect.element(button("Save")).toBeDisabled();
         if (scenario === "marker write aborted")
           expect(page.getByRole("status").element().textContent).toContain(
@@ -607,7 +621,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
         const disabledOnReopen = button("Save").element().hasAttribute("disabled");
         await enterTitle("second");
         await userEvent.keyboard("{Control>}s{/Control}");
-        await expect.element(button("Done")).toBeEnabled();
+        await expect.element(button("Read")).toBeEnabled();
         if (!blocked) {
           await vi.waitFor(() => expect(calls).toHaveLength(2));
           expect(shapeText(shape(read(await openParts(disk), part), 2))).toBe("second");
@@ -626,7 +640,7 @@ it.each(["restored original", "outside edit", "marker write aborted", "unconfirm
       await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "second");
       await expect.element(button("Save")).toBeDisabled();
       await expect.element(button("Download edited copy")).toBeEnabled();
-      await button("Done").click();
+      await button("Read").click();
       await button("Discard").click();
       await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
       expect(await drafts(key)).toEqual([]);
@@ -732,4 +746,255 @@ it("keeps the visible slide content or active text in place as the panel resizes
   viewport.scrollTop += 12 - edge();
   await resize(900);
   expect(edge()).toBeGreaterThan(0);
+});
+
+it("leaves an open editor for the reader when editing is turned off, and keeps its draft", async () => {
+  const doc = { ...file, path: "Retired.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  await button("Edit Title").click();
+  await page.getByRole("textbox", { name: "Title" }).fill("not saved");
+  await screen.rerender(view(true));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledExactlyOnceWith(undefined));
+  const [draft] = await drafts(officeReaderPlaceKey(doc));
+  expect(shapeText(shape(read(draft!.parts, part), 2))).toBe("not saved");
+});
+
+it("keeps an open editor when editing is turned off but its draft cannot be stored", async () => {
+  const doc = { ...file, path: "Unstored.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  await expect.element(button("Edit Title")).toBeEnabled();
+  const transaction = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(() => {
+    throw new DOMException("Full", "QuotaExceededError");
+  });
+  try {
+    await button("Edit Title").click();
+    await page.getByRole("textbox", { name: "Title" }).fill("only here");
+    await screen.rerender(view(true));
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(
+        "Local recovery unavailable. Save to the project or download a copy before closing.",
+      );
+    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("textbox", { name: "Title" })).toHaveValue("only here");
+  } finally {
+    transaction.mockRestore();
+  }
+});
+
+it("leaves only with what was typed while its draft was being stored", async () => {
+  const doc = { ...file, path: "Late.pptx" };
+  const source = await example("before");
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={renderDeck}
+        writable
+        retire={retire}
+        onClose={onClose}
+      />
+    </div>
+  );
+  await using screen = await render(view(false), { router: false });
+  const title = page.getByRole("textbox", { name: "Title" });
+  await button("Edit Title").click();
+  await title.fill("first");
+  await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toHaveLength(1));
+  // The store of the draft waits, and everything after it fails.
+  const real = IDBDatabase.prototype.transaction;
+  const waiting = Promise.withResolvers<void>();
+  let stores = 0;
+  const transaction = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function (
+    this: IDBDatabase,
+    ...args: Parameters<typeof real>
+  ) {
+    if (args[1] !== "readwrite") return real.apply(this, args);
+    if (++stores > 1) throw new DOMException("Full", "QuotaExceededError");
+    const tx = real.apply(this, args);
+    let done: ((event: Event) => unknown) | null = null;
+    Object.defineProperty(tx, "oncomplete", {
+      set(next: typeof done) {
+        done = next;
+      },
+    });
+    tx.addEventListener("complete", (event) => void waiting.promise.then(() => done?.(event)));
+    return tx;
+  });
+  try {
+    await screen.rerender(view(true));
+    await vi.waitFor(() => expect(stores).toBe(1));
+    await title.fill("second");
+    waiting.resolve();
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent(
+        "Local recovery unavailable. Save to the project or download a copy before closing.",
+      );
+    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(title).toHaveValue("second");
+  } finally {
+    waiting.resolve();
+    transaction.mockRestore();
+  }
+});
+
+it("closes the choice of drafts when editing is turned off, and keeps them", async () => {
+  const doc = { ...file, path: "Choice.pptx" };
+  const key = officeReaderPlaceKey(doc);
+  const source = await example("before");
+  const revision = await officeRevision(new Uint8Array(source));
+  const parts = await openParts(source);
+  for (const id of ["one", "two"]) await drafts(key, { next: { id, revision, parts, index: 0 } });
+  const onClose = vi.fn();
+  const view = (retire: boolean) => (
+    <PowerPointEditor file={doc} source={source} writable retire={retire} onClose={onClose} />
+  );
+  await using screen = await render(view(false), { router: false });
+  await expect.element(button("Back to slides")).toBeVisible();
+  await screen.rerender(view(true));
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledExactlyOnceWith());
+  expect(await drafts(key)).toHaveLength(2);
+});
+
+it("reports what was done, refused and not saved, and nothing the deck says or is called", async () => {
+  const events: Array<{ name: string; properties: Record<string, unknown> }> = [];
+  const consent = () => (name: string, properties: Record<string, unknown>) =>
+    void events.push({ name, properties });
+  const secret = "SECRET-NAME";
+  const doc = { ...file, cwd: `/${secret}`, path: `${secret}.pptx` };
+  await using screen = await render(
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={await example(secret)}
+        renderDeck={renderDeck}
+        analyticsConsent={consent}
+        writable
+        onClose={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Edit Title").click();
+  await userEvent.keyboard(`{End} ${secret}`);
+  await userEvent.keyboard("{Escape}");
+  await button("Undo").click();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await expect.element(button("Edit Title")).toBeEnabled();
+  await button("More editing actions").click();
+  await page.getByRole("menuitem", { name: "Duplicate slide" }).click();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent(
+      "This slide has links, sections or objects that cannot safely be changed here.",
+    );
+  await button("Save").click();
+  await expect
+    .element(page.getByRole("status"))
+    .toHaveTextContent(
+      "Save unconfirmed. Your edits are here. Retry or download a copy from More.",
+    );
+  await button("Read").click();
+  await button("Discard").click();
+  await vi.waitFor(() => expect(events.map(({ name }) => name)).toContain("office.gave_up"));
+  await screen.unmount();
+  const received = events.map((event) => {
+    const { name, properties } = normalizeInheritedEvent(event.name, event.properties, {
+      appVersion: "0.6.50",
+      buildChannel: "stable",
+    })!;
+    return { name, ...properties };
+  });
+  expect(JSON.stringify([events, received])).not.toContain(secret);
+  expect(received.filter(({ name }) => name === "office.session.started")).toHaveLength(1);
+  const [summary, ...more] = received.filter(({ name }) => name === "office.session.ended");
+  expect(more).toEqual([]);
+  expect(summary).toMatchObject({
+    endedBy: "reader",
+    actions: ["type", "undo", "redo", "save"],
+    actionVia: ["keyboard", "toolbar", "keyboard", "toolbar"],
+    actionCounts: [1, 1, 1, 1],
+    editOk: 3,
+    editProblems: 1,
+    editRecovered: 0,
+    saveOk: 0,
+    saveProblems: 1,
+    typedKeys: secret.length + 1,
+  });
+  const problems = received.filter(({ name }) => name === "office.problem");
+  expect(problems).toMatchObject([
+    { step: "edit", result: "refused", action: "slide-duplicate", failureOwner: "scient" },
+    { step: "save", result: "failed", reason: "unconfirmed", failureOwner: "unknown" },
+  ]);
+  expect(received.at(-2)).toMatchObject({ name: "office.gave_up", how: "reader", step: "save" });
+});
+
+it("reports a first slide that cannot be drawn as an opening that failed, and then the one that worked", async () => {
+  let isBroken = true;
+  const failingOnce: typeof preview = async (...args) => {
+    const view = await renderDeck(...args);
+    const paint = () => {
+      const was = isBroken;
+      isBroken = false;
+      return was ? Promise.reject(new Error("No bitmap")) : Promise.resolve();
+    };
+    return { ...view, opened: { ...view.opened, paint } };
+  };
+  const events: Array<[string, unknown]> = [];
+  const send = (name: string, { outcome, step }: Record<string, unknown>) =>
+    void events.push([name, outcome ?? step]);
+  await using screen = await render(
+    <PowerPointEditor
+      file={{ ...file, path: "First.pptx" }}
+      source={await example("First")}
+      renderDeck={failingOnce}
+      analyticsConsent={() => send}
+      writable
+      onClose={() => {}}
+    />,
+    { router: false },
+  );
+  await button("Retry slide").click();
+  await expect.element(button("Edit Title")).toBeEnabled();
+  await screen.unmount();
+  await vi.waitFor(() =>
+    expect(events.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
+      ["office.opened", "failed"],
+      ["office.opened", "ready"],
+      ["office.session.ended", undefined],
+      ["office.session.started", undefined],
+    ]),
+  );
 });

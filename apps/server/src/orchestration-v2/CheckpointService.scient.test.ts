@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointRef,
   CheckpointScopeId,
+  CommandId,
   NodeId,
   ProviderThreadId,
   RunId,
@@ -23,7 +24,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 it.effect(
-  "a retried rewind puts a folder back as the user left it, not as an older attempt",
+  "a second rewind request preserves both new edits and the failed request’s recovery snapshot",
   () => {
     const targets = ["first", "second"].map((name) => ({
       scope: { id: CheckpointScopeId.make(`checkpoint-scope:retry:${name}`), cwd: `/repo/${name}` },
@@ -71,6 +72,15 @@ it.effect(
           Layer.mock(CheckpointStore.CheckpointStore)({
             hasCheckpointRef: (input) =>
               Effect.sync(() => refs.has(`${input.cwd} ${input.checkpointRef}`)),
+            listCheckpointRefs: ({ cwd, prefix }) =>
+              Effect.sync(() =>
+                [...refs.keys()]
+                  .filter((key) => key.startsWith(`${cwd} ${prefix}`))
+                  .map((key) => ({
+                    checkpointRef: CheckpointRef.make(key.slice(cwd.length + 1)),
+                    committedAtSeconds: 0,
+                  })),
+              ),
             captureCheckpoint: (input) =>
               Effect.sync(() => {
                 refs.set(`${input.cwd} ${input.checkpointRef}`, folders.get(input.cwd)!);
@@ -113,12 +123,14 @@ it.effect(
       [...refs].filter(([key]) => key.startsWith("/repo/first ") && !isTarget(key.split(" ")[1]!));
     return Effect.gen(function* () {
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      const rewind = checkpoints.restore({
-        targets,
-        scopes: targets.map((target) => target.scope),
-      });
+      const rewind = (id: string) =>
+        checkpoints.restore({
+          requestId: CommandId.make(id),
+          targets,
+          scopes: targets.map((target) => target.scope),
+        });
 
-      assert.strictEqual((yield* Effect.result(rewind))._tag, "Failure");
+      assert.strictEqual((yield* Effect.result(rewind("first")))._tag, "Failure");
       // The first folder was left rewound, with its snapshot kept.
       assert.strictEqual(folders.get("/repo/first"), "/repo/first target");
       assert.deepEqual(
@@ -130,7 +142,7 @@ it.effect(
       folders.set("/repo/first", "first edited");
       firstPutBackFails = false;
       firstRestored = yield* Deferred.make<void>();
-      assert.strictEqual((yield* Effect.result(rewind))._tag, "Failure");
+      assert.strictEqual((yield* Effect.result(rewind("second")))._tag, "Failure");
 
       assert.strictEqual(folders.get("/repo/first"), "first edited");
       assert.strictEqual(folders.get("/repo/second"), "second before");

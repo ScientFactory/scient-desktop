@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 import { createIndexedDbConnection } from "~/scient/storage/indexedDbConnection";
 import { randomUUID } from "~/lib/utils";
-import { officeRevision } from "../saveOfficeFile";
+import { officeRevision } from "../officeRevision";
 import type { Parts } from "./package";
 
 export type Draft = {

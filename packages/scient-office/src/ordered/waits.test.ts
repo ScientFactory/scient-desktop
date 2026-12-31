@@ -394,7 +394,7 @@ describe.each([false, true])("everything that can come between, with undo: %s", 
     ];
     for (const name of wanted) expect([name, did[name]! > SEEDS / 4]).toEqual([name, true]);
   });
-  it.each(seedRanges(SEEDS, 10))(
+  it.each(seedRanges(SEEDS, 3))(
     "loses nothing and decides nothing unseen from seed $first",
     async ({ first, end }) => {
       const faults: string[] = [];

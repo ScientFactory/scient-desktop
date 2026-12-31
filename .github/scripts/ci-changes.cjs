@@ -27,6 +27,7 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@t3tools/scripts"]],
   [/^native\/browser-secret\//, ["@t3tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@t3tools/desktop"]],
+  [/^native\/mac-modifier-pair\//, ["@t3tools/desktop"]],
   [/^native\/libghostty-vt\//, ["@t3tools/web", "@t3tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/t3-connect-troubleshooting\.md$/, ["t3"]],
@@ -103,6 +104,14 @@ const MOBILE_NATIVE =
 // The vendored terminal library, and what builds it or checks it.
 const GHOSTTY =
   /^native\/libghostty-vt\/|^packages\/terminal-ghostty\/src\/vendor\/|^apps\/mobile\/modules\/t3-terminal\/(Vendor|scripts|android\/src\/main\/jniLibs)\/|^apps\/web\/scripts\/(build-libghostty-wasm\.sh|ghostty-write-pty\.zig)$|^\.github\/scripts\/ghostty-binaries\.sh$/;
+// SCIENT-FORK:START — these run everything else, but the Ghostty job checks none of them out: it
+// builds from pinned sources with its own Zig and NDK.
+const NOT_GHOSTTY = [
+  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|scient-[a-z-]+-seams\.json|third-party-licenses\.config\.json|\.github\/scripts\/ci-changes\.[^/]+)$/,
+  /^native\/(mac-update-helper|windows-launcher)\//,
+  /^\.github\/workflows\/(desktop-update-qualification|release|windows-packaging)\.yml$/,
+];
+// SCIENT-FORK:END
 
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
@@ -318,7 +327,16 @@ function decide(files, packages, full, context = null) {
       // SCIENT-FORK:END
       rust: everything || rust,
       release_smoke: scriptsChanged,
-      ghostty: everything || files === null || files.some((file) => GHOSTTY.test(file)),
+      // SCIENT-FORK:START — files known not to be inputs of the Ghostty build do not start it.
+      ghostty:
+        full ||
+        files === null ||
+        files.some(
+          (file) =>
+            GHOSTTY.test(file) ||
+            (ownersOf(file, roots) === null && !NOT_GHOSTTY.some((pattern) => pattern.test(file))),
+        ),
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — main is the full backstop, including native static analysis.
       mobile_native: needsMobileNative(files, packages, full, context),
       // SCIENT-FORK:END

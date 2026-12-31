@@ -10,6 +10,22 @@ import {
 } from "./computeFacts.ts";
 import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
+  OFFICE_ACTIONS,
+  OFFICE_APPS,
+  OFFICE_CONTENTS,
+  OFFICE_ENDINGS,
+  OFFICE_GIVE_UPS,
+  OFFICE_OPEN_OUTCOMES,
+  OFFICE_REASONS,
+  OFFICE_RESULTS,
+  OFFICE_STEPS,
+  OFFICE_SURFACES,
+  OFFICE_SWITCHES,
+  OFFICE_SWITCH_CHANGES,
+  OFFICE_VIAS,
+  type OfficeReason,
+} from "./officeEvents.ts";
+import {
   ANALYTICS_CONTRACT_REVISION,
   EVENT_NAME_PATTERN,
   isAllowedAccountEmail,
@@ -128,6 +144,12 @@ export const ANALYTICS_EVENT_NAMES = [
   "credential.resumed",
   "credential.transfer",
   "credential.key",
+  "office.switch.observed",
+  "office.opened",
+  "office.session.started",
+  "office.session.ended",
+  "office.problem",
+  "office.gave_up",
 ] as const;
 
 /**
@@ -366,6 +388,46 @@ const SESSION_START_STEPS = [
   "connection",
   "handshake",
 ];
+/** Where an agent's Compute call failed when no session start step says it more exactly. */
+const COMPUTE_CALL_STEPS = [
+  "workspace",
+  "request",
+  "session",
+  "start",
+  "submit",
+  "execution",
+  "output",
+  "operation",
+];
+/** Why a session got no runtime, or the one it chose did not start; never the runtime's path. */
+const COMPUTE_RUNTIME_PROBLEMS = [
+  "none-found",
+  "store-alias",
+  "selected-missing",
+  "environment-broken",
+  "managed-unavailable",
+  "unsupported-version",
+  "missing-requirement",
+  "unusable",
+  "spawn-missing",
+  "spawn-denied",
+  "spawn-failed",
+  "probe-timeout",
+  "probe-exit",
+  "probe-output",
+  "kernel-install",
+  "host-install",
+  "start-timeout",
+  "start-exited",
+  "kernel-failed",
+  "ports-taken",
+  "bridge-mismatch",
+];
+const COMPUTE_RUNTIME_CHOICES = ["automatic", "explicit", "project"];
+const COMPUTE_SESSION_USES = ["reused", "started", "named", "fresh"];
+const COMPUTE_CALL_ENTRIES = ["console", "file", "cell", "run-file"];
+/** A run's own state, apart from whether the tool that ran it worked. */
+const COMPUTE_RUN_STATUSES = ["succeeded", "failed", "cancelled", "lost", "queued", "running"];
 /** The step of a thread's workspace preparation that failed (ThreadLaunchError operations). */
 const WORKSPACE_PREPARATION_STEPS = [
   "resolve-project",
@@ -468,8 +530,40 @@ function computeOperationProperties(input: Readonly<Record<string, unknown>>) {
       const version = analyticsRuntimeVersion(value);
       return version === undefined ? {} : { runtimeVersion: version };
     }),
+    ...computeStartProperties(input),
     ...listedPackage("packageName", "packageListed", analyticsRequirementName),
     ...listedPackage("missingPackage", "missingPackageListed", analyticsPackageName),
+  };
+}
+
+/** Why a runtime could not be used, how it was chosen and how many there were to choose from. */
+function computeStartProperties(input: Readonly<Record<string, unknown>>) {
+  return {
+    ...optionalClosed(input, "runtimeProblem", COMPUTE_RUNTIME_PROBLEMS),
+    ...optionalClosed(input, "runtimeChoice", COMPUTE_RUNTIME_CHOICES),
+    ...optionalProperties(input, { runtimesFound: "count" }),
+  };
+}
+
+/** An agent's Compute call: how far it got, the session and runtime it used, and its run. */
+function computeCallProperties(input: Readonly<Record<string, unknown>>) {
+  return {
+    ...computeStartProperties(input),
+    ...whenPresent(input, "language", (value) => ({
+      language: COMPUTE_LANGUAGES.has(value) ? (value as string) : "other",
+    })),
+    ...optionalClosed(input, "failureStep", [...SESSION_START_STEPS, ...COMPUTE_CALL_STEPS]),
+    ...optionalClosed(input, "sessionKind", COMPUTE_SESSION_KINDS),
+    ...optionalClosed(input, "sessionUse", COMPUTE_SESSION_USES),
+    ...optionalClosed(input, "entry", COMPUTE_CALL_ENTRIES),
+    ...optionalClosed(input, "runStatus", COMPUTE_RUN_STATUSES),
+    ...optionalClosed(input, "runtimeSource", [...COMPUTE_RUNTIME_SOURCES]),
+    ...optionalClosed(input, "runtimeOrigin", COMPUTE_RUNTIME_ORIGINS),
+    ...whenPresent(input, "runtimeVersion", (value) => {
+      const version = analyticsRuntimeVersion(value);
+      return version === undefined ? {} : { runtimeVersion: version };
+    }),
+    ...optionalProperties(input, { sessionRetried: "boolean", priorFailures: "count" }),
   };
 }
 
@@ -1611,6 +1705,166 @@ function optionalBucket(
 ): Record<string, string> {
   const value = bucket(property(input, key));
   return value === "unknown" ? {} : { [name]: value };
+}
+
+function officeSizeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 100 * 1024) return "under-100kb";
+  if (value < 1024 ** 2) return "100kb-1mb";
+  if (value < 5 * 1024 ** 2) return "1-5mb";
+  if (value < 20 * 1024 ** 2) return "5-20mb";
+  return "over-20mb";
+}
+
+const officeAction = (value: unknown): string =>
+  (OFFICE_ACTIONS as ReadonlyArray<unknown>).includes(value) ? (value as string) : "other";
+
+/** Which actions were used, how each was started and how often, item by item. */
+function officeActions(input: Readonly<Record<string, unknown>>) {
+  const [actions, vias, counts] = ["actions", "actionVia", "actionCounts"].map((key) =>
+    property(input, key),
+  );
+  if (
+    !Array.isArray(actions) ||
+    !Array.isArray(vias) ||
+    !Array.isArray(counts) ||
+    actions.length === 0 ||
+    vias.length !== actions.length ||
+    counts.length !== actions.length ||
+    !counts.every(isCount)
+  )
+    return {};
+  return {
+    actions: actions.slice(0, MAX_ARRAY_PROPERTY_ITEMS).map(officeAction),
+    actionVia: vias
+      .slice(0, MAX_ARRAY_PROPERTY_ITEMS)
+      .map((value) => closedCategory(value, OFFICE_VIAS)),
+    actionCounts: counts.slice(0, MAX_ARRAY_PROPERTY_ITEMS) as ReadonlyArray<number>,
+  };
+}
+
+const isOfficeReason = (value: unknown): value is OfficeReason =>
+  typeof value === "string" && Object.hasOwn(OFFICE_REASONS, value);
+
+/** The reason of a problem, and whose failure that reason is. */
+function officeReason(input: Readonly<Record<string, unknown>>) {
+  const value = property(input, "reason");
+  if (value === undefined) return {};
+  const reason = isOfficeReason(value) ? value : "other";
+  return { reason, failureOwner: OFFICE_REASONS[reason] };
+}
+
+/**
+ * The Word, PowerPoint and Excel editors. Every field is a closed name, a count, a time or a
+ * yes or no; anything else an editor passes is dropped here.
+ */
+function officeProperties(name: string, input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const app = closedCategory(property(input, "app"), OFFICE_APPS);
+  if (name === "office.switch.observed")
+    return {
+      app,
+      ...optionalProperties(input, { enabled: "boolean" }),
+      ...optionalClosed(input, "change", OFFICE_SWITCH_CHANGES),
+    };
+  const sessionRef = property(input, "sessionRef");
+  const contains = property(input, "contains");
+  const file = {
+    ...optionalBucket(input, "sizeBytes", "fileSize", officeSizeBucket),
+    ...optionalBucket(input, "itemCount", "items", countBucket),
+    // An empty list says that it was looked at and holds none of these.
+    ...(Array.isArray(contains)
+      ? {
+          contains: OFFICE_CONTENTS.filter((content) => contains.includes(content)),
+          ...optionalProperties(input, { containsPartial: "boolean" }),
+        }
+      : {}),
+  };
+  const common = {
+    app,
+    ...(typeof sessionRef === "string" && /^[0-9a-f]{16}$/u.test(sessionRef) ? { sessionRef } : {}),
+    ...optionalClosed(input, "route", ["local", "linked"]),
+    ...optionalProperties(input, {
+      clientOs: CLIENT_OPERATING_SYSTEMS,
+      clientDeviceType: CLIENT_DEVICE_TYPES,
+    }),
+  };
+  const problem = {
+    ...officeReason(input),
+    ...optionalClosed(input, "step", OFFICE_STEPS),
+    ...optionalClosed(input, "result", OFFICE_RESULTS),
+    ...whenPresent(input, "action", (value) => ({ action: officeAction(value) })),
+  };
+  switch (name) {
+    case "office.opened":
+      return {
+        ...common,
+        ...file,
+        ...officeReason(input),
+        ...optionalClosed(input, "surface", OFFICE_SURFACES),
+        ...optionalClosed(input, "outcome", OFFICE_OPEN_OUTCOMES),
+        ...optionalClosed(input, "switch", OFFICE_SWITCHES),
+        ...optionalProperties(input, {
+          readyMs: "count",
+          waitedMs: "count",
+          kept: "boolean",
+          limited: "boolean",
+          afterFailure: "boolean",
+        }),
+      };
+    case "office.session.started":
+      return { ...common, ...optionalProperties(input, { continued: "boolean" }) };
+    case "office.session.ended":
+      return {
+        ...common,
+        ...file,
+        ...officeActions(input),
+        ...optionalClosed(input, "endedBy", OFFICE_ENDINGS),
+        ...optionalProperties(input, {
+          visibleMs: "count",
+          activeMs: "count",
+          otherActions: "count",
+          editOk: "count",
+          editProblems: "count",
+          editRecovered: "count",
+          saveOk: "count",
+          saveProblems: "count",
+          saveRecovered: "count",
+          draftOk: "count",
+          draftProblems: "count",
+          draftRecovered: "count",
+          mergeOk: "count",
+          mergeProblems: "count",
+          mergeRecovered: "count",
+          copyOk: "count",
+          copyProblems: "count",
+          copyRecovered: "count",
+          drawOk: "count",
+          drawProblems: "count",
+          drawRecovered: "count",
+          saveP50Ms: "count",
+          saveMaxMs: "count",
+          typedKeys: "count",
+          typingP50Ms: "count",
+          typingP95Ms: "count",
+        }),
+      };
+    case "office.problem":
+      return {
+        ...common,
+        ...file,
+        ...problem,
+        ...optionalClosed(input, "surface", OFFICE_SURFACES),
+        ...optionalProperties(input, { shown: "boolean" }),
+      };
+    default:
+      return {
+        ...common,
+        ...problem,
+        ...optionalClosed(input, "how", OFFICE_GIVE_UPS),
+        ...optionalProperties(input, { afterMs: "count" }),
+      };
+  }
 }
 
 // Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host
@@ -3620,6 +3874,7 @@ function normalizeEvent(
         }),
         ...optionalClosed(input, "answer", TOOL_ANSWERS),
         ...optionalClosed(input, "accountKind", TOOL_ACCOUNT_KINDS),
+        ...computeCallProperties(input),
         // The skill a skill tool loaded or saved, and a saved skill's description, guarded.
         ...guardedNames(input, ["skillName"]),
         ...guardedNames(input, ["skillDescription"], MAX_DESCRIPTION_LENGTH),
@@ -4016,6 +4271,7 @@ function normalizeEvent(
             "other",
           ]),
           ...optionalClosed(input, "route", ["local", "linked", "unknown"]),
+          ...optionalClosed(input, "transcribedOn", ["local", "linked"]),
           ...optionalClosed(input, "backend", ["cpu", "accelerated", "unknown"]),
           ...optionalClosed(input, "modelSize", ["small", "medium", "large", "unknown"]),
           ...optionalClosed(input, "memoryTier", ["le8", "le16", "le32", "gt32"]),
@@ -4047,6 +4303,7 @@ function normalizeEvent(
             cold: "boolean",
             autoSend: "boolean",
             switched: "boolean",
+            switchedComputer: "boolean",
             recovered: "boolean",
             waiting: "boolean",
             active: "boolean",
@@ -4267,6 +4524,18 @@ function normalizeEvent(
         name === "credential.broke" ? "essential" : "product",
         name === "credential.inventory" ? "summary" : "core",
         credentialProperties(name, input),
+      );
+    case "office.switch.observed":
+    case "office.opened":
+    case "office.session.started":
+    case "office.session.ended":
+    case "office.problem":
+    case "office.gave_up":
+      return event(
+        name,
+        "product",
+        name === "office.session.started" || name === "office.switch.observed" ? "summary" : "core",
+        officeProperties(name, input),
       );
     case "setting.changed":
       return event(name, "product", "summary", {

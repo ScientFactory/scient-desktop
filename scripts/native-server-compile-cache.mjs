@@ -8,6 +8,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
 import * as NodeURL from "node:url";
 
 const CACHE_DIRECTORY = "server-compile-cache";
@@ -221,7 +222,13 @@ if (import.meta.main) {
       `[server-compile-cache] Generated ${receipt.platform}/${receipt.arch} server bytecode for ${String(Object.keys(receipt.modules).length)} modules (${receipt.runtime})`,
     );
   } else if (command === "check") {
-    checkServerCompileCache({ appDir, executable });
+    const root =
+      executable === "Scient.exe"
+        ? NodePath.dirname(
+            resolveWindowsActiveExecutable(NodePath.join(appDir, executable)).executable,
+          )
+        : appDir;
+    checkServerCompileCache({ appDir: root, executable });
   } else {
     throw new Error(`Unknown command ${String(command)}`);
   }

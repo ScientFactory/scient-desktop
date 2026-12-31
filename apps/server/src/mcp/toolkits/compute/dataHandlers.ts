@@ -1,7 +1,7 @@
 import type { DataViewMaterializeInput, DataViewSaveInput } from "@t3tools/contracts/scientData";
 import * as Effect from "effect/Effect";
 
-import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";
+import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
 
 export const profileScientData = Effect.fn("ScientDataTools.profile")(function* (input: {
   readonly path: string;
@@ -22,8 +22,8 @@ export const profileScientData = Effect.fn("ScientDataTools.profile")(function* 
     const names = new Set(input.columns);
     const columns = profile.columns.filter(({ column }) => names.has(column.name));
     if (columns.length < names.size)
-      return yield* toolError(
-        "compute-failed",
+      return yield* refused(
+        "compute_column_missing",
         "One or more requested columns are unavailable in the profile.",
       );
     return { ...profile, columns: columns.slice(0, 32), cappedColumns: columns.length > 32 };

@@ -383,10 +383,17 @@ NodeTest.test(
       NodeAssert.equal(needsWindowsPackaging([...testOnly, path]), true, path);
       NodeAssert.equal(needsLinuxPackaging([...testOnly, path]), true, path);
     }
-    const setup = [".github/actions/setup-ci-deps/action.yml"];
-    NodeAssert.equal(needsWindowsPackaging(setup), true);
-    NodeAssert.equal(needsLinuxPackaging(setup), true);
-    NodeAssert.equal(needsRemoteServerPackaging(setup), true);
+    for (const path of [
+      ".github/actions/setup-ci-deps/action.yml",
+      ".github/scripts/ci-gate-inputs.mjs",
+      "vite.config.ts",
+      "vite.package.config.ts",
+    ]) {
+      NodeAssert.equal(needsWindowsPackaging([path]), true, path);
+      NodeAssert.equal(windowsPackagingTier([path]), "full", path);
+      NodeAssert.equal(needsLinuxPackaging([path]), true, path);
+      NodeAssert.equal(needsRemoteServerPackaging([path]), true, path);
+    }
     // Test files that packaging jobs execute stay exact inputs.
     NodeAssert.equal(needsLinuxPackaging([".github/scripts/linux-packaging-probe.test.mjs"]), true);
     NodeAssert.equal(

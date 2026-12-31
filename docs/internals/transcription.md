@@ -218,7 +218,8 @@ for project-scoped clients.
 ## Dictation batch RPC
 
 Send `voice.dictate` a base64 24 kHz mono PCM16 WAV from the Scient recorder
-with up to 180 seconds of audio. Pass `selection` as one of these shapes.
+with up to 180 seconds of audio. The client splits a longer dictation at pauses
+([Scient dictation](./scient-voice.md#long-recordings)). Pass `selection` as one of these shapes.
 
 | `kind`    | Required field                                              |
 | --------- | ----------------------------------------------------------- |

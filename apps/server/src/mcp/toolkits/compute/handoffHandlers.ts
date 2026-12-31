@@ -6,7 +6,7 @@ import type { ComputeResultRevisionId } from "@t3tools/contracts/scientComputeRe
 import type { ResultHandoffVerifyInput } from "@t3tools/contracts/scientResultHandoff";
 import * as Effect from "effect/Effect";
 
-import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";
+import { agentScope, computeFailed, refused } from "./agentComputeScope.ts";
 import { projectFilePath } from "./agentProjectPath.ts";
 
 const workspaceFolder = Effect.fn("ScientResultHandoff.workspaceFolder")(function* (
@@ -33,7 +33,7 @@ const workspaceFolder = Effect.fn("ScientResultHandoff.workspaceFolder")(functio
       }
       return resolved;
     },
-    catch: () => toolError("compute-failed", "Choose an existing folder inside this project."),
+    catch: () => refused("compute_file_missing", "Choose an existing folder inside this project."),
   });
 });
 

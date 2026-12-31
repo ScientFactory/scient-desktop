@@ -562,6 +562,7 @@ describe("CheckoutBarrier consumers", () => {
           Layer.succeed(CheckoutBarrier, barrier),
           Layer.mock(CheckpointStore.CheckpointStore)({
             hasCheckpointRef: () => Effect.succeed(true),
+            listCheckpointRefs: () => Effect.succeed([]),
             saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: () => Effect.succeed(null),
             deleteCheckpointRefs: () => Effect.void,
@@ -654,8 +655,13 @@ describe("CheckoutBarrier consumers", () => {
           IdAllocator.layer,
           Layer.succeed(CheckoutBarrier, barrier),
           Layer.mock(CheckpointStore.CheckpointStore)({
-            hasCheckpointRef: (input) =>
-              Effect.succeed(isTarget(input.checkpointRef) || input.cwd === options.kept),
+            hasCheckpointRef: (input) => Effect.succeed(isTarget(input.checkpointRef)),
+            listCheckpointRefs: ({ cwd, prefix }) =>
+              Effect.succeed(
+                cwd === options.kept
+                  ? [{ checkpointRef: CheckpointRef.make(prefix), committedAtSeconds: 0 }]
+                  : [],
+              ),
             saveIndex: () => Effect.succeed(Effect.void),
             captureCheckpoint: (input) =>
               Effect.sync(() => {

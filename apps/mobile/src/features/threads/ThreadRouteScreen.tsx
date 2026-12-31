@@ -1719,7 +1719,6 @@ function ThreadRouteContent(
         pendingCreationMessage={selectedThreadCreation?.message ?? null}
         // SCIENT-FORK: see liveMcpStatus.
         hideMcpStartupNotices={liveMcpStatus !== null}
-        pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||
