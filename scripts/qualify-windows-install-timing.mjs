@@ -7,6 +7,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
 
 import * as Option from "effect/Option";
 
@@ -69,7 +70,9 @@ async function requireConsumed(target) {
   };
   delete env.ELECTRON_RUN_AS_NODE;
   const launchedAt = Date.now();
-  const app = NodeChildProcess.spawn(NodePath.join(target, "Scient.exe"), [], {
+  // Watch and terminate the Electron process, since the shortcut launcher exits immediately.
+  const active = resolveWindowsActiveExecutable(NodePath.join(target, "Scient.exe"));
+  const app = NodeChildProcess.spawn(active.executable, [], {
     cwd: target,
     env,
     stdio: "ignore",

@@ -556,7 +556,7 @@ const startup = Effect.gen(function* () {
     // Divert `.scic` opens during an active install into the session so they replay on target.
     const appContext = yield* Effect.context<never>();
     setConversationFileUpdateInterceptor((filePath) => {
-      if (!Effect.runSyncWith(appContext)(coord.hasActiveSession)) return false;
+      if (!Effect.runSyncWith(appContext)(coord.hasOutgoingSession)) return false;
       void Effect.runPromiseWith(appContext)(
         coord
           .recordActivation(

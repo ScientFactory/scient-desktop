@@ -29,6 +29,19 @@ it("builds the updater launcher even on a resource monitor cache hit", () => {
   expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
 });
 
+it("checks the upgraded Electron version and release hash separately from the launcher", () => {
+  const upgrade = installer.find(
+    (step) => step.name === "Install 0.6.21 and upgrade to the candidate",
+  )!.run!;
+  expect(upgrade).toContain("$installDir/current.json");
+  expect(upgrade).toContain('releases/app-$active/Scient.exe").VersionInfo.ProductVersion');
+  const releaseCommands = JSON.stringify(release);
+  expect(releaseCommands).toContain("releases/app-$active/Scient.exe");
+  expect(releaseCommands).toContain(
+    "verify/win-unpacked/resources/windows-launcher/scient-win-launcher.exe",
+  );
+});
+
 it("sets archive compression only for the PR slim installer command", () => {
   const level = "ELECTRON_BUILDER_COMPRESSION_LEVEL";
   const slim = installer.find(

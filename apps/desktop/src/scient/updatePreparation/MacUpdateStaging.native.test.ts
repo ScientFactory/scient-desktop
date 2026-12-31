@@ -268,9 +268,12 @@ describe.runIf(HostProcess.Platform.defaultValue() === "darwin")(
         await NodeFSP.writeFile(
           markerSrc,
           `#include <stdio.h>
+#include <unistd.h>
 int main(void) {
   FILE *f = fopen("${markerPath.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}", "w");
   if (f) { fputs("relaunched-old-0.6.24", f); fclose(f); }
+  // Keep the test bundle alive until LaunchServices has acknowledged the launch.
+  usleep(600000);
   return 0;
 }
 `,
@@ -387,6 +390,43 @@ int main(void) {
           expect((await NodeFSP.stat(markerPath)).isFile()).toBe(true);
         } finally {
           await watcher.return?.();
+        }
+
+        // A user reopening during a quit-only Squirrel install should launch the exact
+        // updated bundle once. The synthetic executable writes a marker and exits.
+        await NodeFSP.rm(markerPath, { force: true });
+        const { helperPid: _helperPid, ...fallback } = failedSession!;
+        writeUpdateInstallSessionSync(sPath, {
+          ...fallback,
+          attemptId: "fallback-reopen",
+          stage: "installing",
+          installMode: "quit",
+          fromVersion: "0.6.23",
+          targetVersion: "0.6.24",
+          installerWillRelaunch: false,
+          explicitReopenRequested: true,
+        });
+        const observer = NodeChildProcess.spawn(
+          helperPath,
+          ["progress", "--session", sPath, "--fallback-app", currentApp, "--no-ui"],
+          { stdio: "ignore", timeout: 10000 },
+        );
+        const exit = new Promise<number | null>((resolve, reject) => {
+          observer.once("error", reject);
+          observer.once("exit", resolve);
+        });
+        try {
+          await expect
+            .poll(async () => NodeFSP.readFile(markerPath, "utf8").catch(() => ""), {
+              timeout: 7000,
+            })
+            .toBe("relaunched-old-0.6.24");
+          const launching = readUpdateInstallSessionSync(sPath)!;
+          expect(launching.stage, launching.errorMessage).toBe("launching");
+          writeUpdateInstallSessionSync(sPath, { ...launching, newAppPid: process.pid });
+          expect(await exit).toBe(0);
+        } finally {
+          if (observer.exitCode === null) observer.kill();
         }
 
         // Verify `progress` subcommand exits cleanly once session reaches usable or is removed.

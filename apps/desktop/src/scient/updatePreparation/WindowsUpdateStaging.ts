@@ -650,6 +650,7 @@ export function spawnWindowsFastActivator(input: {
  */
 export function spawnWindowsFallbackProgress(input: {
   readonly launcherSourcePath: string;
+  readonly execPath: string;
   readonly installDir: string | null;
   readonly sessionPath: string;
   readonly logDir?: string;
@@ -665,7 +666,8 @@ export function spawnWindowsFallbackProgress(input: {
     NodeFS.copyFileSync(input.launcherSourcePath, tempExe);
     const args = [
       `--scient-show-progress=${input.sessionPath}`,
-      ...(input.installDir ? [`--install-dir=${input.installDir}`] : []),
+      // A flat install migrates into the directory containing the old executable.
+      `--install-dir=${input.installDir ?? NodePath.win32.dirname(input.execPath)}`,
       ...(input.logDir ? [`--log-dir=${input.logDir}`] : []),
     ];
     const child = NodeChildProcess.spawn(tempExe, args, {

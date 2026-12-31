@@ -108,6 +108,20 @@ describe("updateCoordination session state machine", () => {
     expect(newLaunch.kind).toBe("active-new-version");
   });
 
+  it("expires a dead fallback installer even when progress is still visible", () => {
+    const { helperPid: _omitted, ...base } = makeSession();
+    const session = { ...base, progressHelperPid: 6262 };
+    expect(
+      evaluateSessionLiveness({
+        session,
+        runningVersion: session.fromVersion,
+        now: session.startedAt + 240_000,
+        currentPid: 9999,
+        isPidAlive: (pid) => pid === session.progressHelperPid,
+      }),
+    ).toMatchObject({ kind: "stale", reason: "installer-grace-elapsed" });
+  });
+
   it("handles stale attempts safely without deadlocking startup", () => {
     const base = makeSession();
     // 1) Owner crashed before handoff

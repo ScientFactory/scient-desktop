@@ -85,21 +85,14 @@ export const reportReady = DesktopIpc.makeIpcMethod({
         restartConfirmedAt: Option.isSome(timing) ? yield* timing.value.confirmedAt : undefined,
       });
     }
-    // SCIENT-FORK:START — strictly gate update session completion and backup pruning by genuine
-    // target readiness. Never clear an outgoing old-version session, a mismatched attempt, or an
-    // active background stage on unrelated/late/multi-window acknowledgements.
-    const interactionHealthy =
-      interaction === undefined ||
-      (interaction.projectControlsVisible &&
-        interaction.composerUsable &&
-        interaction.windowUnlocked);
+    // SCIENT-FORK:START — interaction is telemetry. Empty workspaces and disabled composers
+    // are valid destinations, and the restart token has already been consumed.
     const coordinator = yield* Effect.serviceOption(
       DesktopUpdateCoordinator.DesktopUpdateCoordinator,
     );
     let completedSession = false;
     if (
       Option.isSome(coordinator) &&
-      interactionHealthy &&
       (restartCompleted || (attemptId === undefined && launchId === undefined))
     ) {
       completedSession = yield* coordinator.value.completeWorkspaceUsable(
@@ -111,7 +104,6 @@ export const reportReady = DesktopIpc.makeIpcMethod({
     );
     if (
       Option.isSome(backgroundPrep) &&
-      interactionHealthy &&
       (restartCompleted || completedSession || (attemptId === undefined && projectRestored))
     ) {
       yield* Effect.forkDetach(backgroundPrep.value.confirmRunningVersionHealthy);

@@ -40,6 +40,11 @@ pub struct MigrationGuard {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSnapshot {
+    pub attempt_id: String,
+    pub owner_pid: u32,
+    pub progress_helper_pid: Option<u32>,
+    pub helper_pid: Option<u32>,
+    pub installer_will_relaunch: bool,
     pub stage: String,
     pub target_version: String,
     pub reopen_after_install: bool,
@@ -563,6 +568,11 @@ pub fn read_migration_guard(state_dir: &Path) -> Option<MigrationGuard> {
 pub fn read_session_snapshot(session_path: &Path) -> Option<SessionSnapshot> {
     let raw = fs::read_to_string(session_path).ok()?;
     Some(SessionSnapshot {
+        attempt_id: extract_json_string(&raw, "attemptId").unwrap_or_default(),
+        owner_pid: extract_json_u64(&raw, "ownerPid").unwrap_or(0) as u32,
+        progress_helper_pid: extract_json_u64(&raw, "progressHelperPid").map(|v| v as u32),
+        helper_pid: extract_json_u64(&raw, "helperPid").map(|v| v as u32),
+        installer_will_relaunch: extract_json_bool(&raw, "installerWillRelaunch").unwrap_or(false),
         stage: extract_json_string(&raw, "stage").unwrap_or_else(|| "installing".to_string()),
         target_version: extract_json_string(&raw, "targetVersion").unwrap_or_default(),
         reopen_after_install: extract_json_bool(&raw, "reopenAfterInstall").unwrap_or(true),
@@ -655,23 +665,117 @@ fn replace_or_insert_json_field(json: &str, key: &str, replacement: &str) -> Str
     }
 }
 
+// Share Electron's exclusive .lock across the read and replacement, including a
+// fallback observer claiming a late reopen. Never write an unlocked stale snapshot.
+struct SessionLock(PathBuf);
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn lock_session(path: &Path) -> Option<SessionLock> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let lock = PathBuf::from(name);
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_millis(350) {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => return Some(SessionLock(lock)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::metadata(&lock)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_secs(5))
+                {
+                    let _ = fs::remove_file(&lock);
+                }
+                thread::sleep(Duration::from_millis(12));
+            }
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+fn patch_stage_locked(
+    session_path: &Path,
+    stage: &str,
+    now: u64,
+    error_message: Option<&str>,
+) -> bool {
+    let Ok(raw) = fs::read_to_string(session_path) else {
+        return false;
+    };
+    let next = patch_json_session(&raw, stage, now, error_message);
+    let tmp = session_path.with_extension(format!("{}.tmp", std::process::id()));
+    if fs::write(&tmp, next).is_ok() {
+        for _ in 0..4 {
+            if fs::rename(&tmp, session_path).is_ok() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(12));
+        }
+        let _ = fs::remove_file(&tmp);
+    }
+    false
+}
+
 pub fn update_session_stage_atomic(
     session_path: &Path,
     stage: &str,
     now: u64,
     error_message: Option<&str>,
 ) {
-    let Ok(raw) = fs::read_to_string(session_path) else {
+    let Some(_lock) = lock_session(session_path) else {
         return;
     };
-    let next = patch_json_session(&raw, stage, now, error_message);
-    let tmp = session_path.with_extension(format!("{}.tmp", std::process::id()));
-    if fs::write(&tmp, &next).is_ok() {
-        if fs::rename(&tmp, session_path).is_err() {
-            let _ = fs::copy(&tmp, session_path);
-            let _ = fs::remove_file(&tmp);
-        }
+    patch_stage_locked(session_path, stage, now, error_message);
+}
+
+pub fn finish_silent_install(path: &Path) -> bool {
+    let Some(_lock) = lock_session(path) else {
+        return false;
+    };
+    if read_session_snapshot(path)
+        .is_some_and(|s| s.reopen_after_install || s.explicit_reopen_requested)
+    {
+        return false;
     }
+    fs::remove_file(path).is_ok()
+}
+
+/// NSIS writes the pointer after copying the complete payload. Never use the
+/// previous-release recovery path for an explicit reopen during installation.
+pub fn installed_target(root: &Path, target: &str) -> Option<PathBuf> {
+    let pointer = parse_pointer(&fs::read_to_string(root.join(CURRENT_POINTER_FILE)).ok()?)?;
+    if pointer.active_version != target || root.join("Scient.exe.launcher.tmp").exists() {
+        return None;
+    }
+    let dir = release_dir_for(root, target)?;
+    let exe = dir.join("Scient.exe");
+    (exe.is_file() && dir.join("resources/app.asar").is_file()).then_some(exe)
+}
+
+pub fn claim_fallback_reopen(path: &Path, attempt: &str) -> bool {
+    let Some(_lock) = lock_session(path) else {
+        return false;
+    };
+    let Some(s) = read_session_snapshot(path) else {
+        return false;
+    };
+    s.attempt_id == attempt
+        && s.stage == "installing"
+        && s.explicit_reopen_requested
+        && !s.installer_will_relaunch
+        && s.new_app_pid.is_none()
+        && s.helper_pid.is_none()
+        && patch_stage_locked(path, "launching", now_ms(), None)
 }
 
 #[cfg(test)]
@@ -837,6 +941,53 @@ mod tests {
         assert!(activate_staged_release(&dir, "0.6.99", 100).is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fallback_reopen_requires_the_installed_target_and_a_single_claim() {
+        let root = temp_dir("late-reopen");
+        let path = root.join("session.json");
+        seed_release(&root, "1.1.0", true);
+        assert!(installed_target(&root, "1.1.0").is_none());
+        fs::write(
+            root.join(CURRENT_POINTER_FILE),
+            r#"{"schemaVersion":1,"activeVersion":"1.1.0"}"#,
+        )
+        .unwrap();
+        assert!(installed_target(&root, "1.0.0").is_none());
+        assert!(installed_target(&root, "1.1.0").is_some());
+        let raw = r#"{"attemptId":"a","stage":"installing","explicitReopenRequested":true,"installerWillRelaunch":true}"#;
+        fs::write(&path, raw).unwrap();
+        assert!(!claim_fallback_reopen(&path, "a"));
+        fs::write(&path, raw.replace("true}", "false}")).unwrap();
+        assert!(!finish_silent_install(&path));
+        assert!(!claim_fallback_reopen(&path, "other"));
+        assert!(claim_fallback_reopen(&path, "a"));
+        assert!(!claim_fallback_reopen(&path, "a"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn session_stage_waits_for_an_activation_writer() {
+        let root = temp_dir("session-lock");
+        let path = root.join("session.json");
+        fs::write(&path, r#"{"stage":"installing"}"#).unwrap();
+        let lock = lock_session(&path).unwrap();
+        let writer = path.clone();
+        let handle =
+            thread::spawn(move || update_session_stage_atomic(&writer, "launching", 500, None));
+        thread::sleep(Duration::from_millis(50));
+        fs::write(
+            &path,
+            r#"{"stage":"installing","explicitReopenRequested":true}"#,
+        )
+        .unwrap();
+        drop(lock);
+        handle.join().unwrap();
+        let s = read_session_snapshot(&path).unwrap();
+        assert_eq!(s.stage, "launching");
+        assert!(s.explicit_reopen_requested);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

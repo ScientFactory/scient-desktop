@@ -11,6 +11,9 @@ import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
+import { resolveWindowsActiveExecutable } from "./scient/windowsActiveExecutable.mjs";
+export { resolveWindowsActiveExecutable };
+
 const TIMEOUT = 300_000;
 // One external command or shutdown step; a hang fails at that step, not at the job's timeout.
 const STEP_TIMEOUT = 60_000;
@@ -587,35 +590,6 @@ function installSource(source, directory, platform) {
 export function matchesWindowsProductVersion(installed, version) {
   const productVersion = installed.split("+")[0];
   return productVersion === version || productVersion === `${version}.0`;
-}
-
-/**
- * Resolves the active Electron executable under Windows versioned layout
- * (`$INSTDIR\current.json` -> `$INSTDIR\releases\app-<activeVersion>\Scient.exe`),
- * falling back cleanly to the top-level flat executable.
- */
-export function resolveWindowsActiveExecutable(executable) {
-  const installDir = NodePath.dirname(executable);
-  const pointerPath = NodePath.join(installDir, "current.json");
-  try {
-    if (NodeFS.existsSync(pointerPath)) {
-      const ptr = JSON.parse(NodeFS.readFileSync(pointerPath, "utf8"));
-      if (typeof ptr?.activeVersion === "string" && ptr.activeVersion.length > 0) {
-        const versioned = NodePath.join(
-          installDir,
-          "releases",
-          `app-${ptr.activeVersion}`,
-          NodePath.basename(executable),
-        );
-        if (NodeFS.existsSync(versioned)) {
-          return { executable: versioned, versioned: true, activeVersion: ptr.activeVersion };
-        }
-      }
-    }
-  } catch {
-    // Fall back to top-level executable.
-  }
-  return { executable, versioned: false, activeVersion: null };
 }
 
 export function isOwnedWindowsExecutablePath(candidatePath, topLevelExecutable) {

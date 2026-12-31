@@ -428,7 +428,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           const coordinator = yield* Effect.serviceOption(
             DesktopUpdateCoordinator.DesktopUpdateCoordinator,
           );
-          if (Option.isSome(coordinator) && (yield* coordinator.value.hasActiveSession)) {
+          if (Option.isSome(coordinator) && (yield* coordinator.value.hasOutgoingSession)) {
             yield* coordinator.value.recordActivation(
               { kind: "activate", source: "dock" },
               { revealProgress: true },

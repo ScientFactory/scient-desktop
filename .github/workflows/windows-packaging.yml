@@ -494,7 +494,9 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer failed for 0.6.22 with exit $($process.ExitCode)" }
           $exe = Join-Path $installDir 'Scient.exe'
           if (!(Test-Path $exe)) { throw 'Installed executable missing' }
-          $installedVersion = (Get-Item $exe).VersionInfo.ProductVersion
+          $active = (Get-Content -Raw -LiteralPath "$installDir/current.json" | ConvertFrom-Json).activeVersion
+          if ($active -ne '0.6.22') { throw "Unexpected active release $active" }
+          $installedVersion = (Get-Item -LiteralPath "$installDir/releases/app-$active/Scient.exe").VersionInfo.ProductVersion
           Write-Host "Installed Windows product version: $installedVersion"
           if ($installedVersion -ne '0.6.22.0') { throw "Installed version $installedVersion is not 0.6.22.0" }
           foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {

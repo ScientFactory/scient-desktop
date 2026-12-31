@@ -113,7 +113,7 @@ export function ensureDetachedNativeProgress(input: {
   readonly session: UpdateInstallSession;
 }): number | undefined {
   if (!input.isPackaged) return undefined;
-  if (input.session.helperPid !== undefined && isProcessAlive(input.session.helperPid)) {
+  if (isProcessAlive(input.session.helperPid) || isProcessAlive(input.session.progressHelperPid)) {
     return undefined;
   }
   let pid: number | undefined;
@@ -135,17 +135,18 @@ export function ensureDetachedNativeProgress(input: {
     pid = spawnWindowsFallbackProgress({
       launcherSourcePath: bundledLauncher,
       installDir,
+      execPath: input.execPath,
       sessionPath: input.sessionPath,
       logDir: input.logDir,
     });
   }
   if (pid !== undefined) {
-    // oxlint-disable-next-line effecttsgo/global-date -- synchronous helper handoff
-    const nowMs = Date.now();
+    // An activation is not an installer heartbeat. Keep the original grace deadline.
+    const progressHelperPid = pid;
     mutateUpdateInstallSessionSync(input.sessionPath, (current) =>
-      current === null
-        ? null
-        : transitionSessionStage(current, current.stage, nowMs, { helperPid: pid }),
+      current?.attemptId === input.session.attemptId && !isProcessAlive(current.progressHelperPid)
+        ? { ...current, progressHelperPid }
+        : current,
     );
   }
   return pid;
@@ -217,8 +218,8 @@ export class DesktopUpdateCoordinator extends Context.Service<
     readonly quietRelaunchMode: Effect.Effect<QuietRelaunchWindowMode | null>;
     /** Reveals the independent progress window if an install is active. */
     readonly revealProgressIfActive: Effect.Effect<boolean>;
-    /** True when this process currently owns or adopted an active update install session. */
-    readonly hasActiveSession: Effect.Effect<boolean>;
+    /** Only the outgoing version intercepts user input. The target handles opens normally. */
+    readonly hasOutgoingSession: Effect.Effect<boolean>;
     /** Registers sleep/wake TTL extension handlers. */
     readonly registerPowerListeners: Effect.Effect<void, never, Scope.Scope>;
   }
@@ -253,6 +254,18 @@ const make = Effect.gen(function* () {
   const cancelReplayRef = yield* Ref.make<
     ((activations: ReadonlyArray<PendingUpdateActivation>) => Effect.Effect<void>) | null
   >(null);
+
+  const replayOrQueue = Effect.fn("desktop.updateCoordinator.replayOrQueue")(function* (
+    drained: ReadonlyArray<PendingUpdateActivation>,
+  ) {
+    if (drained.length === 0) return;
+    const replay = yield* Ref.get(cancelReplayRef);
+    if (replay !== null) {
+      yield* replay(drained).pipe(Effect.ignore);
+    } else {
+      yield* Ref.update(pendingToDrainRef, (existing) => [...existing, ...drained]);
+    }
+  });
 
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
@@ -410,6 +423,57 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  const finishAdoption = Effect.fn("DesktopUpdateCoordinator.completeWorkspaceUsable")(
+    function* (input?: {
+      attemptId?: string | undefined;
+      windowless?: boolean | undefined;
+      timedOut?: boolean;
+    }) {
+      const adopted = Option.getOrNull(yield* Ref.get(adoptedSessionRef));
+      if (adopted === null) {
+        // Never clear an outgoing old-version install session or unrelated session on disk.
+        return false;
+      }
+      if (adopted.targetVersion !== environment.appVersion) {
+        return false;
+      }
+      if (input?.attemptId !== undefined && adopted.attemptId !== input.attemptId) {
+        return false;
+      }
+      const alreadyCompleted = yield* Ref.getAndSet(completedOnceRef, true);
+      if (alreadyCompleted) return false;
+
+      let drained: ReadonlyArray<PendingUpdateActivation> = [];
+      mutateUpdateInstallSessionSync(path, (disk) => {
+        if (disk === null) return null;
+        // Only remove the exact adopted target session; preserve any newer outgoing session.
+        if (disk.attemptId === adopted.attemptId && disk.targetVersion === environment.appVersion) {
+          drained = disk.pendingActivations;
+          return null;
+        }
+        return disk;
+      });
+      yield* Ref.set(adoptedSessionRef, Option.none());
+      yield* Ref.update(currentSessionRef, (cur) =>
+        Option.isSome(cur) && cur.value.attemptId === adopted.attemptId ? Option.none() : cur,
+      );
+      yield* closeProgressWindow;
+      yield* replayOrQueue(drained);
+      if (input?.timedOut) {
+        yield* logWarning("dismissed update progress without a workspace readiness report", {
+          attemptId: adopted.attemptId,
+        });
+        return false;
+      }
+      yield* logInfo("update install session completed at usable workspace", {
+        attemptId: adopted.attemptId,
+        targetVersion: adopted.targetVersion,
+        windowless: input?.windowless === true,
+      });
+      return true;
+    },
+  );
+
   return DesktopUpdateCoordinator.of({
     sessionPath: path,
     ackConfirmedVisible: Ref.get(ackConfirmedVisibleRef),
@@ -462,19 +526,21 @@ const make = Effect.gen(function* () {
     failSession: Effect.fn("DesktopUpdateCoordinator.failSession")(function* (errorMessage) {
       const now = yield* Clock.currentTimeMillis;
       const fallback = Option.getOrNull(yield* Ref.get(currentSessionRef));
+      let drained: ReadonlyArray<PendingUpdateActivation> = [];
       const failed = mutateUpdateInstallSessionSync(path, (disk) => {
         const base = disk ?? fallback;
         if (base === null) return null;
         const next = transitionSessionStage(base, "failed", now, { errorMessage });
-        return next.visibleProgress ? next : null;
+        drained = next.pendingActivations;
+        return next.visibleProgress ? { ...next, pendingActivations: [] } : null;
       });
       if (failed !== null && failed.visibleProgress) {
         yield* syncUi(failed);
       } else {
-        removeUpdateInstallSessionSync(path);
         yield* Ref.set(currentSessionRef, Option.none());
         yield* closeProgressWindow;
       }
+      yield* replayOrQueue(drained);
     }),
     cancelSession: Effect.gen(function* () {
       const ownedAttempt = Option.getOrNull(yield* Ref.get(currentSessionRef))?.attemptId;
@@ -492,60 +558,14 @@ const make = Effect.gen(function* () {
       yield* Ref.set(quietModeRef, null);
       yield* Ref.set(ackConfirmedVisibleRef, false);
       yield* closeProgressWindow;
-      if (drained.length > 0) {
-        const replay = yield* Ref.get(cancelReplayRef);
-        if (replay !== null) {
-          yield* replay(drained).pipe(Effect.ignore);
-        } else {
-          yield* Ref.update(pendingToDrainRef, (existing) => [...existing, ...drained]);
-        }
-      }
+      yield* replayOrQueue(drained);
     }),
     registerCancelReplay: Effect.fn("DesktopUpdateCoordinator.registerCancelReplay")(
       function* (replay) {
         yield* Ref.set(cancelReplayRef, replay);
       },
     ),
-    completeWorkspaceUsable: Effect.fn("DesktopUpdateCoordinator.completeWorkspaceUsable")(
-      function* (input) {
-        const adopted = Option.getOrNull(yield* Ref.get(adoptedSessionRef));
-        if (adopted === null) {
-          // Never clear an outgoing old-version install session or unrelated session on disk.
-          return false;
-        }
-        if (adopted.targetVersion !== environment.appVersion) {
-          return false;
-        }
-        if (input?.attemptId !== undefined && adopted.attemptId !== input.attemptId) {
-          return false;
-        }
-        const alreadyCompleted = yield* Ref.getAndSet(completedOnceRef, true);
-        if (alreadyCompleted) return false;
-
-        mutateUpdateInstallSessionSync(path, (disk) => {
-          if (disk === null) return null;
-          // Only remove the exact adopted target session; preserve any newer outgoing session.
-          if (
-            disk.attemptId === adopted.attemptId &&
-            disk.targetVersion === environment.appVersion
-          ) {
-            return null;
-          }
-          return disk;
-        });
-        yield* Ref.set(adoptedSessionRef, Option.none());
-        yield* Ref.update(currentSessionRef, (cur) =>
-          Option.isSome(cur) && cur.value.attemptId === adopted.attemptId ? Option.none() : cur,
-        );
-        yield* closeProgressWindow;
-        yield* logInfo("update install session completed at usable workspace", {
-          attemptId: adopted.attemptId,
-          targetVersion: adopted.targetVersion,
-          windowless: input?.windowless === true,
-        });
-        return true;
-      },
-    ),
+    completeWorkspaceUsable: finishAdoption,
     recordActivation: Effect.fn("DesktopUpdateCoordinator.recordActivation")(
       function* (activation, options) {
         const now = yield* Clock.currentTimeMillis;
@@ -591,9 +611,14 @@ const make = Effect.gen(function* () {
             targetVersion: decision.session.targetVersion,
             runningVersion: environment.appVersion,
           });
-          mutateUpdateInstallSessionSync(path, (current) =>
-            current?.attemptId === decision.session.attemptId ? null : current,
-          );
+          let recovered: ReadonlyArray<PendingUpdateActivation> = [];
+          mutateUpdateInstallSessionSync(path, (current) => {
+            if (current?.attemptId !== decision.session.attemptId) return current;
+            recovered = current.pendingActivations;
+            return null;
+          });
+          // Startup drains these once the file and URL handlers are ready.
+          yield* Ref.set(pendingToDrainRef, recovered);
           return { action: "continue" as const, adoptedSession: null };
         }
 
@@ -672,6 +697,12 @@ const make = Effect.gen(function* () {
             : null,
         );
         yield* syncUi(effectiveAdopted);
+        // A remote workspace may never send local readiness. Release only this attempt's
+        // progress UI on timeout, without confirming health or pruning the previous version.
+        yield* Effect.sleep("2 minutes").pipe(
+          Effect.andThen(finishAdoption({ attemptId: effectiveAdopted.attemptId, timedOut: true })),
+          Effect.forkScoped,
+        );
         yield* logInfo("updated version adopted active install session", {
           attemptId: effectiveAdopted.attemptId,
           targetVersion: effectiveAdopted.targetVersion,
@@ -689,10 +720,11 @@ const make = Effect.gen(function* () {
       yield* showProgressWindow(current);
       return true;
     }),
-    hasActiveSession: Ref.get(currentSessionRef).pipe(
+    hasOutgoingSession: Ref.get(currentSessionRef).pipe(
       Effect.map(
         (session) =>
           Option.isSome(session) &&
+          session.value.targetVersion !== environment.appVersion &&
           session.value.stage !== "usable" &&
           session.value.stage !== "failed",
       ),

@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DesktopClerk from "../../app/DesktopClerk.ts";
+import * as DesktopConfig from "../../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopPreReadyPlatform from "../../app/DesktopPreReadyPlatform.ts";
@@ -309,6 +310,8 @@ describe("assembled updater integration regressions", () => {
             readThrottleDecision: () =>
               Effect.sync(() => {
                 throttleChecks += 1;
+                if (throttleChecks > 7)
+                  return { allowed: true as const, priority: "background" as const };
                 if (throttleChecks >= 7) {
                   Deferred.doneUnsafe(seventhCheck, Exit.void);
                 }
@@ -316,7 +319,7 @@ describe("assembled updater integration regressions", () => {
               }),
             stageMac: async () => {
               stageCalls += 1;
-              return { ok: false, error: "must not be called while throttled" };
+              return { ok: false, error: "synthetic retry" };
             },
           });
           yield* prep.start;
@@ -331,6 +334,9 @@ describe("assembled updater integration regressions", () => {
           const metrics = yield* prep.lastMetrics;
           assert.equal(metrics?.succeeded, false);
           assert.equal(metrics?.throttledReasons.length, 7);
+          yield* TestClock.adjust("10 minutes");
+          assert.equal(stageCalls, 1);
+          assert.equal(throttleChecks, 8);
           assert.equal((yield* updates.getState).preparedForRestart, undefined);
         }),
       ).pipe(
@@ -454,7 +460,11 @@ describe("assembled updater integration regressions", () => {
         isPackaged: true,
         resourcesPath: tmpDir,
         runningUnderArm64Translation: false,
-      }).pipe(Layer.provideMerge(NodeServices.layer));
+      }).pipe(
+        Layer.provideMerge(
+          Layer.merge(NodeServices.layer, DesktopConfig.layerTest({ SCIENT_NEXT_HOME: tmpDir })),
+        ),
+      );
 
       const clerkDeps = Layer.mergeAll(
         TestClock.layer(),
@@ -490,6 +500,7 @@ describe("assembled updater integration regressions", () => {
         yield* TestClock.setTime(FIXED_EPOCH_MS);
         const now = yield* Clock.currentTimeMillis;
         const env = yield* DesktopEnvironment.DesktopEnvironment;
+        assert.equal(env.baseDir, tmpDir);
         const sPath = sessionFilePath(env.baseDir);
         writeUpdateInstallSessionSync(sPath, {
           schemaVersion: 1,
@@ -585,7 +596,11 @@ describe("assembled updater integration regressions", () => {
           isPackaged: false,
           resourcesPath: tmpDir,
           runningUnderArm64Translation: false,
-        }).pipe(Layer.provideMerge(NodeServices.layer));
+        }).pipe(
+          Layer.provideMerge(
+            Layer.merge(NodeServices.layer, DesktopConfig.layerTest({ SCIENT_NEXT_HOME: tmpDir })),
+          ),
+        );
         return Layer.mergeAll(
           envLayer,
           layerElectronApp({
@@ -619,6 +634,7 @@ describe("assembled updater integration regressions", () => {
         const resolvedEnv = yield* Effect.scoped(
           DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(makeCoordEnv("1.0.0"))),
         );
+        assert.equal(resolvedEnv.baseDir, tmpDir);
         const sPath = sessionFilePath(resolvedEnv.baseDir);
 
         // 1) Owner process itself (currentPid === ownerPid) MUST be classified as active-old-version,
@@ -746,7 +762,16 @@ describe("assembled updater integration regressions", () => {
 
             // Matching target reportReady completes ONCE, closes progress window, and clears disk session.
             const rightAck = yield* reportReady.handler(
-              { attemptId: "att-1", launchId: "launch-1", projectRestored: true },
+              {
+                attemptId: "att-1",
+                launchId: "launch-1",
+                projectRestored: false,
+                interaction: {
+                  projectControlsVisible: false,
+                  composerUsable: false,
+                  windowUnlocked: true,
+                },
+              },
               fakeEvent,
             );
             assert.equal(rightAck, true);
@@ -799,6 +824,48 @@ describe("assembled updater integration regressions", () => {
           ),
         );
 
+        // A failed install must preserve file requests for exactly one recovery launch.
+        writeUpdateInstallSessionSync(sPath, {
+          ...ownSession,
+          stage: "failed",
+          pendingActivations: [
+            { kind: "open-file", value: "/tmp/recover.scic", source: "open-file", receivedAt: now },
+          ],
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const coord = yield* DesktopUpdateCoordinator.DesktopUpdateCoordinator;
+            yield* coord.coordinateLaunch([]);
+            assert.equal((yield* coord.drainPendingActivations)[0]?.value, "/tmp/recover.scic");
+            assert.deepEqual(yield* coord.drainPendingActivations, []);
+            assert.isNull(readUpdateInstallSessionSync(sPath));
+          }),
+        ).pipe(
+          Effect.provide(DesktopUpdateCoordinator.layer.pipe(Layer.provide(makeCoordEnv("1.0.0")))),
+        );
+
+        // No local readiness report, e.g. a remote workspace. Never leave progress up indefinitely.
+        writeUpdateInstallSessionSync(sPath, {
+          ...ownSession,
+          attemptId: "att-timeout",
+          stage: "launching",
+          visibleProgress: true,
+        });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const coord = yield* DesktopUpdateCoordinator.DesktopUpdateCoordinator;
+            yield* coord.coordinateLaunch([]);
+            assert.isFalse(yield* coord.hasOutgoingSession);
+            assert.isNotNull(readUpdateInstallSessionSync(sPath));
+            yield* TestClock.adjust("2 minutes");
+            assert.isNull(readUpdateInstallSessionSync(sPath));
+            assert.isFalse(yield* coord.completeWorkspaceUsable());
+            assert.equal(pruneCalls, 1);
+          }),
+        ).pipe(
+          Effect.provide(DesktopUpdateCoordinator.layer.pipe(Layer.provide(makeCoordEnv("1.1.0")))),
+        );
+
         // 6) Windowless quiet relaunch completes session at backend readiness so Dock clicks open Scient!
         writeUpdateInstallSessionSync(sPath, {
           ...ownSession,
@@ -816,9 +883,9 @@ describe("assembled updater integration regressions", () => {
             const adopted = yield* coord.coordinateLaunch([]);
             assert.equal(adopted.action, "continue");
             assert.equal(yield* coord.quietRelaunchMode, "windowless");
-            assert.equal(yield* coord.hasActiveSession, true);
+            assert.equal(yield* coord.hasOutgoingSession, false);
             assert.equal(yield* coord.completeWorkspaceUsable({ windowless: true }), true);
-            assert.equal(yield* coord.hasActiveSession, false);
+            assert.equal(yield* coord.hasOutgoingSession, false);
             assert.isNull(readUpdateInstallSessionSync(sPath));
           }),
         ).pipe(
@@ -848,11 +915,28 @@ describe("assembled updater integration regressions", () => {
               { revealProgress: true },
             );
             yield* coord.cancelSession;
+            yield* coord.beginSession({
+              attemptId: "att-fail",
+              targetVersion: "1.1.0",
+              installMode: "click",
+              reopenAfterInstall: true,
+              visibleProgress: true,
+              preserveQuietRelaunch: false,
+            });
+            yield* coord.recordActivation({
+              kind: "open-file",
+              value: "/tmp/failed.scic",
+              source: "open-file",
+            });
+            yield* coord.failSession("install failed");
+            assert.deepEqual(readUpdateInstallSessionSync(sPath)?.pendingActivations, []);
+            yield* coord.cancelSession;
           }),
         ).pipe(
           Effect.provide(DesktopUpdateCoordinator.layer.pipe(Layer.provide(makeCoordEnv("1.0.0")))),
         );
-        assert.equal(replayed.length, 1);
+        assert.equal(replayed.length, 2);
+        assert.equal(replayed[1]?.value, "/tmp/failed.scic");
         assert.equal(replayed[0]?.value, "/tmp/replayed.scic");
         assert.isNull(readUpdateInstallSessionSync(sPath));
       }).pipe(

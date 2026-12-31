@@ -65,13 +65,21 @@ automatic installation.
      **before** acquiring Electron's single-instance lock (never deadlocking
      target launch or holding Windows file locks).
    - Queued activations are atomically consumed once by the updated version on
-     adoption, replayed on postponed/cancelled installs, and routed through the
+     adoption, replayed after postponement, cancellation or failure, and routed through the
      real handlers (`.scic` -> `enqueueOpenedConversationFile`, deep links ->
      `webLinks.receive`).
    - Completion (`completeWorkspaceUsable`) is strictly gated by matching
      adopted target attempt and genuine readiness (or backend readiness for
      windowless quiet relaunches in `DesktopWindow.ts`), running once-only and
      never clearing an active outgoing install or in-flight stage.
+     An empty workspace can be ready without project controls or a composer.
+     Interaction checks still count for performance qualification. If readiness
+     never arrives, progress closes after two minutes without confirming health
+     or pruning backups. The new app handles further opens directly.
+   - Squirrel and NSIS own the relaunch when requested at handoff. If the user
+     reopens after a quit-only handoff, the progress helper waits for the old
+     process to exit and the target version to appear, then claims one launch.
+     Its PID does not extend the grace period for a stalled installer.
 
 3. **macOS early reversible staging & atomic swap (Workstream C)**
    - `native/mac-update-helper/main.swift` (staged for `arm64`/`x64`/`universal`
@@ -136,7 +144,9 @@ automatic installation.
    - `apps/desktop/src/scient/updatePreparation/throttle.ts` and
      `BackgroundUpdatePreparation.ts` cooperatively throttle background staging
      on both macOS and Windows (failing closed on unknown active work and never
-     falling through when still throttled after max deferrals).
+     falling through when still throttled after max deferrals). After the
+     initial deferrals, the worker checks every ten minutes until the pressure
+     clears or the download changes.
 
 5. **Startup & shutdown latency optimizations (Workstream E)**
    - `apps/server/src/orchestration-v2/scient-fork/scientMigrationManifest.ts`

@@ -7,16 +7,16 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::env;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use scient_win_launcher::{
-    activate_staged_release, now_ms, read_migration_guard, read_pointer, read_session_snapshot,
-    resolve_launch_target, rollback_before_target_executed, rollback_to_previous,
-    update_session_stage_atomic, SessionSnapshot,
+    activate_staged_release, claim_fallback_reopen, finish_silent_install, installed_target,
+    now_ms, read_migration_guard, read_pointer, read_session_snapshot, resolve_launch_target,
+    rollback_before_target_executed, rollback_to_previous, update_session_stage_atomic,
+    SessionSnapshot,
 };
 
 #[cfg(windows)]
@@ -894,6 +894,7 @@ fn monitor_pending_health(
     mut child: std::process::Child,
     relaunch_args: &[String],
     session_path: Option<&Path>,
+    ui: &mut Option<win_native::NativeProgressWindow>,
 ) -> bool {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(20) {
@@ -935,6 +936,13 @@ fn monitor_pending_health(
                     return true;
                 }
                 if let Some(sp) = session_path {
+                    if ui.is_some()
+                        && read_session_snapshot(sp).is_some_and(|s| s.new_app_pid.is_some())
+                    {
+                        if let Some(mut win) = ui.take() {
+                            win.close();
+                        }
+                    }
                     if !sp.exists() {
                         return true;
                     }
@@ -962,8 +970,41 @@ fn run_show_progress(install_dir: Option<PathBuf>, args: &[String]) -> ExitCode 
         let Some(snap) = read_session_snapshot(&session_path) else {
             break;
         };
-        if snap.stage == "usable" {
+        if snap.stage == "usable" || snap.new_app_pid.is_some() || snap.helper_pid.is_some() {
             break;
+        }
+        if snap.progress_helper_pid.is_some_and(|pid| {
+            pid != std::process::id() && !win_native::wait_for_pid_exit_step(pid, 0)
+        }) {
+            break;
+        }
+        if snap.stage == "installing" && win_native::wait_for_pid_exit_step(snap.owner_pid, 0) {
+            if let Some(root) = install_dir.as_deref() {
+                if let Some(target) = installed_target(root, &snap.target_version) {
+                    if !snap.explicit_reopen_requested && !snap.reopen_after_install {
+                        break;
+                    }
+                    if snap.explicit_reopen_requested
+                        && !snap.installer_will_relaunch
+                        && claim_fallback_reopen(&session_path, &snap.attempt_id)
+                    {
+                        if Command::new(target)
+                            .env("SCIENT_INSTALL_DIR", root)
+                            .env("SCIENT_LAUNCHER_PATH", root.join("Scient.exe"))
+                            .env("SCIENT_ACTIVE_VERSION", &snap.target_version)
+                            .spawn()
+                            .is_err()
+                        {
+                            update_session_stage_atomic(
+                                &session_path,
+                                "failed",
+                                now_ms(),
+                                Some("Could not reopen updated Scient."),
+                            );
+                        }
+                    }
+                }
+            }
         }
         if snap.visible_progress || snap.explicit_reopen_requested || snap.stage == "failed" {
             let (title, detail, show_recovery, failed) = describe_stage(&snap);
@@ -1095,8 +1136,7 @@ fn run_activate(install_dir: &Path, args: &[String]) -> ExitCode {
         .map(|s| s.preserve_quiet_relaunch && !s.explicit_reopen_requested)
         .unwrap_or(false);
 
-    if !reopen {
-        let _ = fs::remove_file(&session_path);
+    if !reopen && finish_silent_install(&session_path) {
         if let Some(mut win) = ui.take() {
             win.close();
         }
@@ -1145,6 +1185,7 @@ fn run_activate(install_dir: &Path, args: &[String]) -> ExitCode {
         child,
         &[],
         Some(&session_path),
+        &mut ui,
     );
     if let Some(mut win) = ui.take() {
         win.close();
@@ -1216,9 +1257,25 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     };
 
+    // CLI probes need the actual Electron exit status and inherited output handles.
+    if env::var_os("ELECTRON_RUN_AS_NODE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let mut node = child;
+        return match node.wait() {
+            Ok(status) if status.success() => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
+        };
+    }
+
     if pending_health {
         let state_dir = resolve_state_dir(&args);
-        monitor_pending_health(&install_dir, state_dir.as_deref(), child, &args, None);
+        monitor_pending_health(
+            &install_dir,
+            state_dir.as_deref(),
+            child,
+            &args,
+            None,
+            &mut None,
+        );
     }
 
     ExitCode::SUCCESS

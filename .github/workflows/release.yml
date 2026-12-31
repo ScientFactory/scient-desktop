@@ -1197,7 +1197,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the install folder identity' }
           $upgrade = Start-Process (Resolve-Path verify/installer.exe).Path -ArgumentList '/S' -Wait -PassThru
           if ($upgrade.ExitCode -ne 0) { throw "Upgrade failed with exit $($upgrade.ExitCode)" }
-          if ((Get-FileHash "$dir/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/Scient.exe).Hash) { throw 'Upgrade did not install the release executable' }
+          $active = (Get-Content -Raw -LiteralPath "$dir/current.json" | ConvertFrom-Json).activeVersion
+          if ($active -ne '${{ needs.preflight.outputs.version }}') { throw "Unexpected active release $active" }
+          if ((Get-FileHash "$dir/releases/app-$active/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/Scient.exe).Hash) { throw 'Upgrade did not install the release executable' }
+          if ((Get-FileHash "$dir/Scient.exe").Hash -ne (Get-FileHash verify/win-unpacked/resources/windows-launcher/scient-win-launcher.exe).Hash) { throw 'Upgrade did not install the release launcher' }
           foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
             if (Test-Path "$dir/resources/$name") { throw "The upgrade left 0.6.21's resources/$name" }
           }

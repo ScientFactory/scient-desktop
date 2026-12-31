@@ -47,6 +47,8 @@ struct UpdateSession: Codable {
     var expiresAt: Int64
     var ownerPid: Int32
     var helperPid: Int32?
+    var progressHelperPid: Int32?
+    var installerWillRelaunch: Bool?
     var newAppPid: Int32?
     var progressPercent: Double?
     var detail: String?
@@ -323,7 +325,7 @@ func writeSession(_ path: String, _ session: UpdateSession) {
 }
 
 /// Serialized atomic read-modify-write using the same `.lock` protocol as `session.ts`.
-func mutateSession(_ path: String, _ transform: (inout UpdateSession) -> Void) -> UpdateSession? {
+func mutateSession(_ path: String, removeIfSilent: Bool = false, _ transform: (inout UpdateSession) -> Void) -> UpdateSession? {
     let lockPath = "\(path).lock"
     var lockAcquired = false
     let deadline = Date().addingTimeInterval(0.35)
@@ -350,9 +352,13 @@ func mutateSession(_ path: String, _ transform: (inout UpdateSession) -> Void) -
     defer {
         if lockAcquired { unlink(lockPath) }
     }
-    guard var session = readSession(path) else { return nil }
+    guard lockAcquired, var session = readSession(path) else { return nil }
     transform(&session)
-    writeSession(path, session)
+    if removeIfSilent && !session.reopenAfterInstall && session.explicitReopenRequested != true {
+        unlink(path)
+    } else {
+        writeSession(path, session)
+    }
     return session
 }
 
@@ -697,11 +703,11 @@ func findRunningAppPid(for targetApp: String) -> pid_t? {
 /// - `.launched(pid)` when macOS returned a running PID
 /// - `.definitiveFailure(msg)` when LaunchServices returned an explicit launch error
 /// - `.uncertainRunningOrSlow` when the 15s wait elapsed without an explicit error (NEVER roll back!)
-func launchAppBundle(targetApp: String, quiet: Bool, hide: Bool) -> LaunchResult {
+func launchAppBundle(targetApp: String, quiet: Bool, hide: Bool, createNewInstance: Bool = true) -> LaunchResult {
     let config = NSWorkspace.OpenConfiguration()
     config.activates = !quiet
     config.hides = hide
-    config.createsNewApplicationInstance = true
+    config.createsNewApplicationInstance = createNewInstance
     if quiet {
         config.arguments = ["--scient-quiet-relaunch"]
     }
@@ -896,8 +902,38 @@ case "progress":
             guard let session = readSession(sessionPath) else {
                 break
             }
-            if session.stage == "usable" {
+            // Electron owns progress from adoption. A display helper is never the installer.
+            if session.stage == "usable" || session.newAppPid != nil || session.helperPid != nil {
                 break
+            }
+            if let owner = session.progressHelperPid, owner != getpid(), isProcessAlive(owner) { break }
+            if session.stage == "installing", !isProcessAlive(session.ownerPid),
+               let app = fallbackApp, readBundleInfo(app)?.version == session.targetVersion,
+               findRunningAppPid(for: app) == nil {
+                if session.explicitReopenRequested != true && !session.reopenAfterInstall { break }
+                // Squirrel handles requested restarts itself. Only claim a later reopen on quit.
+                if session.explicitReopenRequested == true && session.installerWillRelaunch != true {
+                    var claimed = false
+                    _ = mutateSession(sessionPath) { current in
+                        guard current.attemptId == session.attemptId, current.stage == "installing",
+                              current.newAppPid == nil, current.helperPid == nil,
+                              current.installerWillRelaunch != true else { return }
+                        current.stage = "launching"
+                        current.stageStartedAt = nowMs()
+                        current.progressUpdatedAt = current.stageStartedAt
+                        claimed = true
+                    }
+                    if claimed {
+                        let result = launchAppBundle(targetApp: app, quiet: false, hide: false, createNewInstance: false)
+                        if case .definitiveFailure(let message) = result {
+                            _ = mutateSession(sessionPath) { current in
+                                guard current.attemptId == session.attemptId, current.newAppPid == nil else { return }
+                                current.stage = "failed"
+                                current.errorMessage = message
+                            }
+                        }
+                    }
+                }
             }
             if session.visibleProgress || session.explicitReopenRequested == true || session.stage == "failed" {
                 let ui = describeSessionForUi(session)
@@ -1028,10 +1064,9 @@ case "apply":
         }
 
         // Re-read session right after swap: ordinary Quit stays closed unless user explicitly reopened!
-        let postSwapSession = readSession(sessionPath) ?? session
+        let postSwapSession = mutateSession(sessionPath, removeIfSilent: true) { _ in } ?? readSession(sessionPath) ?? session
         let wantsReopen = (postSwapSession?.reopenAfterInstall ?? true) || (postSwapSession?.explicitReopenRequested == true)
         if !wantsReopen {
-            _ = try? FileManager.default.removeItem(atPath: sessionPath)
             progressUi?.close()
             exit(0)
         }

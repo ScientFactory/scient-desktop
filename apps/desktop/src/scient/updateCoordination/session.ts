@@ -71,6 +71,9 @@ export const UpdateInstallSessionSchema = Schema.Struct({
   expiresAt: Schema.Number,
   ownerPid: Schema.Number,
   helperPid: Schema.optionalKey(Schema.Number),
+  // A progress observer is not evidence that an installer is still running.
+  progressHelperPid: Schema.optionalKey(Schema.Number),
+  installerWillRelaunch: Schema.optionalKey(Schema.Boolean),
   newAppPid: Schema.optionalKey(Schema.Number),
   progressPercent: Schema.optionalKey(Schema.Number),
   detail: Schema.optionalKey(Schema.String),

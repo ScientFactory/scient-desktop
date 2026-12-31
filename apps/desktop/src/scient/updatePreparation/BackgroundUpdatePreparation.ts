@@ -30,7 +30,6 @@ import { readRunningWork } from "../quitGuard/quitGuard.ts";
 import * as DesktopUpdateCoordinator from "../updateCoordination/DesktopUpdateCoordinator.ts";
 import {
   mutateUpdateInstallSessionSync,
-  readUpdateInstallSessionSync,
   transitionSessionStage,
 } from "../updateCoordination/session.ts";
 import {
@@ -40,7 +39,6 @@ import {
   macRollbackRecordPath,
   resolveMacRunningAppBundle,
   resolveMacUpdateHelperPath,
-  spawnMacFallbackProgressHelper,
   spawnMacFastApplyHelper,
   stageMacUpdateReversibly,
   type MacStageReceipt,
@@ -50,7 +48,6 @@ import {
   parsePinnedPublisherNameFromAppUpdateYml,
   resolveWindowsSevenZipPath,
   resolveWindowsVersionedInstallDir,
-  spawnWindowsFallbackProgress,
   spawnWindowsFastActivator,
   stageWindowsUpdateReversibly,
   type WindowsStageReceipt,
@@ -180,6 +177,31 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
       });
     };
 
+    if (
+      environment.isPackaged &&
+      (environment.platform === "win32" || environment.platform === "darwin")
+    ) {
+      ElectronUpdater.configureFallbackProgressLauncher((version, installerWillRelaunch) => {
+        const session = mutateUpdateInstallSessionSync(defaultSessionPath, (current) =>
+          current?.targetVersion === version ? { ...current, installerWillRelaunch } : current,
+        );
+        if (session?.targetVersion === version) {
+          // A quit can turn into an explicit reopen even after the installer has been launched.
+          DesktopUpdateCoordinator.ensureDetachedNativeProgress({
+            platform: environment.platform,
+            isPackaged: environment.isPackaged,
+            resourcesPath: environment.resourcesPath,
+            execPath,
+            envInstallDir: hostEnv.SCIENT_INSTALL_DIR,
+            logDir: environment.logDir,
+            sessionPath: defaultSessionPath,
+            session,
+          });
+        }
+        runFork((electronApp.releaseSingleInstanceLock ?? Effect.void).pipe(Effect.ignore));
+      });
+    }
+
     // Wire macOS & Windows fast activators + fallback native progress cleanly into ElectronUpdater.
     if (environment.platform === "darwin" && environment.isPackaged) {
       const helperPath = resolveMacUpdateHelperPath(environment.resourcesPath);
@@ -211,26 +233,6 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
           return true;
         },
       });
-
-      ElectronUpdater.configureFallbackProgressLauncher((_version, isForceRunAfter) => {
-        const session = readUpdateInstallSessionSync(defaultSessionPath);
-        if (
-          isForceRunAfter ||
-          session?.visibleProgress === true ||
-          session?.explicitReopenRequested === true
-        ) {
-          const helperPid = spawnMacFallbackProgressHelper({
-            helperPath,
-            sessionPath: defaultSessionPath,
-            fallbackAppPath: targetAppPath,
-            logDir: environment.logDir,
-          });
-          if (helperPid !== undefined) {
-            recordHelperPidSync(helperPid, isForceRunAfter);
-          }
-        }
-        runFork((electronApp.releaseSingleInstanceLock ?? Effect.void).pipe(Effect.ignore));
-      });
     } else if (environment.platform === "win32" && environment.isPackaged) {
       const installDir = resolveWindowsVersionedInstallDir({
         execPath,
@@ -259,31 +261,6 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
           },
         });
       }
-
-      const bundledLauncher = environment.path.join(
-        environment.resourcesPath,
-        "windows-launcher",
-        "scient-win-launcher.exe",
-      );
-      ElectronUpdater.configureFallbackProgressLauncher((_version, isForceRunAfter) => {
-        const session = readUpdateInstallSessionSync(defaultSessionPath);
-        if (
-          isForceRunAfter ||
-          session?.visibleProgress === true ||
-          session?.explicitReopenRequested === true
-        ) {
-          const helperPid = spawnWindowsFallbackProgress({
-            launcherSourcePath: bundledLauncher,
-            installDir,
-            sessionPath: defaultSessionPath,
-            logDir: environment.logDir,
-          });
-          if (helperPid !== undefined) {
-            recordHelperPidSync(helperPid, isForceRunAfter);
-          }
-        }
-        runFork((electronApp.releaseSingleInstanceLock ?? Effect.void).pipe(Effect.ignore));
-      });
     }
 
     const readThrottleDecision = (diskTargetPath: string) => {
@@ -438,11 +415,24 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
           throttledReasons,
           succeeded: false,
         });
-        yield* logInfo("skipping background update preparation while host remains throttled", {
+        yield* logInfo("waiting for resources before retrying background update preparation", {
           version,
           throttledReasons,
         });
-        return;
+        // Keep one cancellable worker per download. Recheck at low frequency even if the
+        // updater never republishes the same downloaded state (e.g. after plugging in).
+        while (!allowed) {
+          yield* Effect.sleep("10 minutes");
+          if (!(yield* isCurrentGeneration(generation))) return;
+          const latest = yield* updates.getState;
+          if (
+            latest.status !== "downloaded" ||
+            latest.downloadedVersion !== version ||
+            latest.preparedForRestart
+          )
+            return;
+          allowed = (yield* readThrottleDecision(targetDiskPath)).allowed;
+        }
       }
 
       if (!(yield* isCurrentGeneration(generation))) return;

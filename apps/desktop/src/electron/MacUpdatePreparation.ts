@@ -251,8 +251,8 @@ export class MacUpdatePreparation {
     }
     // SCIENT-FORK: normal quit continues through DesktopLifecycle; visible Squirrel fallback
     // spawns the detached native progress helper before Electron exits.
+    this.#fallbackProgressLauncher?.(expectedVersion, relaunch);
     if (relaunch) {
-      this.#fallbackProgressLauncher?.(expectedVersion, true);
       this.#native.quitAndInstall();
     }
   }

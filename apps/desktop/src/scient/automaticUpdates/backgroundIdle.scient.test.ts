@@ -90,7 +90,7 @@ it.effect(
         drainPendingActivations: Effect.succeed([]),
         quietRelaunchMode: Effect.succeed(null),
         revealProgressIfActive: Effect.succeed(false),
-        hasActiveSession: Effect.succeed(false),
+        hasOutgoingSession: Effect.succeed(false),
         registerPowerListeners: Effect.void,
       }),
     );
