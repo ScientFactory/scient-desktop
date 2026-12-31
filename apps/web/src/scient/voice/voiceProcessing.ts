@@ -28,11 +28,19 @@ const emptyTranscriptMessage = (m: MessageResolver) => m(msg("No speech detected
 
 export type VoiceJobPhase = "transcribing" | "correcting";
 
+/** Which computer an attempt runs on, and whether another one failed first. */
+export interface VoiceJobComputer {
+  readonly transcribedOn: "local" | "linked";
+  readonly switchedComputer: boolean;
+}
+
 /** Turns a committed recording into text through the selected dictation engine. */
 export interface VoiceJobTranscriber {
   readonly transcribe: (
     request: VoiceTranscribeRequest,
     signal?: AbortSignal,
+    /** Called as each attempt starts. */
+    onComputer?: (computer: VoiceJobComputer) => void,
   ) => Promise<{ readonly text: string }>;
   readonly waitingForWorker?: (signal: AbortSignal) => Promise<boolean>;
   readonly cancelTranscriptionRequest?: (request: VoiceCancelTranscriptionRequest) => Promise<void>;
@@ -75,6 +83,8 @@ interface VoiceJob {
   waiting: boolean;
   phase: VoiceJobPhase;
   active: boolean;
+  /** Who may retry the recording if this fails; a closing draft hands it to another. */
+  recordingOwnerKey: string;
   requestId: string | null;
   readonly startedAt: number;
   transcriptionDurationMs?: number;
@@ -93,13 +103,26 @@ export interface VoiceJobView {
   readonly phase: VoiceJobPhase;
 }
 
+/** A recording whose transcription failed, kept in memory so it need not be spoken again. */
+export interface FailedVoiceRecording {
+  readonly clip: VoiceWavClip;
+  readonly engineClass: VoiceEngineClass;
+}
+
 interface VoiceProcessingSnapshot {
   readonly jobs: ReadonlyMap<string, VoiceJobView>;
   readonly errors: ReadonlyMap<string, string>;
+  readonly recordings: ReadonlyMap<string, FailedVoiceRecording>;
 }
 
+const emptySnapshot = (): VoiceProcessingSnapshot => ({
+  jobs: new Map(),
+  errors: new Map(),
+  recordings: new Map(),
+});
+
 const jobsById = new Map<string, VoiceJob>();
-let snapshot: VoiceProcessingSnapshot = { jobs: new Map(), errors: new Map() };
+let snapshot = emptySnapshot();
 const listeners = new Set<() => void>();
 
 function record(job: VoiceJob, event: ScientAnalyticsUiEvent): void {
@@ -169,6 +192,75 @@ export function clearVoiceJobError(ownerKey: string | null): void {
   const errors = new Map(snapshot.errors);
   errors.delete(ownerKey);
   publish({ errors });
+}
+
+export function readFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
+  return snapshot.recordings.get(ownerKey) ?? null;
+}
+
+/** The recording a failed job left for this owner key, until it is retried or replaced. */
+export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording | null {
+  const read = () => readFailedVoiceRecording(ownerKey);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+/** Three minutes of audio is about 20 MB here, so only the latest few are worth holding. */
+const MAX_FAILED_RECORDINGS = 5;
+
+function keepFailedVoiceRecording(job: VoiceJob, clip: VoiceWavClip): void {
+  const { ownerKey, engineClass } = job.input;
+  const keptFor = job.recordingOwnerKey;
+  // Handed over by a closed draft, it does not replace the receiving draft's own.
+  if (keptFor !== ownerKey && snapshot.recordings.has(keptFor)) return;
+  const recordings = new Map(snapshot.recordings).set(keptFor, { clip, engineClass });
+  for (const key of recordings.keys()) {
+    if (recordings.size <= MAX_FAILED_RECORDINGS) break;
+    recordings.delete(key);
+  }
+  publish({ recordings });
+}
+
+export function discardFailedVoiceRecording(ownerKey: string): void {
+  if (!snapshot.recordings.has(ownerKey)) return;
+  const recordings = new Map(snapshot.recordings);
+  recordings.delete(ownerKey);
+  publish({ recordings });
+}
+
+const draftOwnerKey = (draftKey: string) => `draft:${draftKey}`;
+
+/**
+ * Ends the dictation of discarded drafts: a failed recording, and a job still running, whose text
+ * would reappear in the emptied draft or in a new one with the same key.
+ */
+export function forgetVoiceDrafts(discarded: (draftKey: string) => boolean): void {
+  const prefix = draftOwnerKey("");
+  const matches = (ownerKey: string) =>
+    ownerKey.startsWith(prefix) && discarded(ownerKey.slice(prefix.length));
+  for (const job of jobsById.values()) {
+    if (matches(job.recordingOwnerKey)) void cancelVoiceJob(job.id);
+  }
+  for (const key of snapshot.errors.keys()) if (matches(key)) clearVoiceJobError(key);
+  for (const key of snapshot.recordings.keys()) if (matches(key)) discardFailedVoiceRecording(key);
+}
+
+/**
+ * Hands the recordings of a draft that closes by itself to another one, for a retry there. A job
+ * still running finishes, and its text is offered to copy.
+ */
+export function moveVoiceDraft(fromDraftKey: string, toDraftKey: string): void {
+  const from = draftOwnerKey(fromDraftKey);
+  const to = draftOwnerKey(toDraftKey);
+  for (const job of jobsById.values()) {
+    if (job.recordingOwnerKey === from) job.recordingOwnerKey = to;
+  }
+  clearVoiceJobError(from);
+  const recording = snapshot.recordings.get(from);
+  if (!recording) return;
+  const recordings = new Map(snapshot.recordings);
+  recordings.delete(from);
+  if (!recordings.has(to)) recordings.set(to, recording);
+  publish({ recordings });
 }
 
 /** Ends the job exactly once; later results, cancels and fallbacks become no-ops. */
@@ -263,15 +355,14 @@ async function run(job: VoiceJob): Promise<void> {
   }
   const startedAt = performance.now();
   try {
-    const vocabulary = input.loadVocabulary ? await input.loadVocabulary() : undefined;
+    // Only spelling and correction wait for words with ChatGPT, which takes no hints.
+    const words = input.loadVocabulary?.().catch(() => undefined);
+    const hinted = input.engineClass === "chatgpt" ? undefined : await words;
     if (!job.active) return;
     const requestId = randomUUID();
     job.requestId = requestId;
-    const applySpelling = dictationSpelling(vocabulary?.words ?? []);
     const request: VoiceTranscribeRequest = {
-      ...(input.engineClass !== "chatgpt" && vocabulary?.hints.length
-        ? { hints: vocabulary.hints }
-        : {}),
+      ...(hinted?.hints.length ? { hints: hinted.hints } : {}),
       requestId,
       audioBase64: clip.base64,
       mimeType: "audio/wav",
@@ -298,7 +389,9 @@ async function run(job: VoiceJob): Promise<void> {
     const recognition = performance.now();
     if (d) d.fields.vocabularyMs = Math.round(recognition - startedAt);
     const transcript = await input.voiceBridge
-      .transcribe(request, job.abortController.signal)
+      .transcribe(request, job.abortController.signal, (computer) => {
+        if (d) Object.assign(d.fields, computer);
+      })
       .finally(() => {
         waitController.abort();
         clearTimeout(timer);
@@ -307,9 +400,12 @@ async function run(job: VoiceJob): Promise<void> {
     job.transcriptionDurationMs = performance.now() - startedAt;
     job.requestId = null;
     if (!job.active) return;
+    if (d) d.fields.recognitionMs = elapsed(recognition);
+    const vocabulary = await words;
+    if (!job.active) return;
+    const applySpelling = dictationSpelling(vocabulary?.words ?? []);
     const text = applySpelling(transcript.text.trim());
     if (d) {
-      d.fields.recognitionMs = elapsed(recognition);
       d.fields.spellingChanged = text !== transcript.text.trim();
     }
     if (!text) {
@@ -325,6 +421,8 @@ async function run(job: VoiceJob): Promise<void> {
           transcriptionDurationMs: job.transcriptionDurationMs,
         },
       });
+      // Another engine may hear what this one did not.
+      keepFailedVoiceRecording(job, clip);
       input.fail(emptyTranscriptMessage(input.messages));
       return;
     }
@@ -367,6 +465,7 @@ async function run(job: VoiceJob): Promise<void> {
         transcriptionDurationMs: performance.now() - startedAt,
       },
     });
+    keepFailedVoiceRecording(job, clip);
     input.fail(describeVoiceError(error, input.messages));
   }
 }
@@ -386,12 +485,14 @@ export function startVoiceJob(input: VoiceJobInput): {
     waiting: false,
     abortController: new AbortController(),
     active: true,
+    recordingOwnerKey: input.ownerKey,
     requestId: null,
     startedAt: performance.now(),
     correction: null,
   };
   jobsById.set(job.id, job);
   clearVoiceJobError(input.ownerKey);
+  discardFailedVoiceRecording(input.ownerKey);
   publishJobs();
   return { id: job.id, done: run(job) };
 }
@@ -454,6 +555,6 @@ export function finishVoiceJobWithOriginal(id: string): void {
 /** @internal Test isolation for the window-level store. */
 export function resetVoiceProcessingForTests(): void {
   jobsById.clear();
-  snapshot = { jobs: new Map(), errors: new Map() };
+  snapshot = emptySnapshot();
   for (const listener of listeners) listener();
 }

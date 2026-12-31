@@ -21,9 +21,12 @@ import {
   cancelVoiceJob,
   cancelVoiceJobsForOwner,
   clearVoiceJobError,
+  discardFailedVoiceRecording,
   finishVoiceJobWithOriginal,
   setVoiceJobError,
   startVoiceJob,
+  readFailedVoiceRecording,
+  useFailedVoiceRecording,
   useVoiceJob,
   useVoiceJobError,
   type VoiceJobTranscriber,
@@ -126,6 +129,8 @@ export interface ScientVoiceController {
   stop: (send: boolean) => Promise<void>;
   cancel: () => Promise<void>;
   useOriginal: () => void;
+  /** Transcribes the recording whose transcription failed; null when there is none. */
+  readonly retry: (() => Promise<void>) | null;
 }
 
 export function formatVoiceTimer(ms: number): string {
@@ -313,6 +318,8 @@ export function useScientVoiceController({
   const localJobError = useVoiceJobError(localOwnerKey);
   const draftJobError = useVoiceJobError(draftOwnerKey);
   const phase: VoicePhase = localPhase !== "idle" ? localPhase : (job?.phase ?? "idle");
+  const failedOwnerKey = draftOwnerKey ?? localOwnerKey;
+  const failedVoiceRecording = useFailedVoiceRecording(failedOwnerKey);
 
   const setPhase = useStableCallback((next: VoicePhase) => {
     if (next === "setup-prompt") setup.current?.("setup");
@@ -476,6 +483,8 @@ export function useScientVoiceController({
     const active = attempt.current;
     active?.observe("recording", { ...active.fields, elapsedMs: elapsed(active.start) });
     recordingStartedAtRef.current = performance.now();
+    // Only a recording that really started replaces the one kept for a retry.
+    discardFailedVoiceRecording(failedOwnerKey);
     setPhase("recording");
   };
 
@@ -649,6 +658,63 @@ export function useScientVoiceController({
     if (operationFailure !== null) throw operationFailure.error;
   };
 
+  /**
+   * Transcribes the kept recording with the engine chosen now, so switching engines in Settings is
+   * a way out. It only inserts: the draft may have changed since the original Send.
+   */
+  const retry = async (): Promise<void> => {
+    if (!failedVoiceRecording || phaseRef.current !== "idle") return;
+    const { clip, engineClass } = failedVoiceRecording;
+    const retryEngine: RecordingEngine =
+      engine === "chatgpt" || engine === "cloud" ? engine : "local";
+    const operation = (operationRef.current += 1);
+    const destination = destinationKeyRef.current;
+    clearErrors();
+    let transcriber = retryEngine === "chatgpt" ? chatGpt : cloud;
+    let unavailable =
+      retryEngine === "chatgpt"
+        ? chatGptUnavailableMessage
+        : m(msg("The selected cloud speech engine is unavailable."));
+    if (retryEngine === "local") {
+      transcriber = null;
+      unavailable = m(msg("The local speech engine is unavailable on this computer."));
+      try {
+        const state = await client?.getModelsState();
+        const model = state?.models.find(({ id }) => id === state.selectedModelId);
+        if (client && model?.state.state === "ready")
+          transcriber = client.forModel?.(model.id) ?? client;
+        else if (state?.runtimeAvailable)
+          unavailable = m(msg("Download a speech model in Settings, then retry."));
+      } catch (error) {
+        unavailable = describeVoiceError(error, m);
+      }
+      // The microphone, another retry, a different draft or a discard came first.
+      if (
+        operation !== operationRef.current ||
+        destination !== destinationKeyRef.current ||
+        readFailedVoiceRecording(failedOwnerKey) !== failedVoiceRecording
+      )
+        return;
+    }
+    if (!transcriber) {
+      setErrorMessage(unavailable);
+      return;
+    }
+    const notify = observation(environmentId, "dictation", dimensions);
+    const fields = {
+      ...dimensions,
+      engineClass: engineClassOf(retryEngine),
+      switched: engineClassOf(retryEngine) !== engineClass,
+      recovered: true,
+    };
+    notify?.("retry", fields);
+    attempt.current = notify ? { observe: notify, fields, start: performance.now() } : undefined;
+    recordingEngineRef.current = retryEngine;
+    recordingTranscriberRef.current = transcriber;
+    recordingStartedAtRef.current = performance.now() - clip.durationMs;
+    await commit(Promise.resolve(clip), false);
+  };
+
   const stop = (send: boolean): Promise<void> => {
     if (
       phaseRef.current !== "recording" ||
@@ -781,7 +847,10 @@ export function useScientVoiceController({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels this owner's voice jobs when the target field closes
   useEffect(() => {
     if (localFieldKey === null) return undefined;
-    return () => cancelVoiceJobsForOwner(localOwnerKey);
+    return () => {
+      cancelVoiceJobsForOwner(localOwnerKey);
+      discardFailedVoiceRecording(localOwnerKey);
+    };
   }, [localFieldKey, localOwnerKey]);
 
   // Unmounting ends what this control still owns: an unfinished recording or
@@ -798,6 +867,7 @@ export function useScientVoiceController({
       void cancelRecording();
       cancelVoiceJobsForOwner(localOwnerKey);
       clearVoiceJobError(localOwnerKey);
+      discardFailedVoiceRecording(localOwnerKey);
     },
     [cancelRecording, localOwnerKey],
   );
@@ -819,5 +889,6 @@ export function useScientVoiceController({
     stop,
     cancel,
     useOriginal: finishOriginal,
+    retry: failedVoiceRecording && phase === "idle" ? retry : null,
   };
 }

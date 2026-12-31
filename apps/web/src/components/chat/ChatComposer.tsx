@@ -445,6 +445,7 @@ import {
   readPreparedConnection,
   useEnvironmentScope,
   usePreparedConnection,
+  useEnvironmentScopeDenied,
 } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
@@ -2778,9 +2779,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (model) => model.slug === selectedModel && model.supportsAudioInput === true,
     );
   // SCIENT-FORK:END
+  // Dictation only writes this draft, which takes typing before the grant is known.
+  const operateDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const dictationDisabled =
-    !canOperateThread ||
-    environmentUnavailable !== null ||
+    operateDenied ||
     projectSelectionRequired ||
     isComposerApprovalState ||
     activePendingIsResponding ||
@@ -6155,7 +6157,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       environmentId={environmentId}
                       projectId={activeProjectId}
                       ownerKey={composerDraftTargetKey}
-                      disabled={dictationDisabled}
+                      disabled={
+                        dictationDisabled || !canOperateThread || environmentUnavailable !== null
+                      }
                       presented={!hiddenThread}
                       onBusyChange={onVoiceBusyChange}
                       shortcut={{
@@ -6233,6 +6237,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           }
                         : {})}
                       disabled={dictationDisabled}
+                      environmentUnavailable={environmentUnavailable !== null}
                     />
                   )}
                   {showLiveVoice && !voiceBusy ? (

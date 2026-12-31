@@ -18,6 +18,12 @@ export const hostEnvironmentIdAtom = Atom.make<string | null>(null).pipe(
   Atom.withLabel("web-host-environment-id"),
 );
 
+/** True while the desktop app has not said yet which environment this computer hosts. */
+export const hostEnvironmentLookupPendingAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("web-host-environment-lookup-pending"),
+);
+
 // This computer's environment: the primary, else a connection to the service sharing the app's T3 home.
 export function createLocalEnvironmentIdAtom(input: {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
@@ -46,8 +52,11 @@ export function readHostEnvironmentId(): string | null {
 }
 
 export function startHostEnvironmentLookup(): void {
-  void window.desktopBridge
-    ?.getHostEnvironmentId?.()
+  const lookup = window.desktopBridge?.getHostEnvironmentId?.();
+  if (!lookup) return;
+  appAtomRegistry.set(hostEnvironmentLookupPendingAtom, true);
+  void lookup
     .then((environmentId) => appAtomRegistry.set(hostEnvironmentIdAtom, environmentId))
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => appAtomRegistry.set(hostEnvironmentLookupPendingAtom, false));
 }

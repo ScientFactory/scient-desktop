@@ -37,6 +37,8 @@ import { cn } from "../../lib/utils.ts";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings.ts";
 import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { buildVoiceWaveformLevels, VOICE_WAVEFORM_LEVEL_COUNT } from "./voiceWaveform.ts";
+import { useAtomValue } from "@effect/atom-react";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment.ts";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useCloudDictation } from "./cloudDictation";
 import { useScientAnalyticsView } from "../analytics/client";
@@ -54,6 +56,8 @@ import type { VoiceDraftOrigin } from "./voiceDraftDelivery.ts";
 
 export interface ScientVoiceComposerControlProps {
   readonly disabled?: boolean;
+  /** The chat's computer is not connected; dictation stays on while another one can transcribe. */
+  readonly environmentUnavailable?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly projectId?: ProjectId | null;
   /** Composer draft that committed dictation lands in, even after leaving. */
@@ -301,7 +305,8 @@ function VoiceModelSetupPicker({
 }
 
 export function ScientVoiceComposerControl({
-  disabled = false,
+  disabled: disabledByHost = false,
+  environmentUnavailable = false,
   environmentId,
   projectId,
   draftOrigin = null,
@@ -328,7 +333,22 @@ export function ScientVoiceComposerControl({
   const client = catalog.setup;
   const engine = useClientSettings((settings) => settings.voiceDictationEngine);
   const cloud = useCloudDictation();
-  const chatGpt = useChatGptDictation(environmentId, activeProviderInstanceId);
+  const cloudEnvironmentId = useClientSettings(
+    (settings) => settings.voiceCloudSelection?.environmentId,
+  );
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const chatGpt = useChatGptDictation(
+    environmentId,
+    activeProviderInstanceId,
+    environmentUnavailable,
+  );
+  const transcribesElsewhere =
+    engine === "chatgpt"
+      ? chatGpt.transcriber !== null
+      : engine === "cloud"
+        ? cloud !== null && cloudEnvironmentId !== environmentId
+        : client !== null && localEnvironmentId !== environmentId;
+  const disabled = disabledByHost || (environmentUnavailable && !transcribesElsewhere);
   const runVoiceTranscriptCorrection = useAtomCommand(voiceTranscriptCorrectionCommand, {
     reportFailure: false,
   });
@@ -337,11 +357,14 @@ export function ScientVoiceComposerControl({
     client,
     requestMicrophoneAccess: desktopVoice?.requestMicrophoneAccess,
     correctionClient,
-    correctionEnabled,
+    // The chat's computer corrects transcripts.
+    correctionEnabled: correctionEnabled && !environmentUnavailable,
     languagePreference,
-    ...(environmentId
+    ...(environmentId && !environmentUnavailable
       ? { loadVocabulary: () => readDictationWords(environmentId, projectId, languagePreference) }
-      : {}),
+      : localEnvironmentId
+        ? { loadVocabulary: () => readDictationWords(localEnvironmentId, null, languagePreference) }
+        : {}),
     engine,
     cloud,
     chatGpt: chatGpt.transcriber,
@@ -586,6 +609,25 @@ export function ScientVoiceComposerControl({
               message={controller.errorMessage}
               permissionDenied={controller.microphonePermissionDenied}
             />
+          ) : null}
+          {controller.retry ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    disabled={disabled}
+                    onClick={() => void controller.retry?.()}
+                    size="xs"
+                    variant="ghost-muted"
+                  />
+                }
+              >
+                <T>Retry</T>
+              </TooltipTrigger>
+              <TooltipPopup>
+                <T>Transcribe your last recording again</T>
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
         </>
       )}

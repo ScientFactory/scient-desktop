@@ -1801,7 +1801,7 @@ export function isQueuedRunEditDraftId(draftId: string): boolean {
   return draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX);
 }
 
-function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
+export function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
   if (!draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) return null;
   const rest = draftId.slice(QUEUED_RUN_EDIT_DRAFT_PREFIX.length);
   return parseScopedThreadKey(rest.slice(0, rest.lastIndexOf(":")));

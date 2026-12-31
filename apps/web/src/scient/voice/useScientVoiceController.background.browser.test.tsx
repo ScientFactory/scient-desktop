@@ -17,6 +17,8 @@ import { composerTargetKey, useComposerDraftStore } from "../../composerDraftSto
 import { pendingDraftWork } from "../../components/chat/pendingDraftWork";
 import { ScientVoiceComposerControl } from "./ScientVoiceComposerControl";
 import { toastManager } from "../../components/ui/toast.tsx";
+import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import type { UseVoiceRecorderOptions } from "./useVoiceRecorder.ts";
 import {
   registerVoiceDraftEndpoint,
@@ -309,6 +311,36 @@ describe("committed composer dictation outlives navigation", () => {
     },
   );
 
+  it.each([
+    ["discarding its draft", () => discardComposerDraft(THREAD_A)],
+    ["deleting its thread", () => releaseComposerDraftUploads(THREAD_A)],
+  ])("%s drops a failed recording, even with a retry on its way", async (_name, drop) => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+    client = { ...client, transcribe: vi.fn(() => Promise.reject(new Error("engine failed"))) };
+
+    useComposerDraftStore.getState().setPrompt(THREAD_A, "typed");
+    mountComposer(_fixture, THREAD_A);
+    await show(_fixture, THREAD_A);
+    await record(_fixture);
+    const { done } = await stop(_fixture, false);
+    await act(() => done);
+    const models = deferred<VoiceSetupSnapshot>();
+    client.getModelsState = () => models.promise;
+    let retried!: Promise<void>;
+    await act(async () => {
+      retried = _fixture.control.retry!();
+    });
+    await act(async () => {
+      drop();
+      models.resolve(snapshot);
+      await retried;
+    });
+    expect(client.transcribe).toHaveBeenCalledOnce();
+    expect(_fixture.control.retry).toBeNull();
+  });
+
   it("staying on A sends through A's composer after inserting", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -517,6 +549,8 @@ describe("committed composer dictation outlives navigation", () => {
     mountComposer(_fixture, THREAD_A);
     await show(_fixture, THREAD_A);
     expect(_fixture.control.errorMessage).toBeNull();
+    // The notice was the error; the recording itself is still here to retry.
+    expect(_fixture.control.retry).not.toBeNull();
   });
 
   it("ownership is committed at the click, before the final audio flush resolves", async () => {

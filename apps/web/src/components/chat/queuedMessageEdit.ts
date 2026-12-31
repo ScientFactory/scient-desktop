@@ -47,6 +47,7 @@ import {
   movePreparingComposerImagesToThread,
 } from "./preparingComposerImages";
 import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
+import { moveVoiceDraft } from "../../scient/voice/voiceProcessing";
 import {
   asKnownContextRecord,
   attachmentContextRecord,
@@ -390,6 +391,8 @@ export function recoverQueuedMessageEdit(input: {
     composerTargetKey(input.editTarget),
     composerTargetKey(input.threadTarget),
   );
+  // SCIENT-FORK: the edit closes without the user asking, so a failed dictation stays available.
+  moveVoiceDraft(composerTargetKey(input.editTarget), composerTargetKey(input.threadTarget));
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);

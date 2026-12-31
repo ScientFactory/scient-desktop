@@ -299,7 +299,7 @@ export function ScientVoiceSettingsPanel(): ReactNode {
                 ? gt`Dictation uses your chat’s connection when available. Otherwise uses ${{
                     connection:
                       chatGpt.connection.selected.displayName ?? chatGpt.connection.selected.driver,
-                  }}.`
+                  }}. For chats on another computer, this computer’s connection is tried first.`
                 : chatGpt.connection.selected
                   ? chatGpt.connection.ready
                     ? gt`Signed in with ${{ connection: chatGpt.connection.selected.displayName }}`

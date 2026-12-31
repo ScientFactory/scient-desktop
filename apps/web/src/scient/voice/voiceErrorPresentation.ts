@@ -31,3 +31,10 @@ export function describeVoiceError(error: unknown, m: MessageResolver): string {
   }
   return voiceOperationFailedMessage(m);
 }
+
+/** The reason a dictation service gave for a failure, when it gave one. */
+export function dictationFailureReason(error: unknown): string | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause === null || typeof cause !== "object" || !("reason" in cause)) return undefined;
+  return typeof cause.reason === "string" ? cause.reason : undefined;
+}
