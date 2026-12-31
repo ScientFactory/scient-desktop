@@ -122,6 +122,8 @@ const layerDesktopWindowHeadless = Layer.succeed(DesktopWindow.DesktopWindow, {
   setQuietRelaunchMode: () => Effect.void,
   flushMainWindowBounds: Effect.void,
   prepareCaptureReveal: Effect.void,
+  activateForCapture: Effect.void,
+  workingThreadPopout: Effect.succeedNone,
   dispatchMenuAction: () => Effect.void,
   dispatchSnapShotEvent: () => Effect.void,
   zoomMain: () => Effect.void,

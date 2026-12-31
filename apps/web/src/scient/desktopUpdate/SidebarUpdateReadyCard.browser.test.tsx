@@ -94,6 +94,18 @@ function createDesktopBridgeFixture(initialState: DesktopUpdateState) {
   };
 }
 
+function checkCardLayout(card: HTMLElement) {
+  const bounds = card.getBoundingClientRect();
+  const restart = Array.from(card.querySelectorAll("button"))
+    .find((button) => button.textContent?.includes("Restart to update"))!
+    .getBoundingClientRect();
+  const version = card.querySelector("bdi")!.getBoundingClientRect();
+  expect(Math.abs((restart.left + restart.right - bounds.left - bounds.right) / 2)).toBeLessThan(1);
+  expect(version.top).toBeGreaterThanOrEqual(restart.bottom);
+  expect(bounds.right - version.right).toBeLessThan(16);
+  expect(bounds.bottom - version.bottom).toBeLessThan(20);
+}
+
 describe("SidebarUpdateReadyCard", () => {
   it("reveals inline on foreground return after >=1h away, restarts exact version, and fits narrow sidebar", async () => {
     const fixture = createDesktopBridgeFixture(readyState({ readySince: FIXED_NOW - 10 * 60_000 }));
@@ -144,6 +156,7 @@ describe("SidebarUpdateReadyCard", () => {
     expect(cardEl.textContent).toContain("v0.6.25");
 
     // Pushes thread list below it without overlapping or overflowing narrow width.
+    checkCardLayout(cardEl);
     const cardRect = cardEl.getBoundingClientRect();
     expect(cardRect.bottom).toBeLessThanOrEqual(listEl.getBoundingClientRect().top + 1);
     expect(cardEl.scrollWidth).toBeLessThanOrEqual(cardEl.clientWidth + 1);
@@ -208,6 +221,10 @@ describe("SidebarUpdateReadyCard", () => {
     await expect
       .poll(() => screen.container.querySelector("[data-scient-update-ready-card]"))
       .not.toBeNull();
+
+    checkCardLayout(
+      screen.container.querySelector<HTMLElement>("[data-scient-update-ready-card]")!,
+    );
 
     // Dismiss hides for 24h and notifies main process for cross-window/restart persistence.
     await userEvent.click(screen.getByRole("button", { name: /Dismiss update reminder/i }));

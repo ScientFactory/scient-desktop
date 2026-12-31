@@ -306,14 +306,9 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
         data-placement={placement}
       >
         <div className="flex items-start justify-between gap-1.5">
-          <div className="min-w-0">
-            <h2 className="text-xs font-semibold leading-4 text-foreground text-pretty">
-              <T>A new version of Scient is ready</T>
-            </h2>
-            <p className="mt-0.5 text-2xs leading-4 text-muted-foreground">
-              <bdi dir="ltr">v{downloadedVersion}</bdi>
-            </p>
-          </div>
+          <h2 className="min-w-0 text-xs font-semibold leading-4 text-foreground text-pretty">
+            <T>A new version of Scient is ready</T>
+          </h2>
           <Button
             aria-label={gt`Dismiss update reminder for 24 hours`}
             focus="edge"
@@ -325,7 +320,7 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
           </Button>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2 flex justify-center">
           <Button
             disabled={isRestarting}
             focus="edge"
@@ -338,7 +333,9 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
               <T>Restart to update</T>
             </span>
           </Button>
+        </div>
 
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 rtl:flex-row-reverse">
           {hasEmbeddedReleaseNotes ? (
             <Popover>
               <PopoverTrigger
@@ -371,6 +368,12 @@ function SidebarUpdateReadyCardContent({ placement }: SidebarUpdateReadyCardProp
               <ArrowRightIcon aria-hidden className="-rotate-45 rtl:-rotate-135" />
             </Button>
           ) : null}
+          <bdi
+            dir="ltr"
+            className="ms-auto min-w-0 text-end text-2xs leading-4 wrap-anywhere text-muted-foreground"
+          >
+            v{downloadedVersion}
+          </bdi>
         </div>
       </section>
     </div>
