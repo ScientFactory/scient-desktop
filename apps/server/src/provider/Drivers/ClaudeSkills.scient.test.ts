@@ -105,6 +105,24 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps direct Claude skills but does not search inside hidden folders", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homePath = yield* fs.makeTempDirectoryScoped();
+    for (const entry of [".direct", ".archive/old", ".git/metadata", "group/current"]) {
+      const folder = path.join(homePath, "skills", entry);
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "SKILL.md"), "# Skill");
+    }
+    const skills = yield* discoverClaudeSkills({ homePath }, undefined, {});
+    assert.deepEqual(
+      skills.map((skill) => skill.name),
+      [".direct", "current"],
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.layer(NodeServices.layer)("Claude skill overrides (Scient)", (it) => {
   it.effect("updates one user override while preserving unrelated JSONC settings", () =>
     Effect.gen(function* () {

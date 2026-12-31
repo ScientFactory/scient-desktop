@@ -26,7 +26,10 @@ export const claudeSkillEntries = Effect.fn("claudeSkillEntries")(function* (
   if (Option.isNone(resolved)) return result;
   const realRoot = resolved.value;
   const visited = new Set([realRoot]);
-  const pending = [...result].sort().map((relative) => ({ relative, depth: 1 }));
+  const pending = result
+    .filter((name) => !name.startsWith("."))
+    .sort()
+    .map((relative) => ({ relative, depth: 1 }));
   let steps = 0;
   while (pending.length > 0 && visited.size < MAX_DIRECTORIES && steps++ < MAX_DIRECTORIES * 4) {
     const { relative, depth } = pending.shift()!;

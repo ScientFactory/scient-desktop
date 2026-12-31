@@ -168,7 +168,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     repositoryPath: string | null,
     scope: "branch" | "unstaged",
   ) => {
-    if (!activeThreadRef || !diffAvailable) return;
+    if (!activeThreadRef) return;
+    // SCIENT-FORK:START — settle the file save before opening the selected repository.
     runAfterPendingFileSave("diff", () => {
       const diff = useDiffPanelStore.getState();
       if (repositoryPath === null) diff.selectDefaultScope(activeThreadRef, null);
@@ -176,6 +177,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useRightPanelStore.getState().open(activeThreadRef, "diff");
       onDiffPanelOpen?.();
     });
+    // SCIENT-FORK:END
   };
   const openChangesFromThreadPanelStable = useStableCallback(openChangesFromThreadPanel);
   const addFilesSurface = () => {
