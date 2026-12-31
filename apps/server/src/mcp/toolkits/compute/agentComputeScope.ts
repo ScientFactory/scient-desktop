@@ -64,11 +64,9 @@ export const refused = (failureClass: ComputeRefusal, message: string) =>
   withFailureClass(toolError("compute-failed", message), failureClass, "input");
 const isToolError = Schema.is(ScientComputeToolError);
 /**
- * Any failure as this toolkit's own; one that already is keeps its code and class. A compute
- * failure keeps its typed reason as a closed class with its owner, so the tool's outcome says why
- * without reading its message. One of no known kind says that, so it differs from the missing
- * class of an older version. When no Python on this computer can run the code, it also says how to
- * add one.
+ * Any failure as this toolkit's own; one that already is keeps its code and class. Its typed reason
+ * becomes a closed class with an owner, so the outcome says why without reading the message. When
+ * no Python on this computer can run the code, the message also says how to add one.
  */
 export const computeFailed = (error: {
   readonly message: string;

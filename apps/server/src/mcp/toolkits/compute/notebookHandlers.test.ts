@@ -700,7 +700,7 @@ it.effect("says how to add a Python when a fresh run ended after its call stoppe
     ).toMatchObject({ freshRun: { outcome: advice } });
     // It ended between the wait and the read of its status.
     const run = yield* scoped(
-      { ...gateway, waitNotebookFresh: () => Effect.succeed(undefined) },
+      { ...gateway, waitNotebookFresh: () => Effect.undefined },
       runScientNotebook({ path: PATH, fresh: true }),
     );
     expect(run).toMatchObject({ freshRun: { outcome: advice }, publication: advice });
