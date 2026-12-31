@@ -24,6 +24,11 @@ interface Trial {
     | "unconfirmed"
     | "saving"
     | "saved";
+  retry?: boolean;
+  browser?: "desktop" | "managed";
+  browserState?: "ready" | "installed" | "downloading" | "unpacking" | "unsupported" | "failed";
+  reached?: "prepare" | "open" | "navigation" | "form" | "submit";
+  purpose?: "first" | "replacement";
   timing: "unknown" | "explicit" | "sample" | "default";
   interval: 30 | 60 | "unknown";
   response: "none" | "form" | "challenge" | "refusal" | "other";
@@ -41,6 +46,7 @@ export function observeHujiTrial<A, E extends AccountsError, R>(
   effect: Effect.Effect<A, E, R>,
 ) {
   return Effect.suspend(() => {
+    const started = performance.now();
     const trial: Trial = {
       stage: "prepare",
       timing: "unknown",
@@ -79,6 +85,12 @@ export function observeHujiTrial<A, E extends AccountsError, R>(
             () =>
               analytics?.record("feature.used", {
                 feature: "accounts.huji_trial",
+                ...(trial.retry !== undefined ? { retry: trial.retry } : {}),
+                durationMs: Math.round(performance.now() - started),
+                ...(trial.browser
+                  ? { browser: trial.browser, purpose: trial.purpose, reached: trial.reached }
+                  : {}),
+                ...(trial.browserState ? { browserState: trial.browserState } : {}),
                 variant: route,
                 outcome,
                 stage,

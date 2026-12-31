@@ -314,7 +314,6 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
       function* (tried = "") {
         if (
           result !== "sign-in" ||
-          scope.unattended ||
           refusedCopy ||
           // A job's own store is signed into through its own sign-in links, not this panel.
           persistent.scientPersistentKey ||
@@ -328,6 +327,20 @@ export const previewProfileFallback = Effect.fn("AccountsAgent.previewProfileFal
           }) === "sign-in"
         )
           return undefined;
+        if (scope.unattended) {
+          // A mid-run sign-in is independent of pin replay. The run may already have had effects.
+          if (scope.scheduledTaskId)
+            yield* accounts
+              .setNeedsYou({
+                needId: "browser-task:" + scope.scheduledTaskId,
+                threadId: scope.threadId,
+                name: "Scheduled task needs sign-in",
+                detail:
+                  "A browser step needs you. Check the run before deciding whether to run it again.",
+              })
+              .pipe(Effect.ignore);
+          return undefined;
+        }
         const away =
           !status.profileWarning &&
           Option.match(yield* Effect.serviceOption(DesktopBrowserChannel), {

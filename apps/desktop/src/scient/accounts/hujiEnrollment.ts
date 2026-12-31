@@ -75,7 +75,10 @@ const guideCopy = (hebrew: boolean) =>
           "נדרש שלב נוסף באתר האוניברסיטה",
           "לא נשלח קוד. סגרו את החלון והיכנסו ידנית.",
         ],
-        loading: ["עמוד הכניסה לא נטען", "לא נשלח קוד. בדקו את החיבור לאינטרנט."],
+        keep: ["הבדיקה לא התחילה", "לא נשלח קוד. שמרו את קוד ה־QR ואת הקוד האישי לפני הסגירה."],
+        preparing: ["הדפדפן עדיין לא מוכן", "לא נשלח קוד. אפשר לנסות שוב בעוד רגע."],
+        unsupported: ["הדפדפן אינו נתמך כאן", "לא נשלח קוד. שמרו את הקוד ואת ה־PIN לפני הסגירה."],
+        loading: ["עמוד הכניסה לא נטען", "לא נשלח קוד. אפשר לנסות שוב בלי להתחיל מחדש."],
         redirect: ["האוניברסיטה הפנתה לאתר אחר", "לא נשלח קוד. סגרו את החלון והיכנסו ידנית."],
         limited: ["האוניברסיטה מגבילה כניסות כרגע", "לא נשלח קוד. נסו שוב מאוחר יותר."],
         failed: [
@@ -118,10 +121,13 @@ const guideCopy = (hebrew: boolean) =>
           "HUJI needs another sign-in step",
           "No code was sent. Close this window and sign in manually.",
         ],
-        loading: [
-          "HUJI’s sign-in page didn’t load",
-          "No code was sent. Check your internet connection.",
+        keep: ["The test couldn’t start", "No code was sent. Keep the QR and PIN before closing."],
+        preparing: ["The browser isn’t ready yet", "No code was sent. Try again in a moment."],
+        unsupported: [
+          "This system can’t run the browser",
+          "No code was sent. Keep the QR and PIN before closing.",
         ],
+        loading: ["HUJI’s sign-in page didn’t load", "No code was sent. You can retry this setup."],
         redirect: [
           "HUJI redirected to another site",
           "No code was sent. Close this window and sign in manually.",
@@ -153,7 +159,7 @@ p{margin:0;color:var(--muted)}
 a{color:inherit;text-decoration:none;border-radius:8px;display:grid;place-items:center;min-height:32px}
 a:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
 #close{position:absolute;inset-inline-end:10px;top:10px;width:32px;font-size:22px}
-#continue{white-space:nowrap;border:1px solid var(--line);padding-inline:12px;font-weight:550}
+#continue,#retry{white-space:nowrap;border:1px solid var(--line);padding-inline:12px;font-weight:550}
 section:has(#messages:not([hidden])){flex-direction:column;gap:3px;padding-block:5px}
 #messages{display:flex;gap:5px;min-height:28px;padding-inline:9px;font-size:13px;font-weight:500;color:light-dark(#075cbe,#8ac0ff)}
 #messages:hover{background:light-dark(#eeeef0,#39393d)}
@@ -166,6 +172,7 @@ section:has(#messages:not([hidden])){flex-direction:column;gap:3px;padding-block
 <div><small>${hebrew ? "האוניברסיטה העברית" : "Hebrew University"} · <bdi dir="ltr">gauth.huji.ac.il</bdi></small>
 <div role="status" aria-atomic="true"><h1>${title}</h1><p>${detail}</p></div></div>
 <a hidden id="messages" href="https://scient.invalid/messages">${hebrew ? "פתיחת הודעות" : "Open Messages"}<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3 10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></svg></a>
+<a hidden id="retry" href="https://scient.invalid/retry">${hebrew ? "ניסיון חוזר" : "Try again"}</a>
 <a hidden id="continue" href="https://scient.invalid/continue">${hebrew ? "המשך" : "Continue"}</a>
 </section>
 <a id="close" href="https://scient.invalid/close" aria-label="${hebrew ? "סגירה" : "Close"}">×</a>
@@ -250,14 +257,17 @@ type Result = {
 // Neither the enrollment page nor another window can close a different trial.
 const trials = new Map<
   string,
-  { owner: number; finish: (success: boolean, stop?: HujiTrialStop) => void }
+  {
+    owner: number;
+    finish: (success: boolean, stop?: HujiTrialStop) => Promise<"retry" | undefined> | undefined;
+  }
 >();
 export function finishHujiTrial(
   sender: number,
   result: { trialId: string; success: boolean; stop?: HujiTrialStop },
 ) {
   const trial = trials.get(result.trialId);
-  if (trial?.owner === sender) trial.finish(result.success, result.stop);
+  if (trial?.owner === sender) return trial.finish(result.success, result.stop);
 }
 
 export async function enrollHuji(
@@ -315,6 +325,7 @@ export async function enrollHuji(
   const trialId = NodeCrypto.randomUUID();
   const { promise: ended, resolve: complete } = Promise.withResolvers<Result>();
   let waitingForTrial = false;
+  let retry: ((choice: "retry" | undefined) => void) | undefined;
   // Record what the guide did. A click alone cannot prove what revealed the QR.
   let reveal: Reveal = "visible";
   let manualPin: Result = null;
@@ -332,6 +343,7 @@ export async function enrollHuji(
         `document.querySelector("h1").textContent=${JSON.stringify(title)};
       document.querySelector("p").textContent=${JSON.stringify(detail)};
       document.querySelector("#messages").hidden=${step !== "verification" || platform !== "darwin"};
+      document.querySelector("#retry").hidden=${!retry || (step !== "loading" && step !== "preparing")};
       document.querySelector("#continue").hidden=${!manualPin};`,
       );
       displayed = step;
@@ -477,18 +489,43 @@ export async function enrollHuji(
       record("trial");
       waitingForTrial = true;
       clearInterval(timer);
-      const finish = (success: boolean, stop?: HujiTrialStop) => {
+      let retried = false;
+      let timeout: ReturnType<typeof setTimeout>;
+      const finish = (
+        success: boolean,
+        stop?: HujiTrialStop,
+      ): Promise<"retry" | undefined> | undefined => {
         if (!trials.delete(trialId)) return;
         clearTimeout(timeout);
         if (host.isDestroyed()) return;
+        if (!success && !retried && (stop === "loading" || stop === "preparing")) {
+          const choice = Promise.withResolvers<"retry" | undefined>();
+          retry = (action) => {
+            if (!action || host.isDestroyed()) return choice.resolve(undefined);
+            retried = true;
+            arm();
+            void message("testing").catch(() => record("guide-error"));
+            choice.resolve(action);
+          };
+          void message(stop).catch(() => {
+            if (!host.isDestroyed()) host.destroy();
+          });
+          return choice.promise;
+        }
         if (success) host.destroy();
-        else void message(stop ?? "failed").catch(() => undefined);
+        else
+          void message(
+            stop === "loading" || stop === "preparing" ? "keep" : (stop ?? "failed"),
+          ).catch(() => undefined);
       };
       // A slow save may still succeed. Keep the owner callback until a result or window close.
-      // oxlint-disable-next-line effecttsgo/global-timers -- Offer recovery if the renderer disconnects during a trial.
-      const timeout = setTimeout(() => void message("delayed").catch(() => undefined), 75_000);
+      function arm() {
+        // oxlint-disable-next-line effecttsgo/global-timers -- Offer recovery if the renderer disconnects during a trial.
+        timeout = setTimeout(() => void message("delayed").catch(() => undefined), 75_000);
+        trials.set(trialId, { owner: parent.webContents.id, finish });
+      }
       host.once("closed", () => clearTimeout(timeout));
-      trials.set(trialId, { owner: parent.webContents.id, finish });
+      arm();
       complete({ ...result, trialId });
     } catch {
       if (host.isDestroyed()) return;
@@ -513,6 +550,7 @@ export async function enrollHuji(
   // oxlint-disable-next-line effecttsgo/global-timers -- The native window owns the timer until it closes, outside Effect.
   const timer = setInterval(() => void updateGuide().catch(() => record("guide-error")), 450);
   host.once("closed", () => {
+    retry?.(undefined);
     trials.delete(trialId);
     clearInterval(timer);
     if (!page.isDestroyed()) page.close();
@@ -570,6 +608,16 @@ export async function enrollHuji(
       void Electron.shell.openPath("/System/Applications/Messages.app").then((error) => {
         if (error) unavailable();
       }, unavailable);
+      return;
+    }
+    if (
+      url === "https://scient.invalid/retry" &&
+      retry &&
+      (displayed === "loading" || displayed === "preparing")
+    ) {
+      const resolve = retry;
+      retry = undefined;
+      resolve("retry");
       return;
     }
     if (url === "https://scient.invalid/continue" && manualPin) {

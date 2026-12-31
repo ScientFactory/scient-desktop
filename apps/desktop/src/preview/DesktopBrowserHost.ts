@@ -19,6 +19,9 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+// SCIENT-FORK: Private account setup keeps its own transient window.
+import * as ElectronRuntime from "electron";
+import { takeOperationBrowser } from "../scient/accounts/operationBrowser.ts";
 // SCIENT-FORK: Playwright's copy of a person's download.
 import { handOverDownload } from "./DownloadCopy.ts";
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
@@ -355,7 +358,12 @@ export class DesktopBrowserHost extends Context.Service<
   }
 >()("@t3tools/desktop/preview/DesktopBrowserHost") {}
 
+export const OperationWindow = Context.Reference<() => ReturnType<typeof takeOperationBrowser>>(
+  "scient/browser/OperationWindow",
+  { defaultValue: () => () => takeOperationBrowser(ElectronRuntime) },
+);
 export const make = Effect.gen(function* () {
+  const openOperationWindow = yield* OperationWindow;
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
@@ -1474,6 +1482,7 @@ export const make = Effect.gen(function* () {
       tab?: string;
     }
   >();
+  const operations = new Map<string, Electron.BrowserWindow>();
   let popupSequence = 0;
   const offerPopup: DesktopBrowserHost["Service"]["offerPopup"] = (opener, url, popup) => {
     const popupId = `popup-${++popupSequence}`;
@@ -1498,6 +1507,42 @@ export const make = Effect.gen(function* () {
         return;
       }
       // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+      if (command.value.type === "operation") {
+        const { threadId, tabId } = command.value;
+        const key = { threadId, tabId };
+        const id = keyOf(key);
+        if (operations.has(id) || tabs.has(id)) return;
+        let window: Electron.BrowserWindow | undefined;
+        try {
+          const operation = openOperationWindow();
+          window = operation.host;
+          const page = window.webContents;
+          operations.set(id, window);
+          window.once("closed", () => {
+            if (operations.get(id) !== window) return;
+            operations.delete(id);
+            detach(key);
+            setShown(key, undefined);
+          });
+          void operation.ready.then((ready) => {
+            if (!ready || operations.get(id) !== operation.host || page.isDestroyed()) return;
+            try {
+              page.debugger.attach("1.3");
+              setShown(key, false);
+              attach(key, {
+                webContents: page,
+                debugger: page.debugger,
+                windowShowing: () => false,
+              });
+            } catch {
+              if (!operation.host.isDestroyed()) operation.host.destroy();
+            }
+          });
+        } catch {
+          if (window && !window.isDestroyed()) window.destroy();
+        }
+        return;
+      }
       if (command.value.type === "adoptPopup") {
         const popup = popups.get(command.value.popupId);
         if (!popup || popup.tab !== undefined) return;
@@ -1509,6 +1554,7 @@ export const make = Effect.gen(function* () {
       // before it attached, so no window outlives its tab.
       if (command.value.type === "close") {
         const id = keyOf(command.value);
+        operations.get(id)?.destroy();
         for (const popup of popups.values()) if (popup.tab === id) popup.close();
         return;
       }
@@ -1630,6 +1676,7 @@ export const make = Effect.gen(function* () {
       // The backend that asked for these sizes has gone.
       Stream.ensuring(
         Effect.sync(() => {
+          for (const window of operations.values()) window.destroy();
           for (const tab of tabs.values()) setViewerSize(tab, null);
         }),
       ),

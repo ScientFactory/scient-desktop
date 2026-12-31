@@ -3027,6 +3027,11 @@ function credentialProperties(
         outcome: closedCategory(property(input, "outcome"), CREDENTIAL_RENEWAL_OUTCOMES),
         ...optionalClosed(input, "stopReason", CREDENTIAL_RENEWAL_STOPS),
         ...optionalClosed(input, "twoFactor", CREDENTIAL_TWO_FACTOR),
+        ...(property(input, "hujiAutomatic") === true &&
+        property(input, "trigger") === "background" &&
+        property(input, "credentialKind") === "university"
+          ? { hujiAutomatic: true }
+          : {}),
         ...bucket("codeWaitMs", "codeWaitBucket"),
         ...whenPresent(input, "attemptsLastHour", (value) => ({
           attemptsBucket: countBucket(value),
@@ -3314,6 +3319,14 @@ function normalizeEvent(
       speed: closedCategory(input.speed, ["fast", "normal", "slow"]),
     });
   }
+  if (name === "feature.used" && feature === "accounts.huji_profile") {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      outcome: closedCategory(input.outcome, ["ok", "error", "cancelled"]),
+      ...optionalProperties(input, { durationMs: "count" }),
+    });
+  }
   // No open fields on authenticator setup events, even if a caller passes an entire response.
   if (
     name === "feature.used" &&
@@ -3387,6 +3400,37 @@ function normalizeEvent(
         "saving",
         "saved",
       ]),
+      ...optionalProperties(input, { durationMs: "count" }),
+      ...(input.browser === undefined
+        ? {}
+        : { browser: closedCategory(input.browser, ["desktop", "managed"]) }),
+      ...(input.browserState === undefined
+        ? {}
+        : {
+            browserState: closedCategory(input.browserState, [
+              "ready",
+              "installed",
+              "downloading",
+              "unpacking",
+              "unsupported",
+              "failed",
+            ]),
+          }),
+      ...(input.reached === undefined
+        ? {}
+        : {
+            reached: closedCategory(input.reached, [
+              "prepare",
+              "open",
+              "navigation",
+              "form",
+              "submit",
+            ]),
+          }),
+      ...(input.purpose === undefined
+        ? {}
+        : { purpose: closedCategory(input.purpose, ["first", "replacement"]) }),
+      ...(typeof input.retry === "boolean" ? { retry: input.retry } : {}),
       timing: closedCategory(input.timing, ["explicit", "sample", "default"]),
       interval: input.interval === 30 || input.interval === 60 ? input.interval : "unknown",
       response: closedCategory(input.response, ["none", "form", "challenge", "refusal", "other"]),

@@ -14,6 +14,7 @@ const fixture = vi.hoisted(() => ({
   current: undefined as
     | undefined
     | {
+        retry: () => void;
         messagesLink: () => void;
         guide: string;
         emit: (event: "focus") => boolean;
@@ -69,6 +70,13 @@ vi.mock("electron", async () => {
     };
     show() {
       fixture.current = this;
+    }
+    retry() {
+      this.webContents.emit(
+        "will-navigate",
+        { preventDefault: vi.fn() },
+        "https://scient.invalid/retry",
+      );
     }
     messagesLink() {
       this.webContents.emit(
@@ -138,6 +146,29 @@ const open = async (period: string, platform: NodeJS.Platform = "darwin") => {
   if (!host) throw Error("Missing window");
   return { host, result, stages };
 };
+it("only the owner can offer a single retry after a load failure", async () => {
+  const { host, result } = await open("&period=60");
+  try {
+    const data = await result;
+    const input = { trialId: data!.trialId!, success: false, stop: "loading" as const };
+    expect(finishHujiTrial(23, input)).toBeUndefined();
+    const pending = finishHujiTrial(22, input);
+    await Promise.resolve();
+    expect(host.messages.at(-1)).toContain("No code was sent");
+    expect(finishHujiTrial(22, input)).toBeUndefined();
+    host.retry();
+    expect(await pending).toBe("retry");
+    expect(host.closed).toBe(false);
+    expect(host.messages.at(-1)).toContain("Testing sign-in");
+    host.retry();
+    finishHujiTrial(22, { trialId: input.trialId, success: false });
+    expect(host.messages.at(-1)).toContain("wasn’t confirmed");
+    expect(host.closed).toBe(false);
+    expect(finishHujiTrial(22, input)).toBeUndefined();
+  } finally {
+    if (!host.closed) host.destroy();
+  }
+});
 it.each([true, false])(
   "keeps the QR available until the owner reports trial success (%s)",
   async (success) => {

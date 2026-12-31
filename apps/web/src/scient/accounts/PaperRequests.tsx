@@ -26,29 +26,7 @@ import { useSignIn } from "./useSignIn";
 import { showPublisher } from "./BackgroundBrowser";
 import { useAccountBrowser } from "./useAccountBrowser";
 import { useAccountCommand, useAccounts } from "./useAccounts";
-import type { MessageResolver } from "~/i18n/messages";
-
-function requestLine(request: PaperRequest, resolve: MessageResolver) {
-  const site = request.site?.replace(/^www\./iu, "");
-  switch (request.kind) {
-    case "university":
-      return resolve(msg("University access needed"));
-    case "sign-in":
-      return site ? resolve(msg`Sign in to ${{ site }}`) : resolve(msg("Sign-in needed"));
-    case "check":
-      return site
-        ? resolve(msg`${{ site }} requires verification`)
-        : resolve(msg("Publisher verification needed"));
-    case "terms":
-      return site
-        ? resolve(msg`Review terms from ${{ site }}`)
-        : resolve(msg("Review publisher terms"));
-    case "access":
-      return site
-        ? resolve(msg`An agent needs access to ${{ site }}`)
-        : resolve(msg("An agent needs browser access"));
-  }
-}
+import { paperRequestLine } from "@t3tools/shared/scientSignInPage";
 
 const paperName = (item: PaperItem) =>
   item.title?.trim() || item.doi || (item.url && URL.parse(item.url)?.hostname);
@@ -180,7 +158,7 @@ export function PaperActions({
             className="flex flex-wrap items-center gap-2"
           >
             <div className="min-w-0 flex-1 basis-36">
-              <div className="text-sm font-medium">{requestLine(request, messages)}</div>
+              <div className="text-sm font-medium">{paperRequestLine(request, messages)}</div>
               {matching && count > 1 ? (
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer">{amount}</summary>

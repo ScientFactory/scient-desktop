@@ -1,4 +1,5 @@
 import { makeDetailDelivery, signatureThumbnail } from "./detailDelivery.ts";
+import { prepareOperationBrowser } from "./operationBrowser.ts";
 import {
   Enrollment,
   enrollHuji,
@@ -1129,8 +1130,17 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
       if (!secret) return null;
       const clock = yield* Clock.Clock;
       const platform = yield* HostProcess.Platform;
+      const native = (yield* HostProcess.Environment).SCIENT_HUJI_BROWSER !== "managed";
       const stages = new Set<HujiStage>();
       let lastStage: HujiStage | undefined;
+      const dispose = native
+        ? Option.getOrUndefined(
+            yield* Effect.try({
+              try: () => prepareOperationBrowser(Electron),
+              catch: unavailable,
+            }).pipe(Effect.option),
+          )
+        : undefined;
       return yield* Effect.tryPromise({
         try: () =>
           enrollHuji(
@@ -1146,6 +1156,12 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
           ),
         catch: unavailable,
       }).pipe(
+        // A blank page does no network work. Failure to warm never prevents enrollment.
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (exit._tag === "Failure" || !exit.value?.trialId) dispose?.();
+          }),
+        ),
         // Older renderers expect null on close.
         Effect.map((result) =>
           result === null && input.value.reportClose
@@ -1171,7 +1187,10 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
     ) {
       if (!event || !(yield* appWindowSender(event))) return;
       const result = decodeTrialResult(raw);
-      if (Option.isSome(result)) finishHujiTrial(event.sender.id, result.value);
+      if (Option.isSome(result)) {
+        const answer = finishHujiTrial(event.sender.id, result.value);
+        if (answer) return yield* Effect.promise(() => answer);
+      }
     }),
   });
   yield* ipc.handle({ channel: Channels.PAGE_SECRETS, handler: readPageSecrets });

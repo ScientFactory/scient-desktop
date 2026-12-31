@@ -704,7 +704,18 @@ it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", (
       browserPlatform: "macos",
     },
     {
+      feature: "accounts.huji_profile",
+      durationMs: 120,
+      outcome: "ok",
+    },
+    {
       feature: "accounts.huji_trial",
+      browser: "managed",
+      browserState: "installed",
+      purpose: "first",
+      retry: false,
+      reached: "submit",
+      durationMs: 100,
       variant: "import",
       stage: "refused",
       timing: "sample",

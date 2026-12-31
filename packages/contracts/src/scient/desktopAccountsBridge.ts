@@ -544,7 +544,7 @@ export interface DesktopAccountsBridge {
     trialId: string;
     success: boolean;
     stop?: HujiTrialStop;
-  }) => Promise<void>;
+  }) => Promise<void | "retry">;
   readonly pageSecrets?: (
     tabId: string,
     offer: AccountPageOffer,

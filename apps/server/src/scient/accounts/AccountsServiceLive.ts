@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as Context from "effect/Context";
 import * as Equal from "effect/Equal";
 import {
+  type AccountNeedsYou,
   type AccountCodeNotice,
   ACCOUNTS_PROTOCOL,
   GOOGLE_SITE,
@@ -887,6 +888,7 @@ export const layer = Layer.effect(
       conversationGrants.get(grantKey(target))?.has(threadId) === true;
     const handoffs = new Map<string, AccountHandoff>();
     const attempts = new Map<string, AccountSignInAttempt>();
+    const browserNeeds = new Map<string, AccountNeedsYou>();
     const signInEnds = new Map<AccountId, AccountSignInEnd>();
     const paperQueues = new Map<string, PaperQueueSummary>();
     // In memory only, never trimmed while the server runs: a forgotten entry would expose a filled
@@ -1275,7 +1277,7 @@ export const layer = Layer.effect(
         }));
       // One item per step: a sign-in's entry waits behind its live hand-off, which says the same.
       const waiting = new Set([...handoffs.values()].map((handoff) => handoff.accountId));
-      const needsYou = (state.needsYou ?? []).filter(
+      const needsYou = [...(state.needsYou ?? []), ...browserNeeds.values()].filter(
         (need) =>
           !(
             need.accountId &&
@@ -5766,23 +5768,52 @@ export const layer = Layer.effect(
       setNeedsYou: Effect.fn("AccountsService.setNeedsYou")((need) =>
         locked(
           Effect.gen(function* () {
+            if (need.browserTabId) {
+              if (!browserNeeds.has(need.needId)) {
+                browserNeeds.set(need.needId, { ...need, since: yield* now });
+                yield* publish(false);
+              }
+              return;
+            }
             const kept = state.needsYou?.find((entry) => entry.needId === need.needId);
-            const since = kept?.since ?? (yield* now);
+            const refresh =
+              need.needId.startsWith("browser-task:") ||
+              need.needId.startsWith("connector-return:");
+            const since = !refresh && kept ? kept.since : yield* now;
             const others = (state.needsYou ?? []).filter((entry) => entry.needId !== need.needId);
             // Nothing a key or binding depends on changes.
             yield* commit({ ...state, needsYou: [...others, { ...need, since }] }, true);
           }),
         ),
       ),
-      clearNeedsYou: Effect.fn("AccountsService.clearNeedsYou")((needId) =>
+      hasReturnNotice: Effect.fn("AccountsService.hasReturnNotice")((threadId, completed) =>
+        Effect.sync(
+          () =>
+            state.needsYou?.some(
+              (need) =>
+                need.needId === "connector-return:" + threadId ||
+                (completed && need.needId.startsWith("browser-task:")),
+            ) ?? false,
+        ),
+      ),
+      clearNeedsYou: Effect.fn("AccountsService.clearNeedsYou")((needId, before) =>
         locked(
           Effect.suspend(() =>
-            state.needsYou?.some((entry) => entry.needId === needId)
-              ? commit(
-                  { ...state, needsYou: state.needsYou.filter((entry) => entry.needId !== needId) },
-                  true,
-                )
-              : Effect.void,
+            browserNeeds.delete(needId)
+              ? publish(false)
+              : state.needsYou?.some(
+                    (entry) =>
+                      entry.needId === needId &&
+                      (before === undefined || Date.parse(entry.since) < before),
+                  )
+                ? commit(
+                    {
+                      ...state,
+                      needsYou: state.needsYou.filter((entry) => entry.needId !== needId),
+                    },
+                    true,
+                  )
+                : Effect.void,
           ),
         ),
       ),

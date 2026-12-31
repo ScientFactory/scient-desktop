@@ -302,14 +302,15 @@ and change pages, and transfer files using your sign-ins. Private windows and
 discarded tabs stay separate. The relay trusts processes on this computer.
 
 You can watch or move the pointer without interrupting the agent in Chrome
-or Scient. Click or type to pause it on that tab. It waits five seconds
-after a click, or 15 seconds after your last edit if the cursor stays in
+or Scient. Click or type to pause it on that tab. It waits one second
+after a click, or three seconds after your last edit if the cursor stays in
 a text field. It waits while you compose text. Leave the tab to end the
 pause immediately.
 
-The agent then reads the page again and continues from your edits. You don't
-need to send a message or hand the page back, and **Take over** works the same
-way. Choose **Hand back** if you want the agent to continue right away. A page
+After a short pause the agent continues. After a longer interaction or a page change
+it looks again first. On a streamed agent page, choose **Take over** (on a phone, **Take control**) to keep control
+while you read. Choose **Hand back** to let the agent look again and continue.
+Closing the viewer releases its control. A page
 you opened yourself in Scient stays yours until you hand it over. Chrome tabs
 you used stay open, even if the agent opened them.
 
@@ -729,7 +730,12 @@ If you’ve already set it up, choose **Manage sign-in**. If a code was refused,
   On HUJI’s page, select **Send verification code**. Enter the code sent to your phone or email.
   If your device suggests a code, you can select it. On a Mac, **Open Messages** switches to Messages.
   Return to HUJI to enter the code yourself. Scient doesn’t search your inbox during setup.
-  Scient reads the setup and tests one sign-in automatically.
+  Scient reads the setup and tests one sign-in automatically in a fresh private browser.
+  On a connected desktop this uses Scient’s built-in browser. You don’t need Python or Compute.
+  If the page fails to load before a code was sent, choose **Try again** once in the guide.
+  Keep the QR and PIN safe if the test fails. HUJI may already have replaced the old setup.
+  You can reuse the same setup for up to ten minutes before submission. After an uncertain
+  submission, check the result before starting again. Scient does not silently send another code.
   If the QR stays hidden, scroll down and choose **Show QR**. You don’t need to scan it. If Scient can’t read the PIN, note it on the page and choose **Continue** to enter it.
   On success, setup closes and **Automatic sign-in is ready** appears briefly on the university row. To leave the
   HUJI window, choose **×** or press **Escape**. Closing it won’t undo a test already underway.

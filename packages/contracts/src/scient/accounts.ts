@@ -1574,6 +1574,8 @@ export const AccountHandoffUseSavedInput = Schema.Struct({
  * asked once. `needId` names the item (`sign-in:<accountId>`); a newer entry for it replaces the old.
  */
 export const AccountNeedsYou = Schema.Struct({
+  /** Present only for a live browser step. Never restored from disk. */
+  browserTabId: Schema.optional(PreviewTabId),
   reviewKey: Schema.optional(Schema.Literal(true)),
   needId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** What it is about, such as the account's name. */
@@ -2993,6 +2995,8 @@ export type ConnectorToolFailureClass = typeof ConnectorToolFailureClass.Type;
 
 /** Why a private HUJI setup check stopped before submitting a code. */
 export const HujiTrialStop = Schema.Literals([
+  "preparing",
+  "unsupported",
   "form",
   "interaction",
   "loading",

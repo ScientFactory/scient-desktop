@@ -383,7 +383,7 @@ function PreviewStreamDocumentView({
               label={gt`Take control`}
               tone="secondary"
               disabled={control.controller === "another-viewer"}
-              onPress={() => command({ type: "takeControl" })}
+              onPress={() => command({ type: "takeControl", hold: true })}
             />
           ) : null}
         </View>

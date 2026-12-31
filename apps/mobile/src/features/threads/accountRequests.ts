@@ -29,6 +29,21 @@ export function accountRequestsIn(
     approvals: data?.approvals.filter((item) => here(item.threadId)) ?? [],
     handoffs: data?.handoffs?.filter((item) => here(item.threadId)) ?? [],
     needs: speaks2 ? (data?.needsYou?.filter((item) => here(item.threadId)) ?? []) : [],
+    publisherSteps: (data?.paperQueues ?? [])
+      .filter((queue) => here(queue.threadId))
+      .flatMap((queue) =>
+        queue.requests.flatMap(({ kind, site, profileId, count, tabId }) =>
+          (kind === "terms" || kind === "check") && site && profileId && data?.supportsPaperHandoff
+            ? [
+                {
+                  root: queue.root,
+                  count,
+                  publisher: { kind, site, profileId, ...(tabId ? { tabId } : {}) },
+                },
+              ]
+            : [],
+        ),
+      ),
     // A sign-in can also be answered from Home for a library without an open chat.
     // Keep access changes inside the conversation that explains who will receive it.
     papers: (data?.paperQueues ?? [])

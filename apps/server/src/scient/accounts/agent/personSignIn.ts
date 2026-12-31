@@ -2,7 +2,7 @@ import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomati
 import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { QUIET_WAIT_MS } from "../../browser/HumanControl.ts";
 import type { AgentInvocationScope } from "../../operations/AgentInvocationContext.ts";
@@ -15,6 +15,33 @@ const PERSON_SIGN_IN_WAIT_MS = QUIET_WAIT_MS;
 const LOOK_GAP = "500 millis";
 
 export const personSignInKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
+
+// Successful loads are delivered even when no agent call is observing this tab.
+// A redirect to another identity provider or a failed load proves nothing.
+export const observePersonSignIn = Effect.fn("AccountsAgent.observePersonSignIn")(function* (
+  threadId: string,
+  tabId: string,
+  url: string,
+  title: string,
+) {
+  const accounts = yield* AccountsService;
+  const { personSignIns } = yield* accounts.signInAttempts;
+  const key = personSignInKey(threadId, tabId);
+  const waiting = personSignIns.get(key);
+  if (
+    !waiting ||
+    classifyProfilePage(waiting.requestedUrl, {
+      finalUrl: url,
+      title,
+      passwordField: false,
+      deniedText: false,
+    }) !== "opens"
+  )
+    return;
+  waiting.landed = true;
+  personSignIns.delete(key);
+  yield* accounts.clearNeedsYou("browser:" + tabId).pipe(Effect.ignore);
+});
 
 export const PERSON_SIGN_IN_PENDING =
   "The person hasn't finished signing in on this tab yet. Call preview_snapshot again to keep waiting, or work on other tabs. Don't ask them in chat or open another account.";
@@ -35,9 +62,29 @@ export const awaitPersonSignIn = Effect.fn("AccountsAgent.awaitPersonSignIn")(fu
   },
 ) {
   const broker = yield* PreviewAutomationBroker;
-  const { personSignIns } = yield* (yield* AccountsService).signInAttempts;
+  const accounts = yield* AccountsService;
+  const { personSignIns } = yield* accounts.signInAttempts;
   const key = personSignInKey(invocation.threadId, input.tabId);
-  personSignIns.set(key, { requestedUrl: input.requestedUrl });
+  const needId = "browser:" + input.tabId;
+  const previous = personSignIns.get(key);
+  const first = !previous;
+  const entry = previous ?? { requestedUrl: input.requestedUrl };
+  personSignIns.set(key, entry);
+  if (first)
+    yield* accounts
+      .setNeedsYou({
+        needId,
+        browserTabId: input.tabId,
+        threadId: invocation.threadId,
+        name: "Browser",
+        detail: "Finish signing in on the open page.",
+      })
+      .pipe(Effect.ignore);
+  const clear = Effect.suspend(() =>
+    personSignIns.get(key) === entry && personSignIns.delete(key)
+      ? accounts.clearNeedsYou(needId).pipe(Effect.ignore)
+      : Effect.void,
+  );
   const deadline =
     (yield* Clock.currentTimeMillis) + Math.min(PERSON_SIGN_IN_WAIT_MS, input.waitMs ?? Infinity);
   for (;;) {
@@ -52,20 +99,29 @@ export const awaitPersonSignIn = Effect.fn("AccountsAgent.awaitPersonSignIn")(fu
         timeoutMs: Math.max(1, leftMs),
         updateCurrentTab: false,
       })
-      .pipe(Effect.option);
-    const status = Option.getOrUndefined(seen);
-    if (status?.tabId !== input.tabId || !status.url) {
-      personSignIns.delete(key);
+      .pipe(Effect.result);
+    if (seen._tag === "Failure" && seen.failure._tag === "PreviewAutomationTabNotFoundError") {
+      yield* clear;
       return { outcome: "closed" as const };
     }
+    // Losing an observation while a tab is hidden or the call expires is not a close.
+    if (!entry.landed && personSignIns.get(key) !== entry) return { outcome: "closed" as const };
+    if (seen._tag === "Failure" || seen.success.tabId !== input.tabId || !seen.success.url)
+      return { outcome: "waiting" as const, status: undefined };
+    const status = seen.success;
     const page = classifyProfilePage(input.requestedUrl, {
-      finalUrl: status.url,
+      finalUrl: status.url!,
       title: status.title ?? "",
       passwordField: false,
       deniedText: false,
     });
-    if (page !== "sign-in" && !status.loading && status.control?.intervention !== "waiting") {
-      personSignIns.delete(key);
+    if (
+      page !== "sign-in" &&
+      !status.loading &&
+      status.control?.intervention !== "waiting" &&
+      status.control?.intervention !== "held"
+    ) {
+      yield* clear;
       return { outcome: "done" as const, status };
     }
     if ((yield* Clock.currentTimeMillis) >= deadline)

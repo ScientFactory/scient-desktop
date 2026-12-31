@@ -260,6 +260,8 @@ export interface ConnectorRuntimeShape {
    * Waits for one sign-in flow, named by its OAuth `state`, to end through its callback:
    * connected, or failed. One that already ended answers at once. Optional for stand-ins.
    */
+  /** After the tool times out, offer the original chat once this exact flow finishes. */
+  readonly reportLateSignIn?: (state: string, threadId: ThreadId) => Effect.Effect<void>;
   readonly signInEnded?: (state: string) => Effect.Effect<"connected" | "failed">;
   /** Deduplicates existing project ids in `availability`. Returns the version written for access changes. */
   readonly update: (

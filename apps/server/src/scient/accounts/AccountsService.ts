@@ -366,7 +366,9 @@ export interface AccountsServiceShape {
   readonly setNeedsYou: (
     need: Omit<AccountNeedsYou, "since">,
   ) => Effect.Effect<void, AccountsError>;
-  readonly clearNeedsYou: (needId: string) => Effect.Effect<void, AccountsError>;
+  /** In-memory check only. Observing a run must never prompt to unlock Accounts. */
+  readonly hasReturnNotice: (threadId: string, completed: boolean) => Effect.Effect<boolean>;
+  readonly clearNeedsYou: (needId: string, before?: number) => Effect.Effect<void, AccountsError>;
   /** Records Accounts' Sign out of a site in a profile; a later sign-in there clears it. */
   readonly rememberSignOut: (
     profileId: BrowserProfileId,

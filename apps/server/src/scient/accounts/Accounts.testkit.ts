@@ -435,6 +435,12 @@ export function fakeAccounts(
           codeSenders.set(site, (codeSenders.get(site) ?? new Set<string>()).add(sender));
       }),
     updateTaskPin: () => Effect.void,
+    hasReturnNotice: (threadId, completed) =>
+      Effect.sync(
+        () =>
+          needs.has("connector-return:" + threadId) ||
+          (completed && [...needs.keys()].some((key) => key.startsWith("browser-task:"))),
+      ),
     clearNeedsYou: (needId) => Effect.sync(() => void needs.delete(needId)),
     chosenHandoffCode: (id) =>
       Effect.sync(() => {

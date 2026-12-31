@@ -235,7 +235,7 @@ export function HujiSetup({
     go("review");
     if (data.hasPin && !data.needsSample) await verify(data, value);
   };
-  const verify = async (capture = captured, enteredId = enrolledId) => {
+  const verify = async (capture = captured, enteredId = enrolledId): Promise<void> => {
     const value = enteredId || currentId;
     const fixed = pin.current?.value.trim();
     const setupKey = hasQr ? qr.current : key.current?.value.trim();
@@ -279,13 +279,23 @@ export function HujiSetup({
     ).catch(() => undefined);
     setBusy(false);
     if (capture?.trialId) {
-      void window.desktopBridge?.accounts
+      const choice = await window.desktopBridge?.accounts
         ?.finishHujiTrial?.({
           trialId: capture.trialId,
           ...(result && !result.ok && result.hujiTrialStop ? { stop: result.hujiTrialStop } : {}),
           success: !!(result?.ok && result.value.finished),
         })
         .catch(() => undefined);
+      if (
+        choice === "retry" &&
+        result &&
+        !result.ok &&
+        (result.hujiTrialStop === "loading" || result.hujiTrialStop === "preparing") &&
+        !result.resetHujiSetup
+      ) {
+        // Only this foreground choice authorizes another test of the same sealed capture.
+        return verify(capture, value);
+      }
     }
     if (result?.ok && result.value.finished) {
       qr.current = "";
@@ -606,7 +616,7 @@ export function HujiSetup({
                   <p className="text-muted-foreground">{gt`A current code lets Scient check the timing on this device.`}</p>
                 )}
                 <p className="text-muted-foreground" role="status">
-                  {busy ? gt`Testing sign-in… This can take up to a minute.` : setupHelp}
+                  {busy ? gt`Checking your HUJI connection…` : setupHelp}
                 </p>
               </>
             )}

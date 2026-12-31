@@ -248,3 +248,48 @@ it("skips existing university outcomes and announces a new one just once", async
     registry.dispose();
   }
 });
+
+it("groups publisher notices by profile and withdraws a resolved check without notifying on count changes", async () => {
+  sessionStorage.clear();
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const notify = vi.fn(),
+    withdraw = vi.fn();
+  const stop = watchAccountNotifications(
+    registry,
+    EnvironmentId.make("paper-test"),
+    notify,
+    withdraw,
+  );
+  using _watch = { [Symbol.dispose]: stop };
+  const update = (profiles: string[], count: number) =>
+    registry.set(
+      snapshot,
+      AsyncResult.success({
+        ...initial,
+        paperQueues: [
+          {
+            root: "test",
+            threadId: ThreadId.make("test"),
+            saved: 0,
+            failed: 0,
+            waiting: count,
+            paused: [],
+            requests: profiles.map((profileId) => ({
+              kind: "check" as const,
+              profileId,
+              site: "publisher.example",
+              tabId: "replacement-" + count,
+              count,
+            })),
+          },
+        ],
+      }),
+    );
+  update(["a", "a", "b"], 1);
+  await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+  update(["b"], 5);
+  await vi.waitFor(() => expect(withdraw).toHaveBeenCalledTimes(1));
+  expect(notify).toHaveBeenCalledTimes(2);
+  expect(notify.mock.calls[0]?.[0].body).toContain("publisher.example");
+});

@@ -77,7 +77,7 @@ import { observeHujiTrial } from "./hujiDiagnostics.ts";
 import { prepareHuji, reportHujiFailure, type PreparedSignIn } from "./hujiSetup.ts";
 import { keepFromPage } from "./twoFactorSetup.ts";
 import { RemoteSessions, type AccountsCallerSession } from "./remoteSessions.ts";
-import type { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import {
   accountKind,
   accountSaveFacts,
@@ -287,7 +287,9 @@ export const makeAccountsRpcHandlers = ({
     );
     return input.hujiSetup
       ? observeHujiTrial(analytics, input.hujiSetup.sealed ? "guided" : "import", attempt)
-      : attempt;
+      : input.hujiSetupVersion && analytics
+        ? attempt.pipe(Effect.provideService(AnalyticsService, analytics))
+        : attempt;
   };
   const observedSessions = new Set<string>();
   const attributes = { "rpc.aggregate": "accounts" };
@@ -1204,6 +1206,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         ),
         noteCodeSender: Effect.fn("AccountsService.noteCodeSender")(() => Effect.void),
         updateTaskPin: unavailable,
+        hasReturnNotice: Effect.fn("AccountsService.hasReturnNotice")(() => Effect.succeed(false)),
         clearNeedsYou: unavailable,
         chosenHandoffCode: Effect.fn("AccountsService.chosenHandoffCode")(() => Effect.undefined),
         useSavedInHandoff: unavailable,

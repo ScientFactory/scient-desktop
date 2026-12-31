@@ -75,6 +75,8 @@ export class DesktopBrowserChannel extends Context.Service<
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     /** Pop-up windows a tab's page opened, each waiting for `adoptPopup` to name its tab. */
     readonly popups: Stream.Stream<DesktopPopup>;
+    /** Requests a fresh, private desktop page. Only the desktop transport supports this. */
+    readonly openOperation?: ((key: DesktopTabKey) => Effect.Effect<void>) | undefined;
     /** Attaches the pop-up as `key`, which then reports attached like any other tab. */
     readonly adoptPopup: (key: DesktopTabKey, popupId: string) => Effect.Effect<void>;
     /** Closes the tab's own window. Only a pop-up has one. */
@@ -331,6 +333,9 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     }),
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     popups: Stream.fromPubSub(popups),
+    openOperation: Effect.fn("DesktopBrowserChannel.openOperation")((key) =>
+      command({ type: "operation", ...key }),
+    ),
     adoptPopup: Effect.fn("DesktopBrowserChannel.adoptPopup")(function (key, popupId) {
       return command({ type: "adoptPopup", ...key, popupId });
     }),

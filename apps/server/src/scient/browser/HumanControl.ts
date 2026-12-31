@@ -163,6 +163,11 @@ export class HumanControl {
     this.input();
   }
 
+  holdForReview() {
+    this.input();
+    this.needsSnapshot = true;
+  }
+
   /** Returns whether this input began a use, which viewers are told about. */
   input(state: Focus = {}) {
     if (this.control.isClosed) return false;

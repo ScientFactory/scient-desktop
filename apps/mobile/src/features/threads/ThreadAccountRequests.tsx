@@ -1,4 +1,5 @@
 import {
+  paperRequestLine,
   accountApprovalQuestion,
   accountHandoffInstruction,
 } from "@t3tools/shared/scientSignInPage";
@@ -16,6 +17,7 @@ import { useRef, useState } from "react";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
+import { useNavigation } from "@react-navigation/native";
 import { Alert, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -69,9 +71,21 @@ export function ThreadAccountRequests(props: {
   const resume = useAtomCommand(accountsEnvironment.continuePapers, "Continue papers");
   const currentHandoff = (id: string) =>
     data?.handoffs?.find((item) => item.accountId === id && item.tabId);
-  const { approvals, handoffs, needs, papers, speaks2 } = accountRequestsIn(data, scope);
+  const navigation = useNavigation();
+  const [opening, setOpening] = useState<string | null>(null);
+  const busy = useRef(false);
+  const { approvals, handoffs, needs, papers, publisherSteps, speaks2 } = accountRequestsIn(
+    data,
+    scope,
+  );
   const host = useEnvironments().environments.find((item) => item.environmentId === environmentId);
-  if (approvals.length === 0 && handoffs.length === 0 && needs.length === 0 && papers.length === 0)
+  if (
+    approvals.length === 0 &&
+    handoffs.length === 0 &&
+    needs.length === 0 &&
+    papers.length === 0 &&
+    publisherSteps.length === 0
+  )
     return null;
   return (
     <View className="gap-2 px-4 pb-2">
@@ -235,6 +249,21 @@ export function ThreadAccountRequests(props: {
                 since={need.since}
               />
             ) : null}
+            {need.browserTabId && need.threadId ? (
+              <Button
+                label={gt`Open page`}
+                tone="primary"
+                onPress={() => {
+                  if (need.threadId && need.browserTabId)
+                    navigation.navigate("ThreadBrowserPreview", {
+                      environmentId,
+                      threadId: need.threadId,
+                      tabId: need.browserTabId,
+                      exactTab: true,
+                    });
+                }}
+              />
+            ) : null}
             {signInHere ? (
               <Button
                 label={current ? gt`Continue sign-in` : gt`Sign in`}
@@ -254,6 +283,53 @@ export function ThreadAccountRequests(props: {
           </View>
         );
       })}
+      {publisherSteps.map(({ root, count, publisher }) => (
+        <View
+          key={JSON.stringify([root, publisher])}
+          className="gap-3 rounded-[20px] border border-border bg-card-alt p-4"
+        >
+          <Text className="font-t3-bold text-base text-foreground">
+            {paperRequestLine({ ...publisher, count }, m)}
+          </Text>
+          <Button
+            label={
+              opening === JSON.stringify([root, publisher])
+                ? gt`Opening…`
+                : publisher.kind === "terms"
+                  ? gt`Review terms`
+                  : gt`Verify`
+            }
+            disabled={opening !== null}
+            tone="primary"
+            onPress={() => {
+              if (busy.current) return;
+              busy.current = true;
+              setOpening(JSON.stringify([root, publisher]));
+              void resume({ environmentId, input: { root, publisher } })
+                .then((result) => {
+                  if (!navigation.isFocused()) return;
+                  const tabId = result._tag === "Success" ? result.value.tabId : undefined;
+                  if (!tabId)
+                    Alert.alert(
+                      gt`Page unavailable`,
+                      gt`Check the paper queue and try again if the step is still waiting.`,
+                    );
+                  else
+                    navigation.navigate("ThreadBrowserPreview", {
+                      environmentId,
+                      threadId: "scient-paper-get",
+                      tabId,
+                      exactTab: true,
+                    });
+                })
+                .finally(() => {
+                  busy.current = false;
+                  setOpening(null);
+                });
+            }}
+          />
+        </View>
+      ))}
       {papers.map(({ root, request, accountId, threadId }) => (
         <View
           key={JSON.stringify([

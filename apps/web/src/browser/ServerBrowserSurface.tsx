@@ -1098,7 +1098,7 @@ export function ServerBrowserSurface(props: {
           environmentId={environmentId}
           threadId={threadId}
           position={controlPosition}
-          onTake={() => send({ type: "takeControl" })}
+          onTake={() => send({ type: "takeControl", hold: true })}
           onRelease={() => send({ type: "releaseControl" })}
         />
       )}

@@ -2493,6 +2493,57 @@ it.effect("a returned university form stays private and editable until the perso
   }),
 );
 
+it.effect("losing the page after opening a HUJI trial still allows pre-submit recovery", () =>
+  Effect.gen(function* () {
+    const row = university("lost", "https://idp.cc.huji.ac.il/entity");
+    const attempt = world([row], undefined, new Set(["evaluate"]), undefined, "incognito");
+    const failure = yield* attempt.run(row, {
+      kind: "person",
+      hujiSetup: {
+        id: "123456789",
+        updatedAt: row.updatedAt,
+        pin: "1234",
+        key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+        sample: "",
+        email: "reader@mail.huji.ac.il",
+      },
+    });
+    expect(failure).toMatchObject({ outcome: "failed", hujiTrialStop: "loading" });
+    expect(attempt.operations).toContain("open");
+    expect(attempt.operations).toContain("close");
+    expect(attempt.operations).not.toContain("click");
+  }),
+);
+
+it.effect("a stalled HUJI open offers recovery before any input or dispatch", () =>
+  Effect.gen(function* () {
+    const row = university("slow", "https://idp.cc.huji.ac.il/entity");
+    const gate = { reached: yield* Deferred.make<void>(), open: yield* Deferred.make<void>() };
+    const attempt = world([row], gate, new Set(), undefined, "incognito");
+    const run = yield* attempt
+      .run(row, {
+        kind: "person",
+        hujiSetup: {
+          id: "123456789",
+          updatedAt: row.updatedAt,
+          pin: "1234",
+          key: "otpauth://totp/HUJI?secret=JBSWY3DPEHPK3PXP&period=60",
+          sample: "",
+          email: "reader@mail.huji.ac.il",
+        },
+      })
+      .pipe(Effect.flip, Effect.forkChild);
+    yield* Deferred.await(gate.reached);
+    yield* TestClock.adjust("30 seconds");
+    expect(yield* Fiber.join(run)).toMatchObject({
+      hujiTrialStop: "loading",
+      message: expect.stringContaining("No code was sent"),
+    });
+    yield* Deferred.succeed(gate.open, undefined);
+    expect(attempt.operations).not.toContain("click");
+    expect(attempt.operations).not.toContain("type");
+  }),
+);
 it.effect("guided HUJI setup only saves after its own submission succeeds", () =>
   Effect.gen(function* () {
     const origin = "https://idp.cc.huji.ac.il";
@@ -2616,6 +2667,10 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
           name: "feature.used",
           properties: {
             feature: "accounts.huji_trial",
+            durationMs: expect.any(Number),
+            browser: "managed",
+            purpose: expect.stringMatching(/^(first|replacement)$/),
+            reached: dispatched ? "submit" : expect.stringMatching(/^(navigation|form)$/),
             variant: "guided",
             timing: "explicit",
             interval: 60,

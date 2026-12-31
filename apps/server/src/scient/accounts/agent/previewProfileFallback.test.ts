@@ -2,11 +2,19 @@ import { UNKNOWN_RUN } from "../taskPinRules.ts";
 import { checkPinnedPage, pinnedPageUrl } from "./pinnedPage.ts";
 import { expect, it } from "@effect/vitest";
 import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import { settleReturnNotice } from "../returnNotices.ts";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -17,7 +25,7 @@ import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts
 import { makeHarness } from "../Accounts.testkit.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { findProfiles } from "./findProfiles.ts";
-import { PERSON_SIGN_IN_PENDING, personSignInKey } from "./personSignIn.ts";
+import { observePersonSignIn, PERSON_SIGN_IN_PENDING, personSignInKey } from "./personSignIn.ts";
 import { previewProfileFallback } from "./previewProfileFallback.ts";
 
 const threadId = ThreadId.make("fallback-thread");
@@ -851,11 +859,15 @@ const openAsAgent = (
   fake: ReturnType<typeof signInBrowser>,
   unattended = false,
 ) =>
-  previewProfileFallback({ ...scope, unattended }, fake.status("tab-work"), {
-    operation: "open",
-    requestedUrl: docsUrl,
-    targetsExistingTab: false,
-  }).pipe(
+  previewProfileFallback(
+    { ...scope, unattended, ...(unattended ? { scheduledTaskId: "daily" } : {}) },
+    fake.status("tab-work"),
+    {
+      operation: "open",
+      requestedUrl: docsUrl,
+      targetsExistingTab: false,
+    },
+  ).pipe(
     Effect.provide(Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service))),
   );
 
@@ -887,10 +899,22 @@ it.effect("returns within the wait while the person is still signing in, and mar
       "No signed-in browser profile can open this page, so the tab stays in Work. Needs sign-in: Work, Main, Home. This page needs the person to sign in",
     );
     expect(result.accountsNote).toContain(PERSON_SIGN_IN_PENDING);
+    expect((yield* service.snapshot).needsYou).toContainEqual(
+      expect.objectContaining({ threadId, browserTabId: "tab-work" }),
+    );
     const { personSignIns } = yield* service.signInAttempts;
     expect(personSignIns.get(personSignInKey(threadId, "tab-work"))).toEqual({
       requestedUrl: docsUrl,
     });
+    const loaded = (url: string) =>
+      observePersonSignIn(threadId, "tab-work", url, "").pipe(
+        Effect.provideService(AccountsService, service),
+      );
+    yield* loaded("https://accounts.google.com/signin");
+    expect(personSignIns.size).toBe(1);
+    yield* loaded(docsUrl);
+    expect(personSignIns.size).toBe(0);
+    expect((yield* service.snapshot).needsYou ?? []).toHaveLength(0);
   }).pipe(Effect.scoped),
 );
 
@@ -898,8 +922,25 @@ it.effect("never waits for a person in an unattended run", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
     const fake = signInBrowser(0);
+    const start = yield* DateTime.now;
     const result = yield* openAsAgent(service, fake, true);
     expect(fake.revealed()).toBe(false);
+    expect(yield* service.hasReturnNotice(threadId, true)).toBe(true);
+    const prompt = {
+      role: "user",
+      createdBy: "user",
+      threadId,
+      createdAt: start,
+      scheduledTaskId: ScheduledTaskId.make("daily"),
+    } as const;
+    yield* settleReturnNotice(service, prompt, true);
+    expect(yield* service.hasReturnNotice(threadId, true)).toBe(true);
+    yield* TestClock.adjust("1 second");
+    const next = { ...prompt, createdAt: yield* DateTime.now };
+    yield* settleReturnNotice(service, next, false);
+    expect(yield* service.hasReturnNotice(threadId, true)).toBe(true);
+    yield* settleReturnNotice(service, next, true);
+    expect(yield* service.hasReturnNotice(threadId, true)).toBe(false);
     expect(result.accountsNote).toContain("No signed-in browser profile can open this page");
   }).pipe(Effect.scoped),
 );
@@ -1152,5 +1193,29 @@ it.effect("never tries another addressed session for an unresolved scheduled run
     const result = yield* openThrough(service, fake, addressed, true, UNKNOWN_RUN);
     expect(result.tabId).toBe("tab-work");
     expect(fake.calls.some(({ operation }) => operation === "open")).toBe(false);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a late connector notice belongs to the next person turn in its chat", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.setNeedsYou({
+      needId: "connector-return:" + threadId,
+      threadId,
+      name: "Connector ready",
+      detail: "Continue.",
+    });
+    yield* TestClock.adjust("1 second");
+    const prompt = {
+      role: "user",
+      createdBy: "user",
+      threadId,
+      createdAt: yield* DateTime.now,
+    } as const;
+    yield* settleReturnNotice(service, { ...prompt, createdBy: "agent" }, true);
+    yield* settleReturnNotice(service, { ...prompt, threadId: ThreadId.make("elsewhere") }, false);
+    expect(yield* service.hasReturnNotice(threadId, false)).toBe(true);
+    yield* settleReturnNotice(service, prompt, false);
+    expect(yield* service.hasReturnNotice(threadId, false)).toBe(false);
   }).pipe(Effect.scoped),
 );

@@ -346,6 +346,7 @@ import { libraryIndexWarmLayer } from "./scient/sources/LibraryIndexWarm.ts";
 import { retiredJournalIconCacheLayer } from "./scient/sources/RetiredJournalIconCache.ts";
 import { paperQueueRecoveryLayer } from "./scient/papers/PaperQueueRecovery.ts";
 import { accountRenewalLayer } from "./scient/accounts/renewal.ts";
+import { returnNoticesLayer } from "./scient/accounts/returnNotices.ts";
 import { taskResumeLayer } from "./scient/accounts/taskResume.ts";
 import { libraryMovePassLayer } from "./scient/sources/LibraryMovePass.ts";
 import { finishVaultMoveAtStart } from "./scient/accounts/VaultMigration.ts";
@@ -1272,6 +1273,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     paperQueueRecoveryLayer,
     accountRenewalLayer,
     taskResumeLayer,
+    returnNoticesLayer,
     // SCIENT-FORK:START — website, university, Source Control and dictation sign-ins counted.
     AccountCredentialAnalytics.layer,
     CredentialInventories.layer,

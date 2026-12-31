@@ -83,7 +83,7 @@ export function AccountHandoffs({
                 </T>
               </span>
             ) : null}
-            {handoff.notLoaded ? (
+            {handoff.notLoaded && !handoff.tabId ? (
               <Button
                 variant="outline"
                 size="xs"
@@ -140,20 +140,19 @@ export function AccountHandoffs({
                 tabId={handoff.tabId}
                 shownInPanel={handoff.tabId === panelTabId}
                 className="aspect-[16/10] max-h-[45dvh] w-full"
-                fallback={
-                  <div className="py-1.5 ps-3">
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={!canWrite}
-                      onClick={() => void show({ handoffId: handoff.handoffId })}
-                    >
-                      <T>Open browser</T>
-                    </Button>
-                  </div>
-                }
+                fallback={null}
               />
-              <div className="px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
+                {handoff.tabId !== panelTabId ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={!canWrite}
+                    onClick={() => void show({ handoffId: handoff.handoffId })}
+                  >
+                    <T>Open in browser</T>
+                  </Button>
+                ) : null}
                 <HandoffSignInLink
                   environmentId={environmentId}
                   handoff={handoff}
