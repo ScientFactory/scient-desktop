@@ -67,7 +67,7 @@ import { child, children, rootElement } from "./xml.ts";
 import { equalResult, pointKey, richCells } from "./results.ts";
 import { placedRows } from "./sheetCells.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
-import { type SheetChanges, writeCells } from "./writeCells.ts";
+import { formattedAfter, type SheetChanges, writeCells } from "./writeCells.ts";
 import { formulaProblem, spelledFormulas } from "./syntax.ts";
 import { withTablesSpelled } from "./tableSpelling.ts";
 import {
@@ -438,6 +438,7 @@ export class SheetSession {
   private readonly underneath = new Map<number, TypedOver>();
   /** The last row in use on each sheet as the file was opened. */
   private readonly openedTo: readonly number[];
+  private readonly formattedSheets = new Set<number>();
   private readonly rules = new Map<number, readonly CellRule[]>();
   private readonly locks = new Map<number, SheetLocks>();
   private readonly rich = new Map<number, ReadonlySet<string>>();
@@ -494,9 +495,16 @@ export class SheetSession {
     if (empty.length > 0) this.workOut();
     if (options.stale && options.stale.size > 0) this.settle(options.stale);
     for (const one of options.sizes ?? []) this.applySize(one);
-    this.openedTo = this.workbook
-      .sheetInfo()
-      .sheetIds.map((_, sheet) => this.usedBox(sheet)?.bottom ?? -1);
+    this.openedTo = this.workbook.sheetInfo().sheetIds.map((_, sheet) => {
+      const bottom = this.usedBox(sheet)?.bottom ?? -1;
+      const part = this.source.sheets[sheet]?.part;
+      const bytes = part === undefined ? undefined : this.source.parts.get(part);
+      const used = bytes && formattedAfter(bytes);
+      if (used === undefined || used >= bottom) return bottom;
+      this.formattedSheets.add(sheet);
+      // A third-party editor may have kept the hint but added values below it.
+      return Math.max(used, this.filledTo(sheet).row);
+    });
   }
 
   /** Puts the results of these formulas in the file, so that it is whole before anything is edited. */
@@ -661,7 +669,13 @@ export class SheetSession {
     const text = (row: number) =>
       row >= 0 && formatKind(this.styleAt(sheet, { row, col }).format) === "text";
     // The cells a mark was put on ahead of the values count as used.
-    return text(Math.min(bottom + 1, lastRow)) || (text(bottom) && text(bottom - 1));
+    const end = this.usedBox(sheet)?.bottom ?? -1;
+    return (
+      (end < lastRow ? text(end + 1) : end === bottom && text(end)) ||
+      (text(bottom) && text(bottom - 1)) ||
+      // A whole column given Text extends a thousand rows, even on an empty sheet.
+      (bottom < 1 && end >= markedAhead && text(0) && text(1) && text(markedAhead))
+    );
   }
 
   /** The sheets of the file, in the order of their numbers in commands. */
@@ -885,6 +899,10 @@ export class SheetSession {
       if (cells.size > 0 || results.size > 0 || waiting.size > 0)
         sheets.set(sheet, {
           written: cells,
+          ...(this.formattedSheets.has(sheet) &&
+          this.usedTo(sheet) < (this.usedBox(sheet)?.bottom ?? -1)
+            ? { usedTo: this.usedTo(sheet) }
+            : {}),
           formulas: new Map(typed.map(({ cell }, index) => [cell, texts[index] ?? ""])),
           results,
           waiting,
@@ -1621,7 +1639,8 @@ export class SheetSession {
 
   /** The cells to give a look: of whole rows and columns those in use, and some after them for what is to come. */
   private formatted(sheet: number, box: CellBox): CellBox {
-    const [rows, columns] = [box.right === lastCol, box.bottom === lastRow];
+    const rows = box.left === 0 && box.right === lastCol;
+    const columns = box.top === 0 && box.bottom === lastRow;
     if (!rows && !columns) return box;
     const filled = this.filledTo(sheet);
     const [down, across] = rows && columns ? [0, 0] : [markedAhead, columnsAhead];
@@ -1674,6 +1693,8 @@ export class SheetSession {
     if (this.locksOf(sheet)?.guarded) return refuse("The file protects this sheet", "locked");
     if (boxCells(box) > mostFormatted)
       return refuse("These are too many cells to format at once", "too-many");
+    if (this.source.linked(this.source.workbookPart, "/styles").length === 0)
+      return refuse("This workbook has no styles", "unsupported");
     // Each part of such text says for itself how it looks, and would stay as it is.
     const { bold, italic, underline, textColor } = change;
     const forText = [bold, italic, underline, textColor].some((one) => one !== undefined);
@@ -1685,7 +1706,8 @@ export class SheetSession {
       return refuse("This text has several fonts, which only Excel can change", "unsupported");
     const boxes = this.shownRows(sheet, box);
     const ops = this.lookOps(sheet, boxes, change);
-    if (change.decimals) ops.push(...this.decimalOps(sheet, boxes, change.decimals));
+    if (change.decimals)
+      for (const op of this.decimalOps(sheet, boxes, change.decimals)) ops.push(op);
     return this.giveLook(sheet, boxes, ops, change.numberFormat !== undefined);
   }
 
@@ -1741,6 +1763,7 @@ export class SheetSession {
       }
     }
     if (!stepped && after.size === 0) return none;
+    this.formattedSheets.add(sheet);
     const box = around(boxes.flatMap(cornersOf));
     this.remember({ sheet, box, after, readings: new Map(), stepped });
     return { ok: true, sheet, box, notes: [] };
@@ -2365,14 +2388,15 @@ export class SheetSession {
   private usedTo(sheet: number): number {
     const known = this.lowest.get(sheet);
     if (known !== undefined) return known;
-    let hasLooks = false;
+    if (!this.formattedSheets.has(sheet)) return this.usedBox(sheet)?.bottom ?? -1;
     let bottom = this.openedTo[sheet] ?? -1;
-    for (const at of this.touched.get(sheet) ?? []) {
-      const own = this.written.get(`${sheet}!${cellName(at)}`);
-      if (own?.dressed) hasLooks = true;
-      else if (own && (own.value.kind !== "empty" || own.style)) bottom = Math.max(bottom, at.row);
+    const prefix = `${sheet}!`;
+    for (const [key, own] of this.written) {
+      if (own.dressed || !key.startsWith(prefix) || (own.value.kind === "empty" && !own.style))
+        continue;
+      bottom = Math.max(bottom, parseCell(key.slice(prefix.length))?.row ?? -1);
     }
-    if (!hasLooks) bottom = this.usedBox(sheet)?.bottom ?? -1;
+    bottom = Math.min(bottom, this.usedBox(sheet)?.bottom ?? -1);
     this.lowest.set(sheet, bottom);
     return bottom;
   }

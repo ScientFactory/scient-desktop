@@ -70,28 +70,33 @@ export function carry(
 ): Carried {
   const known = replay(books.before, commands.slice(0, saved), saved).left.length === 0;
   const before = books.before.session;
-  const since = sinceSaved(commands, saved);
-  // What the file had when these were made is not known, so nothing tells what they changed. Or they moved rows or
-  // columns, and which lines of the changed file these are is not sure. Looks are not brought to one yet.
-  if (!known || since.some((one) => one.kind === "format" || changesFile(one))) {
+  const unplaced = (since: readonly KeptCommand[]): Carried => {
     const cells = since.map((command) => {
       const title = "sheet" in command ? before.sheets[command.sheet]?.name : undefined;
       return `${title ?? ""}!${placeOf(command)}`;
     });
     return { ok: false, refused: [], cells: [...new Set(cells)], changed: [] };
-  }
-  const { refused, left } = replay(books.after, commands);
+  };
+  // The saved file must be known and its rows and columns still in place.
+  const asked = sinceSaved(commands, saved);
+  if (!known || asked.some(changesFile)) return unplaced(asked);
+  // An unanswered command (e.g. clearing an empty cell) need not have made a step.
+  // Use the steps Undo actually took back. The saved prefix replayed in full above.
+  const { ran: steps, refused, left } = replay(books.after, commands, saved);
+  const since = sinceSaved(steps, saved);
+  if (since.some((one) => one.kind === "format" || changesFile(one))) return unplaced(since);
+  const lostFormats = left.flatMap((index) => {
+    const one = commands[index];
+    return one?.kind === "format" && one.outcome !== undefined ? [one] : [];
+  });
+  if (lostFormats.length) return unplaced(lostFormats);
   const [after, now] = [books.after.session, books.now.session];
-  const missing = new Set(left);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
     return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
 
   const compare = new Comparison(before, now);
-  const marks = columnsMarked(
-    commands.filter((_, index) => !missing.has(index)),
-    saved,
-  );
+  const marks = columnsMarked(steps, saved);
   const lost: string[] = [];
   const causes = new Set<string>();
   const clashes: string[] = [];

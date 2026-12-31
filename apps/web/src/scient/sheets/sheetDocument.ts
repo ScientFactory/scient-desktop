@@ -1166,12 +1166,18 @@ export class SheetDocument {
     if (this.closed) return result;
     // Another cell may be in its place now.
     this.looked = undefined;
+    const { message } = this.state;
     this.update({
       canUndo,
       canRedo,
       dirty: this.unsaved,
       version: this.state.version + 1,
-      message: this.state.message?.kind === "unkept" ? this.state.message : this.told,
+      message:
+        message?.kind !== "unkept"
+          ? this.told
+          : message.also?.kind === "unformatted"
+            ? { kind: "unkept", also: this.told }
+            : message,
       notes: result.notes.length > 0 ? { sheet: result.sheet, list: result.notes } : undefined,
     });
     const { grid } = this.state;
@@ -1287,7 +1293,11 @@ export class SheetDocument {
     const refused = result && !result.ok ? result.refused[0] : undefined;
     if (refused)
       this.update({
-        message: { kind: "unformatted", cell: refused.cell, reason: refused.reason },
+        message: this.afterStorage({
+          kind: "unformatted",
+          cell: refused.cell,
+          reason: refused.reason,
+        }),
       });
     const { grid: shown } = this.state;
     if (shown) await this.inspect(shown.sheet, shown.active(), "select");

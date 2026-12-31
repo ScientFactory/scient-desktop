@@ -199,7 +199,7 @@ function compareCells(
   for (const [at, cell] of old.cells) {
     const own = written.get(at);
     // With only another look, it must hold what it did, just like a cell nobody touched.
-    if (own && !own.styleOnly) continue;
+    if (own && !(own.styleOnly && own.dressed)) continue;
     const same = now.cells.get(at);
     if (!same) {
       if (cell.value !== undefined || cell.formula !== undefined || cell.style !== "0")
@@ -226,10 +226,18 @@ function compareCells(
   for (const [at, cell] of now.cells)
     if (!old.cells.has(at) && !written.has(at) && (cell.value ?? cell.formula) !== undefined)
       report(name, `${at} was empty`);
-  for (const [at, { value, style, styleOnly }] of written) {
+  for (const [at, { value, style, styleOnly, dressed }] of written) {
     const cell = now.cells.get(at);
-    if (styleOnly && old.cells.has(at)) continue;
-    if (styleOnly ? filled(cell) : !holds(cell, value))
+    const before = old.cells.get(at);
+    if (dressed && styleOnly && before) continue;
+    // Keep the existing check for a column marked as text, including its shared and array formulas.
+    const kept =
+      styleOnly &&
+      (before === undefined || cell === undefined
+        ? !filled(before) && !filled(cell)
+        : before.formula === cell.formula &&
+          (sameContent(before, cell) || cell.formula !== undefined));
+    if (styleOnly ? !kept : !holds(cell, value))
       report(name, `${at} does not hold what was entered`);
     else if (cell && Number(cell.style) !== (style ?? 0)) report(name, `${at} has another format`);
   }

@@ -12,12 +12,22 @@ import { child, children, encodeXml, rootElement, type XmlElement } from "./xml.
 /** What to change in one sheet, by cell name. */
 export interface SheetChanges {
   readonly written: ReadonlyMap<string, Written>;
+  /** The last row in use before any trailing blanks given a look. */
+  readonly usedTo?: number;
   /** The text of each written formula as Excel wants it in a file, _xlfn. and all. */
   readonly formulas: ReadonlyMap<string, string>;
   /** New results of formulas nobody wrote, and of written ones. */
   readonly results: ReadonlyMap<string, CellValue>;
   /** Formulas to leave without a result, for Excel to work out. */
   readonly waiting: ReadonlySet<string>;
+}
+
+// Excel counts even a newly styled blank in its used range. Keep the boundary for inferring
+// text columns across a reopen, without changing any other cell or Excel's dimension.
+const trailing = /<!--scient:formatted-after=(\d{1,7})-->$/;
+export function formattedAfter(source: Uint8Array): number | undefined {
+  const row = trailing.exec(new TextDecoder().decode(source.subarray(-64)))?.[1];
+  return row === undefined ? undefined : Number(row) - 1;
 }
 
 interface Change {
@@ -116,6 +126,12 @@ function writeSheet(workbook: WorkbookHandle, file: FileSheet, changes: SheetCha
       });
   }
   edits.push(...newLines(source, data, rows, lines));
+  if (changes.usedTo !== undefined) {
+    const old = trailing.exec(source);
+    const start = old?.index ?? source.length;
+    const text = `<!--scient:formatted-after=${changes.usedTo + 1}-->`;
+    edits.push({ start, end: source.length, text });
+  }
   const replaced = edits.filter(({ start, end }) => end > start).map(({ start }) => start);
   edits.push(...places(source, rows, new Set(replaced)));
   const next = widened(source, [...fresh.values()].flat());
@@ -187,7 +203,7 @@ function changed(
 function newCell(
   prefix: string,
   name: string,
-  { value: held, style, styleOnly }: Written,
+  { value: held, style, styleOnly, dressed }: Written,
   now: {
     readonly result: CellValue | "none" | undefined;
     readonly formula: string | undefined;
@@ -195,7 +211,7 @@ function newCell(
   },
 ): string {
   // The file has nothing here. What shows in it comes from a formula elsewhere, which fills several cells.
-  const value: CellValue = styleOnly ? { kind: "empty" } : held;
+  const value: CellValue = styleOnly && dressed ? { kind: "empty" } : held;
   // A cell without a style would take its column's once it is no longer in the file.
   if (value.kind === "empty" && !now.existed && !style) return "";
   const start = `<${prefix}c r="${name}"${style ? ` s="${style}"` : ""}`;

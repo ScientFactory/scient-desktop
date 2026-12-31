@@ -212,34 +212,25 @@ describe("the look of cells", () => {
     expect(sheetOf(saved())).toMatch(/<c r="B3" s="\d+"><v>88<\/v><\/c>/);
   });
 
-  it("takes whole columns and rows as far as they are used and a little on", () => {
-    const { run, look, saved } = open(table(people));
-    const whole = run(format("B1:B1048576", { bold: true }));
-    expect(whole.ok && whole.box).toEqual(box("B1:B1004"));
-    expect([look("B4").bold, look("B500").bold, look("C4").bold]).toEqual([true, true, false]);
-    run({ kind: "undo" });
-    run(format("A1:XFD1", { bold: true }));
-    expect([look("C1").bold, look("F1").bold, look("A2").bold]).toEqual([true, true, false]);
-    run({ kind: "undo" });
-    run(format("A1:XFD1048576", { italic: true }));
-    expect([look("C4").italic, look("C5").italic]).toEqual([true, false]);
-    saved();
-  });
-
-  it("gives whole columns and rows the same cells each time", () => {
-    const { run, saved, commands } = open(table(people));
-    const first = run(format("B1:B1048576", { bold: true }));
-    const steps = commands.length;
-    expect(run(format("B1:B1048576", { bold: true }))).toMatchObject({ box: undefined });
-    expect(commands).toHaveLength(steps);
-    const second = run(format("B1:B1048576", { italic: true }));
-    expect(second.ok && second.box).toEqual(first.ok && first.box);
-    const across = [true, false].map((bold) => run(format("A1:XFD1", { bold, underline: bold })));
-    expect(across.map((one) => one.ok && one.box?.right)).toEqual([27, 27]);
-    const again = open(saved());
-    expect(again.run(format("B1:B1048576", { bold: false }))).toMatchObject({
-      box: { bottom: 1003 },
-    });
+  it("bounds only whole lines by the data, even after formatting and reopening", () => {
+    for (const [selection, expected, inside, outside] of [
+      ["B1:B1048576", "B1:B1004", "B500", "C4"],
+      ["A1:XFD1", "A1:AB1", "F1", "A2"],
+      ["A1:XFD1048576", "A1:C4", "C4", "C5"],
+      ["XFA1048500:XFD1048576", "XFA1048500:XFD1048576", "XFD1048576", "XEZ1048500"],
+      ["B1047000:B1048576", "B1047000:B1048576", "B1048576", "C1048576"],
+    ] as const) {
+      const { run, look, saved, commands } = open(table(people));
+      expect(run(format(selection, { bold: true }))).toMatchObject({ box: box(expected) });
+      expect([look(inside).bold, look(outside).bold]).toEqual([true, false]);
+      const steps = commands.length;
+      expect(run(format(selection, { bold: true }))).toMatchObject({ box: undefined });
+      expect(commands).toHaveLength(steps);
+      expect(run(format(selection, { italic: true }))).toMatchObject({ box: box(expected) });
+      expect(open(saved()).run(format(selection, { bold: false }))).toMatchObject({
+        box: box(expected),
+      });
+    }
   });
 
   it("refuses a protected sheet and more cells than it can take", () => {
@@ -270,13 +261,13 @@ describe("the look of cells", () => {
   });
 
   it("leaves out rows that a filter hides, but not rows hidden by hand", () => {
-    const hidden = (filter: string) => {
+    const hidden = (filter: string, row = 3) => {
       const bytes = table(people, filter);
       const parts = unzipSync(bytes);
       const name = "xl/worksheets/sheet1.xml";
       return zipSync({
         ...parts,
-        [name]: strToU8(sheetOf(bytes).replace('<row r="3">', '<row r="3" hidden="1">')),
+        [name]: strToU8(sheetOf(bytes).replace(`<row r="${row}">`, `<row r="${row}" hidden="1">`)),
       });
     };
     const filtered = open(
@@ -290,9 +281,18 @@ describe("the look of cells", () => {
       undefined,
       "#ffff00",
     ]);
-    const byHand = open(hidden(""));
-    byHand.run(format("A2:C4", { fillColor: "#FFFF00" }));
-    expect(byHand.look("A3").fillColor).toBe("#ffff00");
+    for (const filter of [
+      "",
+      '<autoFilter ref="A1:C2"><filterColumn colId="0"><filters><filter val="S01"/></filters></filterColumn></autoFilter>',
+    ]) {
+      const byHand = open(hidden(filter, 4));
+      byHand.run(format("A2:C4", { fillColor: "#FFFF00" }));
+      expect(["B2", "B3", "B4"].map((cell) => byHand.look(cell).fillColor)).toEqual([
+        "#ffff00",
+        "#ffff00",
+        "#ffff00",
+      ]);
+    }
   });
 
   it("starts decimals from what is shown, and gives each format its own", () => {
@@ -349,6 +349,7 @@ describe("the look of cells in a file that changed outside", () => {
     edits: readonly SheetCommand[],
     outside: readonly SheetCommand[],
     saved = 0,
+    unanswered: readonly SheetCommand[] = [],
   ) => {
     const mine = open(file);
     for (const edit of edits.slice(0, saved)) mine.run(edit);
@@ -358,11 +359,19 @@ describe("the look of cells in a file that changed outside", () => {
     const changed = theirs.saved();
     const now = open(changed);
     const fresh = () => new SheetBook(openWorkbook, file, setting);
-    const result = carry(mine.commands, saved, { before: fresh(), after: fresh(), now: now.book });
+    const result = carry([...mine.commands, ...unanswered], saved, {
+      before: fresh(),
+      after: fresh(),
+      now: now.book,
+    });
     return { result, now, changed };
   };
   const other = enter("C4", "changed");
   const bold = format("B2", { bold: true });
+  const clearAndUndo: SheetCommand[] = [
+    { kind: "clear", sheet: 0, box: box("F5") },
+    { kind: "undo" },
+  ];
 
   it("is not brought there, and neither is anything else, so that the file stays as it is", () => {
     const cases: readonly (readonly [readonly SheetCommand[], number])[] = [
@@ -378,6 +387,15 @@ describe("the look of cells in a file that changed outside", () => {
         expect(result.ok ? [] : result.cells).toContain("S!B2");
         expect(now.saved()).toEqual(changed);
       }
+    const undone = after(
+      table(people),
+      [enter("B2", "42"), bold],
+      [enter("B2", "=99+1")],
+      2,
+      clearAndUndo,
+    );
+    expect(undone.result.ok).toBe(false);
+    expect(undone.now.saved()).toEqual(undone.changed);
   });
 
   it("does not stand in the way once it is saved or was taken back before", () => {
@@ -391,6 +409,9 @@ describe("the look of cells in a file that changed outside", () => {
     );
     expect(undone.result.ok).toBe(true);
     expect([undone.now.shown("B2"), undone.now.look("B2").bold]).toEqual(["101", false]);
+    const pending = after(table(people), [enter("B3", "99"), bold], [other], 0, clearAndUndo);
+    expect(pending.result.ok).toBe(true);
+    expect([pending.now.shown("B3"), pending.now.look("B2").bold]).toEqual(["99", false]);
   });
 
   it("does not make a result out of a formula for several cells an entry", () => {
@@ -501,11 +522,18 @@ describe("a new look between other steps", () => {
       "</sheetData>",
       '<row r="5"><c r="B5" s="1"/></row></sheetData>',
     );
-    const { run, saved, book } = open(zipSync({ ...unzipSync(bytes), [name]: strToU8(sheet) }));
-    run(format("A1", { bold: true }));
-    expect(book.session.isMarked(0, 1)).toBe(false);
-    run(enter("B20", "=1+2"));
-    expect(sheetOf(saved())).toContain("<f>1+2</f>");
+    const styled = open(bytes);
+    styled.run(format("B5", { numberFormat: { kind: "builtin", id: 49 } }));
+    for (const { run, saved, book } of [
+      open(zipSync({ ...unzipSync(bytes), [name]: strToU8(sheet) })),
+      styled,
+      open(styled.saved()),
+    ]) {
+      run(format("A1", { bold: true }));
+      expect(book.session.isMarked(0, 1)).toBe(false);
+      run(enter("B20", "=1+2"));
+      expect(sheetOf(saved())).toContain("<f>1+2</f>");
+    }
   });
 
   it("lets a mark for text win over what was quoted before", () => {
@@ -521,12 +549,13 @@ describe("a new look between other steps", () => {
     const { run, saved, book } = open(table(people));
     run({ kind: "markText", sheet: 0, col: 1 });
     run(format("D5000", { bold: true }));
+    const again = open(saved());
     expect(book.session.isMarked(0, 1)).toBe(true);
     run(enter("B1500", "77"));
     expect(sheetOf(saved())).toContain(">77</t>");
-    const again = open(saved());
-    again.run(enter("B1600", "0078"));
-    expect(sheetOf(again.saved())).toContain(">0078</t>");
+    expect(again.book.session.isMarked(0, 1)).toBe(true);
+    again.run(enter("B1600", "78"));
+    expect(sheetOf(again.saved())).toContain(">78</t>");
   });
 
   it("goes by the cell as it is when its turn comes", () => {
@@ -542,18 +571,6 @@ describe("a new look between other steps", () => {
     expect([look("B2").bold, look("B3").bold]).toEqual([true, true]);
     run(toggle("B2", "B2:B3"));
     expect([look("B2").bold, look("B3").bold]).toEqual([false, false]);
-  });
-
-  it("leaves out only the rows its own filter hides", () => {
-    const made = table(
-      people,
-      '<autoFilter ref="A1:C2"><filterColumn colId="0"><filters><filter val="S01"/></filters></filterColumn></autoFilter>',
-    );
-    const name = "xl/worksheets/sheet1.xml";
-    const sheet = sheetOf(made).replace('<row r="4">', '<row r="4" hidden="1">');
-    const { run, look } = open(zipSync({ ...unzipSync(made), [name]: strToU8(sheet) }));
-    run(format("B2:B4", { bold: true }));
-    expect(["B2", "B3", "B4"].map((cell) => look(cell).bold)).toEqual([true, true, true]);
   });
 });
 
