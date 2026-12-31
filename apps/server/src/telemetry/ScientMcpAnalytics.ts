@@ -10,6 +10,7 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
 import { rememberBounded } from "./BoundedMap.ts";
+import type { ComputeCallFacts, ComputeCallStep } from "./ComputeCallFacts.ts";
 import { toolFailureAttribution } from "./FailureAttribution.ts";
 import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 
@@ -74,6 +75,10 @@ export interface ToolFailureFacts {
   unresulted?: "invalid_params" | "cancelled" | undefined;
   /** A browser call's site, action and unfinished stage: closed values reported with its failure. */
   browser?: BrowserCallFacts;
+  /** A Compute call's session, runtime and run, reported whether it worked or not. */
+  compute?: ComputeCallFacts;
+  /** How far a Compute call got: where it failed, unless the failure names a step itself. */
+  computeStep?: ComputeCallStep;
 }
 
 // A type, not an interface, so a tool outcome that carries it stays a plain property record.
@@ -184,19 +189,22 @@ const CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
 
 const notedClasses = new WeakMap<object, string>();
 const notedOwners = new WeakMap<object, FailureOwner>();
+const notedCompute = new WeakMap<object, ComputeCallFacts>();
 
 /**
  * Marks a broad failure built from a more specific cause with that cause's closed class, for the
  * failure note to read. `failureClass` must be a fixed label, never text from the cause. The same
  * class can have different owners (a runtime may be Scient's or the person's), so a cause that
- * knows its owner passes it too.
+ * knows its owner passes it too, and a Compute failure what it knows of its step and runtime.
  */
 export function withFailureClass<E extends object>(
   error: E,
   failureClass: string,
   failureOwner?: FailureOwner,
+  compute?: ComputeCallFacts,
 ): E {
   notedClasses.set(error, closedErrorCode(failureClass));
+  if (compute !== undefined) notedCompute.set(error, compute);
   if (failureOwner !== undefined) notedOwners.set(error, failureOwner);
   return error;
 }
@@ -265,6 +273,8 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
   const failureOwner =
     typeof error === "object" && error !== null ? notedOwners.get(error) : undefined;
   if (failureOwner !== undefined) note.failureOwner = failureOwner;
+  const compute = typeof error === "object" && error !== null ? notedCompute.get(error) : undefined;
+  if (compute !== undefined) note.compute = { ...note.compute, ...compute };
   const pendingStage = browserPendingStage(error);
   if (pendingStage !== undefined) note.browser = { ...note.browser, pendingStage };
 });
@@ -272,9 +282,18 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
 /** Keeps a failure's own closed reason where a handler folds it into a broader code. */
 export const noteToolFailureClass = Effect.fn("ScientMcpAnalytics.noteToolFailureClass")(function* (
   failureClass: string,
+  failureOwner?: FailureOwner,
 ) {
   const note = yield* ToolFailureNote;
-  if (note !== undefined) note.failureClass = closedErrorCode(failureClass);
+  if (note === undefined) return;
+  note.failureClass = closedErrorCode(failureClass);
+  if (failureOwner !== undefined) note.failureOwner = failureOwner;
+});
+
+/** Says whose a failure was when the call itself answered and no class of its own applies. */
+export const noteToolFailureOwner = Effect.fnUntraced(function* (failureOwner: FailureOwner) {
+  const note = yield* ToolFailureNote;
+  if (note !== undefined) note.failureOwner = failureOwner;
 });
 
 /** A Word edit that is in the open document and not in the file: it worked, and still fell short. */
@@ -300,7 +319,8 @@ export function scientToolOutcome(
   readonly errorCode?: string;
   readonly failureClass?: string;
   readonly failureOwner?: string;
-} & BrowserCallFacts {
+} & BrowserCallFacts &
+  ComputeCallFacts {
   const outcome = toolOutcome(result);
   if (outcome.outcome !== "error") {
     const imageFailure = stringOf(
@@ -311,16 +331,18 @@ export function scientToolOutcome(
       ? { ...outcome, failureClass: imageFailure }
       : facts.failureClass === WORD_NOT_SAVED
         ? { ...outcome, failureClass: WORD_NOT_SAVED }
-        : outcome;
+        : { ...outcome, ...answeredComputeCall(facts) };
   }
+  const compute = failedComputeCall(facts);
   if (outcome.errorCode === "exception")
     return facts.unresulted === undefined
-      ? { ...outcome, failureOwner: "scient", ...facts.browser }
+      ? { ...outcome, failureOwner: "scient", ...facts.browser, ...compute }
       : {
           outcome: "error",
           errorCode: facts.unresulted,
           failureOwner: toolFailureAttribution(facts.unresulted).failureOwner,
           ...facts.browser,
+          ...compute,
         };
   // The note was written from the typed failure, which a wrapper's tag may only generalize.
   const reported =
@@ -335,6 +357,21 @@ export function scientToolOutcome(
     ...(facts.failureClass === undefined ? {} : { failureClass: facts.failureClass }),
     failureOwner: facts.failureOwner ?? toolFailureOwner(errorCode, facts.failureClass),
     ...facts.browser,
+    ...compute,
+  };
+}
+
+/** A failed Compute call's facts: its own step, else the last one it reached. */
+function failedComputeCall({ compute, computeStep }: ToolFailureFacts): ComputeCallFacts {
+  return computeStep === undefined ? { ...compute } : { failureStep: computeStep, ...compute };
+}
+
+/** A Compute call that answered, and why its run never ran when its session did not start. */
+function answeredComputeCall({ compute, failureClass, failureOwner }: ToolFailureFacts) {
+  return {
+    ...compute,
+    ...(compute === undefined || failureClass === undefined ? {} : { failureClass }),
+    ...(compute === undefined || failureOwner === undefined ? {} : { failureOwner }),
   };
 }
 

@@ -162,6 +162,7 @@ export function makePythonPrivateKernels(input: {
         return markComputeFailure(
           kernelError(`Scient could not add a kernel for this Python: ${detail}`, cause),
           {
+            problem: "kernel-install",
             attribution: isInstallerNetworkFailure(detail)
               ? { failureOwner: "external", failureCategory: "network" }
               : { failureOwner: "scient", failureCategory: "installer-unavailable" },

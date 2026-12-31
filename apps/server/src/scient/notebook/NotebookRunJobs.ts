@@ -17,13 +17,15 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { failedNotebookRun, failedNotebookRunFrom } from "../../telemetry/NotebookRunAnalytics.ts";
+
 const RETAINED_RUNS = 128;
 const isResultsError = Schema.is(ComputeResultsError);
 
 export type NotebookJobDetails = Omit<NotebookFreshRun, "runId" | "outcome">;
 export type ReportNotebookJob = (update: NotebookJobDetails) => boolean;
 
-const stopped = { _tag: "failed", message: "The notebook run was stopped." } as const;
+const stopped = failedNotebookRun("stopped", "The notebook run was stopped.");
 
 interface Job {
   readonly key: string;
@@ -125,10 +127,12 @@ export const makeNotebookRunJobs = Effect.gen(function* () {
             runId,
             cause: Cause.pretty(cause),
           }).pipe(
-            Effect.as<ComputeResultsRerunResult>({
-              _tag: "failed",
-              message: isResultsError(error) ? error.message : "The notebook could not run.",
-            }),
+            Effect.as<ComputeResultsRerunResult>(
+              failedNotebookRunFrom({
+                message: isResultsError(error) ? error.message : "The notebook could not run.",
+                cause: error,
+              }),
+            ),
           );
         }),
         Effect.flatMap((outcome) =>

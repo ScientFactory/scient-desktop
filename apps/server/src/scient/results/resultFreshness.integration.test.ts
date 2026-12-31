@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../../config.ts";
 import * as OwnedLocalEndpoints from "../../localEndpoints/OwnedLocalEndpointRegistry.ts";
+import { freshRunCall } from "../../telemetry/NotebookRunAnalytics.ts";
 import * as WorkspaceEntries from "../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
@@ -207,6 +208,7 @@ describe.runIf(Boolean(python && fixture))("recorded Python result freshness", (
           parameters: { threshold: "1.1" },
         });
         expect(failed._tag).toBe("failed");
+        expect(freshRunCall(failed)).toEqual({ runStatus: "failed" });
         const failure = yield* Effect.promise(() => reader().lastAttempt("threshold.py"));
         if (failure === null) return yield* Effect.die("The failed attempt was not stored.");
         const output = yield* operations.attemptOutput({

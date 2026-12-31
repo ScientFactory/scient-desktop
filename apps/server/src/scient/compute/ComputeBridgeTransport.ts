@@ -57,6 +57,12 @@ import {
   type VariablesPayload,
   type WarningPayload,
 } from "./BridgeProtocol.ts";
+import {
+  computeRuntimeProblem,
+  markComputeFailure,
+  spawnProblem,
+  type ComputeRuntimeProblem,
+} from "../../telemetry/ComputeFailures.ts";
 import { inspectComputeStaticImage } from "./ComputeStaticImage.ts";
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30_000;
@@ -166,6 +172,12 @@ function transportError(
     ...(cause === undefined ? {} : { cause }),
   });
 }
+
+/** A start failure marked with why the runtime did not become ready, for telemetry. */
+const startProblem = (
+  problem: ComputeRuntimeProblem,
+  ...error: Parameters<typeof transportError>
+): ComputeTransportError => markComputeFailure(transportError(...error), { problem });
 
 function estimateTextBytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
@@ -516,7 +528,7 @@ function makeBridgeAttempts(
               // Reserving ports can wait behind other work, and a bridge started now would only be
               // stopped again.
               if ((yield* Clock.currentTimeMillis) >= startupDeadline) {
-                return yield* transportError("open", "Startup ran out of time.");
+                return yield* startProblem("start-timeout", "open", "Startup ran out of time.");
               }
               const handle = yield* processes
                 .start({
@@ -529,7 +541,12 @@ function makeBridgeAttempts(
                 })
                 .pipe(
                   Effect.mapError((cause) =>
-                    transportError("open", "Failed to start the bridge process.", cause),
+                    startProblem(
+                      spawnProblem(cause),
+                      "open",
+                      "Failed to start the bridge process.",
+                      cause,
+                    ),
                   ),
                 );
               MutableRef.set(handleRef, handle);
@@ -676,7 +693,11 @@ function makeBridgeAttempts(
           // A command waiting on the bridge, the startup handshake above all, reports this failure
           // instead of the event stream, so it carries the bridge's stderr too: that is where a
           // kernel that could not start explains why.
-          return failPending(transportError(error.operation, reason, error.cause)).pipe(
+          const problem = computeRuntimeProblem(error);
+          const answer = transportError(error.operation, reason, error.cause);
+          return failPending(
+            problem === undefined ? answer : markComputeFailure(answer, { problem }),
+          ).pipe(
             Effect.andThen(Queue.offer(events, { event: lostEvent, byteLength })),
             Effect.andThen(Queue.fail(events, error)),
             Effect.andThen(cleanupOwnedProcess("shutdown").pipe(Effect.ignore)),
@@ -708,7 +729,9 @@ function makeBridgeAttempts(
               Effect.timeoutOrElse({
                 duration: timeoutMs,
                 orElse: () =>
-                  Effect.fail(transportError(operation, `Timed out waiting for ${type}.`)),
+                  Effect.fail(
+                    startProblem("start-timeout", operation, `Timed out waiting for ${type}.`),
+                  ),
               }),
               Effect.ensuring(
                 Effect.sync(() => {
@@ -962,7 +985,7 @@ function makeBridgeAttempts(
 
           case "fatal": {
             const payload = message.payload as { reason: string };
-            return yield* transportError("receive", payload.reason);
+            return yield* startProblem("kernel-failed", "receive", payload.reason);
           }
         }
 
@@ -1023,7 +1046,9 @@ function makeBridgeAttempts(
           Effect.suspend(() =>
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
-              : Effect.fail(transportError("receive", "Bridge stdout closed unexpectedly.")),
+              : Effect.fail(
+                  startProblem("start-exited", "receive", "Bridge stdout closed unexpectedly."),
+                ),
           ),
         ),
         Effect.catch((error) => lose(error)),
@@ -1040,7 +1065,13 @@ function makeBridgeAttempts(
           // ipykernel can hang on its way out of this error, waiting to close the ports it did
           // bind. The bridge then sees a live kernel until the startup budget is spent.
           return takenPort() === "own"
-            ? lose(transportError("handshake", "Another program took a port this kernel needs."))
+            ? lose(
+                startProblem(
+                  "ports-taken",
+                  "handshake",
+                  "Another program took a port this kernel needs.",
+                ),
+              )
             : Effect.void;
         }),
       ).pipe(Effect.ignore, Effect.forkScoped);
@@ -1051,7 +1082,8 @@ function makeBridgeAttempts(
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
               : lose(
-                  transportError(
+                  startProblem(
+                    "start-exited",
                     "receive",
                     `Bridge process exited unexpectedly with code ${code}.`,
                   ),
@@ -1062,7 +1094,7 @@ function makeBridgeAttempts(
           Effect.suspend(() =>
             MutableRef.get(closed) || MutableRef.get(stopping)
               ? Effect.void
-              : lose(transportError("receive", "Bridge process terminated.", cause)),
+              : lose(startProblem("start-exited", "receive", "Bridge process terminated.", cause)),
           ),
         ),
         Effect.forkScoped,
@@ -1157,7 +1189,7 @@ function makeBridgeAttempts(
         Effect.flatMap((now) =>
           now < startupDeadline
             ? Effect.succeed(startupDeadline - now)
-            : Effect.fail(transportError("handshake", "Startup ran out of time.")),
+            : Effect.fail(startProblem("start-timeout", "handshake", "Startup ran out of time.")),
         ),
       );
 
@@ -1181,15 +1213,19 @@ function makeBridgeAttempts(
             );
             const ackPayload = ack.payload as HelloAckPayload;
             if (ackPayload.ownerToken !== ownerToken) {
-              return yield* transportError("handshake", "Owner token mismatch.");
+              return yield* startProblem("bridge-mismatch", "handshake", "Owner token mismatch.");
             }
             // On Windows a virtual environment's python.exe is a launcher that starts the real
             // Python, so the two processes differ. The owner token above still proves the peer.
             if (ackPayload.platform !== "win32" && ackPayload.pid !== handle.pid) {
-              return yield* transportError("handshake", "Bridge PID mismatch.");
+              return yield* startProblem("bridge-mismatch", "handshake", "Bridge PID mismatch.");
             }
             if (!hasCapabilities(ackPayload.capabilities, request.requiredCapabilities)) {
-              return yield* transportError("handshake", "Bridge capabilities are incomplete.");
+              return yield* startProblem(
+                "bridge-mismatch",
+                "handshake",
+                "Bridge capabilities are incomplete.",
+              );
             }
 
             // The reservations stay bound until the bridge is authenticated.

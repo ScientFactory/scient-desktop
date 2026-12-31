@@ -171,6 +171,9 @@ export function computeRunAttribution(
   }
 }
 
+/** Why Scient never started a program: its file changed, or its runtime is not installed. */
+export type UnstartedProgram = "source-changed" | "runtime-missing";
+
 /**
  * A one-shot program run. A nonzero exit is the program's own result; an exit of 0 that still
  * failed (batch Stata reports errors that way) or a run that never started stays unknown.
@@ -178,7 +181,7 @@ export function computeRunAttribution(
 export function programRunAttribution(
   status: "failed" | "lost",
   exitCode: number | null,
-  notStarted?: "source-changed" | "runtime-missing",
+  notStarted?: UnstartedProgram,
 ): FailureAttribution {
   if (status === "lost") return { failureOwner: "unknown", failureCategory: "runtime-exited" };
   // The file changed before it ran, or its runtime is not installed.

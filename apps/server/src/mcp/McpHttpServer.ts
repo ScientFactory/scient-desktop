@@ -430,6 +430,8 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
 });
 
 const isInputRequired = Schema.is(McpSchema.InputRequired);
+// SCIENT-FORK: an agent repeating a failing call; past this the exact number says nothing more.
+const MAX_PRIOR_FAILURES = 100;
 
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
@@ -1917,6 +1919,11 @@ const withToolAnalytics =
                 yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
               )?.thread?.threadId;
               const startedIn = callingThread === undefined ? 0 : toolCalls.stamp(callingThread);
+              // Counted as the call starts, so only failures the caller could answer are its prior.
+              const priorFailures =
+                callingThread === undefined
+                  ? 0
+                  : toolCalls.failuresSinceAnswer(callingThread, options.tool.name);
               // SCIENT-FORK:END
               // SCIENT-FORK: the handler notes its typed failure here.
               const failure: ToolFailures.ToolCallFailure & ToolFailureFacts = {};
@@ -1936,6 +1943,11 @@ const withToolAnalytics =
                     // SCIENT-FORK:START — the handler's declared code backs the failure note.
                     if (failure.tag === undefined && failure.code !== undefined)
                       failure.tag = failure.code;
+                    if (failure.computeStep !== undefined && priorFailures > 0)
+                      failure.compute = {
+                        ...failure.compute,
+                        priorFailures: Math.min(priorFailures, MAX_PRIOR_FAILURES),
+                      };
                     // SCIENT-FORK:END
                     const { tool, result: analyticsResult } = scientMcpAnalyticsInput(
                       options.tool.name,

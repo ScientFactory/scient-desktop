@@ -56,10 +56,12 @@ import type { NotebookStore } from "./NotebookStore.ts";
 import type { WorkspacePaths } from "../../workspace/WorkspacePaths.ts";
 import { executedNotebookCells, notebookExecutionDigest } from "./notebookRevisionSource.ts";
 import { planNotebookRun } from "./notebookRunPlan.ts";
+import { failedStartOf } from "../../telemetry/ComputeFailures.ts";
 import { computeRunAttribution, failedExecutionFacts } from "../../telemetry/FailureAttribution.ts";
 import {
   failedNotebookRun,
   failedNotebookRunFrom,
+  unstartedFreshRun,
   markNotebookRunFailure,
   observeNotebookRun,
   refuseNotebookRun,
@@ -310,7 +312,9 @@ export function makeNotebookRuns(deps: {
       executionId,
     );
     if (stagingFolder === null)
-      return failedNotebookRun("publication-failed", "This run could not name a results folder.");
+      return failedNotebookRun("publication-failed", "This run could not name a results folder.", {
+        ran: false,
+      });
 
     const operation = Effect.gen(function* () {
       yield* project.admission?.assertCurrent ?? Effect.void;
@@ -427,6 +431,10 @@ export function makeNotebookRuns(deps: {
             if (cancelled !== undefined) attempt.cancelledCell = cancelled;
           }
         }
+        // The session is admitted before its runtime starts, so a failed start only cancels the cells.
+        const unstarted = failure === undefined ? failedStartOf(sessionId) : undefined;
+        if (unstarted !== undefined)
+          return unstartedFreshRun(unstarted, "The notebook stopped before all cells finished.");
         const interrupted =
           ran.some((entry) => entry.result?.status === "cancelled") &&
           !ran.some((entry) => entry.result?.status === "lost");

@@ -19,6 +19,7 @@ import {
   OBSERVED_PYTHON_PACKAGES,
   PYTHON_LANGUAGE_ID,
 } from "./PythonRuntimeAdapter.ts";
+import { computeRuntimeProblem, markComputeFailure } from "../../telemetry/ComputeFailures.ts";
 import { RuntimeDiscoveryHostReference } from "./RuntimeDiscovery.ts";
 import { fakeDiscoveryHost } from "./RuntimeDiscoveryTestHost.ts";
 
@@ -61,6 +62,58 @@ const onHost =
       Effect.provideService(HostProcess.Platform, "darwin"),
       Effect.provideService(HostProcess.Environment, { HOME: "/home/ada", ...environment }),
     );
+
+describe("why no Python can be used, for telemetry", () => {
+  it.effect("tells a computer with only the Store's shortcuts from one with nothing", () =>
+    Effect.gen(function* () {
+      const local = "C:\\Users\\ada\\AppData\\Local";
+      const windowsApps = `${local}\\Microsoft\\WindowsApps`;
+      const adapter = makePythonRuntimeAdapter(() => Effect.never, "C:\\bridge.py");
+      const discover = (files: ReadonlyArray<string>) =>
+        adapter.discover({ projectRoot: null, configuredExecutable: null, refresh: true }).pipe(
+          Effect.provideService(
+            RuntimeDiscoveryHostReference,
+            fakeDiscoveryHost({ separator: "\\", files }),
+          ),
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(HostProcess.Environment, {
+            Path: windowsApps,
+            LOCALAPPDATA: local,
+          }),
+        );
+      const shortcuts = yield* discover([`${windowsApps}\\python.exe`]);
+      expect(shortcuts).toEqual([]);
+      expect(computeRuntimeProblem(shortcuts)).toBe("store-alias");
+      const nothing = yield* discover([]);
+      expect(nothing).toEqual([]);
+      expect(computeRuntimeProblem(nothing)).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps why a check failed when it answers instead of failing", () =>
+    Effect.gen(function* () {
+      const check = (probe: Parameters<typeof makePythonRuntimeAdapter>[0]) =>
+        makePythonRuntimeAdapter(probe, "/bridge.py").verify({
+          profile,
+          cwd: "/project",
+          environment: {},
+        });
+      const exited = yield* check(() =>
+        Effect.fail(
+          markComputeFailure(
+            new ComputeRuntimeError({ operation: "discover", message: "exited with code 1." }),
+            { problem: "probe-exit" },
+          ),
+        ),
+      );
+      expect(exited.readiness).toBe("unusable");
+      expect(computeRuntimeProblem(exited)).toBe("probe-exit");
+      expect(computeRuntimeProblem(yield* check(() => Effect.succeed("not json")))).toBe(
+        "probe-output",
+      );
+    }),
+  );
+});
 
 describe("Python filesystem inventory", () => {
   it.effect("keeps a selected PATH installation's provenance and virtualenvs distinct", () =>

@@ -1,3 +1,4 @@
+import type { ComputeExecutionResultRecord } from "@scientfactory/compute";
 import type { ComputeResultsRerunResult } from "@t3tools/contracts/scientComputeResults";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -5,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
-import { failedComputeStart } from "./ComputeFailures.ts";
+import type { ComputeRunStatus } from "./ComputeCallFacts.ts";
+import {
+  computeToolFailure,
+  failedComputeStart,
+  refusedRun,
+  type ComputeToolFailure,
+} from "./ComputeFailures.ts";
 import {
   notebookRunAttribution,
   type FailureAttribution,
@@ -17,10 +24,50 @@ import type { OperationObservation } from "./OperationAnalytics.ts";
 type NotebookRunFacts = FailureAttribution | "stopped";
 const marked = new WeakMap<object, NotebookRunFacts>();
 
-/** A failed outcome whose closed reason the observer reads; the outcome itself is unchanged. */
+/** What an agent's call says of a run it waited for: how its code ended, and what else went wrong. */
+interface FreshRunCall {
+  readonly runStatus?: ComputeRunStatus;
+  readonly failure?: ComputeToolFailure;
+}
+const calls = new WeakMap<object, FreshRunCall>();
+
+/** How the code stood when a run failed for a reason of its own; absent when none of it ran. */
+const RUN_STATUS_AT: Partial<Record<NotebookRunFailure, ComputeRunStatus>> = {
+  "cells-incomplete": "lost",
+  "output-copy-failed": "succeeded",
+  "notebook-not-saved": "succeeded",
+  "no-results": "succeeded",
+  "project-changed": "succeeded",
+  "publication-failed": "succeeded",
+};
+
+const notebookFailure = (attribution: FailureAttribution): ComputeToolFailure => ({
+  failureClass: "compute_notebook_failed",
+  failureOwner: attribution.failureOwner,
+  facts: { failureCategory: attribution.failureCategory },
+});
+
+/** What a call says of a run that failed for a reason of its own rather than a cell's. */
+function ownFailureCall(failure: NotebookRunFailure, ran = true): FreshRunCall {
+  const runStatus = ran ? RUN_STATUS_AT[failure] : undefined;
+  return {
+    ...(runStatus === undefined ? {} : { runStatus }),
+    failure: notebookFailure(notebookRunAttribution(failure)),
+  };
+}
+
+/** An outcome no one marked says only that its run ended, or nothing when it did not succeed. */
+export const freshRunCall = (outcome: object): FreshRunCall =>
+  calls.get(outcome) ?? (fieldOf(outcome, "_tag") === "failed" ? {} : { runStatus: "succeeded" });
+
+/**
+ * A failed outcome whose closed reason the observer reads; the outcome itself is unchanged.
+ * `ran: false` is a reason that usually comes after the code, met before any of it ran.
+ */
 export function failedNotebookRun(
   failure: NotebookRunFailure | FailureAttribution | "stopped",
   message: string,
+  { ran = true }: { readonly ran?: boolean } = {},
 ): { readonly _tag: "failed"; readonly message: string } {
   const outcome = { _tag: "failed" as const, message };
   marked.set(
@@ -29,12 +76,56 @@ export function failedNotebookRun(
       ? notebookRunAttribution(failure)
       : failure,
   );
+  // Facts given whole are a cell's own: its code ran and failed.
+  if (failure === "stopped") calls.set(outcome, { runStatus: "cancelled" });
+  else if (typeof failure !== "string") calls.set(outcome, { runStatus: "failed" });
+  else calls.set(outcome, ownFailureCall(failure, ran));
+  return outcome;
+}
+
+/** Marks a script's failed outcome with how its run ended; the outcome itself is unchanged. */
+export function markFreshRunEnded<A extends object>(
+  outcome: A,
+  runStatus: ComputeRunStatus,
+  failure?: ComputeToolFailure,
+): A {
+  calls.set(outcome, { runStatus, ...(failure === undefined ? {} : { failure }) });
+  return outcome;
+}
+
+/** Why a script's run has no results, when its own code did not fail: refused, or not published. */
+export function scriptResultsFailure(
+  result: Pick<ComputeExecutionResultRecord, "status" | "startedAt" | "diagnostics">,
+  unpublished: "no-results" | "publication-failed",
+): ComputeToolFailure | undefined {
+  if (result.status === "failed") return refusedRun(result);
+  if (result.status !== "succeeded") return undefined;
+  const { failureOwner, failureCategory } = notebookRunAttribution(unpublished);
+  return { failureClass: "compute_results_failed", failureOwner, facts: { failureCategory } };
+}
+
+/** Gives an outcome read back from disk what the same run's outcome in memory says. */
+export function markFreshRunAs<A extends object>(outcome: A, known: object): A {
+  const call = calls.get(known);
+  if (call !== undefined) calls.set(outcome, call);
+  return outcome;
+}
+
+/** A failed outcome of a run whose session never started, so none of its code ran. */
+export function unstartedFreshRun(start: ComputeToolFailure, message: string) {
+  const outcome = { _tag: "failed" as const, message };
+  marked.set(outcome, {
+    failureOwner: start.failureOwner,
+    failureCategory: start.facts?.failureCategory ?? "unknown",
+  });
+  calls.set(outcome, { runStatus: "cancelled", failure: start });
   return outcome;
 }
 
 /** Marks an error a run raises, or an outcome that lost its results, with its closed reason. */
 export function markNotebookRunFailure<E extends object>(error: E, failure: NotebookRunFailure): E {
   marked.set(error, notebookRunAttribution(failure));
+  calls.set(error, ownFailureCall(failure));
   return error;
 }
 
@@ -53,8 +144,17 @@ function errorFacts(error: unknown): NotebookRunFacts {
 }
 
 /** An error as a failed outcome, for a sweep that goes on: it keeps whose failure it was. */
-export const failedNotebookRunFrom = (error: { readonly message: string }) =>
-  failedNotebookRun(errorFacts(error), error.message);
+export function failedNotebookRunFrom(error: {
+  readonly message: string;
+  readonly cause?: unknown;
+}) {
+  const start = computeToolFailure(error);
+  if (start?.facts?.failureStep !== undefined) return unstartedFreshRun(start, error.message);
+  const facts = errorFacts(error);
+  const outcome = failedNotebookRun(facts, error.message);
+  if (facts !== "stopped") calls.set(outcome, { failure: notebookFailure(facts) });
+  return outcome;
+}
 
 export interface NotebookRunDimensions {
   readonly trigger: "user" | "agent";
