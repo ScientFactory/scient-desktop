@@ -32,7 +32,8 @@ export function RightPanelSheet(props: {
         side="right"
         showCloseButton={false}
         keepMounted
-        className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 window-controls-end:mt-(--workspace-topbar-height) window-controls-end:h-[calc(100%-var(--workspace-topbar-height))] window-controls-end:max-h-[calc(100%-var(--workspace-topbar-height))]"
+        // SCIENT-FORK: the narrow sheet also reaches the sidebar toggle beside start-edge buttons.
+        className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 window-controls-end:mt-(--workspace-topbar-height) max-[760px]:in-[[data-window-controls-side]]:mt-(--workspace-topbar-height)"
       >
         <SheetHeader className="sr-only">
           <SheetTitle>
