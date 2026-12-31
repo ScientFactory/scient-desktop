@@ -23,13 +23,17 @@ const threadTarget = scopeThreadRef(
 
 describe("dictation into a queued message edit", () => {
   const edit = queuedRunEditDraftId(threadTarget, "run:1");
-  const dictate = (transcribe: () => Promise<{ text: string }>) => {
+  const dictate = (
+    transcribe: () => Promise<{ text: string }>,
+    base64 = "synthetic",
+    target: DraftId | typeof threadTarget = edit,
+  ) => {
     const deliver = vi.fn();
     const { done } = startVoiceJob({
-      ownerKey: `draft:${edit}`,
+      ownerKey: `draft:${composerTargetKey(target)}`,
       clip: Promise.resolve({
         wavBytes: new Uint8Array(),
-        base64: "synthetic",
+        base64,
         durationMs: 3000,
         sampleRateHz: 24_000,
       }),
@@ -77,8 +81,37 @@ describe("dictation into a queued message edit", () => {
     expect([kept(edit), kept(threadTarget)]).toEqual([false, true]);
   });
 
-  it("drops a failed recording when the thread is deleted", async () => {
+  it.each(["before", "after"])(
+    "keeps the thread's own failed recording when the edit's fails %s the message leaves",
+    async (when) => {
+      await dictate(fails, "threads-own", threadTarget).done;
+      let fail!: (error: Error) => void;
+      const { done } = dictate(() => new Promise((_resolve, reject) => (fail = reject)), "edits");
+      await vi.waitFor(() => expect(fail).toBeDefined());
+      const leave = () =>
+        recoverQueuedMessageEdit({
+          editTarget: edit,
+          threadTarget,
+          originalText: "Original message",
+          originalReplyTo: null,
+        });
+      if (when === "after") leave();
+      fail(new Error("engine failed"));
+      await done;
+      if (when === "before") leave();
+      const own = readFailedVoiceRecording(`draft:${composerTargetKey(threadTarget)}`);
+      expect(own?.clip.base64).toBe("threads-own");
+      expect(kept(edit)).toBe(false);
+    },
+  );
+
+  it("drops a failed recording when its own thread is deleted", async () => {
     await dictate(fails).done;
+    // Thread ids contain colons, so one can begin with another.
+    releaseComposerDraftUploads(
+      scopeThreadRef(threadTarget.environmentId, ThreadId.make("thread")),
+    );
+    expect(kept(edit)).toBe(true);
     releaseComposerDraftUploads(threadTarget);
     expect(kept(edit)).toBe(false);
   });

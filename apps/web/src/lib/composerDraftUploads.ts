@@ -4,7 +4,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   composerTargetKey,
   DraftId,
-  queuedRunEditDraftId,
+  queuedRunEditThreadRef,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { forgetVoiceDrafts } from "../scient/voice/voiceProcessing";
@@ -13,10 +13,10 @@ import { releaseDraftAttachments } from "./attachmentUploadQueue";
 // SCIENT-FORK:START — dictation still running or kept for a retry, also in edits of queued messages.
 function forgetDictation(target: ScopedThreadRef | DraftId): void {
   const key = composerTargetKey(target);
-  const edits = typeof target === "string" ? null : queuedRunEditDraftId(target, "");
-  forgetVoiceDrafts(
-    (draftKey) => draftKey === key || (edits !== null && draftKey.startsWith(edits)),
-  );
+  forgetVoiceDrafts((draftKey) => {
+    const editedThread = queuedRunEditThreadRef(draftKey);
+    return draftKey === key || (editedThread !== null && scopedThreadKey(editedThread) === key);
+  });
 }
 // SCIENT-FORK:END
 

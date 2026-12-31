@@ -208,8 +208,11 @@ export function useFailedVoiceRecording(ownerKey: string): FailedVoiceRecording 
 const MAX_FAILED_RECORDINGS = 5;
 
 function keepFailedVoiceRecording(job: VoiceJob, clip: VoiceWavClip): void {
-  const { engineClass } = job.input;
-  const recordings = new Map(snapshot.recordings).set(job.recordingOwnerKey, { clip, engineClass });
+  const { ownerKey, engineClass } = job.input;
+  const keptFor = job.recordingOwnerKey;
+  // Handed over by a closed draft, it does not replace the receiving draft's own.
+  if (keptFor !== ownerKey && snapshot.recordings.has(keptFor)) return;
+  const recordings = new Map(snapshot.recordings).set(keptFor, { clip, engineClass });
   for (const key of recordings.keys()) {
     if (recordings.size <= MAX_FAILED_RECORDINGS) break;
     recordings.delete(key);
