@@ -1,7 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Exercise Windows and POSIX paths on either test host.
 import * as NodePath from "node:path";
 import { it, expect } from "vite-plus/test";
-import { freshUserBackendEnv } from "./scientBackendLaunch.ts";
+import {
+  freshUserBackendEnv,
+  scientPrimaryBackendEnv,
+  scientWslBackendEnv,
+} from "./scientBackendLaunch.ts";
 
 it.each(["darwin", "win32"] as const)(
   "isolates provider discovery only for a fresh development candidate on %s",
@@ -35,6 +39,10 @@ it.each(["darwin", "win32"] as const)(
           }
         : { PATH: "/owner/bin" }),
     };
+    const release = { ...app, isDevelopment: false };
+    expect(scientPrimaryBackendEnv(release).SCIENT_DESKTOP_ANTIGRAVITY_BROWSER).toBe("1");
+    expect(scientPrimaryBackendEnv(app).SCIENT_DESKTOP_ANTIGRAVITY_BROWSER).toBeUndefined();
+    expect(scientWslBackendEnv(release)).not.toHaveProperty("SCIENT_DESKTOP_ANTIGRAVITY_BROWSER");
     const fresh = freshUserBackendEnv(app, env);
     const home = path.join(app.baseDir, "fresh-home");
     expect(fresh).toMatchObject({

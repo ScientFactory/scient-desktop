@@ -1026,7 +1026,7 @@ export const AntigravityDriver: ScientProviderDriver<
       if (executable.harnessPath !== null) return undefined; // SCIENT-FORK: see above.
       const failed = (detail: string, cause?: unknown) =>
         new ProviderSetupError({ instanceId, operation: "start", detail, cause });
-      // SCIENT-FORK:START — explicit dev sign-in only. Keep profile and file storage flags,
+      // SCIENT-FORK:START — explicit local desktop sign-in only. Keep profile and file storage flags,
       // and close the browser process before the ordinary separate session check.
       const version = executable.version;
       const refused = yield* runtimeIncompatibility(executable, version);

@@ -2435,9 +2435,12 @@ The disposable Antigravity runtime passes its five-minute allowance to the
 optional ACP `startupRequestTimeout` so the inner initialize and session RPCs
 can use that time. Chat runtimes and other drivers keep the upstream default.
 
-An isolated fresh-user dev app started with
-`SCIENT_DEV_ANTIGRAVITY_BROWSER=1` uses a separate Antigravity profile
-and can request the native sign-in page on a local desktop. Stable agy 1.x
+The regular primary desktop backend sets `SCIENT_DESKTOP_ANTIGRAVITY_BROWSER=1`.
+Initial Google sign-in on this device can use the system browser with the
+existing provider profile. Remote connections, named Chrome profiles and
+reauthentication keep code entry. In development only an isolated fresh-user
+app with `SCIENT_DEV_ANTIGRAVITY_BROWSER=1` opts in, using a separate
+Antigravity profile. Stable agy 1.x
 builds qualify for a probe from 1.6.4 on macOS and 1.6.5 on Windows. Recheck
 file storage before widening that range. The actual ACP process must identify
 itself as the matching CLI server and advertise agent-managed Google OAuth.
@@ -2451,7 +2454,7 @@ SSH marker and browser capture helper. The isolated Windows backend uses
 worktree-local app data and the Windows system path.
 The provider handles both Google return and code entry in its tab. No
 callback URL or code is expected in Scient. Session verification still
-starts a separate normal runtime. The release path remains unchanged.
+starts a separate normal runtime with the same profile.
 
 Antigravity reasoning presentation is a narrow client-side divergence. The shared
 `packages/client-runtime/src/antigravityModelPresentation.ts` groups recognized

@@ -476,7 +476,9 @@ export const make = Effect.fn("ProviderConnectionManager.make")(function* () {
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(
           AntigravityBrowserRequested,
-          input.method === "antigravity_google" && input.antigravityBrowser === true,
+          input.method === "antigravity_google" &&
+            input.mode !== "reauthenticate" &&
+            input.antigravityBrowser === true,
         ),
         Effect.provideService(SignInAttempt, analyticsSignInRef(operationId)),
         Effect.result,

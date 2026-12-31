@@ -615,6 +615,7 @@ const testLayer = ProviderHostLive.layer.pipe(
   Layer.provideMerge(layerDeps),
 );
 
+const regularDesktop = { SCIENT_DESKTOP_ANTIGRAVITY_BROWSER: "1" };
 const isolatedDesktop = {
   SCIENT_DEV_ANTIGRAVITY_BROWSER: "1",
   SCIENT_DEV_FRESH_USER: "1",
@@ -624,57 +625,66 @@ const isolatedDesktop = {
 };
 
 it.each(["darwin", "win32"] as const)(
-  "limits automatic return on %s to a local isolated development sign-in",
+  "limits automatic return on %s to compatible local desktop sign-ins",
   (platform) => {
-    for (const version of ["1.6.4", "1.6.5", "1.6.6", "1.6.10", "1.10.0"]) {
-      expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(
-        platform === "darwin" || version !== "1.6.4",
-      );
-      for (const key of Object.keys(isolatedDesktop)) {
-        expect(
-          canOpenAntigravityBrowser(
-            platform,
-            { ...isolatedDesktop, [key]: undefined },
-            isolatedDesktop,
-            version,
-          ),
-        ).toBe(false);
+    expect(
+      canOpenAntigravityBrowser(
+        platform,
+        { ...regularDesktop, SCIENT_NEXT_DEVELOPMENT_STATE: "true" },
+        {},
+        "1.6.5",
+      ),
+    ).toBe(false);
+    for (const host of [regularDesktop, isolatedDesktop]) {
+      for (const version of ["1.6.4", "1.6.5", "1.6.6", "1.6.10", "1.10.0"]) {
+        expect(canOpenAntigravityBrowser(platform, host, {}, version)).toBe(
+          platform === "darwin" || version !== "1.6.4",
+        );
+        for (const key of Object.keys(host)) {
+          expect(
+            canOpenAntigravityBrowser(platform, { ...host, [key]: undefined }, host, version),
+          ).toBe(false);
+        }
+        expect(canOpenAntigravityBrowser("linux", host, {}, version)).toBe(false);
+        for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "Ssh_Connection"]) {
+          expect(canOpenAntigravityBrowser(platform, host, { [key]: "remote" }, version)).toBe(
+            false,
+          );
+          expect(
+            canOpenAntigravityBrowser(platform, { ...host, [key]: "remote" }, {}, version),
+          ).toBe(false);
+        }
       }
-      expect(canOpenAntigravityBrowser("linux", isolatedDesktop, {}, version)).toBe(false);
-      for (const key of ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "Ssh_Connection"]) {
-        expect(
-          canOpenAntigravityBrowser(platform, isolatedDesktop, { [key]: "remote" }, version),
-        ).toBe(false);
-        expect(
-          canOpenAntigravityBrowser(platform, { ...isolatedDesktop, [key]: "remote" }, {}, version),
-        ).toBe(false);
-      }
+      for (const version of [
+        null,
+        "unknown",
+        "1.5.30",
+        "1.6.3",
+        "1.6.5-beta",
+        "1.7",
+        "2.0.0",
+        "1.7.0+custom",
+      ])
+        expect(canOpenAntigravityBrowser(platform, host, {}, version)).toBe(false);
     }
-    for (const version of [
-      null,
-      "unknown",
-      "1.5.30",
-      "1.6.3",
-      "1.6.5-beta",
-      "1.7",
-      "2.0.0",
-      "1.7.0+custom",
-    ])
-      expect(canOpenAntigravityBrowser(platform, isolatedDesktop, {}, version)).toBe(false);
   },
 );
 
 it.layer(testLayer)("AntigravityDriver", (it) => {
-  it.effect.each(["1.6.5", "1.7.0"])(
-    "lets agy %s handle both browser paths, then verifies with a fresh normal runtime",
-    (version) =>
+  it.effect.each([
+    { version: windowsHost ? "1.7.0" : "1.6.4", host: regularDesktop },
+    { version: "1.6.5", host: regularDesktop },
+    { version: "1.7.0", host: isolatedDesktop },
+  ])(
+    "lets agy $version handle both browser paths, then verifies with a fresh normal runtime (#$#)",
+    ({ version, host }) =>
       Effect.gen(function* () {
         const h = yield* makeHarness();
         const ordinary = yield* resolveAntigravityInstanceDirectories(
           (yield* ServerConfig.ServerConfig).stateDir,
           h.instanceId,
         ).pipe(Effect.provideService(HostProcess.Environment, {}));
-        expect(h.profileDirectory).not.toBe(ordinary.profile);
+        expect(h.profileDirectory === ordinary.profile).toBe(host === regularDesktop);
         const { actions } = actionsFor(h);
         h.controls.selected = {
           ...h.first,
@@ -686,7 +696,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
           .start("antigravity_google")
           .pipe(
             Effect.provideService(AntigravityBrowserRequested, true),
-            Effect.provideService(HostProcess.Environment, isolatedDesktop),
+            Effect.provideService(HostProcess.Environment, host),
           );
         expect(attempt.initialStatus).toBe("waiting_for_browser");
         expect(attempt.authorizationUrl).toBeUndefined();
@@ -720,7 +730,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         Effect.provideService(HostProcess.Platform, windowsHost ? "win32" : "darwin"),
         Effect.provideService(HostProcess.Environment, {
           ...HostProcess.Environment.defaultValue(),
-          ...isolatedDesktop,
+          ...host,
         }),
       ),
   );
@@ -770,7 +780,7 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         .start("antigravity_google")
         .pipe(
           Effect.provideService(AntigravityBrowserRequested, true),
-          Effect.provideService(HostProcess.Environment, isolatedDesktop),
+          Effect.provideService(HostProcess.Environment, regularDesktop),
         );
       const pending = yield* start.pipe(Effect.forkScoped);
       if (probe === "timeout") {

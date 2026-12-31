@@ -36,22 +36,29 @@ mobile app.
 Installation and sign-in continue if you leave the setup surface. Background
 status checks never open a browser or start a sign-in flow.
 
-With the Google account method, **Sign in** on the provider's row in **Settings >
-Providers** starts sign-in directly. Antigravity prepares itself each time it
-starts, so sign-in can take up to a minute before the Google page opens; Scient
-shows that it is starting. The page opens once, on the device where you started
-sign-in, even if you leave the setup surface meanwhile. Other windows and
-devices show the sign-in in progress and offer **Open Google sign-in** without
-opening it themselves. If the browser cannot open, the setup card says so, or a
-notification offers **Open sign-in page** when the card is closed.
-
 ### Finish Google sign-in
 
-1. Choose your Google account and approve access in the browser. If the page
-   didn’t open, choose **Open Google sign-in** or **Reopen Google sign-in**.
-2. If Antigravity shows a code, copy it. Paste it in Scient or click the
-   clipboard icon in the empty field. You can also paste the full return URL
-   from that page. Pasting again replaces the value.
+Choose **Sign in** in **Settings > Providers** or during onboarding. Antigravity
+can take up to a minute to open the browser. Choose your Google account and
+approve access.
+
+On compatible local Mac and Windows installations, Antigravity opens your
+system browser and Scient checks the account automatically. If you get stuck,
+choose **Trouble signing in?** in the Antigravity tab to finish there. If the
+tab never opens or you want to switch to code entry in Scient, choose
+**Start over with a code** in Scient and use the new page.
+
+### Finish with a code in Scient
+
+Scient uses this flow for older or unrecognized versions, remote connections,
+and specific Chrome profiles selected during onboarding. If Scient shows a
+code field, follow these steps.
+
+1. If the page didn’t open, choose **Open Google sign-in** or **Reopen Google
+   sign-in**. Approve access in your browser.
+2. Copy the code Antigravity shows. Paste it in Scient or click the clipboard
+   icon in the empty field. You can also paste the full return URL from that
+   page. Pasting again replaces the value.
 3. Press **Enter** or choose **Continue**. If you closed setup, choose
    **Enter code** in the reminder. Keep the code and URL private.
 

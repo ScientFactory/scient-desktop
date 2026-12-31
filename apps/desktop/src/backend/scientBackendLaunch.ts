@@ -140,6 +140,7 @@ export function scientPrimaryBackendEnv(environment: ScientBackendEnvInput) {
     T3CODE_HOME: environment.baseDir,
     SCIENT_NEXT_HOME: environment.baseDir,
     SCIENT_NEXT_DEVELOPMENT_STATE: environment.isDevelopment ? "true" : undefined,
+    SCIENT_DESKTOP_ANTIGRAVITY_BROWSER: environment.isDevelopment ? undefined : "1",
     SCIENT_DEV_SCRATCH_ROOT: environment.isDevelopment
       ? process.env.SCIENT_DEV_SCRATCH_ROOT
       : undefined,

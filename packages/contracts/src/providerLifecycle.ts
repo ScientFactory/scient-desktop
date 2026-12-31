@@ -474,7 +474,7 @@ export const ProviderConnectionStartInput = Schema.Struct({
   /** Required when the provider lists accounts: the entry to sign in to. */
   account: Schema.optionalKey(ProviderConnectionAccountId),
   signInRequestId: Schema.optionalKey(ProviderSignInRequestId),
-  /** Allow the local Antigravity CLI to use the system browser in an isolated dev app. */
+  /** Request the local desktop system browser for initial Antigravity Google sign-in. */
   antigravityBrowser: Schema.optionalKey(Schema.Boolean),
   desktopReturn: Schema.optionalKey(
     Schema.String.check(

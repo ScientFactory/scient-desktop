@@ -35,9 +35,12 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 
-const routing = vi.hoisted(() => vi.fn<() => "server" | "client">());
-vi.mock("../../components/settings/providerSignInRouting", () => ({
-  readProviderAuthCallbackMode: routing,
+const routing = vi.hoisted(() =>
+  vi.fn<() => { target: { _tag: string; connectionId?: string } } | null>(),
+);
+vi.mock("../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/session")>()),
+  readPreparedConnection: routing,
 }));
 const start = vi.hoisted(() => vi.fn());
 const prepare = vi.hoisted(() => vi.fn());
@@ -121,16 +124,22 @@ describe("useProviderLifecycleController runtime start", () => {
       return null;
     }
     await mount(fixture, <Probe />);
-    routing.mockReturnValue("server");
+    routing.mockReturnValue({ target: { _tag: "PrimaryConnectionTarget" } });
     vi.stubGlobal("desktopBridge", undefined);
     await result.startConnection("antigravity_google");
     vi.stubGlobal("desktopBridge", {});
     await result.startConnection("antigravity_google");
     await result.startConnection("antigravity_google", "connect", "code");
     await result.startConnection("antigravity_google", "reauthenticate");
-    routing.mockReturnValue("client");
-    await result.startConnection("antigravity_google");
-    routing.mockReturnValue("server");
+    for (const connection of [
+      { target: { _tag: "SshConnectionTarget" } },
+      { target: { _tag: "BearerConnectionTarget", connectionId: "paired" } },
+      null,
+    ]) {
+      routing.mockReturnValue(connection);
+      await result.startConnection("antigravity_google");
+    }
+    routing.mockReturnValue({ target: { _tag: "PrimaryConnectionTarget" } });
     await mount(
       fixture,
       <OnboardingSignInContext.Provider
@@ -143,6 +152,8 @@ describe("useProviderLifecycleController runtime start", () => {
     expect(start.mock.calls.map(([request]) => request.input.antigravityBrowser)).toEqual([
       undefined,
       true,
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined,

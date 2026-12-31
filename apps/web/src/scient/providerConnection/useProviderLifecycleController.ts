@@ -13,7 +13,8 @@ import {
 
 import { useContext } from "react";
 import { ManagedInstallContext, OnboardingSignInContext } from "./onboardingSignIn";
-import { readProviderAuthCallbackMode } from "../../components/settings/providerSignInRouting";
+import { readPreparedConnection } from "../../state/session";
+import { isConnectionTargetOnThisDevice } from "./environmentLocality";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isRuntimePlanStale } from "./isRuntimePlanStale";
@@ -166,11 +167,12 @@ export function useProviderLifecycleController(input: {
 
   const canUseSystemBrowser =
     onboarding?.usesSystemBrowser ?? onboarding?.chromeProfile === undefined;
-  const canRequestAntigravityBrowser = () =>
-    import.meta.env.DEV &&
-    window.desktopBridge !== undefined &&
-    canUseSystemBrowser &&
-    readProviderAuthCallbackMode(input.environmentId) === "server";
+  const canRequestAntigravityBrowser = () => {
+    // Resolve at launch, including after an install. A loopback URL alone can be a tunnel.
+    if (!canUseSystemBrowser) return false;
+    const connection = readPreparedConnection(input.environmentId);
+    return connection !== null && isConnectionTargetOnThisDevice(connection.target);
+  };
   const startConnection = async (
     method: ProviderConnectionMethod,
     mode?: "connect" | "reauthenticate",

@@ -144,7 +144,9 @@ export function canOpenAntigravityBrowser(
   version: string | null,
 ): boolean {
   return (
-    usesBrowserTestProfile(platform, host) &&
+    ((host.SCIENT_DESKTOP_ANTIGRAVITY_BROWSER === "1" &&
+      host.SCIENT_NEXT_DEVELOPMENT_STATE !== "true") ||
+      usesBrowserTestProfile(platform, host)) &&
     canProbeAntigravityBrowser(platform, version) &&
     ![host, environment].some((env) =>
       Object.keys(env).some((key) => /^SSH_(CONNECTION|CLIENT|TTY)$/iu.test(key) && env[key]),
