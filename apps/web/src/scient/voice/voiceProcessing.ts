@@ -225,9 +225,13 @@ export function discardFailedVoiceRecording(ownerKey: string): void {
   publish({ recordings });
 }
 
-/** A discarded draft takes its failed recording along, and that of a job still running for it. */
-export function forgetVoiceDraft(draftKey: string): void {
+/**
+ * A discarded draft takes its failed recording along, and a job still running for it: its text would
+ * reappear in the emptied draft. `deliver` lets that job finish, for a draft that closes by itself.
+ */
+export function forgetVoiceDraft(draftKey: string, running: "cancel" | "deliver" = "cancel"): void {
   const ownerKey = `draft:${draftKey}`;
+  if (running === "cancel") cancelVoiceJobsForOwner(ownerKey);
   for (const job of jobsById.values()) {
     if (job.input.ownerKey === ownerKey) job.keepsRecording = false;
   }

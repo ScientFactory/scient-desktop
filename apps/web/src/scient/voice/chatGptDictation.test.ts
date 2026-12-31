@@ -3,12 +3,17 @@ import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifec
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChatGptDictationError } from "@t3tools/contracts/scient/chatGptDictation";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as Socket from "effect/socket/Socket";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   chatGptDictationRoutes,
   chatGptDictationUnavailableMessage,
+  makeDictationTranscriber,
   makeSwitchingTranscriber,
   resolveChatGptConnection,
 } from "./chatGptDictation.ts";
@@ -157,11 +162,18 @@ describe("dictating in a chat on another computer", () => {
   const remote = EnvironmentId.make("remote");
   const routes = (
     providers: { mac?: readonly ServerProvider[]; remote?: readonly ServerProvider[] },
-    options: { pinned?: string; active?: string; environmentId?: EnvironmentId } = {},
+    options: {
+      pinned?: string;
+      active?: string;
+      environmentId?: EnvironmentId;
+      thisComputer?: EnvironmentId | null | undefined;
+      connected?: boolean;
+    } = {},
   ) =>
     chatGptDictationRoutes({
-      localEnvironmentId: mac,
+      localEnvironmentId: "thisComputer" in options ? options.thisComputer : mac,
       environmentId: options.environmentId ?? remote,
+      environmentConnected: options.connected ?? true,
       readProviders: (id) => (id === mac ? providers.mac : providers.remote),
       pinned: options.pinned ? ProviderInstanceId.make(options.pinned) : null,
       active: options.active ? ProviderInstanceId.make(options.active) : undefined,
@@ -176,6 +188,14 @@ describe("dictating in a chat on another computer", () => {
     ]);
     expect(routes({ mac: [signedIn] })).toEqual(["mac/codex"]);
     expect(routes({ mac: [signedIn] }, { environmentId: mac })).toEqual(["mac/codex"]);
+  });
+
+  it("leaves out the chat's computer once it disconnects, though its list stays", () => {
+    const both = { mac: [signedIn], remote: [signedIn] };
+    expect(routes(both, { connected: false })).toEqual(["mac/codex"]);
+    expect(routes({ remote: [signedIn] }, { connected: false })).toEqual([]);
+    // A chat on this computer keeps its only one.
+    expect(routes(both, { connected: false, environmentId: mac })).toEqual(["mac/codex"]);
   });
 
   it("applies the chat's active provider only on the chat's computer", () => {
@@ -199,6 +219,14 @@ describe("dictating in a chat on another computer", () => {
     expect(
       routes({ mac: [signedIn], remote: [codex("lab", "chatgpt")] }, { pinned: "lab" }),
     ).toEqual(["remote/lab"]);
+  });
+
+  it("holds a picked connection until it knows which computer this is", () => {
+    const providers = { remote: [signedIn] };
+    expect(routes(providers, { pinned: "codex", thisComputer: undefined })).toEqual([]);
+    // With no service on this computer, the chat's is the only one the pick can mean.
+    expect(routes(providers, { pinned: "codex", thisComputer: null })).toEqual(["remote/codex"]);
+    expect(routes(providers, { thisComputer: undefined })).toEqual(["remote/codex"]);
   });
 
   it("does not ask for a sign-in that is still being checked", () => {
@@ -261,6 +289,33 @@ describe("dictating in a chat on another computer", () => {
     });
     await expect(transcriber.transcribe(request)).resolves.toEqual({ text: "from the lab" });
     expect(tried).toEqual(["mac:clip", "remote:clip"]);
+  });
+
+  it.each([
+    [
+      "a client defect",
+      new RpcClientError.RpcClientDefect({ message: "Unexpected reply", cause: "bad frame" }),
+      [mac],
+    ],
+    ["a lost socket", new Socket.SocketReadError({ cause: "gone" }), [mac, remote]],
+  ])("after %s, sends the recording only where it should go", async (_name, reason, computers) => {
+    const tried: EnvironmentId[] = [];
+    const instanceId = ProviderInstanceId.make("codex");
+    const transcriber = makeSwitchingTranscriber(
+      () => [mac, remote].map((environmentId) => ({ environmentId, instanceId })),
+      ({ environmentId }) =>
+        makeDictationTranscriber(
+          async (target) => {
+            tried.push(target.environmentId);
+            return AsyncResult.failure(Cause.fail(new RpcClientError.RpcClientError({ reason })));
+          },
+          environmentId,
+          { kind: "chatgpt", instanceId },
+        ),
+      async () => "unavailable",
+    );
+    await expect(transcriber.transcribe(request)).rejects.toThrow();
+    expect(tried).toEqual(computers);
   });
 
   it("does not resend a recording after a failure it cannot name", async () => {

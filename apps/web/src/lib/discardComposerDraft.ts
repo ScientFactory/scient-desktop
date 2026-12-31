@@ -7,6 +7,7 @@ import {
   composerDraftHasUserContent,
   composerTargetKey,
   isFollowUpDraft,
+  isQueuedRunEditDraftId,
   markFollowUpDraft,
   resolveComposerDraftKey,
   useComposerDraftStore,
@@ -25,9 +26,10 @@ function cancelPendingAttachments(target: ComposerThreadTarget, key: string | nu
   const targetKey = composerTargetKey(target);
   cancelPreparingComposerImages(targetKey);
   if (key !== null && key !== targetKey) cancelPreparingComposerImages(key);
-  // SCIENT-FORK: a dictation that failed for this draft is offered for a retry until now.
-  forgetVoiceDraft(targetKey);
-  if (key !== null && key !== targetKey) forgetVoiceDraft(key);
+  // SCIENT-FORK: a queued-message edit can close by itself; its running dictation is offered to copy.
+  const running = isQueuedRunEditDraftId(targetKey) ? "deliver" : "cancel";
+  forgetVoiceDraft(targetKey, running);
+  if (key !== null && key !== targetKey) forgetVoiceDraft(key, running);
   cancelRawRecordingMatching((owner) => {
     if (owner === targetKey || owner === key) return true;
     const promoted = useComposerDraftStore.getState().promotedDraftRedirects[owner];

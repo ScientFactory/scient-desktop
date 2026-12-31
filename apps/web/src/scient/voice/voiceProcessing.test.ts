@@ -255,8 +255,31 @@ it("forgets a discarded draft's recording, even when its transcription fails aft
   expect(readFailedVoiceRecording("draft:edit")).toBeNull();
 
   const { done } = startVoiceJob(f.input);
-  forgetVoiceDraft("edit");
+  forgetVoiceDraft("edit", "deliver");
   pending.resolve({ text: "" });
   await done;
+  expect(f.fail).toHaveBeenCalledTimes(2);
   expect(readFailedVoiceRecording("draft:edit")).toBeNull();
+});
+
+it("does not write a running dictation back into a draft the user discarded", async () => {
+  const pending = deferred<{ text: string }>();
+  const signals: (AbortSignal | undefined)[] = [];
+  const f = fixture({
+    ownerKey: "draft:thread",
+    voiceBridge: {
+      transcribe: (_request, signal) => {
+        signals.push(signal);
+        return pending.promise;
+      },
+    },
+  });
+  const { done } = startVoiceJob(f.input);
+  await vi.waitFor(() => expect(signals).toHaveLength(1));
+  forgetVoiceDraft("thread");
+  pending.resolve({ text: "too late" });
+  await done;
+  expect(signals[0]!.aborted).toBe(true);
+  expect(f.deliver).not.toHaveBeenCalled();
+  expect(f.fail).not.toHaveBeenCalled();
 });

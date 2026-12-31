@@ -25,6 +25,7 @@ import {
   finishVoiceJobWithOriginal,
   setVoiceJobError,
   startVoiceJob,
+  readFailedVoiceRecording,
   useFailedVoiceRecording,
   useVoiceJob,
   useVoiceJobError,
@@ -687,8 +688,13 @@ export function useScientVoiceController({
       } catch (error) {
         unavailable = describeVoiceError(error, m);
       }
-      // The microphone, another retry or a different draft came first.
-      if (operation !== operationRef.current || destination !== destinationKeyRef.current) return;
+      // The microphone, another retry, a different draft or a discard came first.
+      if (
+        operation !== operationRef.current ||
+        destination !== destinationKeyRef.current ||
+        readFailedVoiceRecording(failedOwnerKey) !== failedVoiceRecording
+      )
+        return;
     }
     if (!transcriber) {
       setErrorMessage(unavailable);
