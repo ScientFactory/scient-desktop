@@ -101,6 +101,12 @@ describe("PandocWordConverter", () => {
       expect(reads[0]).toContain(SCIENT_PANDOC_READER);
       expect(reads[1]).toContain("latex");
       expect(reads[1]).not.toContain("--preserve-tabs");
+      const writes = runs.filter((args) => args[args.indexOf("-t") + 1] === "docx");
+      expect(writes).toHaveLength(2);
+      for (const args of writes) {
+        expect(args).toContain("--sandbox");
+        expect(args).toContain("--output=-");
+      }
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

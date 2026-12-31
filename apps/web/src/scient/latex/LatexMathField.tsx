@@ -1,3 +1,6 @@
+import { shortcutLetter } from "../keyboard/keys";
+import { LATEX_DRAG_DISTANCE } from "./latexObjectSelection";
+import { focusAdmittedMathField } from "./mathFieldAdmissionFocus";
 import { attachShortcutHost } from "../keyboard/host";
 import { getKeyboardPreferences, subscribeKeyboardPreferences } from "../keyboard/preferences";
 import { mathCommand } from "../math/input/catalog";
@@ -30,11 +33,8 @@ import {
 import { LatexDraftContext, restoredLatexFieldDraft } from "./LatexTextField";
 import { afterEditorPaint } from "./afterEditorPaint";
 import { createEditorBackgroundTask } from "./editorBackgroundTask";
-import {
-  scheduleMathFieldMount,
-  observeMathReadingPriority,
-  mathReadingPriority,
-} from "./mathFieldMountQueue";
+import { scheduleMathFieldMount } from "./mathFieldMountQueue";
+import { observeMathReadingPriority } from "./mathReadingPriority";
 import { retainMathField } from "./mathFieldPool";
 import { captureMathField, restoreMathField, type MathFieldSnapshot } from "./mathFieldSnapshot";
 import { refreshMathFieldAccessibleLabel } from "./mathFieldAccessibility";
@@ -47,7 +47,7 @@ import { createLatexFieldJournal } from "./latexFieldJournal";
 import "mathlive/fonts.css";
 import { installMathEditingGuides } from "./mathEditingGuides";
 import { installMathMatrixSpacing } from "./mathMatrixSpacing";
-import { editableMathMacros, installMathMacroEditing } from "./mathMacroEditing";
+import { editableMathMacros, installMathMacroEditing, lockedMathMacros } from "./mathMacroEditing";
 import { mathSymbolMacros } from "./mathSymbolPresentation";
 import { LatexDocumentMathContext } from "./LatexDocumentMathContext";
 import { LatexCommandContext } from "./LatexCompletionContext";
@@ -83,6 +83,7 @@ import {
   restoreMathFieldValue,
   clearMathRectangle,
   splitMathRow,
+  mathDeleteStopsAtCell,
   unwrapEmptyMathCell,
   mathFieldIsEmpty,
   firstMathCell,
@@ -167,7 +168,7 @@ export const LatexMathField = forwardRef<
     readonly onContextChange?: (context: MathArrayContext | null) => void;
     readonly onFormattingChange?: (state: string) => void;
     readonly structureDisabledReason?: string | null | undefined;
-    readonly onExit: (direction: -1 | 1) => void;
+    readonly onExit: (direction: -1 | 1, escape?: boolean) => void;
     readonly onExtendOutside: (direction: -1 | 1) => boolean;
     readonly onUndo: (redo: boolean) => boolean;
     readonly onRemoveEmpty: (direction: -1 | 1) => boolean | void;
@@ -315,6 +316,14 @@ export const LatexMathField = forwardRef<
         // original click or receive typing before its visible handoff.
         const math = field.current;
         if (!math || math.closest("[data-math-editor-staging]")) return;
+        // Undo can reactivate a retained field just before the user clicks a
+        // different formula. Protect the newer receiver from MathLive's second
+        // (delayed) focus in exactly the same way as first-time admission.
+        const editor = math.closest<HTMLElement>(".scient-latex-visual-document");
+        if (editor) {
+          focusAdmittedMathField(math, editor);
+          return;
+        }
         math.focus();
         // MathLive moves focus into its input 60 ms after focus(), and not at all while it
         // still believes it has focus (another field took focus without a blur it saw, as
@@ -422,18 +431,12 @@ export const LatexMathField = forwardRef<
     const container = host.current;
     if (!container) return;
     const stopObserving = observeMathReadingPriority(container);
-    const priority = () => mathReadingPriority(container);
     let frame = 0;
     let dispose: (() => void) | undefined;
     let queued: ReturnType<typeof scheduleMathFieldMount> | undefined;
     let cancelPreview: (() => void) | undefined;
     let previewConfiguration = "";
     let previewPending = false;
-    const reading = preview.current
-      ? installMathReadingPreview(preview.current).querySelector<HTMLElement>(
-          "[data-math-preview-content]",
-        )
-      : null;
     const initialize = () => {
       let lease: ReturnType<typeof retainMathField> | undefined;
       cancelPreview?.();
@@ -512,7 +515,7 @@ export const LatexMathField = forwardRef<
         formattingState = next;
         formatChange.current?.(next);
       };
-      baseMacros.current = { ...math.macros, ...mathSymbolMacros() };
+      baseMacros.current = { ...lockedMathMacros(math.macros), ...mathSymbolMacros() };
       math.macros = { ...baseMacros.current, ...editableMathMacros(initialMacros.current) };
       appliedMacroSignature.current = JSON.stringify({
         macros: initialMacros.current,
@@ -569,7 +572,8 @@ export const LatexMathField = forwardRef<
       math.inlineShortcuts = {};
       const applyPreferences = () => {
         const preferences = getKeyboardPreferences().preferences;
-        math.popoverPolicy = preferences.completion === "off" ? "off" : "auto";
+        const policy = preferences.completion === "off" ? "off" : "auto";
+        if (math.popoverPolicy !== policy) math.popoverPolicy = policy;
         commandCompletion.refresh();
       };
       applyPreferences();
@@ -638,7 +642,7 @@ export const LatexMathField = forwardRef<
           );
         },
       });
-      const publication = createEditorBackgroundTask(180);
+      const publication = createEditorBackgroundTask();
       let cancelJournal: (() => void) | undefined;
       let composing = false;
       const journal = () => {
@@ -648,16 +652,40 @@ export const LatexMathField = forwardRef<
           fieldJournal.write(journalKey.current, lastAcknowledged.current, math.getValue("latex"));
         else fieldJournal.clear(journalKey.current);
       };
+      const transfers = new Set<(status?: "reverted") => void>();
+      const releaseTransfers = (status?: "reverted") => {
+        for (const delivered of transfers) delivered(status);
+        transfers.clear();
+      };
+      const transfer = (event: Event) => {
+        if (
+          field.current !== math ||
+          composing ||
+          fieldSource(math) === baseline.current ||
+          !(event instanceof CustomEvent) ||
+          typeof event.detail !== "function"
+        )
+          return;
+        transfers.add(event.detail);
+        event.preventDefault();
+      };
+      math.addEventListener("scient-equation-transfer", transfer);
       const checkpoint = (event: Event) => {
         if (event instanceof CustomEvent && journalKey.current?.startsWith(`${event.detail}:`))
           journal();
       };
       const publish = () => {
         publication.cancel();
+        let spelling: string | undefined;
         if (!dirty.current) {
           // MathLive reports an edit a task after making it: keys typed just before an undo or
           // a save still count.
-          if (field.current !== math || fieldSource(math) === baseline.current) return true;
+          if (field.current !== math) return true;
+          spelling = fieldSource(math);
+          if (spelling === baseline.current) {
+            if (!composing && math.mode !== "latex") releaseTransfers("reverted");
+            return true;
+          }
           dirty.current = true;
         }
         // A command under construction (including its ghost suggestion) is a
@@ -668,8 +696,9 @@ export const LatexMathField = forwardRef<
         }
         // Editable slots belong to MathLive, not to the compiled LaTeX source.
         // Keep the live field intact when the parent acknowledges this projection.
-        const source = fieldSource(math);
+        const source = spelling ?? fieldSource(math);
         const previousAcknowledged = lastAcknowledged.current;
+        const returnedToBaseline = source === baseline.current;
         const kept = edits.current?.spelling === source ? edits.current.kept : null;
         const result = change.current(source, baseline.current, kept);
         if (result.accepted) {
@@ -679,7 +708,10 @@ export const LatexMathField = forwardRef<
         }
         // A failed publication remains exact local input, available for recovery.
         dirty.current = !result.accepted;
-        if (result.accepted && result.value !== previousAcknowledged) math.resetUndo();
+        if (result.accepted && result.value !== previousAcknowledged) {
+          math.resetUndo();
+          releaseTransfers();
+        } else if (result.accepted && returnedToBaseline) releaseTransfers("reverted");
         journal();
         reportDraft(draftId, dirty.current);
         return result.accepted;
@@ -687,7 +719,15 @@ export const LatexMathField = forwardRef<
       flush.current = publish;
       const revealCaret = () => mathViewport.revealCaret();
       const input = () => {
-        refreshMathFieldAccessibleLabel(math);
+        // MathLive may deliver several notifications for one painted value.
+        // Read the latest model once, keeping caret and slot feedback synchronous.
+        if (cancelJournal == null)
+          cancelJournal = afterEditorPaint(() => {
+            cancelJournal = undefined;
+            if (field.current !== math) return;
+            journal();
+            refreshMathFieldAccessibleLabel(math);
+          });
         lease?.touch();
         verticalIntent = null;
         selectionContinuation = null;
@@ -696,8 +736,6 @@ export const LatexMathField = forwardRef<
         dirty.current = true;
         reportDraft(draftId, true);
         publication.schedule(publish);
-        cancelJournal?.();
-        cancelJournal = afterEditorPaint(journal);
       };
       // MathLive announces an input before it edits and reports it a task later, after any
       // keys since. Its range is read here and what it changed right after the edit.
@@ -806,6 +844,8 @@ export const LatexMathField = forwardRef<
         }
       };
       const blurred = () => {
+        lastTap = null;
+        lastEnvironment = null;
         lease?.touch();
         if (viewportEditing.current === undefined) mathViewport.setEditing(false);
         if (math.readOnly) return;
@@ -999,7 +1039,7 @@ export const LatexMathField = forwardRef<
         if ((event.key !== "ArrowUp" && event.key !== "ArrowDown") || modifier || event.altKey)
           verticalIntent = null;
         if (modifier && !event.altKey) {
-          const key = event.key.toLowerCase();
+          const key = shortcutLetter(event);
           const redo = key === "y" || (key === "z" && event.shiftKey);
           if ((key === "z" || key === "y") && undo.current(redo)) {
             rectangle = null;
@@ -1097,6 +1137,14 @@ export const LatexMathField = forwardRef<
             return;
           }
         }
+        if (
+          (event.key === "Backspace" || event.key === "Delete") &&
+          mathDeleteStopsAtCell(math, event.key === "Backspace" ? -1 : 1)
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         if (!modifier && !event.altKey && (event.key === "Backspace" || event.key === "Delete")) {
           const selectedCells = rectangle;
           applyingSelection = true;
@@ -1191,17 +1239,22 @@ export const LatexMathField = forwardRef<
         if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
           event.preventDefault();
           event.stopPropagation();
-          if (publish()) exit.current(1);
+          if (publish()) exit.current(1, event.key === "Escape");
         }
       };
       const moveOut = (event: HTMLElementEventMap["move-out"]) => {
         if (math.readOnly) return;
         event.preventDefault();
         event.stopPropagation();
-        if (publish())
-          exit.current(
-            event.detail.direction === "backward" || event.detail.direction === "upward" ? -1 : 1,
-          );
+        const { direction } = event.detail;
+        // In right-to-left text the formula's left side is what follows it.
+        const line = math.closest(".node-latexInlineMath")?.parentElement;
+        const reversed =
+          (direction === "backward" || direction === "forward") &&
+          !!line &&
+          getComputedStyle(line).direction === "rtl";
+        const before = direction === "backward" || direction === "upward";
+        if (publish()) exit.current(before !== reversed ? -1 : 1);
       };
       let lastTap: { x: number; y: number; time: number; count: number } | null = null;
       let lastEnvironment: MathCellSelection["environment"] | null = null;
@@ -1236,7 +1289,8 @@ export const LatexMathField = forwardRef<
           return;
         if (
           !drag.active &&
-          Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY) < 2
+          Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY) <
+            LATEX_DRAG_DISTANCE
         )
           return;
         const head = mathSelectionPoint(
@@ -1248,6 +1302,8 @@ export const LatexMathField = forwardRef<
         );
         applyExtendedSelection(drag.anchor, head, drag.geometry);
         drag.active = true;
+        lastTap = null;
+        lastEnvironment = null;
         pointerResult = {
           ranges: math.selection.ranges.map(([from, to]): [number, number] => [from, to]),
           ...(math.selection.direction === undefined
@@ -1286,7 +1342,15 @@ export const LatexMathField = forwardRef<
         event.preventDefault();
         event.stopImmediatePropagation();
         prepareMathPointerSelection(math);
-        math.focus();
+        // Admission already focused the field and its keyboard sink. Repeating
+        // MathLive focus here also schedules another delayed focus attempt.
+        if (math.ownerDocument.activeElement !== math || !math.hasFocus()) math.focus();
+        // MathLive moves focus 60 ms after a press. Until then the keys would
+        // reach the formula or prose left behind. Complete the handoff on this press.
+        if (!math.closest("[data-math-editor-staging]")) {
+          const sink = math.shadowRoot?.querySelector<HTMLElement>(".ML__keyboard-sink");
+          if (sink && math.shadowRoot?.activeElement !== sink) sink.focus({ preventScroll: true });
+        }
         const now = performance.now();
         const previousTap = lastTap;
         const repeated =
@@ -1294,9 +1358,7 @@ export const LatexMathField = forwardRef<
           now - previousTap.time < 500 &&
           Math.abs(event.clientX - previousTap.x) < 5 &&
           Math.abs(event.clientY - previousTap.y) < 5;
-        const tapCount = event.shiftKey
-          ? 1
-          : Math.max(event.detail, repeated && previousTap ? previousTap.count + 1 : 1);
+        const tapCount = event.shiftKey ? 1 : repeated && previousTap ? previousTap.count + 1 : 1;
         lastTap = event.shiftKey
           ? null
           : { x: event.clientX, y: event.clientY, time: now, count: tapCount };
@@ -1494,6 +1556,7 @@ export const LatexMathField = forwardRef<
         mathViewport.dispose();
         viewport.current = null;
         journal();
+        math.removeEventListener("scient-equation-transfer", transfer);
         window.removeEventListener("scient-latex-checkpoint-fields", checkpoint);
         formattingScopes.dispose();
         macroEditing.dispose();
@@ -1541,6 +1604,9 @@ export const LatexMathField = forwardRef<
       };
       renderPreview.current = () => {
         if (field.current || !preview.current) return;
+        // During admission the reading node already owns this preview. It
+        // transfers its static ink on publication. Suspension renders afresh.
+        if (container.closest('[data-math-editor-staging="reading"]')) return;
         const configuration = currentConfiguration.current;
         const next = JSON.stringify([
           configuration.value,
@@ -1561,8 +1627,13 @@ export const LatexMathField = forwardRef<
           // Only DOM installation needs a rendering budget. Submitting a
           // worker request must not wait for another browser paint first.
           queued = scheduleMathFieldMount(() => {
-            if (field.current || !preview.current || !reading || !container.isConnected) return;
+            if (field.current || !preview.current || !container.isConnected) return;
             if (previewConfiguration !== next) return;
+            // A staged editor inherits the passive shadow contents on publication.
+            // Allocate a fresh preview only when this field actually needs one.
+            const reading = installMathReadingPreview(preview.current).querySelector<HTMLElement>(
+              "[data-math-preview-content]",
+            )!;
             if (markup === null) reading.textContent = currentConfiguration.current.value;
             else reading.innerHTML = markup;
             previewPending = false;
@@ -1570,7 +1641,7 @@ export const LatexMathField = forwardRef<
             container.dispatchEvent(
               new CustomEvent("scient-latex-math-preview", { bubbles: true }),
             );
-          }, priority);
+          }, container);
         };
         try {
           cancelPreview = mathReadingPreview(
@@ -1579,14 +1650,27 @@ export const LatexMathField = forwardRef<
             initialMacros.current,
             completionContext.current.colors,
             apply,
-            priority,
+            container,
           );
         } catch {
           // A failed preview must retain readable source and remain editable.
           apply(null);
         }
       };
-      renderPreview.current();
+      // A live receiver belongs to this one staged reading node. Prepare
+      // its model on connection, before the selected-node effect commits
+      // editing. Admission still owns readiness, placement and key transfer.
+      const receiver = container.ownerDocument.activeElement;
+      if (
+        !currentConfiguration.current.disabled &&
+        receiver?.classList.contains("scient-latex-math-receiver") &&
+        container.closest('[data-math-editor-staging="reading"]')?.parentElement ===
+          receiver.parentElement?.parentElement
+      ) {
+        mountField.current();
+      } else {
+        renderPreview.current();
+      }
     };
     const pointer = (event: PointerEvent) => {
       if (event.button !== 0 || currentConfiguration.current.disabled) return;
@@ -1686,11 +1770,12 @@ export const LatexMathField = forwardRef<
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs aria label and default mode onto the MathLive field DOM element
   useEffect(() => {
     if (!field.current) return;
-    field.current.setAttribute(
-      "aria-label",
-      display ? m(msg("Display equation")) : m(msg("Inline equation")),
-    );
-    field.current.defaultMode = display ? "math" : "inline-math";
+    // A staged receiver can already have initialized both values this commit.
+    const label = display ? m(msg("Display equation")) : m(msg("Inline equation"));
+    if (field.current.getAttribute("aria-label") !== label)
+      field.current.setAttribute("aria-label", label);
+    const mode = display ? "math" : "inline-math";
+    if (field.current.defaultMode !== mode) field.current.defaultMode = mode;
   }, [display]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs read-only state and external value into the MathLive field, preserving its selection
   useEffect(() => {
@@ -1709,6 +1794,7 @@ export const LatexMathField = forwardRef<
       );
       field.current.resetUndo();
       const end = field.current.lastOffset;
+      edits.current = null;
       field.current.selection = {
         ...selection,
         ranges: selection.ranges.map(([from, to]) => [Math.min(from, end), Math.min(to, end)]),

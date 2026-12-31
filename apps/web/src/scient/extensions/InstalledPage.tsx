@@ -65,7 +65,7 @@ import {
   accountServiceOfServer,
   installedAccountServices,
 } from "./accountServices";
-import { isWhatsAppInstalled, useWhatsAppStatus } from "./whatsAppState";
+import { isWhatsAppInstalled, useWhatsAppLink } from "./whatsAppState";
 import { AgentSkills } from "../skills/AgentSkills";
 import { PersonalSkillsSection } from "../skills/PersonalSkillsSection";
 import { ProjectSkills } from "../skills/ProjectSkills";
@@ -182,9 +182,9 @@ function YoursTable({
   const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
-  const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
+  const whatsApp = useWhatsAppLink(canWrite ? environmentId : null);
   const scientServices = ACCOUNT_SERVICES.filter(
-    (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
+    (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp),
   );
   const settings = useEnvironment(environmentId)?.serverConfig?.settings;
   const settingsServers = settings?.mcpServers ?? {};

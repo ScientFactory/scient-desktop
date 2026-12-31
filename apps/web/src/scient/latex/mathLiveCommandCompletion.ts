@@ -1,4 +1,4 @@
-import type { MathfieldElement } from "mathlive";
+import { validateLatex, type MathfieldElement } from "mathlive";
 import { getKeyboardPreferences } from "../keyboard/preferences";
 import {
   mathArgumentCompletion,
@@ -44,6 +44,23 @@ function commandDraft(math: MathfieldElement) {
       .join(""),
     end: atoms.length ? model.offsetOf(atoms.at(-1)!) : math.position,
   };
+}
+
+/** Put a command typed in full before the longer names it starts, when the menu does not list it. */
+function withTypedCommand(
+  math: MathfieldElement,
+  typed: string,
+  choices: MathCommandCompletion[],
+): MathCommandCompletion[] {
+  if (
+    !choices.length ||
+    !/^\\[A-Za-z]+$/u.test(typed) ||
+    choices.some((choice) => choice.label.replace("{}", "") === typed) ||
+    (!Object.hasOwn(math.macros, typed.slice(1)) &&
+      validateLatex(typed).some((error) => error.code === "unknown-command"))
+  )
+    return choices;
+  return [{ label: typed, latex: typed }, ...choices];
 }
 
 /** Extend native command completion with brace arguments and local environment choices. */
@@ -154,7 +171,7 @@ export function installMathCommandCompletion(
         choices =
           hasDocumentMacro("\\begin") && nextQuery.startsWith("\\begin")
             ? []
-            : mathCommandCompletions(nextQuery, context());
+            : withTypedCommand(math, nextQuery, mathCommandCompletions(nextQuery, context()));
     }
     if (nextQuery !== query) {
       query = nextQuery;

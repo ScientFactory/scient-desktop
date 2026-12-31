@@ -22,6 +22,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+// SCIENT-FORK: optional summary of committed recovery work
+import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -55,6 +57,8 @@ import {
   mergeRestartCancelledBackgroundWork,
   latestStartedRun,
   neverStarted,
+  rosterTaskOfItem,
+  withRosterTask,
 } from "./RestartBackgroundNote.ts";
 
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
@@ -230,6 +234,8 @@ const cancelledItem = (
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
+  // SCIENT-FORK: optional analytics for startup and shutdown reconciliation
+  const analytics = yield* Effect.serviceOption(AnalyticsService);
   const launches = yield* Effect.serviceOption(DelegateLaunches.DelegateLaunches);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -446,19 +452,13 @@ export const make = Effect.gen(function* () {
         );
         if (work === undefined) return;
         const nativeId = item.nativeItemRef?.nativeId;
-        // The roster lists this shell too, by its own id or the item's: record it once, keeping its wait.
-        const rosterTask =
-          item.type === "command_execution" && nativeId != null
-            ? projection.providerThreads
-                ?.find((candidate) => candidate.id === awaitingId)
-                ?.pendingBackgroundTasks?.find(
-                  (task) => task.taskId === nativeId || task.nativeItemId === nativeId,
-                )
-            : undefined;
-        recordCancelledBackgroundWork(
-          awaitingId,
-          rosterTask?.awaited === true ? { ...work, awaited: true } : work,
+        // The roster can list this work too: record it once, keeping its wait.
+        const rosterTask = rosterTaskOfItem(
+          item,
+          projection.providerThreads?.find((candidate) => candidate.id === awaitingId)
+            ?.pendingBackgroundTasks ?? [],
         );
+        recordCancelledBackgroundWork(awaitingId, withRosterTask(work, rosterTask));
         if (nativeId != null) {
           cancelledBackgroundNativeIds.add(nativeId);
         }
@@ -1443,13 +1443,21 @@ export const make = Effect.gen(function* () {
           ),
         );
     }
-    return {
+    // SCIENT-FORK:START — count recovery outside normal live event observation.
+    const summary = {
       terminalizedRuns,
       stoppedSessions,
       closedRequests,
       retiredEffects: retiredEffects + outboxReconciliation.cancelled,
       requeuedEffects: outboxReconciliation.requeued,
     } satisfies ProviderRuntimeReconciliationSummary;
+    if (Option.isSome(analytics)) {
+      yield* analytics.value
+        .record("work.observed", { signal: trigger, ...summary })
+        .pipe(Effect.ignoreCause);
+    }
+    return summary;
+    // SCIENT-FORK:END
   });
 
   const prepareForShutdown = Effect.gen(function* () {

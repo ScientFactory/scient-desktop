@@ -19,6 +19,7 @@ import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindo
 import type { BrowserProfileMenuId } from "../scient/accounts/threadProfileMenu";
 import { shareMenuItems, type ShareLinkMenuId } from "../scient/cloud/menu";
 import type { FavoriteMenuId } from "../scient/sidebar/favoriteMenu";
+import type { WhatsAppMenuId } from "../scient/extensions/whatsAppMenu";
 // SCIENT-FORK:END
 
 export type ThreadActionMenuId =
@@ -29,6 +30,7 @@ export type ThreadActionMenuId =
   | OpenInNewWindowMenuId
   | ShareLinkMenuId
   | FavoriteMenuId
+  | WhatsAppMenuId
   // SCIENT-FORK:END
   | "find"
   | "popout"
@@ -179,6 +181,8 @@ export interface ThreadActionMenuState {
   /** Present only where the app can open another window. */
   readonly openInNewWindow?: ContextMenuItem<OpenInNewWindowMenuId> | null;
   readonly browserProfileMenu?: ContextMenuItem<BrowserProfileMenuId> | null;
+  /** Present only while Talk to Scient is on. */
+  readonly whatsAppMenu?: ContextMenuItem<WhatsAppMenuId> | null;
   /** Add to or Remove from favorites, a local star listed by the Favorites scope. */
   readonly favoriteMenu?: ContextMenuItem<FavoriteMenuId> | null;
   // SCIENT-FORK:END
@@ -422,11 +426,14 @@ function lockForReadOnly(
   });
 }
 
-/**
- * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
- * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
- * header and command palette, and project settings and filters stay in the project controls.
- */
+function newThreadOnBranchItem(branch: string, resolve: MessageResolver) {
+  return {
+    id: "new-thread-on-branch" as const,
+    label: resolve(msg`New thread on ${{ branch }}`),
+  };
+}
+
+/** The sidebar row menu uses text only. Project settings and filters live in the project controls. */
 export function buildSidebarThreadMenuItems(
   state: SidebarThreadMenuState,
   resolve: MessageResolver = mSource,
@@ -553,9 +560,13 @@ export function buildSidebarThreadMenuItems(
       ),
     ],
     [
+      // SCIENT-FORK:START
       ...(state.openInNewWindow ? [state.openInNewWindow] : []),
       ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
-      ...(state.canPopout && !state.isPoppedOut
+      ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
+      // SCIENT-FORK:END
+      ...(state.branch ? [newThreadOnBranchItem(state.branch, resolve)] : []),
+      ...(state.canPopout
         ? [
             {
               id: "popout" as const,
@@ -633,13 +644,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     ...(state.branch
-      ? [
-          {
-            id: "new-thread-on-branch" as const,
-            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
-            icon: "message-square-plus",
-          },
-        ]
+      ? [{ ...newThreadOnBranchItem(state.branch, resolve), icon: "message-square-plus" }]
       : []),
     ...(state.supports.pinning
       ? [
@@ -762,6 +767,9 @@ export function buildThreadActionMenuItems(
     // SCIENT-FORK:END
     // SCIENT-FORK:START — the conversation's browser profile.
     ...(state.browserProfileMenu ? [state.browserProfileMenu] : []),
+    // SCIENT-FORK:END
+    // SCIENT-FORK:START — the conversation's WhatsApp chats.
+    ...(state.whatsAppMenu ? [state.whatsAppMenu] : []),
     // SCIENT-FORK:END
     {
       id: "copy-thread",

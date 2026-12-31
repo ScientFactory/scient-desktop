@@ -5,13 +5,21 @@
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { readChangedPaths } from "./ci-comparison-base.cjs";
+import {
+  SHARED_BUILD_CONFIG,
+  SHARED_GATE_SCRIPTS,
+  SHARED_TOOLCHAIN_CONFIG,
+} from "./ci-gate-inputs.mjs";
 import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
-const EXACT = new Set([
+// The workflow's `paths` filter repeats these; scripts/ci-gate-soundness.test.ts compares them.
+export const EXACT = new Set([
+  ...SHARED_GATE_SCRIPTS,
+  ...SHARED_BUILD_CONFIG,
+  ...SHARED_TOOLCHAIN_CONFIG,
   ".github/workflows/scient-document-lab-qualification.yml",
   ".github/scripts/document-lab-ci-gate.mjs",
   ".github/scripts/document-lab-ci-gate.test.mjs",
-  ".github/scripts/lockfile-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/server/src/mcp/toolkits/documents/projectDocumentBuild.ts",
   "apps/server/src/scient/workspace/WorkspaceFileMutations.ts",
@@ -30,17 +38,9 @@ const EXACT = new Set([
   "apps/desktop/scripts/dev-app-bundle.mjs",
   "apps/desktop/scripts/dev-app-process.mjs",
   "apps/desktop/scripts/dev-cold-handoff.mjs",
-  "pnpm-workspace.yaml",
-  ".npmrc",
-  ".pnpmfile.cjs",
-  ".node-version",
-  ".nvmrc",
-  "vite.config.ts",
-  "infra/task-cache/src/remoteCache.ts",
-  "tsconfig.base.json",
 ]);
 
-const PREFIXES = [
+export const PREFIXES = [
   ".github/actions/drop-checkout-credentials/",
   "apps/server/src/scient/documents/docxJob/",
   "apps/server/src/mcp/toolkits/documents/docxTrackedReplace",

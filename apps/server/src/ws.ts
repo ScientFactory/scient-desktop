@@ -468,6 +468,7 @@ import { ScientificRunServices } from "./scient/analysis/ScientificRunServices.t
 // SCIENT-FORK:END
 import { makeComputeConsoleNotebook } from "./scient/compute/ComputeConsoleNotebook.ts";
 import * as NotebookStore from "./scient/notebook/NotebookStore.ts";
+import * as OfficeStore from "./scient/office/OfficeStore.ts"; // SCIENT-FORK
 import {
   makeAnalysisRuntimeInspectionHandlers,
   makeScientificRpcHandlers,
@@ -3894,6 +3895,8 @@ export const layerWsRpc = (
         // SCIENT-FORK:START — Scient WhatsApp link.
         const whatsapp = yield* WhatsAppService;
         const whatsappTalk = yield* WhatsAppTalk;
+        const whatsappAccount = ({ account }: { readonly account?: "scient" }) =>
+          (account && whatsapp.scient) || whatsapp;
         // SCIENT-FORK:END
         // SCIENT-FORK:START — Scient extensions services.
         const extensionServices = {
@@ -6049,13 +6052,15 @@ export const layerWsRpc = (
             searchSuggestions(input).pipe(Effect.provide(FetchHttpClient.layer)),
           // SCIENT-FORK:END
           // SCIENT-FORK:START — Scient WhatsApp link.
-          [WS_METHODS.whatsappStatus]: () => whatsapp.status,
-          [WS_METHODS.whatsappSubscribeStatus]: () => whatsapp.changes,
-          [WS_METHODS.whatsappStartLink]: () => whatsapp.startLink,
-          [WS_METHODS.whatsappCancelLink]: () => whatsapp.cancelLink,
+          [WS_METHODS.whatsappStatus]: (input) => whatsappAccount(input).status,
+          [WS_METHODS.whatsappSubscribeStatus]: (input) => whatsappAccount(input).changes,
+          [WS_METHODS.whatsappStartLink]: (input) => whatsappAccount(input).startLink,
+          [WS_METHODS.whatsappCancelLink]: (input) => whatsappAccount(input).cancelLink,
           [WS_METHODS.whatsappTalk]: (input) => whatsappTalk.command(input),
-          [WS_METHODS.whatsappUnlink]: () =>
-            whatsappTalk.disable.pipe(Effect.ignore, Effect.andThen(whatsapp.unlink)),
+          [WS_METHODS.whatsappUnlink]: (input) =>
+            whatsappTalk
+              .release(input.account)
+              .pipe(Effect.ignore, Effect.andThen(whatsappAccount(input).unlink)),
           // SCIENT-FORK:END
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
@@ -6130,6 +6135,7 @@ export const layerWsRpc = (
             saveComputeOutput,
             // SCIENT-FORK:START — pass the shared notebook store to the scientific handlers.
             notebooks,
+            office: yield* OfficeStore.OfficeStore,
             // SCIENT-FORK:END
             saveConsoleNotebook,
             computeNotebookOutputs,

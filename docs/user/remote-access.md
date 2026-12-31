@@ -119,6 +119,11 @@ allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` can
 plain HTTP addresses: they go through Scient Connect, or a Tailscale HTTPS address if you turned
 one on.
 
+During a Scient Connect outage, direct routes discovered through Connect can keep working for up
+to a day if both devices support this, you stay signed in and the host's tunnel stays up.
+Otherwise those routes stop working within an hour. To see why a connection failed, open the
+machine in **Settings → Environments** and choose **Details** or **What went wrong** on mobile.
+
 Every connection still has to sign in, and only private addresses are answered. Direct
 connections use plain HTTP, though: a sign-in copied from one is useless to anyone else, but
 someone who can watch the network could read what is sent. On a network you do not trust, turn
@@ -184,7 +189,8 @@ Run `scient connect request status` to check progress or
 
 ### Name your environments
 
-Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
+Environments use their machine's name. On mobile, open the machine in **Settings → Environments**
+and tap its name to rename it or its icon to change the icon. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
 
 ### Review connected devices
 
@@ -306,8 +312,8 @@ refused**; pair that address again with **Add route** to use it.
 
 On web and desktop, select the route count under the machine's name in
 **Settings → Environments** to see its routes. Drag a route to change the order,
-or remove it. On mobile, open the machine under **Settings → Environments** and
-choose **Edit**.
+or remove it. On mobile, open the machine under **Settings → Environments**.
+Hold a route to drag it or tap it for actions.
 
 Open **Permissions** next to **Routes** in web or desktop, or **Your permissions**
 in the mobile route details, to see what your current connection can do on that

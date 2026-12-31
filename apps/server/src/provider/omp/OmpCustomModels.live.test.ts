@@ -55,7 +55,7 @@ const liveInstance = (root: string) =>
   ompLiveInstance(root, { blockEgress: true, baseEnv: { PATH: process.env.PATH ?? "" } });
 
 describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () => {
-  it.effect(
+  it.live(
     "loads a Scient custom model through an isolated OMP extension",
     () =>
       Effect.scoped(
@@ -180,8 +180,12 @@ describe.runIf(ompQualifyBinary)("real Oh My Pi custom model qualification", () 
             provider: "scient_local-test",
             id: modelId,
           });
+          yield* client.setThinkingLevel("off");
           const completed = yield* watchRpcTextTurn(client.events);
-          yield* client.prompt({ message: "Reply with exactly CUSTOM_MODEL_OK." });
+          yield* client.prompt({
+            message:
+              "Reply with only this literal text, no punctuation, formatting, or emoji: CUSTOM_MODEL_OK",
+          });
           expect((yield* completed.pipe(Effect.timeout("60 seconds"))).trim()).toBe(
             "CUSTOM_MODEL_OK",
           );

@@ -138,11 +138,9 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
 }
 
 function TooltipPositioner({
-  instantPosition = false,
   descriptionId,
   ...props
 }: TooltipPrimitive.Positioner.Props & {
-  instantPosition?: boolean;
   descriptionId: string | null;
 }) {
   const describedTrigger = use(TooltipDescribedTriggerContext);
@@ -157,10 +155,11 @@ function TooltipPositioner({
   return (
     <TooltipPrimitive.Positioner
       className={cn(
-        "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none motion-reduce:transition-none",
-        // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
-        holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
-        instantPosition && "transition-none",
+        // SCIENT-FORK: Fade the popup in place. Never animate from the window origin or the last trigger.
+        "pointer-events-none z-[140] max-w-(--available-width) transition-none",
+        // Hold the last position through the exit fade, then snap to the new coordinates.
+        holdPositionOnExit &&
+          "data-closed:transition-[top,left,right,bottom,transform] data-closed:duration-0 data-closed:delay-(--default-transition-duration)",
       )}
       collisionPadding={{
         top: COLLISION_PADDING + titlebarHeight,
@@ -195,7 +194,6 @@ function TooltipPopup({
   variant = "default",
   size = "default",
   anchor,
-  instantPosition = false,
   interfaceProps,
   describesTrigger = true,
   id,
@@ -209,8 +207,6 @@ function TooltipPopup({
   variant?: TooltipVariant;
   size?: "default" | "compact";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
-  /** Move to a new anchor at once rather than sliding from the previous one. */
-  instantPosition?: boolean;
   /** Turn off when the trigger's own name or description already has these details. */
   describesTrigger?: boolean;
   // SCIENT-FORK: the trigger's surface, for a popup mounted elsewhere (the shared tooltip).
@@ -234,7 +230,6 @@ function TooltipPopup({
         anchor={anchor}
         side={side}
         sideOffset={sideOffset}
-        instantPosition={instantPosition}
         descriptionId={describesTrigger ? popupId : null}
       >
         <TooltipPrimitive.Popup

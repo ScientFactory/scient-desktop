@@ -210,7 +210,6 @@ function documentMathPalette(preamble: string) {
 export function LatexMathPalette({
   onInsert,
   onReturnToMath,
-  sourceOpen,
   onOpen,
   openRequest = 0,
   onOpenRequestHandled,
@@ -220,7 +219,6 @@ export function LatexMathPalette({
 }: {
   onInsert: (symbol: MathSymbol) => void;
   onReturnToMath: () => void;
-  sourceOpen: boolean;
   onOpen: () => void;
   openRequest?: number;
   onOpenRequestHandled?: (request: number) => void;
@@ -409,7 +407,6 @@ export function LatexMathPalette({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions and drags the panel DOM node with pointer and resize listeners until closed
   useLayoutEffect(() => positionPanel(open, portalHost), [open, portalHost]);
-  // An open request opens the panel; opening Source closes it.
   const requestInputs = [openRequest, onOpenRequestHandled] as const;
   const [previousRequestInputs, setPreviousRequestInputs] = useState<readonly unknown[] | null>(
     null,
@@ -420,11 +417,6 @@ export function LatexMathPalette({
   ) {
     setPreviousRequestInputs(requestInputs);
     if (openRequest) setOpen(true);
-  }
-  const [previousSourceOpen, setPreviousSourceOpen] = useState<boolean | null>(null);
-  if (previousSourceOpen !== sourceOpen) {
-    setPreviousSourceOpen(sourceOpen);
-    if (sourceOpen) setOpen(false);
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acknowledges an open request through its imperative callback once opened
   useEffect(() => {

@@ -2,6 +2,7 @@
 // through the origin's registered endpoint or draft store, and recheck that endpoint in the frame
 // that submits Send.
 
+import type { Dictation } from "./dictationMeasure";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
@@ -36,7 +37,7 @@ export interface VoiceDraftEndpoint {
   /** The environment the composer would send to now. */
   readonly environmentId: () => EnvironmentId;
   /** Appends to the ordinary draft through the editor; false when it declined. */
-  readonly insert: (text: string) => boolean;
+  readonly insert: (text: string, measure?: Dictation) => boolean;
   /**
    * True only when `submit` would send now and read this composer before any
    * await: the send path reads the shared composer after its first await, so a
@@ -154,10 +155,10 @@ const defaultDependencies: VoiceDraftDeliveryDependencies = {
 
 // Capture at stop. An attachment can fail during transcription or after insertion,
 // before the frame that submits the message.
-export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin) {
+export function captureVoiceDraftDelivery(origin: VoiceDraftOrigin, measure?: Dictation) {
   const generation = composerAttachmentCancelGeneration(origin.key);
   return (text: string, send: boolean) =>
-    deliverVoiceTranscriptToDraft(origin, text, send, defaultDependencies, generation);
+    deliverVoiceTranscriptToDraft(origin, text, send, defaultDependencies, generation, measure);
 }
 
 /**
@@ -171,9 +172,19 @@ export function deliverVoiceTranscriptToDraft(
   send: boolean,
   dependencies: VoiceDraftDeliveryDependencies = defaultDependencies,
   attachmentGeneration = composerAttachmentCancelGeneration(origin.key),
+  measure?: Dictation,
 ): void {
   const endpoint = endpoints.get(origin.key);
-  if (endpoint?.acceptsDraftText() && endpoint.insert(text)) {
+  if (
+    endpoint?.acceptsDraftText() &&
+    (measure && endpoint.environmentId() === origin.environmentId
+      ? endpoint.insert(text, measure)
+      : endpoint.insert(text))
+  ) {
+    measure?.observe("inserted", {
+      ...measure.fields,
+      elapsedMs: Math.round(performance.now() - measure.start),
+    });
     if (!send) return;
     dependencies.scheduleFrame(() => {
       if (
@@ -185,15 +196,21 @@ export function deliverVoiceTranscriptToDraft(
       ) {
         endpoint.submit();
       } else {
+        measure?.observe("held", measure.fields);
         dependencies.notify({ kind: "not-sent", origin });
       }
     });
     return;
   }
   if (!dependencies.appendToStoredDraft(origin.target, text)) {
+    measure?.observe("lost", measure.fields);
     dependencies.notify({ kind: "unavailable", text });
     return;
   }
+  measure?.observe("saved", {
+    ...measure.fields,
+    elapsedMs: Math.round(performance.now() - measure.start),
+  });
   dependencies.notify({ kind: send ? "not-sent" : "added", origin });
 }
 

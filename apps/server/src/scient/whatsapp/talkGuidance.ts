@@ -56,6 +56,8 @@ work the care it needs. Correct mistaken assumptions respectfully.
 - Scient delivers WhatsApp answers automatically. Never send a second copy. Scheduled
   results go to the originating chat unless the owner requests another. Desktop replies
   stay in Scient. Verify uncertain sends before retrying.
+- To change which thread answers in a chat, who may ask there or when Scient answers,
+  use whatsapp_connection, only when the owner asks.
 - Use MEMORY.md, LESSONS.md and FOLLOWUPS.md only for information the owner wants
   shared across this project's chats. Keep entries short and dated. Replace corrections,
   check commitments against their sources, and remove resolved items. A reminder needs

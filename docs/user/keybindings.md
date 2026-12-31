@@ -205,7 +205,8 @@ find only searches the files loaded so far.
 With a hardware keyboard, use `Cmd+1` through `Cmd+9` to open the first nine
 displayed threads. The shortcuts follow the current list filters and order. Hold
 `Cmd` to see each thread's number; the numbers stay put until you let go. On
-Android, `Ctrl` does the same.
+Android, `Ctrl` does the same. Press `Cmd+Option+O` on iPad or `Ctrl+Alt+O` on Android
+to open **Arrange threads**.
 `Cmd+K` opens the command palette to search commands, projects, and threads.
 Use the arrow keys and Return to choose a result, or `Cmd+1` through `Cmd+9` to
 choose directly. Escape or `Cmd+K` closes the palette. Start a search with `>`
@@ -345,7 +346,7 @@ shortcut is `mod+shift+s`, and it does not run while the terminal has focus.
 already pinned. Its default shortcut is `mod+shift+p`, and it does not run while the terminal has
 focus. See [Organizing threads](./thread-sidebar.md) for how pinned threads are ordered.
 
-- `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus.
+- `thread.stop` (`Escape`): Interrupts the running turn when no dialog, menu, Find bar, or text input (except an empty composer) has focus. Escape closes the usage limits panel first, even with a draft in the composer.
 - `thread.popout` (desktop only) opens the thread in its own window or returns it to the main window. Enable **Settings → Labs → Thread pop-out windows** and assign a shortcut to use it.
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.previousTurn` / `thread.nextTurn` (unbound by default): Jumps to the previous or next prompt in the open thread, like the minimap arrows.
@@ -373,8 +374,8 @@ needs at least one word of three or more letters, or two for Chinese, Japanese, 
 The full command list and the current defaults are shown in **Settings** → **Shortcuts**, which
 always matches the build you are running. Use that rather than a copied list.
 
-`thread.stop` interrupts the running turn in the focused thread. It has no default
-shortcut; assign one in **Settings → Shortcuts**.
+In a document's Find bar, use `mod+g` to go to the next match or `mod+shift+g` to go back.
+These shortcuts also work in PDFs.
 
 `thread.regenerateTitle` generates a new title for the focused thread, like
 **Regenerate title** in the thread menu. It has no default shortcut.
@@ -427,6 +428,7 @@ Many defaults include `!terminalFocus` so they do not intercept terminal input.
 Keep that condition when remapping them if you want the same behavior.
 `sidebar.toggle` never takes a Ctrl chord from a focused terminal, so tmux's `Ctrl+B`
 prefix reaches it. On macOS, `Cmd+B` still toggles the sidebar there.
+While you edit the text of a Word document, `mod+b`, `mod+i` and `mod+u` format it instead.
 
 ## Find on a browser page
 

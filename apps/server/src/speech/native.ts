@@ -141,7 +141,8 @@ export async function loadNativeSpeechModel(
     );
   } catch (error) {
     if (acceleration !== "auto" || signal.aborted) throw error;
-    return await loadNativeSpeechModelOnce(
+    // SCIENT-FORK:START — distinguish load recovery from a CPU chosen on the first try.
+    const cpu = await loadNativeSpeechModelOnce(
       path,
       signal,
       moduleUrl,
@@ -150,6 +151,8 @@ export async function loadNativeSpeechModel(
       role,
       vadPath,
     );
+    return Object.assign(cpu, { loadedAfterCpuRetry: true });
+    // SCIENT-FORK:END
   }
 }
 

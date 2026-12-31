@@ -48,7 +48,8 @@ function Reader(props: { readonly path: string; readonly keeps: boolean; readonl
       log.push("unmount");
     };
   }, [place, keeps, log]);
-  return <p>{path}</p>;
+  // Word's colour icons opt back into visibility inside a hidden button.
+  return <p style={{ visibility: "visible" }}>{path}</p>;
 }
 
 // The right panel keeps a file panel mounted, inert, behind another tab (a terminal, a diff).
@@ -70,16 +71,19 @@ describe("a shelf parked behind another tab", () => {
     );
     await using screen = await render(panel(false, reader));
     const view = screen.getByText("report.docx").element();
+    const painted = () => view.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    expect(painted()).toBe(true);
     expect(log).toEqual(["mount", "show"]);
 
     await screen.rerender(panel(true, reader));
     expect([...log]).toEqual(["mount", "show", "hide"]);
     expect(view.closest("[inert]")).not.toBeNull();
-    await expect.element(screen.getByText("report.docx")).not.toBeVisible();
+    expect(painted()).toBe(false);
 
     await screen.rerender(panel(false, reader));
     expect(log.slice(2)).toEqual(["hide", "show"]);
     expect(screen.getByText("report.docx").element()).toBe(view);
+    expect(painted()).toBe(true);
   });
 
   it("unmounts what it shows outside the shelf, such as an attachment preview", async () => {
@@ -160,5 +164,26 @@ describe("an Office document in a parked shelf", () => {
 
     await screen.rerender(shelved(false, file));
     await expect.element(screen.getByLabelText("File password")).toBeVisible();
+  });
+});
+
+it("asks each document's own reader when it is left and shown again", async () => {
+  const logs = { a: [] as string[], b: [] as string[], c: [] as string[] };
+  const view = (path: keyof typeof logs) => (
+    <ScientDocumentShelf>
+      <ShelfItem shelfKey={path}>
+        <Reader path={path} keeps log={logs[path]} />
+      </ShelfItem>
+    </ScientDocumentShelf>
+  );
+  await using screen = await render(view("a"));
+  for (const path of ["b", "c", "a"] as const) {
+    await screen.rerender(view(path));
+    await vi.waitFor(() => expect(logs[path].at(-1)).toMatch(/mount|show/u));
+  }
+  expect(logs).toEqual({
+    a: ["mount", "show", "hide", "show"],
+    b: ["mount", "show", "hide"],
+    c: ["mount", "show", "hide"],
   });
 });

@@ -63,8 +63,9 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useCopyToClipboard } from "./useCopyToClipboard";
-import { useNewThreadHandler } from "./useHandleNewThread";
+import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 // SCIENT-FORK:START
@@ -72,6 +73,7 @@ import type { SectionCreateAnchor } from "../scient/sections/NewSectionPopover";
 import { useThreadSectionMenu } from "../scient/sections/useThreadSectionMenu";
 import { handleConversationExportMenuAction } from "../scient/conversationExport/menu";
 import { handleShareLinkMenuAction } from "../scient/cloud/menu";
+import { handleWhatsAppMenuAction, whatsAppMenuItem } from "../scient/extensions/whatsAppMenu";
 import {
   handleOpenInNewWindowMenuAction,
   openInNewWindowMenuItem,
@@ -91,6 +93,25 @@ function failureToast(title: string, error: unknown, m: M) {
 // SCIENT-FORK:START
 const noSectionPicker = () => {};
 // SCIENT-FORK:END
+
+export async function newThreadOnBranch(
+  thread: EnvironmentThreadShell,
+  handleNewThread: NewThreadHandler,
+  m: M,
+) {
+  const result = await settlePromise(() =>
+    handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      envMode: thread.worktreePath ? "worktree" : "local",
+      startFromOrigin: false,
+      environmentSelection: "manual",
+    }),
+  );
+  if (result._tag === "Failure") {
+    failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
+  }
+}
 
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
@@ -204,6 +225,7 @@ export function useThreadActionMenu(input: {
         // SCIENT-FORK:START
         sectionMenu: input.onRequestNewSection ? sectionMenuFor([thread]) : null,
         openInNewWindow: openInNewWindowMenuItem(m),
+        whatsAppMenu: whatsAppMenuItem(threadRef, m),
         // SCIENT-FORK:END
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
@@ -255,6 +277,7 @@ export function useThreadActionMenu(input: {
       if (anchor && (await handleSectionMenuAction(action, [threadRef], anchor))) return;
       if (handleConversationExportMenuAction(action, threadRef)) return;
       if (handleShareLinkMenuAction(action, threadRef)) return;
+      if (handleWhatsAppMenuAction(action, threadRef)) return;
       // SCIENT-FORK:END
       if (action.startsWith("group:")) {
         // Read again: a group can be renamed or removed while the menu is open.
@@ -315,22 +338,8 @@ export function useThreadActionMenu(input: {
           });
           return;
         }
-        case "new-thread-on-branch": {
-          if (thread.projectId === null) return;
-          const projectId = thread.projectId;
-          const result = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(threadRef.environmentId, projectId), {
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              envMode: thread.worktreePath ? "worktree" : "local",
-              startFromOrigin: false,
-            }),
-          );
-          if (result._tag === "Failure") {
-            failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
-          }
-          return;
-        }
+        case "new-thread-on-branch":
+          return newThreadOnBranch(thread, handleNewThread, m);
         case "settle":
           if (settleAndAdvance(threadRef)) return;
           await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));

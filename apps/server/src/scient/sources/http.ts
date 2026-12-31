@@ -846,6 +846,7 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
                 choices: {
                   useZotero: new Set(args.payload.useZotero ?? []),
                   keepLocal: new Set(args.payload.keepLocal ?? []),
+                  olderCopy: args.payload.olderCopy === true,
                 },
                 actor: "user",
                 zotero,

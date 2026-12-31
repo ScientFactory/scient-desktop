@@ -271,10 +271,11 @@ describe("MuseAdapter Scient", () => {
           settings: ENABLED_MUSE_SETTINGS,
           environment: { PATH: "/fake/bin" },
           createHost: async (options) => {
-            // The opt-out withholds device and MCP authority, not T3's thread id.
+            // Opting out preserves thread and listener attribution without device or MCP authority.
             assert.deepStrictEqual(options.environment, {
               PATH: "/fake/bin",
               T3CODE_THREAD_ID: THREAD_ID,
+              T3CODE_LISTENER_OWNER: `session-${INSTANCE_ID}`,
             });
             return fake.host;
           },

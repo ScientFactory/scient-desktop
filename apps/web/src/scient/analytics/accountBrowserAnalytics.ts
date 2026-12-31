@@ -75,6 +75,28 @@ export interface CredentialRepairPrompt {
  * `feature.used`.
  */
 export type AccountBrowserEvents = {
+  "accounts.autofill": {
+    stage:
+      | "detected"
+      | "offered"
+      | "no_match"
+      | "dismissed"
+      | "selected"
+      | "confirmed"
+      | "cancelled"
+      | "filled"
+      | "failed"
+      | "edited"
+      | "remembered";
+    kind: string;
+    basis?: string;
+    chosenBasis?: string;
+    choices?: string;
+    position?: string;
+    required?: boolean;
+    outcome?: string;
+    speed?: string;
+  };
   readonly "accounts.huji_setup": {
     readonly variant: "guided" | "import";
     readonly stage:

@@ -29,7 +29,12 @@ export type WorkbookView = {
 
 export type OfficeWorkerRequest =
   | PreviewUnlock
-  | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
+  | {
+      readonly type: "open";
+      readonly kind: OfficePreviewKind;
+      readonly bytes: ArrayBuffer;
+      readonly editable?: boolean; // SCIENT-FORK: a workbook to edit needs the file as it is.
+    }
   | { readonly type: "epub-page"; readonly index: number }
   | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
   | { readonly type: "sheet-copy"; readonly sheet: number };
@@ -89,6 +94,10 @@ export type OfficeWorkerResult =
   | {
       readonly type: "docx" | "xlsx" | "pptx";
       readonly bytes: ArrayBuffer;
+      // SCIENT-FORK: the exact project bytes, before preview preparation.
+      readonly originalOfficeBytes?: ArrayBuffer;
+      // SCIENT-FORK: how large the file is, as `bytes` can be a larger copy of it.
+      readonly fileBytes?: number | undefined;
       readonly truncated: boolean;
       /** For a workbook; undefined for other files. */
       readonly view: WorkbookView | undefined;

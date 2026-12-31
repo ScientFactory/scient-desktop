@@ -1,3 +1,4 @@
+import { makePersonalDetails } from "./personalDetails.ts";
 import type { SignInFactor } from "./signInCodes.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
@@ -1911,8 +1912,6 @@ export const layer = Layer.effect(
       // Merged into Main or removed: no agent uses it, whatever its controls were.
       return record.retired || record.removed ? { ...record, access: "off" as const } : record;
     };
-    /** When each Google row was first answered absent or not valid, until a second answer. */
-    const googleOutSince = new Map<string, number>();
     /** A run of a pinned scheduled task uses its pinned sign-in and profile only. */
     const pinnedRefusal = (scope: AccountUseScope, target: AccountTarget) => {
       if (scope.scheduledTaskId === UNKNOWN_RUN) {
@@ -5844,6 +5843,7 @@ export const layer = Layer.effect(
           return chosen;
         }),
       ),
+      personalDetails: makePersonalDetails(persistence),
       snapshot: Effect.tap(locked(snapshotNow), () => refreshShown),
       summaryOf: Effect.fn("AccountsService.summaryOf")((accountId: AccountId) =>
         Effect.sync(() => findAccount(accountId)?.summary),
@@ -8080,11 +8080,14 @@ export const layer = Layer.effect(
                     "profileId" in summary.details &&
                     summary.details.profileId === input.profileId,
                 );
-              const address = ({ summary }: StoredAccount) =>
-                summary.details.kind === "website" ? summary.details.username : undefined;
-              for (const { email } of input.sessions)
+              const sameAddress = ({ summary }: StoredAccount, email: string) =>
+                summary.details.kind === "website" &&
+                loginUserKey(summary.details.username) === loginUserKey(email);
+              const sessions = input.sessions ?? [];
+              let recheckAfterMs = 0;
+              for (const { email } of sessions)
                 if (
-                  !rows().some((account) => address(account) === email) &&
+                  !rows().some((account) => sameAddress(account, email)) &&
                   !(state.removedLogins ?? []).some((marker) =>
                     removedHere(
                       marker,
@@ -8108,34 +8111,50 @@ export const layer = Layer.effect(
               const at = yield* now;
               const nowMs = Date.parse(at);
               for (const account of rows()) {
-                const valid = input.sessions.some(
-                  (session) => session.email === address(account) && session.valid,
+                const valid = sessions.some(
+                  (session) => sameAddress(account, session.email) && session.valid,
                 );
-                const seen = valid ? ("signed-in" as const) : ("signed-out" as const);
                 const last = account.summary.signIn;
-                // Absent or not valid once may be a bad answer: for a row not already signed out
-                // it stands only when a second answer, a minute or more later, says the same.
-                const rowId = account.summary.accountId;
-                if (seen === "signed-in") googleOutSince.delete(rowId);
-                else if (last?.state !== "signed-out") {
-                  const first = googleOutSince.get(rowId);
-                  if (first === undefined || nowMs - first < GOOGLE_OUT_CONFIRM_MS) {
-                    if (first === undefined) googleOutSince.set(rowId, nowMs);
+                if (!valid && signedOutOnPurpose(last)) continue;
+                const unavailable = input.sessions === null;
+                const first = last?.googlePending ? Date.parse(last.at) : undefined;
+                // A missed check is never evidence of expiry. After an outage or a long
+                // gap, start a fresh confirmation rather than relying on an old answer.
+                const pending =
+                  !valid &&
+                  !unavailable &&
+                  last?.state !== "signed-out" &&
+                  (first === undefined ||
+                    nowMs - first < GOOGLE_OUT_CONFIRM_MS ||
+                    nowMs - first > GOOGLE_RECHECK_WRITE_MS);
+                if (pending) {
+                  const elapsed = first === undefined ? 0 : nowMs - first;
+                  const remaining =
+                    elapsed >= 0 && elapsed < GOOGLE_OUT_CONFIRM_MS
+                      ? GOOGLE_OUT_CONFIRM_MS - elapsed
+                      : GOOGLE_OUT_CONFIRM_MS;
+                  recheckAfterMs = Math.max(recheckAfterMs, remaining);
+                  if (first !== undefined && elapsed >= 0 && elapsed < GOOGLE_OUT_CONFIRM_MS)
                     continue;
-                  }
-                  googleOutSince.delete(rowId);
                 }
+                const seen = valid
+                  ? "signed-in"
+                  : unavailable || pending
+                    ? "unknown"
+                    : "signed-out";
                 // Google lists this address in the profile, so the row is that session.
                 const { details } = account.summary;
                 const recorded =
                   details.kind === "website" &&
                   details.origin === undefined &&
-                  input.sessions.some((session) => session.email === address(account))
+                  sessions.some((session) => sameAddress(account, session.email))
                     ? { ...details, origin: "browser-session" as const }
                     : details;
                 if (
                   recorded === details &&
                   last?.state === seen &&
+                  !!last.unreachable === unavailable &&
+                  !!last.googlePending === pending &&
                   nowMs - Date.parse(last.at) < GOOGLE_RECHECK_WRITE_MS
                 )
                   continue;
@@ -8149,8 +8168,8 @@ export const layer = Layer.effect(
                     profileId: input.profileId,
                     from: last?.state ?? "none",
                     to: seen,
-                    listed: input.sessions.length,
-                    valid: input.sessions.filter((session) => session.valid).length,
+                    listed: sessions.length,
+                    valid: sessions.filter((session) => session.valid).length,
                   });
                 yield* commit(
                   replaceAccount({
@@ -8158,12 +8177,19 @@ export const layer = Layer.effect(
                     summary: {
                       ...account.summary,
                       details: recorded,
-                      signIn: { state: seen, at, by },
+                      signIn: {
+                        state: seen,
+                        at,
+                        by,
+                        ...(unavailable ? { unreachable: true as const } : {}),
+                        ...(pending ? { googlePending: true as const } : {}),
+                      },
                     },
                   }),
                   true,
                 );
               }
+              return recheckAfterMs ? { recheckAfterMs } : {};
             }),
           ),
         ),

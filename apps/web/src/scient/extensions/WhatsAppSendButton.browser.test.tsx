@@ -46,7 +46,7 @@ const status: WhatsAppTalkStatus = {
   chat: "home@g.us",
   homeProjectId: "whatsapp",
   conversations,
-  threadIds: [home],
+  threadId: home,
   notify: true,
   threads: [],
   chats: [],

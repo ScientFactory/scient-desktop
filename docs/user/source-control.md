@@ -61,6 +61,8 @@ sync does.
 
 ## Supported providers
 
+On mobile, open **Settings → Source control & issues** and choose a provider to manage its accounts.
+
 Install Git and configure authentication on the machine running your Scient server. For a remote
 environment, do this on the remote machine. After signing in, open **Settings → Source Control & Issues**
 and choose **Rescan**.

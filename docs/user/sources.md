@@ -658,7 +658,10 @@ each new PDF. A source you edit here while it is being refreshed is listed as
 changed during the refresh: refresh again. An agent's refresh reads the whole
 Library or project in one go, whatever its size. If Zotero cannot be read (for example it is
 not open), the dialog says what to do; **Check again** then refreshes without
-leaving it. A refresh does not file sources again: a reference you moved
+leaving it. If Zotero's copy looks older than what Scient last read, for example
+because Zotero has not synced what you sent yet, the dialog says so and keeps
+what is here: sync Zotero, then refresh. If it is the right copy after all,
+choose **Use Zotero's copy**. A refresh does not file sources again: a reference you moved
 between collections in Zotero stays in its collections here.
 
 Scient checks the Zotero account or group identity, not only an item's key.
@@ -677,7 +680,10 @@ Zotero. Every detail goes to the field Zotero has for it in that kind of item
 (a legal case's name, court and reporter; a book's edition and place; a
 program's version); a detail that kind of item has no field for goes to
 Zotero's **Extra**, where Zotero reads it. If the item was changed in Zotero after Scient last read it, nothing is
-overwritten: refresh from Zotero first, then send again. A change someone makes
+overwritten: refresh from Zotero first, then send again. A source brought from
+Zotero by an earlier version of Scient needs one refresh before its first send.
+If a refresh listed a detail changed on both sides, choose which to keep first.
+A change someone makes
 in Zotero while you send is kept the same way, for the next refresh to bring,
 and so is a note changed in Zotero, since a send never changes notes there.
 For a source linked to two Zotero libraries, a note on the item you send to that
@@ -1284,8 +1290,9 @@ merged paper itself is deleted for good.
 Every change to a source is kept as a version. Choose **History** from the
 source actions to see who changed what and when, and **Restore** an earlier
 version; restoring saves it as the newest version, so nothing is lost. Restoring
-brings back the paper's details only: **My note** and the paper's PDFs stay as
-they are now, so a version that changed only those offers no **Restore**. Typing in **My note** saves as you go, and one stretch of typing
+brings back the paper's details only: **My note**, the paper's PDFs and its Zotero
+link stay as they are now, so a version that changed only those offers no
+**Restore**. Typing in **My note** saves as you go, and one stretch of typing
 (up to ten minutes) is one version. Scient keeps the first version and the
 latest 49 of each source.
 

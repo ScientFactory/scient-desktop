@@ -13,6 +13,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT, useMessages, plural, part } from "gt-react-native";
 import { useRef, useState } from "react";
+import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { Alert, View } from "react-native";
@@ -69,11 +70,14 @@ export function ThreadAccountRequests(props: {
   const currentHandoff = (id: string) =>
     data?.handoffs?.find((item) => item.accountId === id && item.tabId);
   const { approvals, handoffs, needs, papers, speaks2 } = accountRequestsIn(data, scope);
-  const threadId = "threadId" in scope ? scope.threadId : undefined;
+  const host = useEnvironments().environments.find((item) => item.environmentId === environmentId);
   if (approvals.length === 0 && handoffs.length === 0 && needs.length === 0 && papers.length === 0)
     return null;
   return (
     <View className="gap-2 px-4 pb-2">
+      {"outside" in scope && host ? (
+        <Text className="font-sans text-sm text-foreground-muted">{host.label}</Text>
+      ) : null}
       {approvals.map((approval) => (
         <View
           key={approval.approvalId}
@@ -250,7 +254,7 @@ export function ThreadAccountRequests(props: {
           </View>
         );
       })}
-      {papers.map(({ root, request, accountId }) => (
+      {papers.map(({ root, request, accountId, threadId }) => (
         <View
           key={JSON.stringify([
             root,
@@ -283,7 +287,7 @@ export function ThreadAccountRequests(props: {
                       environmentId,
                       input: { handoffId: currentHandoff(accountId)!.handoffId },
                     })
-                  : threadId && signIn({ environmentId, input: { accountId, threadId } })
+                  : signIn({ environmentId, input: { accountId, threadId } })
                 : setControls({
                     environmentId,
                     input: { target: { type: "account", accountId }, access: "allowed" },

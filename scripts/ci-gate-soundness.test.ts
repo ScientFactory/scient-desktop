@@ -30,7 +30,13 @@ const { needsWindowsOverleaf } = require("../.github/scripts/overleaf-windows-ci
 const { needsMacOverleaf } = require("../.github/scripts/overleaf-macos-ci-gate.mjs") as {
   needsMacOverleaf: (paths: ReadonlyArray<string>) => boolean;
 };
-const { needsDocumentLab } = require("../.github/scripts/document-lab-ci-gate.mjs") as {
+const {
+  EXACT: DOCUMENT_LAB_EXACT,
+  PREFIXES: DOCUMENT_LAB_PREFIXES,
+  needsDocumentLab,
+} = require("../.github/scripts/document-lab-ci-gate.mjs") as {
+  EXACT: ReadonlySet<string>;
+  PREFIXES: ReadonlyArray<string>;
   needsDocumentLab: (paths: ReadonlyArray<string>) => boolean;
 };
 const { computeQualificationSuites } = require("../.github/scripts/compute-ci-gate.mjs") as {
@@ -280,19 +286,37 @@ describe("CI gate static soundness", () => {
       expect(check(file), file).toBe(false);
   });
 
-  it("triggers every install-dependent CI gate on .pnpmfile.cjs", () => {
-    expect(needsWindowsPackaging([".pnpmfile.cjs"])).toBe(true);
-    expect(needsRemoteServerPackaging([".pnpmfile.cjs"])).toBe(true);
-    expect(needsLinuxPackaging([".pnpmfile.cjs"])).toBe(true);
-    expect(needsWindowsOverleaf([".pnpmfile.cjs"])).toBe(true);
-    expect(needsMacOverleaf([".pnpmfile.cjs"])).toBe(true);
-    expect(needsDocumentLab([".pnpmfile.cjs"])).toBe(true);
-    expect(computeQualificationSuites([".pnpmfile.cjs"])).toEqual({
-      realKernel: true,
-      managedPython: true,
-      pythonProduct: false,
-      platforms: "no-intel",
-    });
+  // Literal paths, not the lists in ci-gate-inputs.mjs, so an entry dropped there fails here.
+  const compute = (selected: boolean, platforms: string) => ({
+    realKernel: selected,
+    managedPython: selected,
+    pythonProduct: false,
+    platforms,
+  });
+  it.each([
+    // What the gates decide with. The Intel Mac still runs only for Compute's own setup.
+    [".github/scripts/ci-gate-inputs.mjs", compute(true, "no-intel")],
+    [".github/scripts/lockfile-impact.mjs", compute(true, "no-intel")],
+    // Build configuration: Compute answers on Linux alone.
+    ["vite.config.ts", compute(true, "linux")],
+    ["vite.package.config.ts", compute(true, "linux")],
+    ["infra/task-cache/src/remoteCache.ts", compute(true, "linux")],
+    ["pnpm-workspace.yaml", compute(true, "linux")],
+    // Toolchain files: Compute runs only for the install hooks.
+    [".pnpmfile.cjs", compute(true, "no-intel")],
+    [".npmrc", compute(false, "none")],
+    [".node-version", compute(false, "none")],
+    [".nvmrc", compute(false, "none")],
+    ["tsconfig.base.json", compute(false, "none")],
+  ])("selects packaging and native suites for the shared input %s", (file, computeSuites) => {
+    expect(needsWindowsPackaging([file])).toBe(true);
+    expect(windowsPackagingTier([file])).toBe("full");
+    expect(needsRemoteServerPackaging([file])).toBe(true);
+    expect(needsLinuxPackaging([file])).toBe(true);
+    expect(needsWindowsOverleaf([file])).toBe(true);
+    expect(needsMacOverleaf([file])).toBe(true);
+    expect(needsDocumentLab([file])).toBe(true);
+    expect(computeQualificationSuites([file])).toEqual(computeSuites);
   });
 
   it("covers every test, smoke script, and known cross-package dependency of overleaf_windows and overleaf_macos", () => {
@@ -367,6 +391,7 @@ describe("CI gate static soundness", () => {
     };
     expect(parsed.on.pull_request.paths).not.toContain("apps/server/src/mcp/McpHttpServer.ts");
     expect(parsed.on.pull_request.paths).toContain(".pnpmfile.cjs");
+    expect(parsed.on.pull_request.paths).toContain("vite.package.config.ts");
     expect(parsed.on.pull_request.paths).toContain("packages/shared/**");
     expect(parsed.on.pull_request.paths).toContain("packages/contracts/**");
     expect(parsed.jobs.real_office.needs).toContain("detect");
@@ -396,5 +421,29 @@ describe("CI gate static soundness", () => {
       expect(needsDocumentLab([file]), file).toBe(true);
     }
     expect(needsDocumentLab(["apps/server/src/mcp/McpHttpServer.ts"])).toBe(false);
+  });
+
+  // GitHub reads the workflow's `paths` before any script runs, so the list has to stay in YAML. A
+  // path missing there never starts the gate; one the gate ignores starts it for nothing.
+  it("keeps the Document Lab path filter in step with its gate", () => {
+    const { on } = YAML.parse(
+      readRepoFile(".github/workflows/scient-document-lab-qualification.yml"),
+    ) as { on: { pull_request: { paths: string[] } } };
+    const filter = on.pull_request.paths;
+    // The gate reads these two from the diff instead of listing them.
+    const scoped = ["package.json", "pnpm-lock.yaml"];
+    const triggers = (path: string) =>
+      filter.some((pattern) => NodePath.posix.matchesGlob(path, pattern));
+    for (const path of [...DOCUMENT_LAB_EXACT, ...scoped]) {
+      expect(triggers(path), `${path} is missing from the workflow`).toBe(true);
+    }
+    for (const prefix of DOCUMENT_LAB_PREFIXES) {
+      const pattern = `${prefix}${prefix.endsWith("/") ? "**" : "*"}`;
+      expect(filter, `${prefix} is missing from the workflow`).toContain(pattern);
+    }
+    for (const pattern of filter) {
+      const path = pattern.replace(/\*+$/, "probe");
+      expect(needsDocumentLab([path]), `the gate ignores ${pattern}`).toBe(true);
+    }
   });
 });

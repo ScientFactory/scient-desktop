@@ -80,16 +80,18 @@ function SessionCitation({
   const project = useProjects().find(
     (item) => item.id === projectId && item.environmentId === environmentId,
   );
-  const evidence = useRecordingRead(project ? contextRevision : "", (signal) =>
-    transcriptionCommand(
+  const workspaceRoot = project?.workspaceRoot;
+  const evidence = useRecordingRead(workspaceRoot ? contextRevision : "", async (signal) => {
+    if (!workspaceRoot) return;
+    return transcriptionCommand(
       "session",
-      project!.workspaceRoot,
+      workspaceRoot,
       {
         command: { kind: "read-snapshot", contextRevision },
       },
       signal,
-    ),
-  );
+    );
+  });
   const snapshot = evidence.data?.snapshot;
   if (!project || !snapshot) {
     return (

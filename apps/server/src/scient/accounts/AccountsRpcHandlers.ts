@@ -1,3 +1,4 @@
+import { handoffDetail, ordinaryDetailAction } from "./detailHandoff.ts";
 import { pinTask, saveTaskAs } from "./pinTask.ts";
 import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
 import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
@@ -502,7 +503,7 @@ export const makeAccountsRpcHandlers = ({
           ),
       ),
     [WS_METHODS.accountsGoogleSessionsSeen]: (input) =>
-      observeEmpty(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
+      observe(WS_METHODS.accountsGoogleSessionsSeen, accounts.googleSessionsSeen(input)),
     [WS_METHODS.accountsSessionsSeen]: (input) =>
       observe(WS_METHODS.accountsSessionsSeen, accounts.sessionsSeen(input)),
     [WS_METHODS.accountsKeepTyped]: (input) =>
@@ -819,6 +820,29 @@ export const makeAccountsRpcHandlers = ({
       observe(WS_METHODS.accountsMatchSignIn, accounts.matchSignIn(input)),
     [WS_METHODS.accountsNeverAsk]: (input) =>
       observeEmpty(WS_METHODS.accountsNeverAsk, accounts.neverAsk(input)),
+    [WS_METHODS.accountsDetails]: (input) => {
+      const action =
+        caller?.subject === "desktop-bootstrap" && accounts.personalDetails
+          ? accounts.personalDetails
+              .run(input)
+              .pipe(
+                Effect.flatMap((result) =>
+                  handoffDetail(input, result, pageSealKey, accounts.signInAttempts),
+                ),
+              )
+          : Effect.fail(
+              new AccountsError({
+                reason: "denied",
+                message: "Open Personal details in the desktop app on this computer.",
+              }),
+            );
+      return observe(
+        WS_METHODS.accountsDetails,
+        ordinaryDetailAction(input)
+          ? feature("accounts.personal_details", input.action)(action)
+          : action,
+      );
+    },
     [WS_METHODS.accountsReveal]: (input) =>
       observe(
         WS_METHODS.accountsReveal,

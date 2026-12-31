@@ -137,6 +137,7 @@ Most code changes do not need an internal documentation update; follow the
 - [15 · Testing](./internals/15_testing.md)
 - [16 · Performance regression checks](./internals/16_performance-regressions.md)
 - [17 · Scripts](./internals/17_scripts.md)
+- [18 · Client parity](./internals/18_client-parity.md)
 - [Workspace layout](../AGENTS.md#where-code-lives)
 
 ### Scient internals
@@ -228,6 +229,7 @@ Follow their linked successors for current behavior.
 - [Worktree sweep](./operations/worktree-sweep.md)
 - [CI flake register and delivery limits](./operations/ci-flakes.md)
 - [Compute backend qualification](./operations/compute-backend-qualification.md)
+- [Document Lab LibreOffice mirror](./operations/document-lab-office-mirror.md)
 - [Windows dev app](./operations/local-dev-app-windows.md)
 - [Scenarios: real-app proof for a fix](./internals/15_testing.md#scenarios)
 - [Scient release](./operations/scient-release.md)

@@ -413,6 +413,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.notebookReadOutput]: "filesystem",
   [WS_METHODS.notebookEdit]: "filesystem",
   [WS_METHODS.notebookRecordRun]: "filesystem",
+  [WS_METHODS.officeSend]: "filesystem",
+  [WS_METHODS.subscribeOfficeDocument]: "filesystem",
   // SCIENT-FORK:START — fresh notebooks submit work and read its status.
   [WS_METHODS.notebookFreshStart]: "compute",
   [WS_METHODS.notebookFreshStatus]: "compute",
@@ -498,6 +500,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsImportPasswords]: "accounts",
   [WS_METHODS.accountsFillValues]: "accounts",
   [WS_METHODS.accountsRememberHujiId]: "accounts",
+  [WS_METHODS.accountsDetails]: "accounts",
   [WS_METHODS.accountsReveal]: "accounts",
   [WS_METHODS.accountsUsePassword]: "accounts",
   [WS_METHODS.accountsRemovePasswordVersion]: "accounts",

@@ -97,7 +97,12 @@ describe("feedback Worker", () => {
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const installationId = "installation:edbf61a0-2dee-428b-8720-20731b6f735f";
-      const linked = report({ app: { ...report().app, installationId } });
+      const runRef = "abc123456789abcd";
+      const linked = report({
+        source: "turn-error",
+        error: { message: "Stopped", runRef },
+        app: { ...report().app, installationId },
+      });
       expect((yield* submit(linked)).status).toBe(201);
       const stored = yield* body(
         yield* get(`/v1/admin/reports/${linked.id}`, {
@@ -105,12 +110,33 @@ describe("feedback Worker", () => {
         }),
       );
       expect(stored.report.app.installationId).toBe(installationId);
+      expect(stored.report.error.runRef).toBe(runRef);
       expect((yield* submit(linked, { client: OTHER_CLIENT })).status).toBe(409);
       const status = yield* body(yield* get(`/v1/reports/status?ids=${linked.id}`, asClient()));
       expect(status.reports).toHaveLength(1);
       expect(JSON.stringify(status)).not.toContain(installationId);
+      expect(JSON.stringify(status)).not.toContain(runRef);
       expect(
         (yield* submit(report({ app: { ...report().app, installationId: CLIENT } }))).status,
+      ).toBe(400);
+    }).pipe(Effect.provide(service())),
+  );
+
+  it.effect("rejects malformed or undisclosed failed turn references", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const linked = report({
+        source: "turn-error",
+        error: { message: "Stopped", runRef: "abc123456789abcd" },
+        app: {
+          ...report().app,
+          installationId: "installation:edbf61a0-2dee-428b-8720-20731b6f735f",
+        },
+      });
+      expect((yield* submit({ ...linked, app: report().app })).status).toBe(400);
+      expect((yield* submit({ ...linked, source: "sidebar" })).status).toBe(400);
+      expect(
+        (yield* submit({ ...linked, error: { message: "Stopped", runRef: "raw-run-id" } })).status,
       ).toBe(400);
     }).pipe(Effect.provide(service())),
   );

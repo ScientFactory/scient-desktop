@@ -6,13 +6,18 @@ import * as NodePath from "node:path";
 export const SCIENT_DEV_APP_ENV_FILE_ENV = "SCIENT_DEV_APP_ENV_FILE";
 export const SCIENT_DEV_APP_PID_FILE_ENV = "SCIENT_DEV_APP_PID_FILE";
 
+/**
+ * What a candidate is called, from the folder of its worktree. Worktrees that Scient makes hold the
+ * repository in a folder of its own name, so theirs is the folder above, without its generated end.
+ * The main checkout has no label.
+ */
 export function resolveDevelopmentAppLabel(root) {
-  const directoryName = NodePath.basename(root);
-  const label = directoryName
-    .replace(/^scient-desktop(?:-next)?-?/u, "")
+  const managed = /^(.+)-[0-9a-f]{16}$/u.exec(NodePath.basename(NodePath.dirname(root)))?.[1];
+  const label = (managed ?? NodePath.basename(root))
+    .replace(/^scient-desktop(?:-next)?(?:-|$)/u, "")
     .replace(/-\d{8}$/u, "")
     .trim();
-  return label.length > 0 && label !== directoryName ? label : undefined;
+  return label || undefined;
 }
 
 export function resolveDevelopmentAppDisplayName(environment, root) {
@@ -70,10 +75,17 @@ export function writeDevelopmentProcessPid(filePath, pid) {
   NodeFS.renameSync(temporaryPath, filePath);
 }
 
+// The app's name has a "·", which ps escapes unless the locale is UTF-8. Agent shells and
+// launchd often have none, and the app would then not be recognised as this checkout's.
+// oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher CLI has no Effect runtime.
+const UTF8_LOCALE = process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8";
+export const PS_OPTIONS = {
+  encoding: "utf8",
+  env: { ...process.env, LC_ALL: UTF8_LOCALE },
+};
+
 export function inspectProcessCommand(pid, { spawnSync = NodeChildProcess.spawnSync } = {}) {
-  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], {
-    encoding: "utf8",
-  });
+  const result = spawnSync("ps", ["-p", String(pid), "-o", "command="], PS_OPTIONS);
   if (result.status !== 0) return null;
   const command = result.stdout.trim();
   return command.length > 0 ? command : null;
@@ -97,7 +109,7 @@ export function readOwnedDevelopmentAppProcess({
 }
 
 function inspectChildProcesses(parentPid, { spawnSync = NodeChildProcess.spawnSync } = {}) {
-  const result = spawnSync("ps", ["-axo", "pid=,ppid=,command="], { encoding: "utf8" });
+  const result = spawnSync("ps", ["-axo", "pid=,ppid=,command="], PS_OPTIONS);
   if (result.status !== 0) return [];
   return result.stdout.split(/\r?\n/u).flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/u.exec(line);
@@ -107,7 +119,7 @@ function inspectChildProcesses(parentPid, { spawnSync = NodeChildProcess.spawnSy
 }
 
 export function inspectProcesses({ spawnSync = NodeChildProcess.spawnSync } = {}) {
-  const result = spawnSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" });
+  const result = spawnSync("ps", ["-axo", "pid=,command="], PS_OPTIONS);
   if (result.status !== 0) return [];
   return result.stdout.split(/\r?\n/u).flatMap((line) => {
     const match = /^\s*(\d+)\s+(.+)$/u.exec(line);

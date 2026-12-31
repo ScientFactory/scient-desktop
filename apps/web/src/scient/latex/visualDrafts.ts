@@ -24,7 +24,8 @@ const decodeDraft = Schema.decodeSync(DraftJson);
 // This window's checkpoints that are not written yet. Anything written is read
 // from storage each time, because other windows share it.
 export interface VisualCheckpoint {
-  readonly source: string;
+  /** The whole document it was made for; null once a file's draft was given up. */
+  readonly source: string | null;
   readonly draft: Draft;
 }
 interface IncomingSource {
@@ -54,7 +55,7 @@ const held = new Map<string, Draft>();
 const same = Schema.toEquivalence(Draft);
 const storageKey = (key: string) => `scient:latex-visual-draft:source:${key}`;
 
-export function visualDraftProjectPaths(revision: string | null): readonly string[] {
+function visualDraftProjectPaths(revision: string | null): readonly string[] {
   if (!revision?.startsWith("[[")) return [];
   try {
     const vector: unknown = JSON.parse(revision);
@@ -147,16 +148,6 @@ export function flushVisualDraft(key: string): boolean {
   try {
     let { draft } = checkpoint;
     let nextIdentity = encodeDraft(draft);
-    // A nearly all-dirty book may cost more as separate files. Only then
-    // encode the assembly too, and never require more quota than before.
-    if (draft.source === null && nextIdentity.length > checkpoint.source.length) {
-      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
-      const encoded = encodeDraft(full);
-      if (encoded.length < nextIdentity.length) {
-        draft = full;
-        nextIdentity = encoded;
-      }
-    }
     if (occupiedByHeldDraft(key, draft)) return false;
     const identity = localStorage.getItem(storageKey(key));
     const owned = written.get(key);
@@ -170,7 +161,29 @@ export function flushVisualDraft(key: string): boolean {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
       return false;
     }
-    localStorage.setItem(storageKey(key), nextIdentity);
+    try {
+      localStorage.setItem(storageKey(key), nextIdentity);
+    } catch (error) {
+      // Keep physical ownership across reloads, even for tiny books. Only
+      // sacrifice it when the alternative is losing the checkpoint entirely.
+      if (
+        !(error instanceof DOMException && error.name === "QuotaExceededError") ||
+        draft.source !== null ||
+        checkpoint.source === null ||
+        checkpoint.source.length >= nextIdentity.length
+      )
+        throw error;
+      const full = { source: checkpoint.source, baseRevision: draft.baseRevision };
+      const encoded = encodeDraft(full);
+      if (
+        encoded.length >= nextIdentity.length ||
+        localStorage.getItem(storageKey(key)) !== identity
+      )
+        throw error;
+      localStorage.setItem(storageKey(key), encoded);
+      draft = full;
+      nextIdentity = encoded;
+    }
     // Another window's replacement is not an acknowledgement of our write.
     if (localStorage.getItem(storageKey(key)) !== nextIdentity) {
       window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
@@ -307,6 +320,115 @@ export function confirmVisualDraft(
 
 export function discardVisualDraft(key: string, discarded: Draft): boolean {
   return clearMatching(key, (draft) => same(draft, discarded));
+}
+
+// Whole-source records (including older versions) use the same revision
+// vector as compact ones. A book can reopen with just its root remaining.
+export function assembledRevision(revision: string | null): boolean {
+  if (!revision?.startsWith("[[")) return false;
+  try {
+    const files: unknown = JSON.parse(revision);
+    return Array.isArray(files) && files.length > 1 && files.every(Array.isArray);
+  } catch {
+    return false;
+  }
+}
+
+/** `revisions` of a project, `[[path, revision], …]`, with the one of `path` moved on. */
+function movedRevision(revisions: string, path: string, revision: string): string {
+  try {
+    return JSON.stringify(
+      (JSON.parse(revisions) as [string, string][]).map((entry) =>
+        entry[0] === path ? [path, revision] : entry,
+      ),
+    );
+  } catch {
+    return revisions;
+  }
+}
+
+/**
+ * Drop only the rejected file across projects with this prefix. Split a whole book
+ * only when this window still owns its exact per-file checkpoint.
+ */
+export function discardFileDraft(
+  projects: string,
+  path: string,
+  discarded: string,
+  revision: string,
+): void {
+  const without = (draft: Draft, root: string, own: boolean): Draft | null => {
+    const given = (source: string) => own || source === discarded;
+    if (draft.source !== null) {
+      if (root !== path || assembledRevision(draft.baseRevision)) return draft;
+      if (given(draft.source)) return null;
+      // Assembly stops at the document boundary. Source can still include
+      // whitespace, comments or editor settings beyond the projected text.
+      const paths = visualDraftProjectPaths(draft.baseRevision);
+      return paths.length === 1 &&
+        paths[0] === path &&
+        /\\end\s*\{document\}$/u.test(draft.source) &&
+        discarded.startsWith(draft.source)
+        ? null
+        : draft;
+    }
+    const files = draft.files.filter((file) => file.path !== path || !given(file.source));
+    if (files.length === draft.files.length) return draft;
+    const [first, ...others] = files;
+    if (!first) return null;
+    const baseRevision = movedRevision(draft.baseRevision, path, revision);
+    return { source: null, baseRevision, files: [first, ...others] };
+  };
+  const slots = storageKey(projects);
+  const keys = new Set([...drafts.keys()].filter((key) => key.startsWith(projects)));
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const slot = localStorage.key(index);
+      if (slot?.startsWith(slots)) keys.add(projects + slot.slice(slots.length));
+    }
+  } catch {
+    // Storage that cannot be read offers nothing either.
+  }
+  for (const key of keys) {
+    const root = key.slice(projects.length);
+    const owned = written.get(key);
+    const waiting = drafts.get(key);
+    if (waiting) {
+      const left = without(waiting.draft, root, false);
+      if (left === null) {
+        clearTimeout(pending.get(key));
+        pending.delete(key);
+        drafts.delete(key);
+        superseded.delete(key);
+      } else if (left !== waiting.draft) drafts.set(key, { source: null, draft: left });
+    }
+    if (held.has(key)) continue;
+    const slot = storageKey(key);
+    try {
+      // Decided from one read. Another window may store newer work meanwhile: that stays.
+      const read = localStorage.getItem(slot);
+      if (read === null) continue;
+      const stored = decodeDraft(read);
+      // This window's own record may still say what was typed a moment before.
+      const own = read === owned?.identity;
+      // A short book may have been encoded as one text to save space. Use
+      // its physical sources only while the stored identity is still ours.
+      const original = own ? owned.checkpoint.draft : stored;
+      const left = without(original, root, own);
+      if (left === original) continue;
+      const identity = left && encodeDraft(left);
+      if (localStorage.getItem(slot) !== read) continue;
+      if (identity === null) removePersisted(key);
+      else localStorage.setItem(slot, identity);
+      if (own && left && identity) {
+        rememberWritten(key, identity, { source: null, draft: left }, left);
+        // A queued edit allowed to replace the original can replace its remaining files.
+        if (superseded.get(key) === read) superseded.set(key, identity);
+      } else written.delete(key);
+    } catch {
+      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: key }));
+    }
+  }
 }
 
 /**

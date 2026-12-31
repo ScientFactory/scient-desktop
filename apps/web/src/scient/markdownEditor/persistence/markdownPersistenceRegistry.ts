@@ -25,6 +25,8 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
+import { isLatexManuscript as isManuscript } from "../../latex/latexManuscript";
+import { createBlockedDraft, supportsBlockedDraft } from "../../latex/blockedSourceDraft";
 import { randomUUID } from "~/lib/utils";
 import { isScientMarkdownDocumentPath } from "../markdownDocumentPaths";
 
@@ -59,26 +61,29 @@ export type { MarkdownPersistenceTarget } from "./markdownPersistenceTransport";
 export type DocumentReconcileStrategy = ReconcileDocument<DocumentPatchReconciliation>;
 
 /**
+ * A clean draft has nothing to merge: it takes the file, reached by exact line patches so
+ * separated changes stay separate (and undo steps on unchanged text survive). An open editor
+ * applies them in place, which keeps the caret and the focus.
+ */
+const takeFile = (local: string, disk: string): DocumentPatchReconciliation => ({
+  source: disk,
+  patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
+    start,
+    end,
+    replacement,
+  })),
+});
+
+/**
  * Never merge: an outside change over unsaved edits keeps both versions and
  * asks. For formats that have no safe merge yet.
  */
-export const keepBothVersions: DocumentReconcileStrategy = () => null;
+export const keepBothVersions: DocumentReconcileStrategy = (base, local, disk) =>
+  base === local ? takeFile(local, disk) : null;
 
-/**
- * Markdown's merge. A clean draft has nothing to merge: it takes the file, reached by exact line
- * patches so separated changes stay separate (and undo steps on unchanged text survive).
- */
+/** Markdown's merge. */
 export const reconcileMarkdownDocument: DocumentReconcileStrategy = (base, local, disk, context) =>
-  base === local
-    ? {
-        source: disk,
-        patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
-          start,
-          end,
-          replacement,
-        })),
-      }
-    : reconcileMarkdown(base, local, disk, context);
+  base === local ? takeFile(local, disk) : reconcileMarkdown(base, local, disk, context);
 
 /** Markdown retains its existing reconciliation; native documents keep both versions. */
 export function documentReconcileStrategy(
@@ -173,8 +178,8 @@ export interface MarkdownPersistenceLease {
     recoveryId: string,
     currentRevision: string | null,
   ) => Promise<boolean>;
-  readonly resolveWithLocal: (revision: string) => Promise<boolean>;
-  readonly resolveWithDisk: () => Promise<boolean>;
+  readonly resolveWithLocal: (revision: string, prepareDraft?: () => boolean) => Promise<boolean>;
+  readonly resolveWithDisk: (revision?: string) => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
   readonly holdForRename: () => (() => void) | null;
@@ -183,6 +188,8 @@ export interface MarkdownPersistenceLease {
    * are. Changes once per episode and notifies `subscribe` listeners.
    */
   readonly getRecoveryCopyStatus?: () => RecoveryCopyFailureKind | null;
+  /** Whether a separate, protected copy covers this exact pending source. */
+  readonly hasBlockedDraft?: () => boolean;
   /**
    * Starts an in-place rename to `destination`, or null when this document
    * cannot move in place (the caller then renames the ordinary way).
@@ -191,6 +198,12 @@ export interface MarkdownPersistenceLease {
     destination: MarkdownPersistenceTarget,
   ) => MarkdownPersistenceMoveTransaction | null;
   readonly registerExternalProjection: (prepare: PrepareMarkdownExternalUpdate) => () => void;
+  /**
+   * For a view whose input reaches the document late. While `pending` answers
+   * true, a change elsewhere waits; the view calls `resumeExternalUpdates`
+   * once that input is handed over or dropped.
+   */
+  readonly registerUnpublishedInput: (pending: () => boolean) => () => void;
   readonly resumeExternalUpdates: () => void;
   readonly release: () => void;
 }
@@ -234,7 +247,9 @@ interface RegistryEntry {
   /** Each lease token and the owner it was acquired for. */
   readonly leases: Map<object, object | undefined>;
   readonly projections: Map<object, PrepareMarkdownExternalUpdate>;
+  readonly unpublishedInputs: Set<() => boolean>;
   readonly unsubscribe: () => void;
+  blockedDraft?: ReturnType<typeof createBlockedDraft> | undefined;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
   /** A draft asked about, or opened from the copy, stays in it until it is saved or dropped. */
   keepsDraft: boolean;
@@ -687,6 +702,8 @@ export class MarkdownPersistenceRegistry {
             (!checkpoint.renameIntent || renameAtDestination) &&
             checkpoint.draftSource !== initial.contents
           ) {
+            // The same strategy that will own the file once it is open.
+            const reconcile = this.strategyFor(target);
             const combined =
               checkpoint.conflict === true
                 ? undefined // A choice still open stays open, whatever the file holds by now.
@@ -695,12 +712,8 @@ export class MarkdownPersistenceRegistry {
                   ? checkpoint.draftSource
                   : checkpoint.baselineSource === checkpoint.draftSource
                     ? undefined
-                    : // The same strategy that will own the file once it is open.
-                      this.strategyFor(target)(
-                        checkpoint.baselineSource,
-                        checkpoint.draftSource,
-                        initial.contents,
-                      )?.source;
+                    : reconcile(checkpoint.baselineSource, checkpoint.draftSource, initial.contents)
+                        ?.source;
             if (combined !== undefined) draft = combined;
             else {
               baseline = {
@@ -745,12 +758,14 @@ export class MarkdownPersistenceRegistry {
     unreadableCheckpoint?: RecoveryCopyFailure,
   ): RegistryEntry {
     const projections = new Map<object, PrepareMarkdownExternalUpdate>();
+    const unpublishedInputs = new Set<() => boolean>();
     const reconcile = this.strategyFor(target);
     const renamePending =
       checkpoint?.renameIntent &&
       !landedAt(checkpoint.renameIntent, projectFileOperationKey(target))
         ? checkpoint.renameIntent
         : null;
+    const holdsUnpublishedInput = () => [...unpublishedInputs].some((pending) => pending());
     const coordinator = new DocumentPersistenceCoordinator<DocumentPatchReconciliation>({
       ...(initialConflict === undefined ? {} : { initialConflict }),
       ...(initialCurrentMissing ? { initialCurrentMissing: true } : {}),
@@ -765,13 +780,17 @@ export class MarkdownPersistenceRegistry {
         : {}),
       reconcile,
       trackSourceChanges: this.options.tracksSourceChanges?.(target) ?? true,
-      keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
+      // Only Markdown writes one version over the other; the rest leave the file and ask.
+      keepLocalOverConflicts:
+        reconcile === reconcileMarkdownDocument && (this.options.keepLocalOverConflicts ?? true),
+      reviewsReplayedSave: reconcile !== reconcileMarkdownDocument,
       source: initial.contents,
       revision: initial.revision,
       ...(draftSource === undefined ? {} : { draftSource }),
       ...this.transportIo(() => entry, transport),
+      holdsUnpublishedInput,
       prepareExternalUpdate: (update) => {
-        if (entry.pendingInput !== null) return "defer";
+        if (entry.pendingInput !== null || holdsUnpublishedInput()) return "defer";
         const prepared = [...projections.values()].map((prepare) => prepare(update));
         if (prepared.includes("defer")) return "defer";
         if (prepared.includes(null)) return null;
@@ -793,6 +812,7 @@ export class MarkdownPersistenceRegistry {
       transport,
       leases: new Map(),
       projections,
+      unpublishedInputs,
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
         ? this.checkpointWriter(
@@ -838,7 +858,10 @@ export class MarkdownPersistenceRegistry {
         onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
-          if (status === "owned") entry.coordinator.yieldToOtherEditor();
+          if (status === "owned") {
+            entry.coordinator.yieldToOtherEditor();
+            if (supportsBlockedDraft(entry.target.relativePath)) this.protectBlockedDraft(entry);
+          }
           for (const listener of entry.inputListeners) {
             try {
               listener();
@@ -870,6 +893,7 @@ export class MarkdownPersistenceRegistry {
     // One view may hold several projections on a lease (a source pane and a
     // rendered pane). Each registration is its own participant.
     const registrations = new Set<object>();
+    const inputs = new Set<() => boolean>();
     // A released lease stops hearing changes even if its view forgets to unsubscribe.
     const changeSubscriptions = new Set<() => void>();
     let active = true;
@@ -904,6 +928,9 @@ export class MarkdownPersistenceRegistry {
       documentId: ownedEntry.id,
       owner,
       getSnapshot: entry.coordinator.getSnapshot,
+      hasBlockedDraft: () =>
+        ownedEntry.blockedDraft?.protects(ownedEntry.coordinator.getSnapshot().draftSource) ??
+        false,
       getRecoveryCopyStatus: () => ownedEntry.checkpoint?.getStatus() ?? null,
       subscribe: (listener) => {
         const unsubscribe = ownedEntry.coordinator.subscribe(listener);
@@ -994,6 +1021,8 @@ export class MarkdownPersistenceRegistry {
         }
         for (const registration of registrations) ownedEntry.projections.delete(registration);
         registrations.clear();
+        for (const pending of inputs) ownedEntry.unpublishedInputs.delete(pending);
+        inputs.clear();
         for (const unsubscribe of changeSubscriptions) unsubscribe();
         changeSubscriptions.clear();
         ownedEntry.coordinator.resumeExternalUpdates();
@@ -1045,9 +1074,22 @@ export class MarkdownPersistenceRegistry {
               (await ownedEntry.coordinator.resolveRetainedAttention(recoveryId, currentRevision)),
           ),
         ),
-      resolveWithLocal: (revision) =>
-        whenNoInput(() => ownedEntry.coordinator.resolveWithLocal(revision)),
-      resolveWithDisk: () => whenNoInput(() => ownedEntry.coordinator.resolveWithDisk()),
+      resolveWithLocal: (revision, prepareDraft) =>
+        whenNoInput(() =>
+          ownedEntry.coordinator.resolveWithLocal(
+            revision,
+            () => ownedEntry.pendingInput === null && (!isActive() || (prepareDraft?.() ?? true)),
+          ),
+        ),
+      resolveWithDisk: (revision) =>
+        whenNoInput(() =>
+          ownedEntry.coordinator.resolveWithDisk(
+            revision ??
+              (isManuscript(ownedEntry.target.relativePath)
+                ? ownedEntry.coordinator.getSnapshot().conflict?.externalRevision
+                : undefined),
+          ),
+        ),
       resolveRestoredDraft: (choice) =>
         whenNoInput(() => ownedEntry.coordinator.resolveRestoredDraft(choice)),
       restoreRecovery: () =>
@@ -1067,6 +1109,16 @@ export class MarkdownPersistenceRegistry {
         return () => {
           registrations.delete(registration);
           ownedEntry.projections.delete(registration);
+          ownedEntry.coordinator.resumeExternalUpdates();
+        };
+      },
+      registerUnpublishedInput: (pending) => {
+        if (!isActive()) return () => {};
+        inputs.add(pending);
+        ownedEntry.unpublishedInputs.add(pending);
+        return () => {
+          inputs.delete(pending);
+          ownedEntry.unpublishedInputs.delete(pending);
           ownedEntry.coordinator.resumeExternalUpdates();
         };
       },
@@ -1245,6 +1297,9 @@ export class MarkdownPersistenceRegistry {
         entry.transport = transport;
         const previousCheckpoint = entry.checkpoint;
         entry.checkpoint = destinationWriter;
+        // The destination journal now protects the draft. Release the old path's copy and lock.
+        entry.blockedDraft?.retire();
+        entry.blockedDraft = undefined;
         const retired = previousCheckpoint
           .clearRename(this.checkpointSnapshot(entry), admitted.mutationId)
           .then(() => previousCheckpoint.retire())
@@ -1361,10 +1416,33 @@ export class MarkdownPersistenceRegistry {
     this.changed(entry);
   }
 
+  private protectBlockedDraft(entry: RegistryEntry): void {
+    const snapshot = entry.coordinator.getSnapshot();
+    if (
+      !snapshot.pending ||
+      (snapshot.draftSource === snapshot.baselineSource &&
+        (snapshot.publicationSource === null ||
+          snapshot.publicationSource === snapshot.draftSource))
+    ) {
+      entry.blockedDraft?.retire();
+      entry.blockedDraft = undefined;
+      return;
+    }
+    entry.blockedDraft ??= createBlockedDraft(entry.target);
+    entry.blockedDraft.update(snapshot.draftSource);
+  }
+
   private changed(entry: RegistryEntry): void {
     if (this.entries.get(projectFileOperationKey(entry.target)) !== entry) return;
     const snapshot = entry.coordinator.getSnapshot();
-    entry.keepsDraft = snapshot.pending && (snapshot.restoredDraft || entry.keepsDraft);
+    if (
+      entry.blockedDraft ||
+      (entry.checkpoint?.getStatus() === "owned" && supportsBlockedDraft(entry.target.relativePath))
+    )
+      this.protectBlockedDraft(entry);
+    entry.keepsDraft =
+      snapshot.pending &&
+      (snapshot.conflict !== null || snapshot.restoredDraft || entry.keepsDraft);
     entry.checkpoint?.update(
       this.checkpointSnapshot(entry),
       entry.coordinator.pendingOnlyForRename(),

@@ -30,6 +30,9 @@
     "packages/shared/src/scientAccountIdentity.ts",
     "packages/shared/src/scientAccountIdentity.test.ts",
     "packages/shared/src/scientAccountSignIn.ts",
+    "packages/shared/src/scientDetailField.ts",
+    "packages/shared/src/scientDetailSuggestions.ts",
+    "packages/shared/src/scientDetailSuggestions.test.ts",
     "packages/shared/src/scientSiteMatch.ts",
     "packages/shared/src/scientLoginFields.ts",
     "packages/shared/src/scientBrowserProfileChoice.ts",
@@ -209,8 +212,8 @@
     },
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
-      "anchor": "Scient Accounts: discover supported Accounts environments.",
-      "purpose": "Show Accounts in the first settings group only on a server that supports its snapshot."
+      "anchor": "useScientSettingsNavigation(pathname)",
+      "purpose": "Mount the navigation that shows Accounts, and its waiting mark, only on a server that supports its snapshot."
     },
     {
       "path": "apps/web/src/components/settings/SettingsBreadcrumb.tsx",
@@ -634,6 +637,21 @@
     }
   ],
   "scientMounts": [
+    {
+      "path": "apps/web/src/scient/settings/useScientSettingsNavigation.tsx",
+      "anchor": "accountsAvailability(environmentId)",
+      "purpose": "Read Accounts support and waiting requests on the computer the Settings scope names, for the navigation and search."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationVisibility.ts",
+      "anchor": "/settings/secrets",
+      "purpose": "Show Accounts where the server supports it, and Secrets only where it does not."
+    },
+    {
+      "path": "apps/web/src/scient/settings/settingsNavigationIcons.tsx",
+      "anchor": "AccountsIcon",
+      "purpose": "Give the Accounts page its Settings navigation icon."
+    },
     {
       "path": "apps/server/src/scient/whatsapp/WhatsAppTalk.ts",
       "anchor": "accounts.signInAttempts",

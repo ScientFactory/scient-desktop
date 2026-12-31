@@ -293,6 +293,12 @@ tag or release already exists.
    enabled and disabled, and a corrupt-download/retry upgrade on separate disposable runners.
    Use a source build with the automatic update preference. With it on, verify the
    installed target on disk and the restored workspace on a separate, manual launch.
+   On macOS only, if the signed source remains installed after five minutes, require a
+   matching `native-unconfirmed` Quit with an unspent ready record and no running app.
+   One ordinary launch must then hand off, exit cleanly, install the signed target and
+   reopen exactly one usable, settled workspace without another Quit or click. Check the
+   restored workspace again on a separate launch. The receipt distinguishes `installedAt:
+   next-launch` from `installedAt: quit`. A timeout or an install error is not a pass.
    With it off, verify that quitting leaves the source version in place.
    On each Mac architecture the second upgrade seeds the installed updater’s empty cache
    with the signed source ZIP and its sealed blockmap. Its loopback URL selects

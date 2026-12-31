@@ -76,7 +76,7 @@ A project on several machines must have every machine connected to pin or archiv
 
 ## Prepare a worktree sooner
 
-Turn on **Settings → Labs → Fast worktree checkout** where available. On Windows and Linux,
+Turn on **Settings → Worktrees → Fast worktree checkout** under **Advanced** on web and desktop. On Windows and Linux,
 Scient prepares a worktree as you type your first message and removes it after five minutes
 if you leave the draft unsent. On a Mac with Git 2.42 or newer, Scient can copy from a local
 cache using APFS. It uses a regular checkout across drives and for sparse checkouts, Git LFS
@@ -281,7 +281,7 @@ are, and cleanup covers both the default folder and the custom one.
 
 ## Fast worktree checkout on macOS
 
-Fast worktree checkout is a beta. Turn it on for each Mac in **Settings → Labs → Fast worktree
+Turn it on for each Mac in **Settings → Worktrees → Fast worktree
 checkout**. Scient then keeps a few recent checkouts of each repository in the `caches` folder of
 the Scient home directory. A new worktree is cloned from one of them with APFS copy-on-write, which is
 about twice as fast as writing every file and makes the first `git status` in it fast as well.

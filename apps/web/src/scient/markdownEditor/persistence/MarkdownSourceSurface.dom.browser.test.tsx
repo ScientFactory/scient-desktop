@@ -1,9 +1,11 @@
-import { render as _fixtureRender, type Screen, act } from "../../../../test/render";
+import { render as _fixtureRender, type Screen, act, stubGlobal } from "../../../../test/render";
 import "../../../index.css";
 
+import { queueRender } from "@pierre/diffs";
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { cdp, page, userEvent } from "vitest/browser";
 
 type ObservedEditor = Pick<
   Editor<"file", unknown, undefined>,
@@ -65,7 +67,10 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
 });
 
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
-import { MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
+import {
+  documentReconcileStrategy,
+  MarkdownPersistenceRegistry,
+} from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import { RenderedAlone } from "../host/renderedAlone.testkit";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
@@ -1125,6 +1130,228 @@ describe("Markdown source persistence integration", () => {
       expect.objectContaining({ source: "BC", expectedRevision: "rB" }),
     );
     lease.release();
+  });
+
+  /** A Source on its own session, focused; `shared` as while Visual holds the one history. */
+  async function openSource(
+    fixture: ReturnType<typeof _createFixture>,
+    source: string,
+    shared = false,
+    relativePath = "paper.tex",
+  ) {
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    const file = { ...target, relativePath };
+    let disk = { source, revision: "r0" };
+    const registry = new MarkdownPersistenceRegistry({
+      checkpointStore: createTestCheckpointStore(),
+      reconcile: documentReconcileStrategy,
+      createTransport: () => ({
+        write: async (intent) => {
+          if (intent.expectedRevision !== disk.revision) throw "conflict";
+          disk = { source: intent.source, revision: disk.revision + "!" };
+          return { revision: disk.revision };
+        },
+        read: async () => disk,
+        classifyFailure: () => "conflict",
+        subscribe: () => () => {},
+        project: () => {},
+      }),
+    });
+    const lease = registry.acquire(file, {
+      relativePath: file.relativePath,
+      contents: source,
+      revision: disk.revision,
+      byteLength: source.length,
+      truncated: false,
+    })!;
+    fixture.cleanup.defer(() => lease.release());
+    const sessionEdit = vi.fn();
+    const show = () =>
+      fixture.root0.rerender(
+        <MarkdownSourceSurface
+          persistence={lease}
+          {...file}
+          composerDraftTarget={threadRef}
+          resolvedTheme="light"
+          revealRequestId={0}
+          wordWrap={false}
+          onPostRender={() => {}}
+          {...(shared ? { onSessionEdit: sessionEdit, isReplaying: () => false } : {})}
+        />,
+      );
+    await show();
+    const textbox = page.getByRole("textbox").last();
+    await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+    await userEvent.click(textbox, { position: { x: 300, y: 5 } });
+    return {
+      show,
+      sessionEdit,
+      draft: () => lease.getSnapshot().draftSource,
+      save: () =>
+        act(async () => {
+          expect(await lease.flushNow()).toBe(true);
+        }),
+      /** Another view of the document edits it. */
+      elsewhere: (next: string) =>
+        act(async () => expect(lease.change(next, lease.getSnapshot().editVersion)).toBe(true)),
+      /** Another program writes the file, and the document takes it. */
+      outside: async (next: string) => {
+        disk = { source: next, revision: disk.revision + "outside" };
+        await act(() => lease.noteFreshnessHint("changed"));
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(next);
+      },
+      shown: () => fixture.container.querySelector("diffs-container")!.shadowRoot!.textContent,
+    };
+  }
+
+  it.each([true, false])(
+    "keeps typing before LaTeX Source attaches (shared history %s)",
+    async (shared) => {
+      await using fixture = _createFixture();
+      await new Promise<void>((resolve) => queueRender(() => resolve()));
+      const frames: FrameRequestCallback[] = [];
+      const advance = () => {
+        for (const frame of frames.splice(0)) frame(Number(document.timeline.currentTime ?? 0));
+      };
+      try {
+        using _clock = stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) =>
+          frames.push(frame),
+        );
+        const opening = openSource(fixture, "First line.\n", shared);
+        await vi.waitFor(() => {
+          const content = () =>
+            fixture.container
+              ?.querySelector("diffs-container")
+              ?.shadowRoot?.querySelector('[contenteditable="true"]');
+          if (!content()) advance();
+          expect(content()).toBeTruthy();
+        });
+        const tex = await opening;
+        expect(mocks.attached).not.toHaveBeenCalled();
+        await userEvent.keyboard("X");
+        expect(tex.draft()).toBe("First line.X\n");
+        if (shared) expect(tex.sessionEdit).toHaveBeenCalledTimes(1);
+        if (shared) {
+          await tex.elsewhere("First line.X\nOutside.\n");
+          await userEvent.keyboard("Y");
+          expect(tex.draft()).toBe("First line.XY\nOutside.\n");
+        }
+        await vi.waitFor(() => {
+          advance();
+          expect(mocks.attached).toHaveBeenCalled();
+        });
+        expect(tex.draft()).toBe(shared ? "First line.XY\nOutside.\n" : "First line.X\n");
+        expect(tex.shown()).toContain(shared ? "First line.XY" : "First line.X");
+      } finally {
+        // Restore real frames before draining Pierre’s shared render queue.
+        advance();
+      }
+    },
+  );
+
+  // regression: LaTeX took a clean outside change as a new file, whose editor opened without focus
+  it("keeps the caret and the focus in a .tex Source when the file changes elsewhere", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n\nSecond line.\n");
+    await userEvent.keyboard(" ONE");
+    await tex.save();
+    expect(tex.draft()).toBe("First line. ONE\n\nSecond line.\n");
+
+    await tex.outside("Added.\n\nFirst line. ONE\n\nChanged line.\n");
+    await expect.poll(tex.shown).toContain("Changed line.");
+    expect(document.activeElement).toBe(_fixture.container.querySelector("diffs-container"));
+    await userEvent.keyboard(" TWO");
+    await tex.save();
+    expect(tex.draft()).toBe("Added.\n\nFirst line. ONE TWO\n\nChanged line.\n");
+  });
+
+  // regression: any change that arrived while Source had the focus was taken for its own Undo
+  it("leaves the caret where it is when another program rewrites text typed before", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{End} X");
+    await tex.save();
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}{Home}");
+    await tex.outside("First line.\n\nLast line. Y\n");
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("!First line.\n\nLast line. Y\n");
+  });
+
+  // regression: the version moved on while the offsets were still read against the old text
+  it("types at the caret after another program changed only the line endings", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "A\nBC\n", true);
+    await userEvent.keyboard("{ArrowDown}{Home}{ArrowRight}");
+    await tex.outside("A\r\nBC\r\n");
+    await userEvent.keyboard("X");
+    expect(tex.draft()).toBe("A\r\nBXC\r\n");
+    await tex.save();
+    // Mixed endings, which the editor cannot show as they are.
+    await tex.outside("A\nBXC\r\n");
+    await userEvent.keyboard("Y");
+    expect(tex.draft()).toBe("A\nBXYC\r\n");
+  });
+
+  // regression: text composed while the document changed was put at a guessed place
+  it("refuses text composed while another view edits the document", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
+    const input = cdp() as { send(method: string, options: object): Promise<unknown> };
+    const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
+    await input.send("Input.imeSetComposition", composing);
+    const newer = "Added.\n\nFirst line. MORE\n\nLast line.\n";
+    await tex.elsewhere(newer);
+    tex.sessionEdit.mockClear();
+    await input.send("Input.imeSetComposition", { ...composing, text: "nih" });
+    await input.send("Input.insertText", { text: "你" });
+    await expect.poll(tex.shown).toContain("First line. MORE");
+    expect(tex.shown()).not.toContain("你");
+    expect(tex.draft()).toBe(newer);
+    expect(tex.sessionEdit).not.toHaveBeenCalled();
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("Added.\n\nFirst line. MORE!\n\nLast line.\n");
+  });
+
+  it("keeps the text being composed when only the line endings change", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n\nLast line.\n", true);
+    const input = cdp() as { send(method: string, options: object): Promise<unknown> };
+    const composing = { text: "ni", selectionStart: 2, selectionEnd: 2 };
+    await input.send("Input.imeSetComposition", composing);
+    await tex.elsewhere(tex.draft().replaceAll("\n", "\r\n"));
+    await input.send("Input.insertText", { text: "你" });
+    await expect.poll(tex.draft).toBe("First line.你\r\n\r\nLast line.\r\n");
+    await userEvent.keyboard("!");
+    expect(tex.draft()).toBe("First line.你!\r\n\r\nLast line.\r\n");
+  });
+
+  // regression: undo that no longer fits the file locked Source, which has no other view to edit in
+  it("goes on in a .tex Source after another program replaces the word just typed", async () => {
+    await using _fixture = _createFixture();
+    const tex = await openSource(_fixture, "First line.\n");
+    await userEvent.keyboard(" WORD");
+    await tex.save();
+    await tex.outside("First line. OUT\n");
+    await expect.poll(tex.shown).toContain("First line. OUT");
+    await userEvent.keyboard("!");
+    await tex.save();
+    expect(tex.draft()).toBe("First line. OUT!\n");
+  });
+
+  // regression: a paused Source has no editor, and every later version waited for one
+  it("keeps taking the file's newer versions while Markdown Source editing is paused", async () => {
+    await using _fixture = _createFixture();
+    const source = await openSource(_fixture, "First line.\n", false, "paper.md");
+    await userEvent.keyboard(" X");
+    await source.save();
+    await _fixture.root0.rerender(null);
+    await source.outside("First line. Y\n");
+    await source.show();
+    const paused = () => _fixture.container.querySelector('[role="alert"]')?.textContent;
+    await expect.poll(paused).toContain("Source editing is paused");
+    await source.outside("Later line. Y\n");
+    expect(paused()).toContain("Source editing is paused");
   });
 
   it("does not dismiss a detached source editor during a rename hold", async () => {

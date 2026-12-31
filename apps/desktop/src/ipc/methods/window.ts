@@ -39,7 +39,7 @@ import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 // SCIENT-FORK:START — several app windows share one desktop process.
-import { appWindowForSender } from "../../scient/multiWindow/appWindows.ts";
+import { ActivationWindow, appWindowForSender } from "../../scient/multiWindow/appWindows.ts";
 // SCIENT-FORK:END
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronAudio from "../../electron/ElectronAudio.ts";
@@ -758,7 +758,12 @@ export const revealWindow = DesktopIpc.makeIpcMethod({
     ) {
       return;
     }
-    yield* electronWindow.reveal(window.value);
+    // Unlike a plain reveal, this waits for the first paint of a window that is still loading.
+    // SCIENT-FORK:START — wait for the requesting window's paint.
+    yield* (yield* DesktopWindow.DesktopWindow).activate.pipe(
+      Effect.provideService(ActivationWindow, window.value),
+    );
+    // SCIENT-FORK:END
   }),
 });
 

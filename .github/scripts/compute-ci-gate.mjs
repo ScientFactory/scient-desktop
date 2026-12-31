@@ -2,6 +2,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { resolveComparisonBase } from "./ci-comparison-base.cjs";
+import { SHARED_BUILD_CONFIG, SHARED_GATE_SCRIPTS } from "./ci-gate-inputs.mjs";
 import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 // Unit tests run in the ordinary test lanes and no native suite imports them, so
@@ -38,12 +39,12 @@ export function computeQualificationSuites(paths, context = null) {
     managedLock,
   ]);
   const exact = new Set([
+    ...SHARED_GATE_SCRIPTS,
     ".github/workflows/scient-compute-python-kernel.yml",
     ".github/scripts/match-windows-llvm.sh",
     ".github/scripts/compute-ci-gate.mjs",
     ".github/scripts/compute-ci-gate.test.mjs",
     ".github/scripts/compute-roles.mjs",
-    ".github/scripts/lockfile-impact.mjs",
     ".pnpmfile.cjs",
     "apps/server/vite.config.ts",
     "apps/server/src/atomicWrite.ts",
@@ -71,11 +72,9 @@ export function computeQualificationSuites(paths, context = null) {
   ];
   // Linux only: the nightly main run covers all four computers and catches what this misses.
   const broadExact = new Set([
+    ...SHARED_BUILD_CONFIG,
     ".github/workflows/ci.yml",
-    "pnpm-workspace.yaml",
     "apps/server/package.json",
-    "vite.config.ts",
-    "infra/task-cache/src/remoteCache.ts",
     "apps/server/src/config.ts",
     "apps/server/src/serverSettings.ts",
   ]);

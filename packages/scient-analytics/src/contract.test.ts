@@ -383,6 +383,77 @@ describe("Scient analytics contract", () => {
       expect(startup({ restartReadyBucket })).not.toHaveProperty("restartReadyBucket");
   });
 
+  it("allows only coarse observed intervals on the corresponding performance facts", () => {
+    const intervals = {
+      downloadElapsedBucket: "15-30s",
+      firstProgressBucket: "4-8s",
+      longestProgressGapBucket: "8-15s",
+      progressToEndBucket: "2-4s",
+      progressPattern: "counter-reset",
+    };
+    const startup = { restoreBucket: "8-15s", windowToReadyBucket: "2-4s" };
+    for (const outcome of ["completed", "failed"]) {
+      const event = normalizeInheritedEvent(
+        "app.update.outcome",
+        {
+          ...intervals,
+          ...startup,
+          step: "download",
+          outcome,
+          durationMs: 21_000,
+        },
+        context,
+      )!;
+      expect(event.properties).toMatchObject({ ...intervals, durationBucket: "under-1m" });
+      expect(event.properties).not.toHaveProperty("windowToReadyBucket");
+      expect(eventContractViolation({ ...event, consentLevel: "diagnostic" })).toBeNull();
+    }
+    for (const [step, outcome] of [
+      ["download", "started"],
+      ["check", "completed"],
+    ]) {
+      const props = normalizeInheritedEvent(
+        "app.update.outcome",
+        {
+          ...intervals,
+          step,
+          outcome,
+        },
+        context,
+      )?.properties;
+      for (const key of Object.keys(intervals)) expect(props).not.toHaveProperty(key);
+    }
+    const invalid = normalizeInheritedEvent(
+      "app.update.outcome",
+      {
+        step: "download",
+        outcome: "failed",
+        downloadElapsedBucket: 4000,
+        firstProgressBucket: "300ms",
+        longestProgressGapBucket: 35600000000,
+        progressToEndBucket: "over-60s",
+        progressPattern: "PRIVATE",
+        firstReportNanos: 1234,
+      },
+      context,
+    )?.properties;
+    for (const key of [...Object.keys(intervals), "firstReportNanos"])
+      expect(invalid).not.toHaveProperty(key);
+    const launch = normalizeInheritedEvent(
+      "app.startup.timing",
+      {
+        ...startup,
+        ...intervals,
+        launchId: "PRIVATE",
+      },
+      context,
+    )!;
+    expect(launch.properties).toMatchObject(startup);
+    expect(launch.properties).not.toHaveProperty("progressPattern");
+    expect(launch.properties).not.toHaveProperty("launchId");
+    expect(eventContractViolation({ ...launch, consentLevel: "diagnostic" })).toBeNull();
+  });
+
   it("sends background-running summaries with closed values, counts only daily and at Quit", () => {
     const daily = normalizeInheritedEvent(
       "app.background.summary",
@@ -546,6 +617,67 @@ describe("Scient analytics contract", () => {
   });
 });
 
+it("discards protected field events from older clients", () => {
+  for (const facts of [
+    { feature: "accounts.autofill", kind: "protected", stage: "offered" },
+    { feature: "accounts.detail_lookup", result: "manual", outcome: "ok" },
+  ])
+    expect(normalizeInheritedEvent("feature.used", facts, context)).toBeNull();
+});
+it("keeps only coarse categories for detail operations, lookups and recommendations", () => {
+  for (const facts of [
+    {
+      feature: "accounts.autofill",
+      stage: "filled",
+      kind: "address",
+      basis: "ambiguous",
+      choices: "many",
+      speed: "fast",
+      position: "other",
+      chosenBasis: "profile",
+    },
+    { feature: "accounts.autofill", stage: "failed", outcome: "stale", kind: "email" },
+    {
+      feature: "accounts.detail_lookup",
+      variant: "field",
+      result: "none",
+      basis: "purpose_mismatch",
+      outcome: "ok",
+    },
+    {
+      feature: "accounts.personal_details",
+      variant: "insert",
+      outcome: "error",
+      failureClass: "conflict",
+    },
+  ]) {
+    const extra = {
+      value: "sentinel",
+      site: "sentinel",
+      profileId: "sentinel",
+      label: "sentinel",
+      url: "sentinel",
+      task: "sentinel",
+      token: "sentinel",
+      error: "sentinel",
+      id: "sentinel",
+    };
+    const normalized = normalizeInheritedEvent(
+      "feature.used",
+      { ...facts, ...extra, durationMs: 423 },
+      context,
+    )!;
+    expect(normalized.properties).toMatchObject(facts);
+    expect(JSON.stringify(normalized)).not.toContain("sentinel");
+    expect(eventContractViolation({ ...normalized, consentLevel: "product" })).toBeNull();
+    const invalid = Object.fromEntries(Object.keys(facts).map((k) => [k, "sentinel"]));
+    expect(
+      JSON.stringify(
+        normalizeInheritedEvent("feature.used", { ...invalid, feature: facts.feature }, context),
+      ),
+    ).not.toContain("sentinel");
+  }
+});
 it("only sends fixed HUJI facts, even if arbitrary setup fields are supplied", () => {
   const extra = {
     pin: "synthetic",

@@ -26,7 +26,7 @@ export type CdpInput =
   | {
       readonly method: "Input.dispatchMouseEvent";
       readonly event: {
-        readonly type: "mousePressed" | "mouseReleased";
+        readonly type: "mousePressed" | "mouseMoved" | "mouseReleased";
         readonly x: number;
         readonly y: number;
         readonly button: "left";
@@ -93,12 +93,33 @@ export const UNDO = press("z", "KeyZ", 90, {
 });
 
 /** A left click at a point of this test's frame. */
-export const click = (x: number, y: number): CdpInput[] => {
+export const click = (x: number, y: number, clickCount = 1): CdpInput[] =>
+  drag([[x, y]], clickCount);
+
+/** A press at the first point, moves through the others with the button down, then its release. */
+export const drag = (
+  points: readonly (readonly [x: number, y: number])[],
+  clickCount = 1,
+): CdpInput[] => {
   const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
-  const at = { x: frame.left + x, y: frame.top + y, button: "left", clickCount: 1 } as const;
+  const mouse = (
+    type: "mousePressed" | "mouseMoved" | "mouseReleased",
+    [x, y]: readonly [number, number],
+  ): CdpInput => ({
+    method: "Input.dispatchMouseEvent",
+    event: {
+      type,
+      x: frame.left + x,
+      y: frame.top + y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount,
+    },
+  });
   return [
-    { method: "Input.dispatchMouseEvent", event: { type: "mousePressed", buttons: 1, ...at } },
-    { method: "Input.dispatchMouseEvent", event: { type: "mouseReleased", buttons: 0, ...at } },
+    mouse("mousePressed", points[0]!),
+    ...points.slice(1).map((point) => mouse("mouseMoved", point)),
+    mouse("mouseReleased", points.at(-1)!),
   ];
 };
 

@@ -35,6 +35,7 @@ describe("toolTurnSummary", () => {
       tools: ["scient_thread_inspect", "scient_theme_set"],
       toolCalls: [3, 2],
       toolFailures: [0, 1],
+      toolRecovered: [0, 1],
       toolMs: [1_550, 120],
       toolMaxMs: [1_500, 70],
       msBuckets: [4, 0, 1, 0, 0, 0, 0],

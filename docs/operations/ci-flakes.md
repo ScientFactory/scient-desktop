@@ -97,14 +97,19 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `Edge did not request the page within 45 s` or `Error: Test timed out in 120000ms.` with no page request in the Edge window abort logs.     | [PR on 2026-11-14](https://github.com/ScientFactory/scient-desktop/actions/runs/43543762156) (1), [PR on 11-30](https://github.com/ScientFactory/scient-desktop/actions/runs/46507323217/job/142161488845) (2, first request after F5, attempt 2 passed). Closed on 12-07. [Queue on 12-11](https://github.com/ScientFactory/scient-desktop/actions/runs/48810540234/job/150072724507) removed #1229 (3).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Listed. Two page loads after the stall probe make the first launch inconclusive. #1366 removes the reload and second launch and retains the same 45 s limit as Chrome. Startup delay unresolved. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Overleaf Windows › Sign in in a Chrome and an Edge window on Windows › `unit` `chromeWindow.real.test.ts` › brings Edge's sign-in back, read by Edge itself      | `AssertionError: expected [] to deeply equal [ [ '127.0.0.1' ] ]` on `outcome.units` after `outcome.outcome` was `read`                     | 11-28, PR run [46133493187](https://github.com/ScientFactory/scient-desktop/actions/runs/46133493187/job/140943715286), passed on the same head on attempt 2 (1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Listed. Cause open. The test reached the read assertion and got no units. Trace the cookie read and the test page's requests on the next occurrence. Owner: Accounts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
+### December 30, 2026
+
+- Test Web 4 › Test › `MarkdownCopy.browser.test.tsx` › copies a code block through the execCommand fallback.
+  In the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481)
+  the button read `Copy code` when the test looked for `Copied`. The click took 1,711 ms. The feedback lasts
+  1,200 ms. The [PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/52687122232/job/163055008011)
+  passed with identical web code, and both tests passed locally on queue commit `4d75c7c8cf8`.
+  In a local Chromium check, the copy succeeded and the label reverted before a delayed assertion at
+  1,711 ms. This could explain the failure. The queue trace does not show when the click took effect.
+  The web test harness team owns checking the feedback independently of the click round trip.
+
 ### December 28, 2026
 
-- Build and Typecheck › Checkout. After fetch succeeded, `git checkout --progress --force -B`
-  stalled until the job was canceled after ten minutes with `The operation was canceled.`
-  [Queue attempt 1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593)
-  skipped typecheck and build. [Attempt 2](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161808318013)
-  passed checkout, typecheck and build on the same queue commit `9bc346db89` (one occurrence).
-  CI owns investigating the checkout stall. The cause is unknown.
 - Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
   Tests exceed 15 s. Seven PR runs since 2026-12-27, four of them on #1676. Three passed on the same commit:
   [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
@@ -161,34 +166,20 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   All 167 tests passed on the [same commit](https://github.com/ScientFactory/scient-desktop/actions/runs/49834135782/job/153557655966).
   Storage owns tracing which command held the nested checkout's index lock during inspection.
 
-### Web checkout
-
-On 2026-12-14, [Test Web 12](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446439)
-failed during checkout with `fatal: protocol error: bad pack header` followed by
-`could not fetch 5cd0f339022830f2ab26bf4d7d9d34ace2030bcc from promisor remote`.
-No tests ran on that shard. The other eleven web shards checked out the same queue
-commit (`def012626a9b`), including [Test Web 11](https://github.com/ScientFactory/scient-desktop/actions/runs/49399686564/job/152046446412).
-Web CI owns investigation of repeated Git fetch failures. Checkout failures block
-the queue and cannot be quarantined.
-
-The same Git pack and object errors occurred at checkout in [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/49298775669/job/151685424143)
-and [Document Lab on Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/49316884305/job/151749951979)
-on 2026-12-14. Earlier matches were [Web 9 on 12-12](https://github.com/ScientFactory/scient-desktop/actions/runs/49038203319/job/150838085361)
-and [Document Lab on 12-13](https://github.com/ScientFactory/scient-desktop/actions/runs/49173069896/job/151268248389).
-All four passed on the second attempt. Five jobs across five runs including Web 12.
-
-On 2026-12-18 the same bad pack header and object appeared on
-[Document Lab Intel](https://github.com/ScientFactory/scient-desktop/actions/runs/50313450190/job/155197558111) (6, receive timeout)
-in a cancelled PR run, then in another PR’s second attempt on [Server 12](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420241720)
-and [Windows packaging](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155420240726) (7, both connections closed).
-That run's [first Server 12 checkout](https://github.com/ScientFactory/scient-desktop/actions/runs/50375304881/job/155412844369) and
-[Test 2 in another run](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155434326784) also named the object but failed
-to connect without a bad pack header. The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50381194635/job/155443672287).
-On 2026-12-19 [queue Test 6](https://github.com/ScientFactory/scient-desktop/actions/runs/50426212382/job/155590287848) also hit an SSL timeout fetching that object.
-Seven distinct runs with the pack error, nine with the object. The object is the first blob in
-the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not establish corruption.
-
 ## Fixed
+
+### December 30, 2026
+
+- Any job › Checkout. GitHub's download of the file contents broke off or went silent. Broken ones failed with
+  `fatal: early EOF`, `bad pack header` or an SSL timeout, then `could not fetch 6350b9784d… from promisor remote`: ten or more
+  runs since 2026-12-12, last on [main](https://github.com/ScientFactory/scient-desktop/actions/runs/52648627287/job/162928287839)
+  on 12-30. Silent ones hung for up to 27 minutes: 20 or more runs since 12-25, some in the queue
+  ([1](https://github.com/ScientFactory/scient-desktop/actions/runs/52316527154/job/161800458593),
+  [2](https://github.com/ScientFactory/scient-desktop/actions/runs/52502090976/job/162426643105)).
+  A sparse checkout downloads contents during `git checkout`, which the action does not retry, and nothing limited
+  a silent connection. Each checkout in CI now ends a download after a minute of silence and names the
+  repository twice, so git asks again. A failure of both downloads still fails the job. The object named
+  is only the first in the tree.
 
 ### December 28, 2026
 

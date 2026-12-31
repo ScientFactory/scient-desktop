@@ -19,11 +19,12 @@ import {
   MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION,
   type ScientMarkdownTableDimensions,
 } from "../markdownEditor/prosemirror/commands";
+import {
+  INITIAL_TABLE_SIZE_PICKER_DIMENSIONS,
+  expandedTableSizePickerDimensions,
+  tableSizeForKey,
+} from "./tableSizePicker";
 
-const INITIAL_TABLE_SIZE_PICKER_DIMENSIONS = {
-  columns: 8,
-  rows: 8,
-} as const satisfies ScientMarkdownTableDimensions;
 const TABLE_SIZE_PICKER_CELL_GAP_PX = 3;
 const TABLE_SIZE_PICKER_CELL_SIZE_PX = 16;
 const TABLE_SIZE_PICKER_POINTER_GRACE_PITCHES = 2.5;
@@ -61,20 +62,6 @@ function tableSizeChoices(
       rows: Math.floor(index / visibleDimensions.columns) + 1,
     }),
   );
-}
-
-function expandedTableSizePickerDimensions(
-  visibleDimensions: ScientMarkdownTableDimensions,
-  activeDimensions: ScientMarkdownTableDimensions,
-): ScientMarkdownTableDimensions {
-  const expand = (visible: number, active: number) =>
-    active >= visible - 1
-      ? Math.min(MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION, Math.max(visible + 1, active + 1))
-      : visible;
-  return {
-    columns: expand(visibleDimensions.columns, activeDimensions.columns),
-    rows: expand(visibleDimensions.rows, activeDimensions.rows),
-  };
 }
 
 function tableSizePickerCellIndex(dimensions: ScientMarkdownTableDimensions): number {
@@ -392,39 +379,11 @@ export function DocumentGridSizeMenu({
     event: ReactKeyboardEvent<HTMLElement>,
     dimensions: ScientMarkdownTableDimensions,
   ) => {
-    let rowIndex = dimensions.rows - 1;
-    let columnIndex = dimensions.columns - 1;
-    switch (event.key) {
-      case "ArrowUp":
-        rowIndex = Math.max(0, rowIndex - 1);
-        break;
-      case "ArrowDown":
-        rowIndex = Math.min(MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION - 1, rowIndex + 1);
-        break;
-      case "ArrowLeft":
-        columnIndex = opensToLeft
-          ? Math.min(MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION - 1, columnIndex + 1)
-          : Math.max(0, columnIndex - 1);
-        break;
-      case "ArrowRight":
-        columnIndex = opensToLeft
-          ? Math.max(0, columnIndex - 1)
-          : Math.min(MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION - 1, columnIndex + 1);
-        break;
-      case "Home":
-        rowIndex = 0;
-        columnIndex = 0;
-        break;
-      case "End":
-        rowIndex = MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION - 1;
-        columnIndex = MAX_SCIENT_MARKDOWN_TABLE_INSERT_DIMENSION - 1;
-        break;
-      default:
-        return;
-    }
+    const next = tableSizeForKey(event.key, dimensions, opensToLeft);
+    if (!next) return;
     event.preventDefault();
     event.stopPropagation();
-    focusCell(rowIndex, columnIndex);
+    focusCell(next.rows - 1, next.columns - 1);
   };
 
   return (

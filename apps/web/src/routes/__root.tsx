@@ -29,6 +29,7 @@ import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 // SCIENT-FORK: conversation export dialog.
 import { ConversationExportDialogHost } from "../scient/conversationExport/ConversationExportDialog";
+import { WhatsAppConnectDialogHost } from "../scient/extensions/WhatsAppConnections";
 import { ConversationImportDialogHost } from "../scient/conversationImport/ConversationImportDialog";
 // SCIENT-FORK:START — the What's new state and dialog, shared by the sidebar card and About.
 import {
@@ -286,6 +287,7 @@ function RootRouteBranch() {
       <ThreadGroupDialogHost />
       {/* SCIENT-FORK: conversation export dialog; imports wait while /welcome is open. */}
       <ConversationExportDialogHost />
+      <WhatsAppConnectDialogHost />
       <ConversationImportDialogHost suspended={isWelcome} />
       {/* SCIENT-FORK:START — What's new dialog; the sidebar card and About both open it. */}
       <ScientReleaseNotesDialogHost />

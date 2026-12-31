@@ -5,8 +5,10 @@ import {
 } from "@scientfactory/scient-document";
 import { Slice, type Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { latexSourceLineEnding } from "./latexBlockConversion";
+import { latexLabelInventory, renameLatexLabel } from "./latexLabelAuthoring";
 import { activeLatexSource } from "./latexLiteral";
 import { ensureLatexPackages, newLatexCommandPackages } from "./latexPackages";
+import { fixedMathGrid, subequationAlignment } from "./latexMathNumbering";
 import { latexReadsAsMarked } from "./latexCarriedPieces";
 import { latexPastedLink } from "./latexPastedLinks";
 import {
@@ -29,6 +31,51 @@ import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { latexDocumentBoundary } from "./latexSourceSyntax";
 import { newMathSymbolPackages } from "./mathSymbols";
 
+/** Give copied equations their own labels without redirecting references in the paper.
+ * A cut or a replacement of the original equation keeps its key. */
+export function latexEquationPasteSource(
+  source: string,
+  documentSource: string,
+  setupSource: string,
+  replaced: () => string,
+): string {
+  if (!source.includes("\\label") || !source.includes("\\begin")) return source;
+  const incoming = latexLabelInventory(source);
+  if (!incoming.targets.length || incoming.incomplete) return source;
+  const destination = latexLabelInventory(documentSource);
+  const defined = new Set(destination.targets.map(({ key }) => key));
+  const conflicts = incoming.targets.filter(({ key, duplicate }) => !duplicate && defined.has(key));
+  if (!conflicts.length) return source;
+
+  const removed = new Set(latexLabelInventory(replaced()).targets.map(({ key }) => key));
+  const reserved = new Set([...defined, ...destination.unresolved, ...incoming.unresolved]);
+  for (const target of incoming.targets) reserved.add(target.key);
+  if (setupSource !== documentSource) {
+    const setup = latexLabelInventory(setupSource);
+    for (const target of setup.targets) reserved.add(target.key);
+    for (const key of setup.unresolved) reserved.add(key);
+  }
+  const { blocks } = projectLatexVisualDocument(source, 0, setupSource);
+  let result = source;
+  for (const { key, from, to } of conflicts) {
+    if (removed.has(key) || source.slice(from, to) !== key) continue;
+    const equation = blocks.find((block) => block.from <= from && to <= block.to);
+    if (
+      equation?.node.type !== "latexDisplayMath" ||
+      !equation.node.attrs?.numberingSource ||
+      equation.node.attrs.lockedSource
+    )
+      continue;
+    let next = key + "-copy";
+    for (let n = 2; reserved.has(next); n++) next = key + "-copy-" + n;
+    const renamed = renameLatexLabel(result, key, next);
+    if ("error" in renamed) return source;
+    reserved.add(next);
+    result = renamed.source;
+  }
+  return result;
+}
+
 /** A copied formula carries its whole source: wrapper arguments, labels and comments. */
 export function latexMathNodeSource(
   attributes: Readonly<Record<string, unknown>>,
@@ -36,6 +83,26 @@ export function latexMathNodeSource(
 ): string {
   return latexVisualMathSource(
     { ...attributes, tex: String(attributes.tex ?? "") } as LatexVisualMathAttributes,
+    display,
+  );
+}
+
+export function copiedMathFieldSource(
+  attributes: LatexVisualMathAttributes,
+  tex: string,
+  display: boolean,
+) {
+  if (display && /^alignat\*?$/u.test(attributes.environment ?? "")) {
+    const wrapper = attributes.numberingSource?.trim() ?? "";
+    const grid = fixedMathGrid(subequationAlignment(wrapper)?.inner ?? wrapper);
+    if (grid) return grid.head + "\n" + tex + "\n\\end{" + attributes.environment + "}";
+    return latexVisualMathSource(
+      { ...attributes, environment: "align*", numbering: null, numberingSource: null, tex },
+      true,
+    );
+  }
+  return latexVisualMathSource(
+    { ...attributes, numbering: null, numberingSource: null, tex },
     display,
   );
 }
@@ -75,7 +142,7 @@ const COMPLETE_FORMULA = /(?<!\\)\$(?=\S)(?:[^$\\]|\\.)*?(?<=\S)\$(?!\d)/u;
 
 /**
  * Pasted LaTeX as the destination reads it; null for ordinary text, including `plainText` (not
- * LaTeX) with no backslash or complete formula, or a Windows path. Refused ("source") unless every byte would be
+ * LaTeX) with no backslash or complete formula outside a comment, or a Windows path. Refused ("source") unless every byte would be
  * written back as it is and nothing in it needs an explicit edit (a piece, a definition, a box,
  * a layout switch or a block Visual keeps as source).
  */
@@ -85,7 +152,10 @@ export function latexClipboardContent(
   plainText = false,
 ): JSONContent[] | "source" | null {
   if (!/[\\$]/u.test(source)) return null;
-  if (plainText && !source.includes("\\") && !COMPLETE_FORMULA.test(source)) return null;
+  // A backslash TeX would only meet inside a comment makes no LaTeX of the text: reading
+  // it as LaTeX would hide everything after the percent sign.
+  const read = plainText ? source.replace(/(?<!\\)%[^\r\n]*/gu, "") : source;
+  if (plainText && !read.includes("\\") && !COMPLETE_FORMULA.test(read)) return null;
   // A Windows path from elsewhere is text, whatever its folder names spell in TeX.
   if (plainText && /^[A-Za-z]:\\[^\r\n]*$/u.test(source)) return null;
   const blocks = latexClipboardBlocks(source, setupSource);
@@ -244,6 +314,20 @@ function holdsProtectedSource(node: JSONContent): boolean {
   );
 }
 
+/** The tokens between a block's edge and its first (or last) character. */
+function edgeDepth(node: ProseMirrorNode, last: boolean): number {
+  let depth = 0;
+  for (
+    let at: ProseMirrorNode | null = node;
+    at && !at.isLeaf && !at.isAtom;
+    at = last ? at.lastChild : at.firstChild
+  ) {
+    depth++;
+    if (at.isTextblock) break;
+  }
+  return depth;
+}
+
 /**
  * Whole top-level blocks copy as the exact source they were read from, with their comments,
  * spacing, line endings and the source between them. Null when the selection cuts into a
@@ -265,11 +349,11 @@ export function latexSelectedBlocksSource(
   doc.forEach((node, position, index) => {
     const end = position + node.nodeSize;
     if (to <= position || from >= end) return;
-    // A paragraph or heading is whole from its first to its last character.
-    const inside = node.isTextblock ? 1 : 0;
     const block = projection.blocks[index];
     const signature = latexVisualNodeSignature(node.toJSON());
-    if (from > position + inside || to < end - inside) whole = false;
+    // A block is whole from its first to its last character: a list too, selected to the
+    // end of its last item.
+    if (from > position + edgeDepth(node, false) || to < end - edgeDepth(node, true)) whole = false;
     if (
       !block ||
       latexVisualNodeSignature(block.node) !== signature ||

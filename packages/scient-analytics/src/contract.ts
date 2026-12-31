@@ -10,6 +10,22 @@ import {
 } from "./computeFacts.ts";
 import { analyticsAuthFailure, analyticsFailureCode } from "./failureCodes.ts";
 import {
+  OFFICE_ACTIONS,
+  OFFICE_APPS,
+  OFFICE_CONTENTS,
+  OFFICE_ENDINGS,
+  OFFICE_GIVE_UPS,
+  OFFICE_OPEN_OUTCOMES,
+  OFFICE_REASONS,
+  OFFICE_RESULTS,
+  OFFICE_STEPS,
+  OFFICE_SURFACES,
+  OFFICE_SWITCHES,
+  OFFICE_SWITCH_CHANGES,
+  OFFICE_VIAS,
+  type OfficeReason,
+} from "./officeEvents.ts";
+import {
   ANALYTICS_CONTRACT_REVISION,
   EVENT_NAME_PATTERN,
   isAllowedAccountEmail,
@@ -54,6 +70,7 @@ export const ANALYTICS_EVENT_NAMES = [
   "provider.turn.completed",
   "provider.turn.failed",
   "provider.turn.stopped",
+  "work.observed",
   "provider.turn.interrupted",
   "provider.request.responded",
   "provider.conversation.rolled_back",
@@ -126,6 +143,12 @@ export const ANALYTICS_EVENT_NAMES = [
   "credential.resumed",
   "credential.transfer",
   "credential.key",
+  "office.switch.observed",
+  "office.opened",
+  "office.session.started",
+  "office.session.ended",
+  "office.problem",
+  "office.gave_up",
 ] as const;
 
 /**
@@ -895,6 +918,20 @@ const PROJECT_FAILURE_CLASSES = new Set([
   "unavailable",
   "unknown",
 ]);
+export const ANALYTICS_EFFORTS: readonly string[] = [
+  "off",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultrathink",
+  "ultracode",
+  "brutal",
+];
+
 const THREAD_CREATION_SOURCES = new Set(["new", "fork", "import", "unknown"]);
 const FORK_WORKSPACE_MODES = new Set(["local", "new-worktree"]);
 const FORK_BOUNDARY_CLASSES = new Set(["conversation", "checkpoint"]);
@@ -1367,14 +1404,76 @@ function optionalProperties(
   return properties;
 }
 
+/** Local conversation digests are keyed by the worker before storage or upload. */
+function conversationProperties(input: Readonly<Record<string, unknown>>) {
+  const child = property(input, "conversationRef");
+  const parent = property(input, "parentConversationRef");
+  if (typeof child !== "string" || !/^[0-9a-f]{32}$/u.test(child)) return {};
+  return {
+    conversationRef: child,
+    ...(typeof parent === "string" && /^[0-9a-f]{32}$/u.test(parent) && parent !== child
+      ? { parentConversationRef: parent }
+      : {}),
+  };
+}
+
+function conversationOutcome(input: Readonly<Record<string, unknown>>) {
+  const levels = ["under-half", "50-79", "80-89", "90-99", "full"];
+  const source = property(input, "sourceProvider");
+  return {
+    ...optionalClosed(input, "initiator", ["user", "automated"]),
+    ...optionalClosed(input, "selectedEffort", ANALYTICS_EFFORTS),
+    ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent", "multiple"]),
+    ...optionalClosed(input, "compactMode", ["manual", "idle", "automated", "provider", "unknown"]),
+    ...optionalClosed(input, "compactStatus", [
+      "pending",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+      "interrupted",
+      "multiple",
+      "unobserved",
+    ]),
+    ...optionalProperties(input, { compactItems: "count" }),
+    ...optionalClosed(input, "handoffStrategy", [
+      "native_fork",
+      "delta_since_target_last_seen",
+      "fork_delta_summary",
+      "full_thread_summary",
+      "checkpoint_summary",
+      "manual_context",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "handoffDelivery", [
+      "native",
+      "planned",
+      "ready",
+      "pending",
+      "injected",
+      "inline",
+      "failed",
+      "multiple",
+    ]),
+    ...optionalClosed(input, "contextBefore", levels),
+    ...optionalClosed(input, "contextLast", levels),
+    ...optionalClosed(input, "contextLimitSignal", ["code", "message"]),
+    ...optionalBucket(input, "forkAt", "forkAtBucket", countBucket),
+    ...(source === undefined ? {} : { sourceProvider: normalizedProvider(source) }),
+  };
+}
+
 /** Which run a turn outcome belongs to (a one-way hash), and the agent build that ran it. */
 function turnRunProperties(input: Readonly<Record<string, unknown>>): {
   runRef?: string;
+  conversationRef?: string;
+  parentConversationRef?: string;
   providerVersion?: string;
 } {
   const runRef = property(input, "runRef");
   const version = property(input, "providerVersion");
   return {
+    ...conversationProperties(input),
     ...(typeof runRef === "string" && /^[0-9a-f]{16}$/u.test(runRef) ? { runRef } : {}),
     ...(typeof version === "string" && analyticsAppVersion(version) !== "unknown"
       ? { providerVersion: version }
@@ -1605,6 +1704,166 @@ function optionalBucket(
 ): Record<string, string> {
   const value = bucket(property(input, key));
   return value === "unknown" ? {} : { [name]: value };
+}
+
+function officeSizeBucket(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "unknown";
+  if (value < 100 * 1024) return "under-100kb";
+  if (value < 1024 ** 2) return "100kb-1mb";
+  if (value < 5 * 1024 ** 2) return "1-5mb";
+  if (value < 20 * 1024 ** 2) return "5-20mb";
+  return "over-20mb";
+}
+
+const officeAction = (value: unknown): string =>
+  (OFFICE_ACTIONS as ReadonlyArray<unknown>).includes(value) ? (value as string) : "other";
+
+/** Which actions were used, how each was started and how often, item by item. */
+function officeActions(input: Readonly<Record<string, unknown>>) {
+  const [actions, vias, counts] = ["actions", "actionVia", "actionCounts"].map((key) =>
+    property(input, key),
+  );
+  if (
+    !Array.isArray(actions) ||
+    !Array.isArray(vias) ||
+    !Array.isArray(counts) ||
+    actions.length === 0 ||
+    vias.length !== actions.length ||
+    counts.length !== actions.length ||
+    !counts.every(isCount)
+  )
+    return {};
+  return {
+    actions: actions.slice(0, MAX_ARRAY_PROPERTY_ITEMS).map(officeAction),
+    actionVia: vias
+      .slice(0, MAX_ARRAY_PROPERTY_ITEMS)
+      .map((value) => closedCategory(value, OFFICE_VIAS)),
+    actionCounts: counts.slice(0, MAX_ARRAY_PROPERTY_ITEMS) as ReadonlyArray<number>,
+  };
+}
+
+const isOfficeReason = (value: unknown): value is OfficeReason =>
+  typeof value === "string" && Object.hasOwn(OFFICE_REASONS, value);
+
+/** The reason of a problem, and whose failure that reason is. */
+function officeReason(input: Readonly<Record<string, unknown>>) {
+  const value = property(input, "reason");
+  if (value === undefined) return {};
+  const reason = isOfficeReason(value) ? value : "other";
+  return { reason, failureOwner: OFFICE_REASONS[reason] };
+}
+
+/**
+ * The Word, PowerPoint and Excel editors. Every field is a closed name, a count, a time or a
+ * yes or no; anything else an editor passes is dropped here.
+ */
+function officeProperties(name: string, input: Readonly<Record<string, unknown>>) {
+  closedEvent(input);
+  const app = closedCategory(property(input, "app"), OFFICE_APPS);
+  if (name === "office.switch.observed")
+    return {
+      app,
+      ...optionalProperties(input, { enabled: "boolean" }),
+      ...optionalClosed(input, "change", OFFICE_SWITCH_CHANGES),
+    };
+  const sessionRef = property(input, "sessionRef");
+  const contains = property(input, "contains");
+  const file = {
+    ...optionalBucket(input, "sizeBytes", "fileSize", officeSizeBucket),
+    ...optionalBucket(input, "itemCount", "items", countBucket),
+    // An empty list says that it was looked at and holds none of these.
+    ...(Array.isArray(contains)
+      ? {
+          contains: OFFICE_CONTENTS.filter((content) => contains.includes(content)),
+          ...optionalProperties(input, { containsPartial: "boolean" }),
+        }
+      : {}),
+  };
+  const common = {
+    app,
+    ...(typeof sessionRef === "string" && /^[0-9a-f]{16}$/u.test(sessionRef) ? { sessionRef } : {}),
+    ...optionalClosed(input, "route", ["local", "linked"]),
+    ...optionalProperties(input, {
+      clientOs: CLIENT_OPERATING_SYSTEMS,
+      clientDeviceType: CLIENT_DEVICE_TYPES,
+    }),
+  };
+  const problem = {
+    ...officeReason(input),
+    ...optionalClosed(input, "step", OFFICE_STEPS),
+    ...optionalClosed(input, "result", OFFICE_RESULTS),
+    ...whenPresent(input, "action", (value) => ({ action: officeAction(value) })),
+  };
+  switch (name) {
+    case "office.opened":
+      return {
+        ...common,
+        ...file,
+        ...officeReason(input),
+        ...optionalClosed(input, "surface", OFFICE_SURFACES),
+        ...optionalClosed(input, "outcome", OFFICE_OPEN_OUTCOMES),
+        ...optionalClosed(input, "switch", OFFICE_SWITCHES),
+        ...optionalProperties(input, {
+          readyMs: "count",
+          waitedMs: "count",
+          kept: "boolean",
+          limited: "boolean",
+          afterFailure: "boolean",
+        }),
+      };
+    case "office.session.started":
+      return { ...common, ...optionalProperties(input, { continued: "boolean" }) };
+    case "office.session.ended":
+      return {
+        ...common,
+        ...file,
+        ...officeActions(input),
+        ...optionalClosed(input, "endedBy", OFFICE_ENDINGS),
+        ...optionalProperties(input, {
+          visibleMs: "count",
+          activeMs: "count",
+          otherActions: "count",
+          editOk: "count",
+          editProblems: "count",
+          editRecovered: "count",
+          saveOk: "count",
+          saveProblems: "count",
+          saveRecovered: "count",
+          draftOk: "count",
+          draftProblems: "count",
+          draftRecovered: "count",
+          mergeOk: "count",
+          mergeProblems: "count",
+          mergeRecovered: "count",
+          copyOk: "count",
+          copyProblems: "count",
+          copyRecovered: "count",
+          drawOk: "count",
+          drawProblems: "count",
+          drawRecovered: "count",
+          saveP50Ms: "count",
+          saveMaxMs: "count",
+          typedKeys: "count",
+          typingP50Ms: "count",
+          typingP95Ms: "count",
+        }),
+      };
+    case "office.problem":
+      return {
+        ...common,
+        ...file,
+        ...problem,
+        ...optionalClosed(input, "surface", OFFICE_SURFACES),
+        ...optionalProperties(input, { shown: "boolean" }),
+      };
+    default:
+      return {
+        ...common,
+        ...problem,
+        ...optionalClosed(input, "how", OFFICE_GIVE_UPS),
+        ...optionalProperties(input, { afterMs: "count" }),
+      };
+  }
 }
 
 // Built-in browser. Sites are host names only (`browserSite` in @t3tools/shared): a dotted host
@@ -2102,6 +2361,7 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       toolCount: "count",
       otherToolCalls: "count",
       otherToolFailures: "count",
+      otherToolRecovered: "count",
       otherToolCancelled: "count",
     }),
     ...(Array.isArray(buckets) &&
@@ -2113,13 +2373,20 @@ function toolTurnSummaryProperties(input: Readonly<Record<string, unknown>>) {
       input,
       "tools",
       (value) => (isIdentifier(value) ? value : undefined),
-      ["toolCalls", "toolFailures", "toolCancelled", "toolMs", "toolMaxMs"],
+      ["toolCalls", "toolFailures", "toolRecovered", "toolCancelled", "toolMs", "toolMaxMs"],
       MAX_TOOL_SUMMARY_ITEMS,
     ),
   };
 }
 
 const DOWNLOAD_MODES = ["differential", "full", "unknown"];
+const PROGRESS_PATTERNS = [
+  "no-reports",
+  "no-change-observed",
+  "total-changed",
+  "counter-reset",
+  "both",
+];
 /** How an install began: a click, or Scient's own install at Quit, after inactivity or at launch. */
 const UPDATE_INSTALL_MODES = ["click", "quit", "idle", "launch"];
 /** Why a Quit or a launch with a downloaded update left it. */
@@ -2173,6 +2440,19 @@ function updateOutcomeProperties(input: Readonly<Record<string, unknown>>) {
           ...optionalClosed(input, "downloadMode", DOWNLOAD_MODES),
           ...optionalBucket(input, "downloadedBytes", "downloadSizeBucket", downloadSizeBucket),
           ...optionalBucket(input, "bytesPerSecond", "throughputBucket", throughputBucket),
+          ...(outcome === "completed" || outcome === "failed"
+            ? {
+                ...optionalClosed(input, "downloadElapsedBucket", STAGE_BUCKETS),
+                ...optionalClosed(input, "progressPattern", PROGRESS_PATTERNS),
+                ...(property(input, "progressPattern") === "no-reports"
+                  ? {}
+                  : {
+                      ...optionalClosed(input, "firstProgressBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "longestProgressGapBucket", STAGE_BUCKETS),
+                      ...optionalClosed(input, "progressToEndBucket", STAGE_BUCKETS),
+                    }),
+              }
+            : {}),
         }),
   };
 }
@@ -2248,7 +2528,11 @@ function startupTimingProperties(input: Readonly<Record<string, unknown>>) {
     architecture: closedCategory(property(input, "architecture"), [...ARCHITECTURE_VALUES]),
     uiReadyBucket: closedCategory(property(input, "uiReadyBucket"), STARTUP_BUCKETS),
     ...startupStage(input, "backendReadyBucket"),
+    ...startupStage(input, "shellBucket"),
+    ...startupStage(input, "backendWaitBucket"),
+    ...startupStage(input, "restoreBucket"),
     ...startupStage(input, "windowShownBucket"),
+    ...optionalClosed(input, "windowToReadyBucket", STAGE_BUCKETS),
     ...optionalClosed(input, "restartReadyBucket", STAGE_BUCKETS),
     projectRestored: normalizedBoolean(property(input, "projectRestored")),
   };
@@ -2978,6 +3262,130 @@ function normalizeEvent(
   );
 
   const feature = input.feature;
+  // Older clients may still emit these events. A successful protected offer alone can
+  // reveal that an owner keeps a sensitive item, even without its label or value.
+  if (
+    name === "feature.used" &&
+    ((feature === "accounts.autofill" && input.kind === "protected") ||
+      (feature === "accounts.detail_lookup" &&
+        (input.result === "manual" || input.basis === "manual")))
+  )
+    return null;
+  // Never pass through page text, field labels, detail contents or identifiers.
+  if (
+    name === "feature.used" &&
+    (feature === "accounts.personal_details" || feature === "accounts.detail_lookup")
+  ) {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      variant: closedCategory(
+        input.variant,
+        feature === "accounts.personal_details"
+          ? ["list", "save", "show", "remove", "insert", "remember", "release", "suggest"]
+          : ["field", "query", "chosen", "browse"],
+      ),
+      outcome: closedCategory(input.outcome, ["ok", "error", "cancelled"]),
+      ...optionalBucket(input, "durationMs", "durationBucket", durationBucket),
+      ...(input.outcome === "error"
+        ? {
+            failureClass: closedCategory(input.failureClass, [
+              "denied",
+              "unavailable",
+              "invalid-input",
+              "conflict",
+              "not-found",
+              "locked",
+              "storage",
+              "unknown",
+            ]),
+          }
+        : {}),
+      ...(feature === "accounts.detail_lookup" && input.outcome === "ok"
+        ? {
+            result: closedCategory(input.result, ["manual", "none", "unique", "ambiguous"]),
+            basis: closedCategory(input.basis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "manual",
+              "none",
+              "none_shared_here",
+              "purpose_mismatch",
+              "unsupported",
+            ]),
+          }
+        : {}),
+    });
+  }
+  if (name === "feature.used" && feature === "accounts.autofill") {
+    closedEvent(input);
+    return event(name, "product", "summary", {
+      feature,
+      browserPlatform: closedCategory(input.browserPlatform, ["macos", "windows", "linux"]),
+      stage: closedCategory(input.stage, [
+        "detected",
+        "offered",
+        "no_match",
+        "dismissed",
+        "selected",
+        "confirmed",
+        "cancelled",
+        "filled",
+        "failed",
+        "edited",
+        "remembered",
+      ]),
+      kind: closedCategory(input.kind, ["phone", "name", "email", "text", "address", "protected"]),
+      basis: closedCategory(input.basis, [
+        "remembered",
+        "purpose",
+        "account",
+        "type",
+        "profile",
+        "task",
+        "site",
+        "ambiguous",
+        "conflict",
+      ]),
+      choices: closedCategory(input.choices, ["one", "two", "many"]),
+      position: closedCategory(input.position, ["first", "other"]),
+      required: input.required === true,
+      ...(input.chosenBasis !== undefined
+        ? {
+            chosenBasis: closedCategory(input.chosenBasis, [
+              "remembered",
+              "purpose",
+              "account",
+              "type",
+              "profile",
+              "task",
+              "site",
+              "conflict",
+            ]),
+          }
+        : {}),
+      outcome: closedCategory(input.outcome, [
+        "stale",
+        "invalid",
+        "changed",
+        "vault",
+        "bridge",
+        "recording",
+        "timeout",
+        "preference",
+        "release",
+        "hidden",
+        "expired",
+        "unknown",
+      ]),
+      speed: closedCategory(input.speed, ["fast", "normal", "slow"]),
+    });
+  }
   // No open fields on authenticator setup events, even if a caller passes an entire response.
   if (
     name === "feature.used" &&
@@ -3414,6 +3822,12 @@ function normalizeEvent(
       });
     case "mcp.delegated_task.finished":
       return event(name, "product", "summary", {
+        ...whenPresent(input, "taskRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { taskRef: value } : {},
+        ),
+        ...whenPresent(input, "parentRef", (value) =>
+          typeof value === "string" && /^[0-9a-f]{16}$/u.test(value) ? { parentRef: value } : {},
+        ),
         status: normalizedEnum(property(input, "status"), DELEGATED_TASK_STATUSES, "failed"),
         callerProvider: normalizedProvider(property(input, "callerProvider")),
         targetProvider: normalizedProvider(property(input, "targetProvider")),
@@ -3460,6 +3874,8 @@ function normalizeEvent(
       });
     case "provider.turn.sent":
       return event(name, "product", "core", {
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "submissionKind", ["initial", "steer"]),
         provider,
         modelFamily: modelFamily(provider, property(input, "model")),
         modelKey: modelKey(property(input, "model")),
@@ -3542,6 +3958,8 @@ function normalizeEvent(
           : input.observedModel;
       const properties: Record<string, string | boolean | number> = {
         provider,
+        ...turnRunProperties(input),
+        ...optionalClosed(input, "observedEffort", [...ANALYTICS_EFFORTS, "persistent"]),
         modelKey: modelKey(property(input, "mainModel") ?? observed ?? property(input, "model")),
         terminalStatus: turnTerminalStatus(property(input, "terminalStatus")),
         usageStatus: normalizedEnum(
@@ -3612,6 +4030,7 @@ function normalizeEvent(
           retryAttempts: "count",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
       });
     case "provider.turn.failed":
       return event(name, "essential", "critical", {
@@ -3629,18 +4048,293 @@ function normalizeEvent(
           customEndpoint: "boolean",
         }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         ...failureCodeProperty(provider, input),
         ...httpStatusProperty(input),
         ...authFailureProperty(provider, input),
         failureClass: normalizedEnum(property(input, "failureClass"), TURN_FAILURE_CLASSES),
         durationBucket: durationBucket(property(input, "durationMs")),
       });
+    case "work.observed": {
+      closedEvent(input);
+      const parent = property(input, "parentRef");
+      const previous = property(input, "previousProvider");
+      const signal = closedCategory(property(input, "signal"), [
+        "checkpoint",
+        "dictation",
+        "experience",
+        "machine",
+        "speech",
+        "event_loop_stall",
+        "agent_artifact",
+        "artifact",
+        "terminal",
+        "drained",
+        "startup",
+        "shutdown",
+        "voice",
+        "document",
+        "navigation",
+        "attention",
+        "redirect",
+      ]);
+      if (signal === "checkpoint") {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalProperties(input, {
+            completed: "count",
+            failed: "count",
+            interrupted: "count",
+            cancelled: "count",
+          }),
+        });
+      }
+      if (
+        signal === "dictation" ||
+        signal === "experience" ||
+        signal === "machine" ||
+        signal === "speech"
+      ) {
+        return event(name, "product", "core", {
+          signal,
+          ...optionalClosed(input, "step", [
+            "exposed",
+            "activated",
+            "setup",
+            "setup_ready",
+            "setup_failed",
+            "dismissed",
+            "unavailable",
+            "requested",
+            "recording",
+            "mic_failed",
+            "interrupted",
+            "cancelled",
+            "committed",
+            "transcribed",
+            "failed",
+            "inserted",
+            "saved",
+            "lost",
+            "held",
+            "discarded",
+            "dispatched",
+            "blocked",
+            "accepted",
+            "queued",
+            "rejected",
+            "unconfirmed",
+            "retry",
+            "restored",
+            "expired",
+            "composer_ready",
+            "switch_ready",
+            "input_paint",
+            "first_visible",
+            "renderer_gap",
+            "renderer_sample",
+            "disconnected",
+            "reconnected",
+            "request_ack",
+            "send_failed",
+            "sample",
+            "stall",
+            "inference",
+            "startup",
+          ]),
+          ...optionalClosed(input, "engineClass", [
+            "local-whisper",
+            "chatgpt",
+            "other",
+            "auto",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "reason", [
+            "no-microphone",
+            "permission-denied",
+            "device-in-use",
+            "unsupported",
+            "unknown",
+            "empty",
+            "preparing",
+            "engine",
+            "delivery",
+            "recording",
+            "transcribing",
+            "correcting",
+            "track-ended",
+            "automatic",
+            "manual",
+            "route",
+            "unmounted",
+          ]),
+          ...optionalClosed(input, "languageGroup", [
+            "auto",
+            "en",
+            "he",
+            "ar",
+            "es",
+            "fr",
+            "de",
+            "zh",
+            "other",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "correction", [
+            "disabled",
+            "unknown",
+            "unavailable",
+            "corrected",
+            "fallback",
+            "bypassed",
+            "cancelled",
+            "mixed",
+          ]),
+          ...optionalClosed(input, "edit", [
+            "none",
+            "punctuation",
+            "minor",
+            "substantial",
+            "removed",
+            "unknown",
+          ]),
+          ...optionalClosed(input, "destination", ["composer", "field"]),
+          ...optionalClosed(input, "clientDeviceType", ["desktop", "phone", "tablet", "unknown"]),
+          ...optionalClosed(input, "clientOs", [
+            "macOS",
+            "Windows",
+            "Linux",
+            "iOS",
+            "Android",
+            "ChromeOS",
+            "unknown",
+            "other",
+          ]),
+          ...optionalClosed(input, "route", ["local", "linked", "unknown"]),
+          ...optionalClosed(input, "backend", ["cpu", "accelerated", "unknown"]),
+          ...optionalClosed(input, "modelSize", ["small", "medium", "large", "unknown"]),
+          ...optionalClosed(input, "memoryTier", ["le8", "le16", "le32", "gt32"]),
+          ...optionalClosed(input, "cores", ["le4", "le8", "le16", "gt16"]),
+          ...optionalClosed(input, "available", ["critical", "low", "normal"]),
+          ...optionalClosed(input, "load", ["light", "moderate", "busy"]),
+          ...optionalClosed(input, "quality", ["quiet", "clipping", "normal", "unknown"]),
+          ...optionalBucket(input, "audioMs", "audioDurationBucket", durationBucket),
+          ...optionalProperties(input, {
+            elapsedMs: "count",
+            flushMs: "count",
+            vocabularyMs: "count",
+            recognitionMs: "count",
+            correctionMs: "count",
+            queueMs: "count",
+            loadMs: "count",
+            inferenceMs: "count",
+            lagMs: "count",
+            rssMb: "count",
+            databaseMb: "count",
+            diskMs: "count",
+            databaseMs: "count",
+            clips: "count",
+            overlapping: "count",
+            mixedTyping: "boolean",
+            resubmitted: "boolean",
+            spellingChanged: "boolean",
+            fallback: "boolean",
+            cold: "boolean",
+            autoSend: "boolean",
+            switched: "boolean",
+            recovered: "boolean",
+            waiting: "boolean",
+            active: "boolean",
+          }),
+        });
+      }
+      const summary = [
+        "attention",
+        "navigation",
+        "document",
+        "voice",
+        "agent_artifact",
+        "artifact",
+      ].includes(signal);
+      return event(name, "product", summary ? "summary" : "core", {
+        signal,
+        ...optionalClosed(input, "workOrigin", [
+          "direct",
+          "agent",
+          "system",
+          "delivery",
+          "monitor",
+          "notification",
+          "scheduled",
+          "answer",
+          "fork",
+          "restart",
+          "manual",
+          "limit",
+          "delegated",
+          "unknown",
+        ]),
+        ...optionalClosed(input, "result", [
+          "completed",
+          "failed",
+          "cancelled",
+          "interrupted",
+          "rolled_back",
+          "submitted",
+          "edited",
+          "opened",
+          "pinned",
+          "interactive",
+          "saved",
+          "exported",
+          "created",
+          "switched",
+          "inserted",
+          "download",
+        ]),
+        ...(input.provider === undefined ? {} : { provider }),
+        ...(previous === undefined ? {} : { previousProvider: normalizedProvider(previous) }),
+        ...turnRunProperties(input),
+        ...(typeof parent === "string" && /^[0-9a-f]{16}$/u.test(parent)
+          ? { parentRef: parent }
+          : {}),
+        ...optionalProperties(input, {
+          localOrdinal: "count",
+          delayMaxMs: "count",
+          rssMb: "count",
+          databaseMb: "count",
+          children: "count",
+          pending: "count",
+          unsuccessful: "count",
+          overlap: "count",
+          queued: "boolean",
+          steer: "boolean",
+          truncated: "boolean",
+          started: "boolean",
+          afterInterruption: "boolean",
+          samples: "count",
+          visible: "count",
+          focused: "count",
+          recent: "count",
+          queueMs: "count",
+          elapsedMs: "count",
+          firstProgressMs: "count",
+          longestGapMs: "count",
+          terminalizedRuns: "count",
+          stoppedSessions: "count",
+          closedRequests: "count",
+          retiredEffects: "count",
+          requeuedEffects: "count",
+        }),
+      });
+    }
     case "provider.turn.stopped":
       return event(name, "product", "core", {
         provider,
         modelKey: modelKey(property(input, "model")),
         ...optionalProperties(input, { browserToolCalls: "count", browserToolFailures: "count" }),
         ...turnRunProperties(input),
+        ...conversationOutcome(input),
         durationBucket: durationBucket(property(input, "durationMs")),
         stopClass: normalizedEnum(property(input, "stopClass"), TURN_STOP_CLASSES),
       });
@@ -3684,16 +4378,20 @@ function normalizeEvent(
       });
     case "thread.created":
       return event(name, "product", "core", {
+        ...conversationProperties(input),
+        ...optionalClosed(input, "initiator", ["user", "automated"]),
         creationSource: normalizedEnum(property(input, "creationSource"), THREAD_CREATION_SOURCES),
       });
     case "thread.fork.completed":
       return event(name, "product", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         boundaryClass: normalizedEnum(property(input, "boundaryClass"), FORK_BOUNDARY_CLASSES),
         refork: normalizedBoolean(property(input, "refork")),
       });
     case "thread.fork.failed":
       return event(name, "essential", "critical", {
+        ...conversationProperties(input),
         workspaceMode: normalizedEnum(property(input, "workspaceMode"), FORK_WORKSPACE_MODES),
         failureClass: normalizedEnum(property(input, "failureClass"), FORK_FAILURE_CLASSES),
       });
@@ -3764,6 +4462,18 @@ function normalizeEvent(
         name === "credential.broke" ? "essential" : "product",
         name === "credential.inventory" ? "summary" : "core",
         credentialProperties(name, input),
+      );
+    case "office.switch.observed":
+    case "office.opened":
+    case "office.session.started":
+    case "office.session.ended":
+    case "office.problem":
+    case "office.gave_up":
+      return event(
+        name,
+        "product",
+        name === "office.session.started" || name === "office.switch.observed" ? "summary" : "core",
+        officeProperties(name, input),
       );
     case "setting.changed":
       return event(name, "product", "summary", {
@@ -3856,6 +4566,8 @@ function analyticsAppVersion(value: string): string {
 
 // The gateway sets these on every event; an event's own copy would be confusing.
 const RESERVED_KEYS = new Set([
+  "conversationRef",
+  "parentConversationRef",
   "source",
   "event_id",
   "distinct_id",

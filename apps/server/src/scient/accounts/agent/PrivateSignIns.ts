@@ -509,8 +509,24 @@ export class PrivateSignIns {
       : Effect.undefined;
   }
 
+  // Keep a successful or uncertain handoff until close. Only the attempt which
+  // reserved a clean tab can release it after a proven no-write response.
+  readonly #details = new Map<string, string>();
+  holdsDetails(tabId: string) {
+    return this.#details.has(tabId);
+  }
+  holdDetails(tabId: string, token: string) {
+    if (this.#tabs.has(tabId)) return false;
+    this.#details.set(tabId, this.#details.has(tabId) ? "" : token);
+    for (const viewer of this.#ordinary.get(tabId) ?? []) viewer.abort();
+    return true;
+  }
+  releaseDetails(tabId: string, token?: string) {
+    if (token === undefined || (token && this.#details.get(tabId) === token))
+      this.#details.delete(tabId);
+  }
   protected(tabId: string) {
-    return this.#tabs.has(tabId);
+    return this.holdsDetails(tabId) || this.#tabs.has(tabId);
   }
 
   /** Someone on another device was let in and is using this tab. */

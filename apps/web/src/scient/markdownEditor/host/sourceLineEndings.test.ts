@@ -2,6 +2,7 @@ import { applyDocumentSourcePatches, SourceText } from "@scientfactory/scient-do
 import { describe, expect, it } from "vitest";
 
 import {
+  carrySourcePatches,
   pierreForm,
   pierreLineEnding,
   pierrePosition,
@@ -47,6 +48,13 @@ describe("Pierre source changes", () => {
     expect(
       sourcePatchesForPierreChanges(SourceText.from("a\nb"), [{ start: 9, end: 9, text: "x" }]),
     ).toBeNull();
+  });
+
+  it("carries an edit to a source that differs only in line endings", () => {
+    const patches = [{ start: 4, end: 6, replacement: "\nX" }];
+    const carried = carrySourcePatches(patches, "a\nb\ncd", "a\r\nb\r\ncd")!;
+    expect(applyDocumentSourcePatches("a\r\nb\r\ncd", carried)).toBe("a\r\nb\r\n\r\nX");
+    expect(carrySourcePatches(patches, "a\nb\ncd", "a\nb\ncd more")).toBeNull();
   });
 
   it("writes Pierre's text with its one line ending", () => {

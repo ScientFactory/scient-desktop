@@ -4,15 +4,22 @@
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import { readChangedPaths } from "./ci-comparison-base.cjs";
+import {
+  SHARED_BUILD_CONFIG,
+  SHARED_GATE_SCRIPTS,
+  SHARED_TOOLCHAIN_CONFIG,
+} from "./ci-gate-inputs.mjs";
 import { testGatePasses } from "./compute-ci-gate.mjs";
 import { lockfileAffectsClosure, rootPackageAffectsScripts } from "./lockfile-impact.mjs";
 
 const EXACT = new Set([
+  ...SHARED_GATE_SCRIPTS,
+  ...SHARED_BUILD_CONFIG,
+  ...SHARED_TOOLCHAIN_CONFIG,
   ".github/workflows/ci.yml",
   ".github/scripts/overleaf-platform-tests.cjs",
   ".github/scripts/overleaf-windows-ci-gate.mjs",
   ".github/scripts/overleaf-windows-ci-gate.test.mjs",
-  ".github/scripts/lockfile-impact.mjs",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/server/src/config.ts",
   "apps/server/src/serverSettings.ts",
@@ -22,14 +29,6 @@ const EXACT = new Set([
   "apps/server/src/scient/projectScope/WorkspaceBindingResolver.ts",
   "packages/provider-core/src/server/pathExpansion.ts",
   "scripts/stage-file-exchange.ts",
-  "pnpm-workspace.yaml",
-  ".npmrc",
-  ".pnpmfile.cjs",
-  ".node-version",
-  ".nvmrc",
-  "vite.config.ts",
-  "infra/task-cache/src/remoteCache.ts",
-  "tsconfig.base.json",
 ]);
 
 const PREFIXES = [

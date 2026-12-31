@@ -114,6 +114,7 @@ import * as ScientAnalytics from "./telemetry/ScientAnalytics.ts";
 import * as CredentialAnalytics from "./telemetry/CredentialAnalytics.ts";
 import * as AccountCredentialAnalytics from "./telemetry/AccountCredentialAnalytics.ts";
 import * as CredentialInventories from "./telemetry/CredentialInventories.ts";
+import * as OfficeSwitchAnalytics from "./telemetry/OfficeSwitchAnalytics.ts"; // SCIENT-FORK
 import * as DelegatedTaskAnalytics from "./telemetry/DelegatedTaskAnalytics.ts";
 import * as ProviderUsageAnalytics from "./telemetry/ProviderUsageAnalytics.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -275,6 +276,8 @@ import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
+import * as AccountSignIn from "./cloud/AccountSignIn.ts";
+import * as CloudConnectRenewal from "./cloud/ConnectRenewal.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as RelayClientLedger from "./cloud/RelayClientLedger.ts";
 import {
@@ -739,6 +742,7 @@ const layerDevice = DeviceService.layer.pipe(
 
 // SCIENT-FORK:START — one WhatsApp link for the server: RPC routes and agent tools share it.
 const layerSpeech = SpeechService.layer.pipe(
+  Layer.provide(layerScientAnalytics),
   Layer.provide(layerServerSettings),
   Layer.provide(SpeechCleanupTagger.layer),
 );
@@ -1214,7 +1218,11 @@ const ScientRouteServices = makeScientRouteServices({
 export const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
-      Layer.provide(AuthHttp.layer),
+      Layer.provide(
+        AuthHttp.layer.pipe(
+          Layer.provide(CloudConnectRenewal.layer.pipe(Layer.provide(AccountSignIn.layer))),
+        ),
+      ),
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
       Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
@@ -1268,6 +1276,8 @@ export const layerMakeRoutes = Layer.mergeAll(
     AccountCredentialAnalytics.layer,
     CredentialInventories.layer,
     // SCIENT-FORK:END
+    // SCIENT-FORK: who has the Word, PowerPoint and Excel editors switched on.
+    OfficeSwitchAnalytics.layer,
     // SCIENT-FORK:START — generated-image temp files a crash left behind.
     generatedImageTempSweepLayer,
     // SCIENT-FORK:END

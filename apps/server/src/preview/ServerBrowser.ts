@@ -47,6 +47,9 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
+  type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -132,7 +135,14 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
+import type {
+  CDPSession,
+  ConsoleMessage,
+  Download,
+  FileChooser,
+  Frame,
+  Page,
+} from "playwright-core";
 // SCIENT-FORK: Scient keeps per-context sign-in and Accounts state.
 import type { BrowserContext } from "playwright-core";
 
@@ -615,6 +625,8 @@ interface ServerTab {
   onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  /** Requests the page made before the server listened, as last read from the page. */
+  earlierRequests: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   // SCIENT-FORK:START
@@ -1568,6 +1580,7 @@ const make = Effect.gen(function* () {
     const key = tabKey(tab.threadId, tab.tabId);
     if (tabs.get(key) !== tab) return;
     tabs.delete(key);
+    if (closeSession && !reopening) privateSignIns.releaseDetails(tab.tabId);
     tab.closing = true;
     // SCIENT-FORK:START
     tab.activityLifetime.abort();
@@ -1867,14 +1880,16 @@ const make = Effect.gen(function* () {
       onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
+      earlierRequests: [],
       actionTimeline: [],
       control,
       // SCIENT-FORK:START
       human: new HumanControl(control),
       privateSignIn: () =>
         isolatedSignIns.has(snapshot.threadId) || privateSignIns.protected(snapshot.tabId),
-      guestDocument: false,
-      guestHistory: false,
+      // A reattached desktop page can still hold the private document and its history.
+      guestDocument: desktop !== null && guestTabs.has(snapshot.tabId),
+      guestHistory: desktop !== null && guestTabs.has(snapshot.tabId),
       wake: null,
       activityLifetime: new AbortController(),
       temporaryViewer: null,
@@ -2012,6 +2027,37 @@ const make = Effect.gen(function* () {
       });
       await answered(cdp.send("Page.enable"));
     }
+    // SCIENT-FORK:START — guest input can appear in both console messages and exceptions.
+    const keptPrivate = () => tab.guestDocument || tab.privateSignIn?.() === true;
+    // SCIENT-FORK:END
+    const recordConsole = (message: ConsoleMessage) => {
+      if (keptPrivate()) return; // SCIENT-FORK
+      pushBounded(tab.consoleEntries, {
+        level: message.type(),
+        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
+        timestamp: new Date(message.timestamp()).toISOString(),
+      });
+    };
+    const recordPageError = (error: Error) => {
+      if (keptPrivate()) return; // SCIENT-FORK
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    };
+    // Desktop pages and popups log before the server listens. Playwright keeps those messages;
+    // listening as soon as each list arrives neither misses nor repeats one.
+    if (desktop || adopted)
+      for (const message of await answered(page.consoleMessages({ filter: "all" })))
+        recordConsole(message);
+    page.on("console", recordConsole);
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    if (desktop || adopted)
+      for (const error of await answered(page.pageErrors({ filter: "all" })))
+        recordPageError(error);
+    page.on("pageerror", recordPageError);
     // Playwright's `request.frame()` throws for a request issued before its frame exists, and a
     // throw from a page listener is uncaught, so such a request is not a main-frame navigation.
     const isMainFrameNavigation = (request: {
@@ -2034,7 +2080,6 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Requests a private sign-in made, kept out of what agents read later. A
     // code typed over a link can still be sent after the link ends, from the same document.
     const privateRequests = new WeakSet<object>();
-    const keptPrivate = () => tab.guestDocument || tab.privateSignIn?.() === true;
     // SCIENT-FORK:END
     page.on("request", (request) => {
       // SCIENT-FORK:START — Scient Browser: request details for agents studying a site. One made
@@ -2188,24 +2233,6 @@ const make = Effect.gen(function* () {
         status: response.status(),
         failed: false,
         timestamp: new Date().toISOString(),
-      });
-    });
-    page.on("console", (message) => {
-      // SCIENT-FORK: A page can log what a private visitor typed.
-      if (keptPrivate()) return;
-      pushBounded(tab.consoleEntries, {
-        level: message.type(),
-        text: ServerBrowserPage.consoleText(message).slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-      });
-    });
-    // Playwright reports what a page throws and never catches here, not as a console message.
-    page.on("pageerror", (error) => {
-      pushBounded(tab.consoleEntries, {
-        level: "error",
-        text: `Uncaught ${String(error)}`.slice(0, 2_000),
-        timestamp: new Date().toISOString(),
-        source: "exception",
       });
     });
     page.on("dialog", (dialog) => {
@@ -2501,7 +2528,7 @@ const make = Effect.gen(function* () {
     chooser
       .element()
       .evaluate(
-        (element) =>
+        (element: { ownerDocument: unknown }) =>
           element.ownerDocument === (globalThis as unknown as { document: unknown }).document,
       )
       .catch(() => false);
@@ -4884,13 +4911,39 @@ const make = Effect.gen(function* () {
           otherBytes: snapshotInput?.otherBytes,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        const snapshot = await withScreencastsPaused<
+          | PreviewAutomationSnapshot
+          | PreviewAutomationSnapshotMetadata
+          | PreviewAutomationSnapshotPixels
+        >(tab, () =>
           snapshotInput?.pixelsRequired === false
             ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
+            : snapshotInput?.pageDetailsRequired === false
+              ? ServerBrowserPage.snapshotPixels(rendering)
+              : ServerBrowserPage.snapshot(rendering),
         );
+        let complete = snapshot;
+        // A screenshot-only snapshot has no page details to complete.
+        if ("networkEntries" in snapshot) {
+          // Any navigation the server heard start is recorded in full.
+          if (
+            (tab.desktop || tab.openerTabId !== undefined) &&
+            tab.navigationGeneration === 0 &&
+            !tab.guestDocument &&
+            !tab.privateSignIn?.()
+          ) {
+            const earlier = await ServerBrowserPage.earlierRequests(tab.page, tab.networkEntries);
+            if (earlier && tab.navigationGeneration === 0) tab.earlierRequests = earlier;
+          }
+          complete = {
+            ...snapshot,
+            networkEntries: [...tab.earlierRequests, ...snapshot.networkEntries].slice(
+              -ServerBrowserPage.DIAGNOSTIC_BUFFER_LIMIT,
+            ),
+          };
+        }
         const loadError = loadErrorOf(tab);
-        return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
+        return loadError ? { ...complete, url: loadError.url, loadError } : complete;
       }
       case "click": {
         // SCIENT-FORK:START — Scient Accounts: a typed key is sent from its isolated world.
@@ -5332,7 +5385,10 @@ const make = Effect.gen(function* () {
         )
           return;
         const copying =
-          !tab.desktop && (command?.commands[0] === "copy" || command?.commands[0] === "cut");
+          !tab.desktop &&
+          (command?.commands[0] === "copy" ||
+            command?.commands[0] === "cut" ||
+            (key === "Delete" && modifiers === 8));
 
         // Copy keys get disjoint millisecond windows so each frame's copy belongs to one key.
         if (copying)

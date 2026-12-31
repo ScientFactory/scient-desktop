@@ -25,6 +25,7 @@ import {
   // SCIENT-FORK
   PreviewAutomationSnapshotInput,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotPixels,
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
@@ -221,7 +222,11 @@ export const PreviewSnapshotTool = safeBrowserTool(
         }),
       ),
     }),
-    success: Schema.Union([PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata]),
+    success: Schema.Union([
+      PreviewAutomationSnapshot,
+      PreviewAutomationSnapshotMetadata,
+      PreviewAutomationSnapshotPixels,
+    ]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Inspect browser page"),

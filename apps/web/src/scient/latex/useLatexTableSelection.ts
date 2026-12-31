@@ -15,6 +15,7 @@ import {
   setLatexObjectDragSelection,
 } from "./latexObjectSelection";
 import { clearLatexEditingTarget } from "./latexEditingTarget";
+import { pagedPositionAtPoint } from "./latexPagedGeometry";
 
 export interface LatexTableCell {
   readonly row: number;
@@ -63,6 +64,7 @@ export function useLatexTableSelection(props: {
   normalizeSelection?: (selection: LatexTableSelection) => LatexTableSelection;
   resolveCell?: (cell: LatexTableCell) => LatexTableCell;
   onClear: (selection: LatexTableSelection) => void;
+  onPaste: (selection: LatexTableSelection, data: DataTransfer) => void;
   onDelete: () => void;
   onClipboard: (selection: LatexTableSelection) => string | null;
 }) {
@@ -347,15 +349,32 @@ export function useLatexTableSelection(props: {
       }
       storeRef.current(null);
       drag = { anchor: cell, active: false, outside: false };
-      releaseDrag = captureLatexObjectDrag(event.pointerId, pointerMove, finishDrag);
+      releaseDrag = captureLatexObjectDrag(event, pointerMove, finishDrag);
     };
     const outside = (event: PointerEvent) => {
       if (
-        event.target instanceof Element &&
-        !root.contains(event.target) &&
-        !isLatexEditingMenuEvent(event, root)
+        !(event.target instanceof Element) ||
+        root.contains(event.target) ||
+        isLatexEditingMenuEvent(event, root)
       )
-        storeRef.current(null);
+        return;
+      const { view, state } = current.current.editor;
+      // The press focuses the document before it places the caret, and a redraw on that focus would
+      // put the table's selection back over the caret. The document's selection goes there first.
+      if (
+        selected.current &&
+        !event.shiftKey &&
+        !view.hasFocus() &&
+        view.dom.contains(event.target) &&
+        !event.target.closest('input,textarea,button,[contenteditable="false"]')
+      ) {
+        const at = pagedPositionAtPoint(view, event.clientX, event.clientY);
+        if (at !== null)
+          view.dispatch(
+            state.tr.setSelection(Selection.near(state.doc.resolve(at))).setMeta("pointer", true),
+          );
+      }
+      storeRef.current(null);
     };
     const focused = (event: FocusEvent) => {
       if (event.target instanceof Element) revealTableCell(event.target);
@@ -468,6 +487,26 @@ export function useLatexTableSelection(props: {
     root.addEventListener("pointerdown", pointerDown, capture);
     root.addEventListener("focusin", focused, { signal: listeners.signal });
     root.addEventListener("keydown", keydown, capture);
+    root.addEventListener(
+      "paste",
+      (event) => {
+        const range = selected.current;
+        if (
+          !range ||
+          range.whole ||
+          event.target !== root ||
+          document.activeElement !== root ||
+          !event.clipboardData ||
+          event.defaultPrevented
+        )
+          return;
+        // A rectangle owns paste, never let the outer editor replace the table.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        current.current.onPaste(range, event.clipboardData);
+      },
+      capture,
+    );
     root.addEventListener("copy", clipboard, capture);
     root.addEventListener("cut", clipboard, capture);
     document.addEventListener("pointerdown", outside, capture);

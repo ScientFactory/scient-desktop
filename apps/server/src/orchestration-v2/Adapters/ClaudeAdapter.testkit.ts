@@ -32,6 +32,18 @@ import { makeReplayQueryRunner } from "./ClaudeAdapter.replay-query.testkit.ts";
 
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
+// SCIENT-FORK:START — simulate the SDK's on-disk session for native fork replays.
+const writeReplaySession = Effect.fnUntraced(function* (directory: string, sessionId: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fileSystem.writeFileString(
+    path.join(directory, `${sessionId}.jsonl`),
+    `{"type":"user","message":{"role":"user","content":"replay"},"sessionId":"${sessionId}"}\n`,
+    { flag: "wx" },
+  );
+});
+// SCIENT-FORK:END
+
 function replayQueryRunnerService(
   transcript: ClaudeAgentSdkReplayTranscript,
   queryRunner: ClaudeQueryRunner,
@@ -44,8 +56,19 @@ function replayQueryRunnerService(
   return ClaudeAdapter.ClaudeAgentSdkQueryRunner.of({
     allocateSessionId: Effect.succeed(nativeSessionIdFor(transcript)),
     open: (input) => replay(() => queryRunner.open(input)),
-    // SCIENT-FORK: Scient's native fork replays still record session forks.
-    forkSession: (input) => replay(() => queryRunner.forkSession(input)),
+    // SCIENT-FORK:START — the adapter publishes the SDK's copy from its isolated home.
+    forkSession: (input) =>
+      Effect.gen(function* () {
+        const fork = yield* replay(() => queryRunner.forkSession(input));
+        const home = input.environment.CLAUDE_CONFIG_DIR;
+        if (!home) return yield* Effect.die("Missing replay fork home");
+        const path = yield* Path.Path;
+        yield* writeReplaySession(path.join(home, "projects", "c"), fork.sessionId).pipe(
+          Effect.orDie,
+        );
+        return fork;
+      }).pipe(Effect.provide(NodeServices.layer)),
+    // SCIENT-FORK:END
     subagentLaunchToolUseId: (input) => replay(() => queryRunner.subagentLaunchToolUseId(input)),
     subagentModel: () => Effect.succeed(null),
     assertComplete: replay(() => queryRunner.assertComplete()),
@@ -130,18 +153,27 @@ const writeReplayResumedSessions = Effect.fn("ClaudeReplay.writeResumedSessions"
   transcript: ClaudeAgentSdkReplayTranscript,
 ) {
   const resumedIds = new Set<string>();
+  // SCIENT-FORK:START — seed the sources, but let recorded forks create their own copies.
+  const forkedIds = new Set<string>();
   for (const entry of transcript.entries) {
-    if (
-      entry.type !== "expect_outbound" ||
-      typeof entry.frame !== "object" ||
-      entry.frame === null
-    ) {
+    if (entry.type !== "expect_outbound" && entry.type !== "emit_inbound") continue;
+    if (typeof entry.frame !== "object" || entry.frame === null) continue;
+    const frame = entry.frame as Record<string, unknown>;
+    if (entry.type === "emit_inbound") {
+      if (frame.type === "session.forked" && typeof frame.sessionId === "string") {
+        forkedIds.add(frame.sessionId);
+      }
       continue;
     }
-    if (Reflect.get(entry.frame, "type") !== "query.open") continue;
+    if (frame.type === "session.fork" && typeof frame.sessionId === "string") {
+      resumedIds.add(frame.sessionId);
+    }
+    if (frame.type !== "query.open") continue;
     const resume = (entry.frame as ClaudeQueryOpenFrame).options.resume;
     if (typeof resume === "string") resumedIds.add(resume);
   }
+  for (const sessionId of forkedIds) resumedIds.delete(sessionId);
+  // SCIENT-FORK:END
   if (resumedIds.size === 0) return undefined;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -149,10 +181,7 @@ const writeReplayResumedSessions = Effect.fn("ClaudeReplay.writeResumedSessions"
   const projectDir = path.join(configDir, "projects", "replay-project");
   yield* fileSystem.makeDirectory(projectDir, { recursive: true });
   for (const sessionId of resumedIds) {
-    yield* fileSystem.writeFileString(
-      path.join(projectDir, `${sessionId}.jsonl`),
-      `{"type":"user","message":{"role":"user","content":"replay"},"sessionId":"${sessionId}"}\n`,
-    );
+    yield* writeReplaySession(projectDir, sessionId);
   }
   return configDir;
 });

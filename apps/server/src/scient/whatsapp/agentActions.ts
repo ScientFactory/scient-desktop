@@ -24,6 +24,61 @@ export interface ChatChange {
   readonly muteHours?: number | undefined;
 }
 
+export const PinFor = Schema.Literals(["24h", "7d", "30d", "unpin"]);
+const PIN_SECONDS = { "24h": 86_400, "7d": 604_800, "30d": 2_592_000 } as const;
+
+export const Place = Schema.Struct({
+  latitude: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 })),
+  longitude: Schema.Finite.check(Schema.isBetween({ minimum: -180, maximum: 180 })),
+  name: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+
+export const ContactCard = Schema.Struct({
+  name: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(200)),
+  phones: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(10)),
+  organization: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+});
+
+const vCardText = (value: string) =>
+  value
+    .trim()
+    .replace(/[\\,;]/gu, "\\$&")
+    .replace(/\r\n|\r|\n/gu, "\\n");
+
+/** A card WhatsApp shows with Message and Add contact: `waid` is what turns those on. */
+function vCard(card: typeof ContactCard.Type): string | undefined {
+  const numbers = card.phones.map((phone) => recipientFor(phone)?.split("@", 1)[0]);
+  if (numbers.some((digits) => digits === undefined || !/^\d+$/u.test(digits))) return undefined;
+  const name = vCardText(card.name);
+  return [
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    `N:;${name};;;`,
+    `FN:${name}`,
+    ...(card.organization?.trim() ? [`ORG:${vCardText(card.organization)}`] : []),
+    ...numbers.map((digits) => `TEL;type=CELL;waid=${digits}:+${digits}`),
+    "END:VCARD",
+  ].join("\n");
+}
+
+/**
+ * The people a text tags, as WhatsApp addresses. The app draws a tag only where the text itself
+ * has `@` and the address's number, so a tag the text leaves out is refused rather than lost.
+ */
+export function mentionedIn(text: string, people: readonly string[]) {
+  const found: string[] = [];
+  for (const person of people) {
+    const address = recipientFor(person)?.replace(/:\d+@/u, "@");
+    if (address === undefined || address.endsWith("@g.us"))
+      return invalidAction("Tag people by phone number or JID, never a group.");
+    const tag = `@${address.split("@", 1)[0]}`;
+    if (!new RegExp(`${tag}(?!\\d)`, "u").test(text))
+      return invalidAction(`Write ${tag} in the text where that person is tagged.`);
+    if (!found.includes(address)) found.push(address);
+  }
+  return found;
+}
+
 export interface Target {
   readonly chat: string;
   readonly id: string;
@@ -33,6 +88,9 @@ export type MessageAction =
   | (Target & { readonly kind: "react"; readonly emoji: string })
   | (Target & { readonly kind: "edit"; readonly text: string })
   | (Target & { readonly kind: "vote"; readonly options: readonly string[] })
+  | (Target & { readonly kind: "pin"; readonly for: typeof PinFor.Type })
+  | ({ readonly kind: "location"; readonly chat: string } & typeof Place.Type)
+  | ({ readonly kind: "contact"; readonly chat: string } & typeof ContactCard.Type)
   | {
       readonly kind: "poll";
       readonly chat: string;
@@ -108,6 +166,20 @@ export const prepareMessage = Effect.fn("WhatsApp.prepareMessage")(function* <R>
       );
     return { kind: "poll", to, question: input.question.trim(), options, selectable };
   }
+  if (input.kind === "location")
+    return {
+      kind: "location",
+      to,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+    };
+  if (input.kind === "contact") {
+    const vcard = vCard(input);
+    if (!vcard)
+      return yield* invalidAction("Give each phone number with its country code, 7 to 15 digits.");
+    return { kind: "contact", to, name: input.name.trim(), vcard };
+  }
   const { id } = input;
   if (input.kind === "vote") {
     const poll = yield* pollFor(input);
@@ -125,6 +197,13 @@ export const prepareMessage = Effect.fn("WhatsApp.prepareMessage")(function* <R>
   const message = yield* exact(input.chat, id);
   if (message.deleted || message.reaction)
     return yield* invalidAction("Choose an available message, not a reaction.");
+  if (input.kind === "pin")
+    return {
+      kind: "pin_message",
+      to,
+      id,
+      ...(input.for === "unpin" ? { unpin: true } : { pin_seconds: PIN_SECONDS[input.for] }),
+    };
   if (input.kind === "edit") {
     if (!message.fromMe || message.mediaType || !input.text.trim() || input.text.length > 4096)
       return yield* invalidAction("Only edit your own text messages. Give up to 4096 characters.");

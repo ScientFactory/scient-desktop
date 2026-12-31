@@ -281,7 +281,7 @@ it.effect(
       assert.isUndefined(assistant.modelSelection.options);
       assert.equal(assistant.runtimeMode, "full-access");
       assert.equal((yield* router.list([assistant.id]))[0]?.permissions, "Full access");
-      const followUp = yield* router.create(destination(assistant), "wa-follow-up", "Follow up");
+      const followUp = yield* router.create(assistant.id, "wa-follow-up", "Follow up");
       assert.equal(followUp.runtimeMode, "full-access");
       assert.equal(assistant.title, "WhatsApp assistant");
       assert.equal((yield* router.assistant(choice, "wa-assistant")).id, assistant.id);
@@ -303,6 +303,11 @@ it.effect(
         [assistant.id],
       );
       assert.deepStrictEqual((yield* router.search(otherProjectId, "", 0)).threads, []);
+      // Without a project, every project's threads are found.
+      assert.deepStrictEqual(
+        (yield* router.search(undefined, "ASSIST", 0)).threads.map((t) => t.id),
+        [assistant.id],
+      );
       assert.deepStrictEqual(
         (yield* router.list([threadId])).map((t) => t.id),
         [threadId],
@@ -321,6 +326,15 @@ it.effect(
         ["WhatsApp test message"],
       );
       assert.equal(projection.messages[0]?.runId, run);
+      assert.isFalse(yield* router.forGuest(threadId));
+      yield* router.send(
+        destination(followUp),
+        "wa-guest-one-self",
+        "Someone else asked",
+        undefined,
+        () => true,
+      );
+      assert.isTrue(yield* router.forGuest(followUp.id));
       const notice = yield* router.send(
         target,
         "message:launch-notice:wa-one:origin:test",
@@ -361,7 +375,7 @@ it.effect(
       assert.deepStrictEqual(yield* updates([threadId], notices[0]!.at, 48), []);
       assert.deepStrictEqual(yield* updates([threadId], 4102444800000, 48), []);
       // A background run's cancel follows restarts; a run that never existed counts as ended.
-      const stoppable = yield* router.create(target, "wa-background", "Background");
+      const stoppable = yield* router.create(target.threadId, "wa-background", "Background");
       const background = yield* router.send(
         destination(stoppable),
         "wa-background-run",
@@ -375,7 +389,7 @@ it.effect(
       assert.isTrue(
         yield* router.cancel(destination(stoppable), "wa-cancel-2", RunId.make("missing")),
       );
-      const created = yield* router.create(target, "wa-another", "Next question");
+      const created = yield* router.create(target.threadId, "wa-another", "Next question");
       assert.equal(created.projectId, projectId);
       assert.equal(created.title, "Next question");
       assert.equal(created.runtimeMode, target.permissions);
@@ -398,7 +412,7 @@ it.effect(
         { id: "reasoningEffort", value: "medium" },
         { id: "serviceTier", value: "priority" },
       ]);
-      const peer = yield* router.create(destination(fast), "wa-peer", "Family");
+      const peer = yield* router.create(fast.id, "wa-peer", "Family");
       assert.deepStrictEqual(peer.modelSelection, fast.modelSelection);
       // A forwarded voice note's transcript is someone else's words, marked as such.
       const forwardedRun = yield* router.send(

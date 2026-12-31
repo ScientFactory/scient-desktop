@@ -5051,7 +5051,9 @@ export const makeWorkspaceFileMutations = Effect.fnUntraced(function* (deps: {
                   if (!kept)
                     throw new Error("The current file could not be kept in File versions.");
                 },
-                catch: (cause) => errorFor(input, resolved.target, cause),
+                // The file write only starts once its previous version is safe.
+                catch: (cause) =>
+                  errorFor(input, resolved.target, new PlainPublicationUnchangedError({ cause })),
               }),
             ),
           );

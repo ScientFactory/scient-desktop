@@ -24,6 +24,8 @@ import {
   getModelSelectionStringOptionValue,
 } from "@t3tools/shared/model";
 import { PROVIDER_PROCESS_EXIT_CODES } from "@t3tools/provider-core/server/failure";
+import { ANALYTICS_EFFORTS } from "@scientfactory/analytics";
+import { selectedEffort } from "./ConversationAnalytics.ts";
 import { scrubModelId } from "@t3tools/shared/telemetryScrub";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
@@ -106,30 +108,8 @@ const TERMINAL_STATUSES: ReadonlySet<OrchestrationV2ProviderTurn["status"]> = ne
   "cancelled",
 ]);
 
-const REPORTED_EFFORTS: ReadonlySet<string> = new Set([
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultrathink",
-  "ultracode",
-  "brutal",
-]);
-
 const defined = (entries: Properties): Properties =>
   Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined));
-
-// OpenCode names its effort option `variant`, and variants can be user-defined.
-function selectedEffort(selection: ModelSelection): string | undefined {
-  const effort =
-    getModelSelectionStringOptionValue(selection, "reasoningEffort") ??
-    getModelSelectionStringOptionValue(selection, "effort") ??
-    getModelSelectionStringOptionValue(selection, "variant");
-  return effort !== undefined && REPORTED_EFFORTS.has(effort) ? effort : undefined;
-}
 
 // Codex sends a tier id (its "fast" config shows up as "priority"); Claude has a fastMode toggle.
 const REPORTED_SERVICE_TIERS: ReadonlyMap<string, string> = new Map([
@@ -217,6 +197,14 @@ export function providerTurnProperties(
   return defined({
     reportVersion: REPORT_VERSION,
     provider: report.driver,
+    // SCIENT-FORK: join provider steps to their request without a second conversation identifier.
+    runRef: context?.runId === undefined ? undefined : analyticsRunRef(context.runId),
+    observedEffort:
+      providerTurn.observedEffort &&
+      (providerTurn.observedEffort === "persistent" ||
+        ANALYTICS_EFFORTS.includes(providerTurn.observedEffort))
+        ? providerTurn.observedEffort
+        : undefined,
     terminalStatus: providerTurn.status,
     usageStatus: usage?.usageStatus ?? "unavailable",
     usageScope: usage?.usageScope ?? "main_agent",

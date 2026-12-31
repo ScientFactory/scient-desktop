@@ -3,6 +3,7 @@ import { paintDisplayList, type DisplayList, type WorkbookHandle } from "@better
 import { attempt } from "./sheet-cells";
 import { frozenSize } from "./sheet-paint";
 import type { SheetViewport } from "./sheet-protocol";
+import { drawInReadingOrder } from "~/scient/sheets/cellTextDirection"; // SCIENT-FORK
 
 // The workbook worker's frames: the display lists of one viewport, split into tiles where the engine refuses it whole,
 // and their painting.
@@ -17,8 +18,8 @@ const maxSplit = 8;
 const seamOverlap = 8;
 
 /**
- * How far before a frame its cells are drawn from, in CSS pixels. The engine draws only the cells from a viewport's
- * first track on, so the text of a cell before it, overflowing or merged into the frame, would vanish with that cell.
+ * How far before a frame its cells are drawn from, in CSS pixels. Overflowing text and a merged range's
+ * conditional formatting disappear when the cell they come from leaves the engine's viewport.
  */
 const reach = { x: 1024, y: 512 };
 
@@ -149,7 +150,11 @@ export function chartFonts(
 export function paintFrame(
   context: OffscreenCanvasRenderingContext2D,
   frame: Frame,
-  input: { readonly ratio: number; readonly origin: { readonly x: number; readonly y: number } },
+  input: {
+    readonly ratio: number;
+    readonly origin: { readonly x: number; readonly y: number };
+    readonly editing?: boolean; // SCIENT-FORK
+  },
 ) {
   const ratio = input.ratio;
   const origin = input.origin;
@@ -159,6 +164,8 @@ export function paintFrame(
   const tiled = frame.tiles.length > 1;
   const text = tiled ? new OffscreenCanvas(context.canvas.width, context.canvas.height) : undefined;
   const textContext = text?.getContext("2d");
+  // SCIENT-FORK: in the editor, Hebrew and Arabic cells read from the right.
+  if (input.editing) for (const one of [context, textContext]) if (one) drawInReadingOrder(one);
   const columns = bands(frame.panes.width, frame.behind.x);
   const rows = bands(frame.panes.height, frame.behind.y);
   const parts = frame.tiles.flatMap((tile) =>

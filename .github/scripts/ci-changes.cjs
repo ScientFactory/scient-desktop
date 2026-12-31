@@ -54,6 +54,10 @@ const EXTRA_OWNERS = [
     /^apps\/mobile\/modules\/t3-preview-tunnel\/ios\/T3SocksListener\.swift$/,
     ["@t3tools/mobile-nitro"],
   ],
+  [
+    /^apps\/mobile\/modules\/t3-native-controls\/android\/src\/main\/java\/com\/t3tools\/media\//,
+    ["@t3tools/mobile-nitro"],
+  ],
 ];
 // SCIENT-FORK:START — test-only reverse-seam consumers included in `affected` for local testing
 // without expanding hosted `release_smoke` ownership.
@@ -95,6 +99,15 @@ const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.pnpmfile\.cjs$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
+
+// The vendored terminal library, and what builds it or checks it.
+const GHOSTTY =
+  /^native\/libghostty-vt\/|^packages\/terminal-ghostty\/src\/vendor\/|^apps\/mobile\/modules\/t3-terminal\/(Vendor|scripts|android\/src\/main\/jniLibs)\/|^apps\/web\/scripts\/(build-libghostty-wasm\.sh|ghostty-write-pty\.zig)$|^\.github\/scripts\/ghostty-binaries\.sh$/;
+// SCIENT-FORK:START — these run everything else, but the Ghostty job checks none of them out: it
+// builds from pinned sources with its own Zig and NDK.
+const NOT_GHOSTTY =
+  /^((?:[^/]+\/[^/]+\/)?package\.json|pnpm-lock\.yaml|scient-[a-z-]+-seams\.json|third-party-licenses\.config\.json|\.github\/scripts\/ci-changes\.[^/]+)$/;
+// SCIENT-FORK:END
 
 // Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
 const VITE_TASK_TEST_PACKAGES = new Set([
@@ -310,6 +323,15 @@ function decide(files, packages, full, context = null) {
       // SCIENT-FORK:END
       rust: everything || rust,
       release_smoke: scriptsChanged,
+      // SCIENT-FORK:START — files known not to be inputs of the Ghostty build do not start it.
+      ghostty:
+        full ||
+        files === null ||
+        files.some(
+          (file) =>
+            GHOSTTY.test(file) || (!NOT_GHOSTTY.test(file) && ownersOf(file, roots) === null),
+        ),
+      // SCIENT-FORK:END
       // SCIENT-FORK:START — main is the full backstop, including native static analysis.
       mobile_native: needsMobileNative(files, packages, full, context),
       // SCIENT-FORK:END

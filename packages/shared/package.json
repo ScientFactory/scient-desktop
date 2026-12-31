@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./scientSymbolPath": "./src/scientSymbolPath.ts",
+    "./scientAnalyticsRunRef": "./src/scientAnalyticsRunRef.ts",
     "./scientFeedbackInstallation": "./src/scientFeedbackInstallation.ts",
     "./podcastDocument": "./src/podcastDocument.ts",
     "./podcastDialogue": "./src/podcastDialogue.ts",
@@ -21,6 +22,8 @@
     "./scientAccountIdentity": "./src/scientAccountIdentity.ts",
     "./scientLoginIdentity": "./src/scientLoginIdentity.ts",
     "./scientLoginFields": "./src/scientLoginFields.ts",
+    "./scientDetailField": "./src/scientDetailField.ts",
+    "./scientDetailSuggestions": "./src/scientDetailSuggestions.ts",
     "./scientAuthenticatorExport": "./src/scientAuthenticatorExport.ts",
     "./scientSetupQr": "./src/scientSetupQr.ts",
     "./scientSetupPage": "./src/scientSetupPage.ts",
@@ -300,6 +303,7 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
+    "@lezer/markdown": "1.8.3",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
     "@t3tools/contracts": "workspace:*",

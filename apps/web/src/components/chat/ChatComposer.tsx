@@ -1,3 +1,8 @@
+import { createStore } from "zustand";
+// SCIENT-FORK: measure voice insertions that reach local dispatch.
+import { DictatedDraft, type Dictation, type Receipt } from "../../scient/voice/dictationMeasure";
+import { inputPaint, useComposerReadiness } from "../../scient/analytics/responsiveness";
+import { beginUiWork } from "../../scient/analytics/work";
 import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
 import type { ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
@@ -590,6 +595,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  /** Shown as a side chat or workflow thread in another thread's panel. */
+  embedded: boolean;
   /** Runs on each edit of the message, but not of an answer to a question. */
   onPromptEdit: () => void;
   composerDraftTarget: ScopedThreadRef | DraftId;
@@ -722,7 +729,12 @@ export interface ChatComposerProps {
     },
     // SCIENT-FORK:START — steer submissions bypass the Scient thread queue;
     // targetAgent routes explicitly to the agent instead of room participants.
-    options?: { steer?: boolean; directPrompt?: string; targetAgent?: boolean },
+    options?: {
+      steer?: boolean;
+      directPrompt?: string;
+      targetAgent?: boolean;
+      admission?: Receipt;
+    },
     // SCIENT-FORK:END
   ) => void;
   onResume: () => void;
@@ -804,6 +816,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     composerDraftTarget,
     environmentId,
+    embedded,
     canOperateThread,
     attachmentUploadsCapabilityKnown,
     supportsAttachmentUploads,
@@ -1000,6 +1013,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     routeThreadRef,
   ]);
   const attachmentTargetKey = composerTargetKey(attachmentDraftTarget);
+  // SCIENT-FORK:START — only the last accepted insertion in the same draft.
+  const dictated = useRef<DictatedDraft | null>(null);
+  const voiceMarker = useRef<{
+    key: string;
+    environment: string;
+    edited: boolean;
+    report: ReturnType<typeof beginUiWork>;
+  } | null>(null);
+  // SCIENT-FORK:END
   // Reject async imports after a draft switch.
   const attachmentTargetKeyRef = useRef(attachmentTargetKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed attachment target key to a ref so async imports reject after a draft switch
@@ -1661,7 +1683,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
-  const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const [modelPickerOpen] = useState(() => createStore(() => false));
   // SCIENT-FORK:START — provider onboarding and managed runtime update footer
   const [isProviderOnboardingOpen, setIsProviderOnboardingOpen] = useState(false);
   const renderProviderUpdateFooter = createComposerProviderUpdateFooter({
@@ -1997,6 +2019,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     noProviderAvailable &&
     !draftRoutesToRoom &&
     !(needsModelSetupToSend && !isEditingQueuedMessage);
+  // SCIENT-FORK: first mounted, enabled composer after a deliberate switch.
+  useComposerReadiness(
+    environmentId,
+    scopedThreadKey(routeThreadRef),
+    environmentUnavailable === null && !isSendBusy && !isSendDisabled && !composerSendHeld,
+  );
   const collapsedComposerPrimaryActionDisabled =
     isSendBusy ||
     composerSendHeld ||
@@ -2208,8 +2236,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor(cursor);
       resetComposerTrigger(trigger);
     }
+    // SCIENT-FORK: cleared or replaced draft cannot credit a later send.
+    if (!prompt) voiceMarker.current = null;
+    if (
+      dictated.current &&
+      (!prompt || !dictated.current.matches(composerDraftTargetKey, environmentId))
+    ) {
+      dictated.current.close(
+        !prompt && dictated.current.matches(composerDraftTargetKey, environmentId)
+          ? "discarded"
+          : "expired",
+      );
+      dictated.current = null;
+    }
     promptRef.current = prompt;
-  }, [answeringPendingQuestion, isLiteralPendingAnswer, prompt, promptRef, resetComposerTrigger]);
+  }, [
+    answeringPendingQuestion,
+    isLiteralPendingAnswer,
+    prompt,
+    promptRef,
+    resetComposerTrigger,
+    composerDraftTargetKey,
+    environmentId,
+  ]);
   if (!activePendingProgress) {
     const boundedCursor = promptCursorClamper.clamp(prompt, composerCursor);
     if (boundedCursor !== composerCursor) setComposerCursor(boundedCursor);
@@ -2448,6 +2497,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     onTypingGuardDraftChange();
+    // SCIENT-FORK:START — track editing without retaining the text.
+    if (textChanged) {
+      inputPaint(environmentId);
+      if (dictated.current?.matches(composerDraftTargetKey, environmentId)) {
+        dictated.current.change(promptRef.current, nextPrompt);
+        if (!nextPrompt) {
+          dictated.current.close("discarded");
+          dictated.current = null;
+        }
+      }
+    }
+    if (textChanged && voiceMarker.current) {
+      if (!nextPrompt) voiceMarker.current = null;
+      else voiceMarker.current.edited = true;
+    }
+    // SCIENT-FORK:END
     if (textChanged) props.onPromptEdit();
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
@@ -2844,7 +2909,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          setIsComposerModelPickerOpen(true);
+          modelPickerOpen.setState(true);
         }
         return;
       }
@@ -3136,7 +3201,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       window.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
-    const activeElement = document.activeElement;
+    const activeElement = view.document.activeElement;
     if (activeElement instanceof HTMLElement) {
       activeElement.blur();
     }
@@ -3187,6 +3252,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       staysInThread: followsUp && (isFollowUpDraft(composerDraftTarget) || threadOwesWork()),
     };
   };
+  // SCIENT-FORK:START — draft ownership across admission and restoration.
+  // Detach only when this specific draft leaves the editor. A restoration callback can
+  // run much later, so read the latest destination and never replace a newer attribution.
+  const updateDictationOwner = useStableCallback((draft: DictatedDraft, attached: boolean) => {
+    if (!attached) {
+      if (dictated.current === draft) dictated.current = null;
+    } else if (
+      !dictated.current &&
+      composerMountedRef.current &&
+      draft.matches(composerDraftTargetKey, environmentId)
+    ) {
+      dictated.current = draft;
+    }
+  });
+  // SCIENT-FORK:END
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -3368,7 +3448,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(sendEvent, effectiveDispatchMode, sendIntent, undefined, effectiveOptions);
+        // SCIENT-FORK:START — carry the local receipt through asynchronous queue admission.
+        const pending = dictated.current;
+        const admission =
+          pending?.matches(composerDraftTargetKey, environmentId) && !activePendingProgress
+            ? pending.dispatch(promptBeforeMode.length, updateDictationOwner)
+            : undefined;
+        onSend(
+          sendEvent,
+          effectiveDispatchMode,
+          sendIntent,
+          undefined,
+          admission ? { ...effectiveOptions, admission } : effectiveOptions,
+        );
+        // SCIENT-FORK:END
         return !providerInputRejectedRef.current;
       },
     });
@@ -3388,6 +3481,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     // SCIENT-FORK:END
     if (!submission.didDispatch) return false;
+    // SCIENT-FORK:START — dispatch is local, not a provider acknowledgment.
+    const marker = voiceMarker.current;
+    voiceMarker.current = null;
+    if (
+      marker &&
+      marker.key === composerTargetKey(composerDraftTarget) &&
+      marker.environment === environmentId
+    )
+      marker.report(marker.edited ? "edited" : "submitted");
+    // SCIENT-FORK:END
     onTypingGuardSend();
     if (!hasPreparingImages && shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -3399,7 +3502,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // SCIENT-FORK:START committed voice dictation outlives the composer.
   // A transcript lands seconds after recording stops. It takes the caret only if the person has
   // not moved on to type somewhere else, such as a browser page or a document.
-  const insertVoiceTranscript = (text: string) => {
+  const insertVoiceTranscript = (text: string, measure?: Dictation) => {
+    const before = promptRef.current.length;
     voiceBusyRef.current = false;
     // A thread pop-out's composer has its own window, focus and selection.
     const ownerDocument = composerFormRef.current?.ownerDocument ?? document;
@@ -3407,9 +3511,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const focusEditorAfterReplace =
       (active !== null && composerFormRef.current?.contains(active) === true) ||
       shouldRefocusComposerOnWindowFocus(active, ownerDocument.getSelection());
-    return applyVoiceTranscript(promptRef.current, text, (rangeStart, rangeEnd, replacement) =>
-      applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
+    const inserted = applyVoiceTranscript(
+      promptRef.current,
+      text,
+      (rangeStart, rangeEnd, replacement) =>
+        applyPromptReplacement(rangeStart, rangeEnd, replacement, { focusEditorAfterReplace }),
     );
+    if (inserted && !isComposerApprovalState && pendingUserInputs.length === 0) {
+      const report = beginUiWork(environmentId, "voice");
+      report("inserted");
+      if (measure) {
+        const draft = dictated.current?.matches(composerDraftTargetKey, environmentId, measure)
+          ? dictated.current
+          : new DictatedDraft(composerDraftTargetKey, environmentId);
+        draft.append(before, promptRef.current.length, text.trim().length, measure);
+        dictated.current = draft;
+      } else dictated.current = null;
+      voiceMarker.current = {
+        key: composerTargetKey(composerDraftTarget),
+        environment: environmentId,
+        edited: false,
+        report,
+      };
+    }
+    return inserted;
   };
   const voiceDraftAccepted = !isComposerApprovalState && pendingUserInputs.length === 0;
   const voiceDraftOrigin = useScientVoiceDraftOrigin({
@@ -3493,6 +3618,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       compactDisabled ||
+      composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) ||
       noProviderAvailable ||
       activePendingApproval !== null ||
       pendingUserInputs.length > 0 ||
@@ -3683,9 +3809,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread;
-  if (composerMenusClosed && isComposerModelPickerOpen) {
-    setIsComposerModelPickerOpen(false);
-  }
   const collapsedComposerImagePreviews =
     standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
@@ -3806,8 +3929,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}
-        modelPickerOpen={isComposerModelPickerOpen}
-        onModelPickerOpenChange={setIsComposerModelPickerOpen}
+        modelPickerOpen={modelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
       />
@@ -4913,7 +5035,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       const composerSurface = composerSurfaceRef.current;
       const composerForm = composerFormRef.current;
-      const activeElement = document.activeElement;
+      const activeElement = view.document.activeElement;
       if (isInsideRestingComposerControlScope(activeElement)) {
         return;
       }
@@ -4960,7 +5082,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       setIsComposerFocused(true);
     }
-    setIsComposerModelPickerOpen(true);
+    modelPickerOpen.setState(true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
@@ -5114,8 +5236,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       },
       toggleModelPicker: () => {
-        if (isComposerModelPickerOpen) {
-          setIsComposerModelPickerOpen(false);
+        if (modelPickerOpen.getState()) {
+          modelPickerOpen.setState(false);
         } else {
           openModelPickerStable();
         }
@@ -5143,7 +5265,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
-      isModelPickerOpen: () => isComposerModelPickerOpen,
+      isModelPickerOpen: modelPickerOpen.getState,
       // SCIENT-FORK: Scient dictation owns the composer while it records or transcribes.
       isVoiceInputActive: () => voiceBusyRef.current,
       requestStop: () => {
@@ -5335,7 +5457,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs.length,
       projectSelectionRequired,
       applyPromptReplacementStable,
-      isComposerModelPickerOpen,
+      modelPickerOpen,
       openModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,
@@ -5516,6 +5638,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
                     <ComposerPendingUserInputPanel
+                      embedded={embedded}
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}
@@ -6008,7 +6131,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         keybindings,
                         terminalOpen,
                         menuOpen: composerSuggestionsVisible && !hiddenThread,
-                        modelPickerOpen: isComposerModelPickerOpen,
+                        isModelPickerOpen: modelPickerOpen.getState,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
                       persistentDraft={
@@ -6061,7 +6184,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         keybindings,
                         terminalOpen,
                         menuOpen: composerSuggestionsVisible && !hiddenThread,
-                        modelPickerOpen: isComposerModelPickerOpen,
+                        isModelPickerOpen: modelPickerOpen.getState,
                         ...(backgroundThread ? { targetRef: composerFormRef } : {}),
                       }}
                       className={voiceBusy ? "flex-1" : ""}

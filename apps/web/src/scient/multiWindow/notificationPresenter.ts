@@ -84,7 +84,7 @@ const presenterListeners = new Set<() => void>();
 let shared: { readonly presenter: NotificationPresenter; users: number } | null = null;
 
 /** Joins this window's election; release when done. */
-export function acquireNotificationPresenter(): NotificationPresenter {
+export function acquireNotificationPresenter(onChange?: () => void): NotificationPresenter {
   shared ??= {
     presenter: electNotificationPresenter({
       locks: desktopWindowLocks(),
@@ -99,12 +99,14 @@ export function acquireNotificationPresenter(): NotificationPresenter {
   };
   const lease = shared;
   lease.users += 1;
+  if (onChange) presenterListeners.add(onChange);
   let released = false;
   return {
     isPresenter: lease.presenter.isPresenter,
     stop: () => {
       if (released) return;
       released = true;
+      if (onChange) presenterListeners.delete(onChange);
       lease.users -= 1;
       if (lease.users > 0) return;
       lease.presenter.stop();
@@ -114,12 +116,7 @@ export function acquireNotificationPresenter(): NotificationPresenter {
 }
 
 function subscribePresenter(listener: () => void) {
-  presenterListeners.add(listener);
-  const lease = acquireNotificationPresenter();
-  return () => {
-    presenterListeners.delete(listener);
-    lease.stop();
-  };
+  return acquireNotificationPresenter(listener).stop;
 }
 
 function isWindowPresenter() {

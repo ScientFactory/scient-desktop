@@ -31,6 +31,12 @@ When analytics is on and an installation ID is available, **What's sent** lists 
 The ID lets the team connect your report to [usage data](./telemetry.md) and account emails
 associated with this installation, even if you leave the reply email blank.
 
+When you report a failed turn, **Installation** may also list a reference
+to that turn. It lets the team check whether later turns worked in that
+conversation or in a fork. Removing the attached error also removes this
+reference. Your messages stay private unless you attach the conversation
+or include them in your report.
+
 You can also include these items:
 
 - **Screenshot**: a picture of this Scient window. The dialog hides while it is taken. Panels

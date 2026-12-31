@@ -235,6 +235,7 @@ export const make = Effect.gen(function* () {
       connectionProbe: true,
       attachmentUploads: true,
       accessTokenRenewal: true,
+      connectSessionRenewal: true,
       sessionKeyPairing: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
@@ -245,6 +246,7 @@ export const make = Effect.gen(function* () {
       issues: true,
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
+      gitHubIssueSummaries: true,
       guestShareList: true,
       gitLabIssueSummaries: true,
       reviewFileGroups: true,
@@ -340,6 +342,7 @@ export const make = Effect.gen(function* () {
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       serverBrowserPdfExport: true,
+      wordEditor: true, // SCIENT-FORK: live DOCX and the file presentation and Word view operations.
       peerLinks: true,
       threadHandoffBlocked: true,
       threadGroups: true,

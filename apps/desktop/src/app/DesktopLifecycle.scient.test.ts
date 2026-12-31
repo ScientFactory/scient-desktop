@@ -36,6 +36,12 @@ vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
   },
 }));
 
+const announced = vi.hoisted(() => ({ by: () => {} }));
+vi.mock("../scient/quitGuard/announceQuit.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { announceQuit: sync(() => announced.by()) };
+});
+
 /** This computer's background default; a Linux desktop has a tray area only when told so. */
 const layerBackgroundDefault = (platform: NodeJS.Platform, linuxTrayHost = false) =>
   DesktopBackgroundDefault.layerTest(
@@ -307,6 +313,108 @@ describe("Scient DesktopLifecycle background running", () => {
         second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
       );
     }),
+  );
+
+  it.effect("tells the pages that Scient quits before their windows are destroyed", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      announced.by = () => events.push("announce");
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const quitRequested = yield* Deferred.make<void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Deferred.succeed(quitRequested, undefined).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.sync(() => void events.push("destroy")))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(layerBackgroundDefault("linux")),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const shutdown = yield* DesktopShutdown.DesktopShutdown;
+          yield* shutdown.awaitRequest;
+          assert.deepEqual(events, ["announce", "destroy"]);
+          yield* shutdown.markComplete;
+          yield* Deferred.await(quitRequested);
+        }),
+      ).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => (announced.by = () => {}))));
+    }),
+  );
+
+  it.effect.each([false, true])(
+    "tells the pages of a relaunch only when nothing can call it off, in development: %s",
+    (isDevelopment) =>
+      Effect.gen(function* () {
+        for (const fails of isDevelopment ? [false] : [false, true]) {
+          const events: string[] = [];
+          announced.by = () => events.push("announce");
+          const done = yield* Deferred.make<void>();
+          const finish = Deferred.succeed(done, undefined).pipe(Effect.asVoid);
+          const layer = DesktopLifecycle.layer.pipe(
+            Layer.provideMerge(
+              layerElectronApp(
+                new Map(),
+                Effect.void,
+                (code) =>
+                  Effect.sync(() => events.push(`exit ${code}`)).pipe(Effect.andThen(finish)),
+                () =>
+                  Effect.sync(() => events.push("relaunch")).pipe(
+                    Effect.andThen(
+                      fails ? finish.pipe(Effect.andThen(Effect.die("no"))) : Effect.void,
+                    ),
+                  ),
+              ),
+            ),
+            Layer.provideMerge(layerElectronTheme),
+            Layer.provideMerge(layerElectronWindow()),
+            Layer.provideMerge(layerDesktopWindow()),
+            Layer.provideMerge(
+              Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+                platform: "linux",
+                isDevelopment,
+              } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            ),
+            Layer.provideMerge(DesktopShutdown.layer),
+            Layer.provideMerge(DesktopState.layer),
+            Layer.provideMerge(DesktopAppSettings.layerTest()),
+            Layer.provideMerge(layerBackgroundDefault("linux")),
+          );
+          yield* Effect.gen(function* () {
+            const shutdown = yield* DesktopShutdown.DesktopShutdown;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("a setting changed");
+            yield* shutdown.awaitRequest;
+            // Scient's own server is still stopping. What is open may be connected to another one, and save.
+            assert.deepEqual(events, []);
+            yield* shutdown.markComplete;
+            yield* Deferred.await(done);
+            yield* Effect.yieldNow;
+          }).pipe(Effect.provide(layer));
+          assert.deepEqual(
+            events,
+            isDevelopment
+              ? ["announce", "exit 75"]
+              : fails
+                ? ["relaunch"]
+                : ["relaunch", "announce", "exit 0"],
+          );
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => (announced.by = () => {})))),
   );
 
   it.effect.each([

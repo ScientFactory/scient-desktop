@@ -9,7 +9,9 @@ import * as Schema from "effect/Schema";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { History } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { restoreComparedText } from "./restoreComparedText";
+import type { MarkdownPersistenceLease } from "../markdownEditor/persistence/markdownPersistenceRegistry";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -44,6 +46,7 @@ function ScientFileVersionHistoryPanel(props: {
   readonly onRefresh: () => void;
   readonly onOpen: (path: string) => void;
   readonly onDiscard: (versionId: string) => Promise<boolean>;
+  readonly onRestoreCompared?: () => void;
   readonly onRestore?: (versionId: string) => Promise<boolean>;
   readonly onCopy: (version: Version, destination: string, mutationId: string) => Promise<boolean>;
   readonly onAcceptCurrent?: (
@@ -200,6 +203,16 @@ function ScientFileVersionHistoryPanel(props: {
               >
                 <T>Copy retained text</T>
               </Button>
+              {props.onRestoreCompared ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={props.busy}
+                  onClick={props.onRestoreCompared}
+                >
+                  <T>Restore this text over the compared file</T>
+                </Button>
+              ) : null}
             </>
           ) : null}
         </div>
@@ -435,6 +448,7 @@ function ScientFileVersionHistoryPanel(props: {
 
 /** Reads history on demand, including after restart; no client history store. */
 export function ScientFileVersionHistory(props: {
+  readonly texLease?: MarkdownPersistenceLease | undefined;
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
@@ -471,6 +485,14 @@ export function ScientFileVersionHistory(props: {
   } | null>(null);
   const copyAttempt = useRef<ProjectWriteFileInput | null>(null);
   const operating = useRef(false);
+  const currentLease = useRef(props.texLease);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expose the active lease to the history restore command.
+  useLayoutEffect(() => {
+    currentLease.current = props.texLease;
+    return () => {
+      currentLease.current = undefined;
+    };
+  }, [props.texLease]);
   const request = {
     environmentId: props.environmentId,
     input: { cwd: props.cwd, relativePath: props.relativePath },
@@ -594,6 +616,35 @@ export function ScientFileVersionHistory(props: {
           onRefresh={() => void run(load)}
           currentReview={currentReview}
           comparison={comparison}
+          {...(props.canWrite &&
+          props.texLease &&
+          currentReview &&
+          !currentReview.missing &&
+          comparison &&
+          !displayedAttention &&
+          !props.reviewRequired
+            ? {
+                onRestoreCompared: () =>
+                  void run(async () => {
+                    const ok = await restoreComparedText(
+                      props.texLease!,
+                      props.relativePath,
+                      currentReview,
+                      comparison.version.retainedPath,
+                      comparison.retained,
+                      readComplete,
+                      () => currentLease.current === props.texLease,
+                    );
+                    if (!ok) {
+                      setComparison(null);
+                      return fail(
+                        gt`Restore not confirmed. Check pending edits and compare both versions again.`,
+                      );
+                    }
+                    return load();
+                  }),
+              }
+            : {})}
           onReviewCurrent={() => run(reviewCurrent)}
           onCompare={(version) =>
             run(async () => {

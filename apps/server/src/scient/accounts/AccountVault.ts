@@ -138,6 +138,17 @@ export const decryptBlob = (key: Redacted.Redacted<Uint8Array>, name: string, bl
     catch: unavailable,
   });
 
+// The writer invalidates the index mirror before every new grant change.
+// Value replicas are immutable and have different authenticated names.
+export function detailReplicaFor(name: string) {
+  if (name === "personal-details-v1") return "personal-details-v2-index";
+  if (name === "personal-details-v2-index") return "personal-details-v1";
+  const match = /^personal-details-v2-([ab])-([a-f0-9-]{36})$/u.exec(name);
+  return match
+    ? "personal-details-v2-" + (match[1] === "a" ? "b" : "a") + "-" + match[2]
+    : undefined;
+}
+
 export class AccountVault extends Context.Service<
   AccountVault,
   {
@@ -224,19 +235,32 @@ export const makeAccountVault = Effect.fn("AccountVault.make")(function* (
     key?: Uint8Array,
   ) {
     const names = store.listNames ? yield* store.listNames.pipe(Effect.mapError(unavailable)) : [];
+    const verified = new Set<string>();
+    const damaged: string[] = [];
     for (const name of new Set(["accounts-state", "accounts-activity", ...names])) {
-      const direct = /^accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)/u.test(name);
+      const direct =
+        name === "personal-details-v1" ||
+        name.startsWith("personal-details-v2-") ||
+        /^accounts-(?:state$|activity$|removed$|value-|model-escrow-v1-)/u.test(name);
       const connector = /^connector-[a-f0-9-]{36}$/u.test(name);
       if (!direct && !connector && !/^(?:custom-model-|secret-request-[a-f0-9]{32}$)/u.test(name))
         continue;
       const data = yield* store.get(name).pipe(Effect.mapError(unavailable));
       if (Option.isNone(data) || (!direct && data.value[0] !== (connector ? 1 : 255))) continue;
       if (!key) return yield* unavailable();
-      yield* decryptBlob(
+      const proof = yield* decryptBlob(
         Redacted.make(key),
         name,
         direct || connector ? data.value : data.value.subarray(1),
-      );
+      ).pipe(Effect.option);
+      if (Option.isSome(proof)) verified.add(name);
+      else damaged.push(name);
+    }
+    for (const name of damaged) {
+      // A cleanup list can never be the only evidence for the key.
+      if (name === "personal-details-v2-pending" && verified.size > 0) continue;
+      const peer = detailReplicaFor(name);
+      if (!peer || !verified.has(peer)) return yield* unavailable();
     }
   });
   const pending = store.directory !== undefined && movePending(store.directory);

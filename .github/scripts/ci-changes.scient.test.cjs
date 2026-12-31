@@ -190,3 +190,30 @@ snapshots:
   // Missing diff bounds fail closed.
   assert.equal(decide(["package.json"], smallPackages, false).outputs.mobile_native, true);
 });
+
+test("the Ghostty rebuild skips shared files that it does not read, and nothing else", () => {
+  const ghostty = (files, full = false) => decide(files, packages, full).outputs.ghostty;
+  for (const file of [
+    "native/libghostty-vt/VERSION",
+    "packages/terminal-ghostty/src/vendor/ghostty-vt.wasm",
+    "apps/mobile/modules/t3-terminal/scripts/build-libghostty-android.sh",
+    "apps/web/scripts/build-libghostty-wasm.sh",
+    ".github/scripts/ghostty-binaries.sh",
+    ".github/workflows/ci.yml",
+    "unknown-root-file",
+  ])
+    assert.equal(ghostty(["pnpm-lock.yaml", file]), true, file);
+  assert.equal(ghostty(null), true);
+  assert.equal(ghostty(["README.md"], true), true);
+  // These run everything else.
+  const shared = [
+    "pnpm-lock.yaml",
+    "package.json",
+    "apps/web/package.json",
+    "scient-extensions-seams.json",
+    "third-party-licenses.config.json",
+    ".github/scripts/ci-changes.cjs",
+  ];
+  assert.equal(decide(shared, packages, false).outputs.rust, true);
+  assert.equal(ghostty(shared), false);
+});

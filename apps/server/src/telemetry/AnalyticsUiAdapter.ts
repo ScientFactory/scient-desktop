@@ -26,7 +26,15 @@ const FENCED_FEATURES: ReadonlySet<string> = new Set([
   "accounts.google_copy.ended",
 ]);
 // A person's answer to a prompt to repair a sign-in, recorded once the action settles.
-const FENCED_EVENTS: ReadonlySet<string> = new Set(["credential.repair"]);
+// What an Office editor's session came to, which can end hours after it began.
+const OFFICE_UI_EVENTS: ReadonlyArray<string> = [
+  "office.opened",
+  "office.session.started",
+  "office.session.ended",
+  "office.problem",
+  "office.gave_up",
+];
+const FENCED_EVENTS: ReadonlySet<string> = new Set(["credential.repair", ...OFFICE_UI_EVENTS]);
 
 /** Fence delayed UI outcomes across server restarts.
  * The random context never reaches the event contract, queue or gateway.
@@ -52,11 +60,30 @@ export function makeAnalyticsUiAdapter(
   );
 
   const record = Effect.fn("AnalyticsUiAdapter.record")(function* (event: ScientAnalyticsUiEvent) {
+    // Run, child and recovery observations are exclusively server-side.
+    if (
+      event.name === "work.observed" &&
+      ![
+        "dictation",
+        "experience",
+        "voice",
+        "navigation",
+        "document",
+        "attention",
+        "agent_artifact",
+        "artifact",
+      ].includes(String(event.properties.signal))
+    )
+      return { accepted: false } as const;
     // Only the server can confirm a setup trial or save.
     if (event.name === "feature.used" && event.properties.feature === "accounts.huji_trial")
       return { accepted: false } as const;
+    // The server alone says how the Office switches stand (OfficeSwitchAnalytics).
+    if (event.name.startsWith("office.") && !OFFICE_UI_EVENTS.includes(event.name))
+      return { accepted: false } as const;
     if (
       event.name.startsWith("voice.") ||
+      event.name === "work.observed" ||
       event.name === "panel.viewed" ||
       event.name === "settings.viewed" ||
       event.name === "usage.viewed" ||

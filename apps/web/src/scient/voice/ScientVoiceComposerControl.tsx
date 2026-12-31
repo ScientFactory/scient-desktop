@@ -39,6 +39,7 @@ import { useAtomCommand } from "../../state/use-atom-command.ts";
 import { buildVoiceWaveformLevels, VOICE_WAVEFORM_LEVEL_COUNT } from "./voiceWaveform.ts";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useCloudDictation } from "./cloudDictation";
+import { useScientAnalyticsView } from "../analytics/client";
 import { useCatalogDictation } from "./catalogDictation";
 import { type VoiceSetupSnapshot, getVoiceBridge } from "./voiceClient.ts";
 import { useChatGptDictation } from "./chatGptDictation.ts";
@@ -68,7 +69,7 @@ export interface ScientVoiceComposerControlProps {
   readonly shortcut?: {
     readonly keybindings: ResolvedKeybindingsConfig;
     readonly terminalOpen: boolean;
-    readonly modelPickerOpen: boolean;
+    readonly isModelPickerOpen: () => boolean;
     readonly menuOpen?: boolean;
     readonly targetRef?: React.RefObject<HTMLElement | null>;
   };
@@ -379,7 +380,7 @@ export function ScientVoiceComposerControl({
     enabled: shortcut !== undefined,
     keybindings: shortcut?.keybindings ?? [],
     terminalOpen: shortcut?.terminalOpen ?? false,
-    modelPickerOpen: shortcut?.modelPickerOpen ?? false,
+    ...(shortcut ? { isModelPickerOpen: shortcut.isModelPickerOpen } : {}),
     menuOpen: shortcut?.menuOpen ?? false,
     ...(shortcut?.targetRef ? { targetRef: shortcut.targetRef } : {}),
     disabled: disabled || !shortcut || readyModelBecameUnavailable,
@@ -396,7 +397,23 @@ export function ScientVoiceComposerControl({
       }),
     },
   });
-  if ((!available && !busy) || engine === "off" || readyModelBecameUnavailable) return null;
+  const hidden = (!available && !busy) || engine === "off" || readyModelBecameUnavailable;
+  useScientAnalyticsView(
+    hidden
+      ? null
+      : {
+          name: "work.observed",
+          properties: {
+            signal: "dictation",
+            step: "exposed",
+            destination: draftOrigin ? "composer" : "field",
+          },
+        },
+    environmentId,
+    "voice-control",
+    true,
+  );
+  if (hidden) return null;
 
   const remainingMs = MAX_RECORDING_MS - controller.elapsedMs;
   const actionsClassName = cn(

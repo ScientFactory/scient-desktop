@@ -271,3 +271,69 @@ it.effect.each([
     });
   }).pipe(Effect.scoped),
 );
+
+it.effect(
+  "checks an addressed link only in allowed sessions for that exact address, even beyond the first three",
+  () =>
+    Effect.gen(function* () {
+      const url =
+        "https://docs.google.com/document/u/0/d/synthetic/edit?authuser=Lab%40example.com#heading=h.a";
+      const direct = url.replace("/u/0", "");
+      const { service, checkAll, calls } = yield* setup(
+        [],
+        () => true,
+        () => "lab@example.com",
+      );
+      for (const id of ["lab-1", "lab-2", "lab-3", "lab-4"]) {
+        yield* service.googleSessionsSeen({
+          profileId: BrowserProfileId.make(id),
+          sessions: ["a", "b", "c", id === "lab-1" ? "lab+other" : "lab"].map((name) => ({
+            email: name + "@example.com",
+            valid: true,
+          })),
+        });
+      }
+      const blocked = (yield* service.snapshot).accounts.find(
+        ({ details }) =>
+          details.kind === "website" &&
+          details.profileId === "lab-2" &&
+          details.username === "lab@example.com",
+      )!;
+      yield* service.setControls({
+        target: { type: "account", accountId: blocked.accountId },
+        access: "ask",
+      });
+      yield* service.setControls({
+        target: { type: "profile", profileId: "lab-3" },
+        access: "off",
+      });
+      const page = (yield* checkAll([url])).pages?.[0];
+      expect(page).toMatchObject({ best: "lab-4", account: "lab@example.com", openUrl: direct });
+      expect(calls.filter((call) => call.operation === "open").map((call) => call.input)).toEqual([
+        { url: direct, profileId: "lab-4", open: false, reuseExistingTab: false },
+      ]);
+      expect(calls.some((call) => call.operation === "navigate")).toBe(false);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["other@example.com", undefined])(
+  "does not recommend a Google profile that showed %s instead of the requested address",
+  (shown) =>
+    Effect.gen(function* () {
+      const { service, checkAll } = yield* setup(
+        [],
+        () => true,
+        () => shown,
+      );
+      yield* service.googleSessionsSeen({
+        profileId: BrowserProfileId.make("lab-1"),
+        sessions: [{ email: "lab@example.com", valid: true }],
+      });
+      const page = (yield* checkAll([
+        "https://drive.google.com/drive/folders/xyz?authuser=lab@example.com",
+      ])).pages?.[0];
+      expect(page?.best).toBeUndefined();
+      expect(page?.profiles.map((p) => p.result)).toEqual(["error"]);
+      expect(page?.openUrl).toBeUndefined();
+    }).pipe(Effect.scoped),
+);

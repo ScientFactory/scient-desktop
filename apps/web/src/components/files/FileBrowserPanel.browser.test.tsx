@@ -132,8 +132,10 @@ describe("FileBrowserPanel", () => {
     const screen = stack.use(
       await render(<FileBrowserPanel {...props} {...selection} cwd={cwd} />, { container }),
     );
-    const rerender = () =>
-      screen.rerender(<FileBrowserPanel {...props} {...selection} cwd={cwd} />);
+    const rerender = (selectedPath: string | null = null) =>
+      screen.rerender(
+        <FileBrowserPanel {...props} selectedPath={selectedPath} {...selection} cwd={cwd} />,
+      );
     function searchInput() {
       const input = container!.querySelector<HTMLInputElement>('input[role="searchbox"]');
       expect(input).not.toBeNull();
@@ -194,28 +196,35 @@ describe("FileBrowserPanel", () => {
     props.onOpenFile.mockReset();
   }
 
-  it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
+  it("dragging a file row carries a composer mention without opening it, and dragend restores the selection", async () => {
     setup();
-    files.directories = { "": [entry("README.md")] };
+    files.directories = { "": [entry("README.md"), entry("LICENSE")] };
     await using screen = await renderPanel();
-    await expect.poll(screen.visiblePaths).toEqual(["README.md"]);
+    await expect.poll(screen.visiblePaths).toContain("README.md");
     const row = screen.container
       .querySelector("file-tree-container")!
       .shadowRoot!.querySelector<HTMLElement>('[data-item-path="README.md"]')!;
+    const selectedRow = treeRow(screen.container, "LICENSE")!;
+    selectedRow.click();
+    await expect.poll(() => selectedRow.getAttribute("aria-selected")).toBe("true");
+    await screen.rerender("LICENSE");
+    props.onOpenFile.mockClear();
 
     const dataTransfer = new DataTransfer();
     row.dispatchEvent(
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     // The tree selects the row the drag picked up; mid-drag that must not open it.
-    row.click();
-    await expect.poll(() => row.getAttribute("aria-selected")).toBe("true");
+    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
 
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toContain("README.md");
     expect(props.onOpenFile).not.toHaveBeenCalled();
 
+    await screen.rerender("LICENSE");
     row.dispatchEvent(new DragEvent("dragend", { bubbles: true, composed: true, dataTransfer }));
-    await expect.poll(() => row.getAttribute("aria-selected")).not.toBe("true");
+    await vi.waitFor(() => expect(row.getAttribute("aria-selected")).not.toBe("true"));
+    expect(selectedRow.getAttribute("aria-selected")).toBe("true");
+    expect(props.onOpenFile).not.toHaveBeenCalled();
 
     row.click();
     await expect.poll(() => props.onOpenFile.mock.calls.length).toBe(1);
@@ -268,6 +277,13 @@ describe("FileBrowserPanel", () => {
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
     expect(dataTransfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[notes.txt](./~/notes.txt)");
+
+    // The tree cancels drags during a search, so no dragend follows; clicks must still open files.
+    props.onOpenFile.mockClear();
+    row.click();
+    await vi.waitFor(() =>
+      expect(props.onOpenFile).toHaveBeenCalledWith("./~/notes.txt", "preview"),
+    );
   });
 
   it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {

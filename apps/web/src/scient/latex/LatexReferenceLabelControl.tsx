@@ -6,10 +6,7 @@ import { T, useGT } from "gt-react";
  * Reference keys stay visible; the field gains a border only while editing.
  * Invalid input remains a field draft; it is never silently reset on blur.
  */
-export function LatexReferenceLabelControl({
-  onEdit,
-  ...props
-}: {
+export function LatexReferenceLabelControl(props: {
   label: string;
   value: string;
   disabled?: boolean;
@@ -18,7 +15,6 @@ export function LatexReferenceLabelControl({
   commitOn?: "idle" | "blur";
   isAvailable?: (value: string) => boolean;
   onCommit: (value: string, fieldId?: string) => void;
-  onEdit?: () => void;
 }) {
   const gt = useGT();
   const id = useId();
@@ -35,7 +31,6 @@ export function LatexReferenceLabelControl({
       className="scient-latex-reference-label-control"
       data-dock-command-scope="latex"
       data-keybinding-capture=""
-      onFocus={onEdit}
     >
       <label htmlFor={id}>
         <T context="reference label field">Label</T>

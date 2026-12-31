@@ -17,7 +17,9 @@ import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const TOOL_IDENTIFIERS: Readonly<Record<string, string>> = {
+  scient_thread_launch: "t3_thread_launch",
   scient_thread_send: "t3_thread_send",
+  scient_thread_send_attachments: "t3_thread_send_attachments",
   scient_thread_transfer: "t3_thread_transfer",
   scient_queue: "t3_queue",
   scient_pending_request: "t3_pending_request",
@@ -294,6 +296,9 @@ export const noteToolFailureOwner = Effect.fnUntraced(function* (failureOwner: F
   if (note !== undefined) note.failureOwner = failureOwner;
 });
 
+/** A Word edit that is in the open document and not in the file: it worked, and still fell short. */
+export const WORD_NOT_SAVED = "word_not_saved";
+
 /** The fixed reasons a browser snapshot gives for a picture it could not take. */
 const IMAGE_FAILURE_CLASSES: ReadonlySet<string> = new Set([
   "screenshot_no_frames",
@@ -324,7 +329,9 @@ export function scientToolOutcome(
     );
     return imageFailure !== undefined && IMAGE_FAILURE_CLASSES.has(imageFailure)
       ? { ...outcome, failureClass: imageFailure }
-      : { ...outcome, ...answeredComputeCall(facts) };
+      : facts.failureClass === WORD_NOT_SAVED
+        ? { ...outcome, failureClass: WORD_NOT_SAVED }
+        : { ...outcome, ...answeredComputeCall(facts) };
   }
   const compute = failedComputeCall(facts);
   if (outcome.errorCode === "exception")

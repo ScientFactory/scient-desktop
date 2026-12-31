@@ -29,7 +29,8 @@ function whatsAppSidebarLayout(
 ): WhatsAppSidebarLayout {
   const kindById = new Map<string, "home" | "group" | "direct">();
   for (const conversation of orderWhatsAppConversations(conversations)) {
-    if (!kindById.has(conversation.threadId))
+    // A thread several chats share is listed once, under the first of them.
+    if (conversation.threadId && !kindById.has(conversation.threadId))
       kindById.set(conversation.threadId, conversation.kind);
   }
   let home: Thread | null = null;

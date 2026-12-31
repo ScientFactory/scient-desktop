@@ -28,6 +28,14 @@ The ID can link the report to account emails even without a reply address. Treat
 client claim. It cannot authenticate a sender or establish who used a shared machine. The analytics
 token stays local to analytics.
 
+A report from the local failed-turn banner can also carry `error.runRef`
+when the exact root failure is known, the error remains attached and the
+preview disclosed the installation and failed turn. The app uses the same
+opaque run reference as analytics. The raw run ID stays local. Removing
+the error removes the reference. Only match the report's own installation
+and reference to one failed outcome. Leave unmatched cases unknown.
+No report ID, message or reply address is sent to analytics.
+
 The feedback client ID and its own token still govern status access, rate limits and retries.
 Never use that credential to infer analytics identity for older or unlinked reports. The link is
 part of the queued report. Retries never add one. The optional field lives in the existing JSON,

@@ -32,6 +32,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/menu";
+import { findBarStepFromKey } from "~/keybindings";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { Spinner } from "~/components/ui/spinner";
 import { observeResize } from "~/lib/observeResize";
@@ -136,6 +137,7 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
     input.current?.focus();
     input.current?.select();
   }, [focusRequest]);
+  const searchLabel = gt`Search ${{ document: props.label }}`;
   const searching = props.query !== "";
   // The note shows from an Enter that found nothing until the query changes or focus leaves.
   const [explained, setExplained] = useState(false);
@@ -143,8 +145,18 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
   return (
     <div
       ref={field}
+      role="search"
+      aria-label={searchLabel}
       className="scient-reader-search"
       data-searching={searching ? "" : undefined}
+      onKeyDown={(event) => {
+        const step = findBarStepFromKey(event.nativeEvent, input.current);
+        if (step === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Enter" && props.notFound && props.notFoundNote) setExplained(true);
+        props.onNavigate(step === -1);
+      }}
       onMouseDown={(event) => {
         // The whole field takes the click, not only the text.
         if (isElementOfAnyWindow(event.target) && event.target.closest("input, button")) return;
@@ -158,7 +170,7 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           ref={input}
           value={props.query}
           placeholder={gt({ context: "search field placeholder" })`Search`}
-          aria-label={gt`Search ${{ document: props.label }}`}
+          aria-label={searchLabel}
           spellCheck={false}
           onFocus={props.onFocus}
           onBlur={() => setExplained(false)}
@@ -168,12 +180,9 @@ function ReaderSearchField(props: ReaderSearch & { readonly label: string }) {
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              if (event.key === "Enter" && props.notFound && props.notFoundNote) setExplained(true);
-              props.onNavigate(
-                event.key === "ArrowUp" || (event.key === "Enter" && event.shiftKey),
-              );
+              props.onNavigate(event.key === "ArrowUp");
             } else if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
@@ -277,6 +286,7 @@ export function DocumentReaderControls(props: {
   shortcutLabel: (command: string) => string;
   moreActions?: ReactNode;
   contextControls?: ReactNode;
+  sourceAction?: ReactNode;
   /** When given, search is a field in the row instead of a button. */
   search?: ReaderSearch | undefined;
 }) {
@@ -541,6 +551,7 @@ export function DocumentReaderControls(props: {
           {pageControls}
           <div className="scient-pdf-toolbar-separator" />
           {zoomControls}
+          {props.sourceAction}
           <div className="scient-pdf-toolbar-space" />
         </>
       ) : (
@@ -548,6 +559,7 @@ export function DocumentReaderControls(props: {
           {pageControls}
           <div className="scient-pdf-toolbar-separator" />
           {zoomControls}
+          {props.sourceAction}
           {searchField}
           {props.contextControls ?? <div className="min-w-1 flex-1" />}
         </>

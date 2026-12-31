@@ -88,6 +88,7 @@ export const setup = Effect.fn("test.OmpCustomModels.setup")(function* (input: {
   readonly timing?: OmpCustomModelsTiming;
   /** Start the extension's own watch loop (otherwise the test drives it). */
   readonly watch: boolean;
+  readonly isolated?: boolean;
 }) {
   const root = NodePath.join(NodeOS.tmpdir(), `scient-omp-barrier-${process.pid}-${input.label}`);
   NodeFS.rmSync(root, { recursive: true, force: true });
@@ -141,7 +142,12 @@ export const setup = Effect.fn("test.OmpCustomModels.setup")(function* (input: {
     input.timing,
     waitSnapshots,
   );
-  const client = yield* factory({ target: ompTarget, command: "fake-omp", env: { PATH: "" } });
+  const client = yield* factory({
+    target: ompTarget,
+    command: "fake-omp",
+    env: { PATH: "" },
+    extraArgs: input.isolated ? ["--no-tools"] : [],
+  });
   if (!extension) throw new Error("fake process was not launched");
   const loaded = extension;
   yield* Effect.addFinalizer(() => Effect.sync(() => loaded.stop()));

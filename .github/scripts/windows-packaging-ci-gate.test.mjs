@@ -41,6 +41,14 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
     "apps/server/src/scient/extensions/ClaudeInstalledPlugins.ts",
   ])
     NodeAssert.equal(windowsPackagingTier([...ordinary, input]), "pr", input);
+  // A staged package without a notice fails packaging, so these inputs need a Windows build.
+  for (const input of [
+    "third-party-licenses.config.json",
+    "third-party-licenses/spdx/v3.28.0/MIT.json",
+  ]) {
+    NodeAssert.equal(needsWindowsPackaging([input]), true, input);
+    NodeAssert.equal(windowsPackagingTier([input]), "pr", input);
+  }
   for (const input of [
     "apps/desktop/resources/installer.nsh",
     "apps/desktop/src/electron/ElectronUpdater.ts",
@@ -375,10 +383,17 @@ NodeTest.test(
       NodeAssert.equal(needsWindowsPackaging([...testOnly, path]), true, path);
       NodeAssert.equal(needsLinuxPackaging([...testOnly, path]), true, path);
     }
-    const setup = [".github/actions/setup-ci-deps/action.yml"];
-    NodeAssert.equal(needsWindowsPackaging(setup), true);
-    NodeAssert.equal(needsLinuxPackaging(setup), true);
-    NodeAssert.equal(needsRemoteServerPackaging(setup), true);
+    for (const path of [
+      ".github/actions/setup-ci-deps/action.yml",
+      ".github/scripts/ci-gate-inputs.mjs",
+      "vite.config.ts",
+      "vite.package.config.ts",
+    ]) {
+      NodeAssert.equal(needsWindowsPackaging([path]), true, path);
+      NodeAssert.equal(windowsPackagingTier([path]), "full", path);
+      NodeAssert.equal(needsLinuxPackaging([path]), true, path);
+      NodeAssert.equal(needsRemoteServerPackaging([path]), true, path);
+    }
     // Test files that packaging jobs execute stay exact inputs.
     NodeAssert.equal(needsLinuxPackaging([".github/scripts/linux-packaging-probe.test.mjs"]), true);
     NodeAssert.equal(

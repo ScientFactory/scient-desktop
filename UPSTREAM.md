@@ -290,13 +290,16 @@ memory for the app (`scient/automaticUpdates/launchActivation.ts`, noted by the 
 queue, `DesktopWebLinks.receive` and the provider sign-in handoff), checked before it starts and
 at each save barrier, the last just before the handoff. Its skip facts are forked, so startup
 never waits on the facts journal.
-Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
-and 45 seconds; past any of them the app starts as usual. The check is forked into the
+The feed check waits up to 10 seconds and the download up to 15 seconds. On Mac a known
+local archive without transfer progress gets up to 45 seconds for hashing and copying.
+After those checks the single launch attempt gives Squirrel.Mac up to two minutes for local preparation.
+It stops waiting if a file or link arrives. Other platforms keep their 45-second limit.
+Past any deadline the app starts as usual. The check is forked into the
 updater's scope, so one that outlasts the wait keeps its reservation and records its own
 outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
 handler of its own. `DesktopApp` (through `scient/automaticUpdates/installAtLaunch.ts`) passes it
 the `DesktopShutdown` request, and that request (from a Quit, a signal or a relaunch) is the only
-thing that stops it. The request ends the waits and native preparation. One that arrives later
+thing that stops startup. The request ends the waits, not Squirrel's work. One that arrives later
 makes the installer leave Scient closed, decided with nothing left to await before the installer
 starts. Once shutdown is requested, `quitting` is the lifecycle's: no postponed, failed or
 interrupted install clears it, and startup returns right after the launch install
@@ -321,7 +324,9 @@ Ordinary Quit waits at most five seconds for a new native preparation and never 
 for a pending one. Quit can take over a manual or idle wait. Both saves still apply. A failed save requires
 explicit confirmation before continuing ordinary Quit without an install record. Only a matching
 native readiness event permits an install record. An unfinished preparation can still complete
-during shutdown. A retry rejoins that native operation. A terminal native error invalidates the
+during shutdown. If it does not, the existing ready record lets the next eligible launch
+recheck and install once. An unconfirmed Quit is not a handoff and does not spend that attempt.
+A retry in the same process rejoins that native operation. A terminal native error invalidates the
 download's install eligibility; retry refreshes the feed before reusing cached bytes and
 uses the normal download retry schedule. Preparing again requires fresh explicit consent.
 The install reservation spans `preparing`, both all-window save acknowledgements
@@ -817,6 +822,12 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`b5bd152def9492fca495f3869467b7ff9db4fca1` is recorded in
+[the 2026-12-30 alignment receipt](docs/internals/t3-upstream-sync-20261230-b5bd152def9.md), Scient PR #1740.
+Literal merge `cec4a404d76e32018cfd75c059c143af11d1b90d` retains the 322 official commits after
+`e90402d94a6` from owned base `ba88ffb05744fecadec2b3aaab3248c9816d1955`.
+
+The 2026-12-29 alignment through
 `e90402d94a61df5e6acc55b696880f258803380a` is recorded in
 [the 2026-12-29 alignment receipt](docs/internals/t3-upstream-sync-20261229-ff429606325.md), Scient PR #1717.
 Literal merges `b3675be78571422a08f3aac974c22b88b243f4e6` and
@@ -2518,11 +2529,15 @@ on Scient's provider onboarding popup. Keep the default in the shared settings s
 Scient retains explicitly expandable Settings section navigation. Upstream's
 flat navigation remains the base; `useScientSettingsNavigation` under
 `apps/web/src/scient/settings` owns subsection definitions, expansion state,
-visibility observation, and section jumps. Preserve its single rendering slot in
-`SettingsSidebarNav`, rather than restoring those mechanics throughout the host
-component. The Settings route retains `data-settings-page-layout` as the observer's
-root. Page changes do not automatically open a submenu. Settings search,
-page routing, and shared sidebar primitives remain upstream-owned.
+visibility observation, and section jumps. It also decides which pages show: Voice only
+in the desktop app, Accounts only where the server has it, and Secrets only where Accounts
+does not hold it. `settingsNavigationIcons.tsx` there holds the icons of Scient's own pages.
+`SettingsSidebarNav` only mounts them: the icon spread, the page and search filters, the
+Accounts waiting mark and the outline slot. Preserve those mounts rather than restoring the
+mechanics throughout the host component. The Settings route retains
+`data-settings-page-layout` as the observer's root. Page changes do not automatically
+open a submenu. Settings search, page routing, and shared sidebar primitives remain
+upstream-owned.
 
 Scient retains native Codex browser/device sign-in and its existing managed-runtime
 lifecycle. Upstream `setupMode: managed` means ChatGPT subscription sharing; it
@@ -2858,17 +2873,13 @@ paragraph.
 
 ## Selection action placement
 
-T3 #50871 places the selection actions (Ask in chat, Ask in side chat, Read from here)
-above the selection at the source's left edge. Scient places them below the selection,
-starting where the mouse let go, and above only when there is no room below. The
-actions then open next to the hand that made the selection, and in the Markdown editor
-they stay clear of the formatting bar, which sits above the selection. Within a bar's
-height of the window's top or bottom edge, both bars take the same side and can overlap;
-this is accepted to keep one shared rule. A keyboard selection keeps T3's left edge.
-`observeSelectionActions` reports the release point to `onSelection`;
-`resolveSelectionToolbarPosition` prefers below. The chat, file, Office,
-LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
-the PDF reader through `PdfQuoteLayer`.
+Word and PDF use T3's placement below the selection or above it when space
+is tight. The release point sets the horizontal position after a drag.
+
+For a selection without a release point, `resolveSelectionToolbarPosition` keeps
+the source's left edge and prefers below. This keeps the actions clear of the
+Markdown formatting bar above the selection. Near a viewport edge both bars can
+still land on the same side.
 
 Rendered Markdown gives each selection bar a persistent container under the window's
 popup root. Keep the optional `container` on `SelectionCitationToolbar` when syncing T3.

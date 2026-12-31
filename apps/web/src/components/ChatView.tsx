@@ -1,3 +1,9 @@
+// SCIENT-FORK: measure actual visible assistant rows and connection availability.
+import {
+  leaveThread,
+  observeResponse,
+  useConnectionTiming,
+} from "../scient/analytics/responsiveness";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -834,6 +840,7 @@ function ChatViewContent(props: ChatViewProps) {
   useLayoutEffect(() => {
     currentRouteThreadKeyRef.current = routeThreadKey;
     return () => {
+      leaveThread(routeThreadKey);
       currentRouteThreadKeyRef.current = null;
     };
   }, [routeThreadKey]);
@@ -1114,13 +1121,7 @@ function ChatViewContent(props: ChatViewProps) {
       ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
       : null;
   });
-  // SCIENT-FORK:START — an unpicked draft follows a changed default; a typed draft holds compaction.
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
-  const composerHasDraftContent = useComposerDraftStore((store) => {
-    const draft = store.getComposerDraft(composerDraftTarget);
-    return draft ? composerDraftHasUserContent(draft) : false;
-  });
-  // SCIENT-FORK:END
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -1890,6 +1891,7 @@ function ChatViewContent(props: ChatViewProps) {
   const logicalProjectEnvironments = useLogicalProjectEnvironments(
     activeProject,
     activeProjectIsScratch && draftId !== null,
+    draftId !== null,
   );
   const addProjectTargets = useAddProjectTargets(activeProject, logicalProjectEnvironments);
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
@@ -1968,9 +1970,16 @@ function ChatViewContent(props: ChatViewProps) {
   const attachmentUploadsCapabilityKnown = attachmentEnvironmentConfig !== null;
   const supportsQuestionAttachments = attachmentEnvironmentConfig !== null;
   const supportsAttachmentUploads = attachmentEnvironmentConfig !== null;
+  // SCIENT-FORK: reuse the existing prepared connection observation.
+  const activeConnection = Option.getOrNull(usePreparedConnection(environmentId));
+  useConnectionTiming(
+    environmentId,
+    activeConnection !== null &&
+      environmentById.get(environmentId)?.connection.phase === "connected",
+  );
   const { maxFileAttachmentBytes, indirectRoute } = environmentFileUploadLimit(
     attachmentEnvironmentConfig,
-    Option.getOrNull(usePreparedConnection(environmentId)),
+    activeConnection,
   );
   const hasSecuredKeys = useComposerDraftStore(
     (store) =>
@@ -2408,6 +2417,12 @@ function ChatViewContent(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  // SCIENT-FORK:START — correlate locally using message and run identities, never wire them.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attach a viewport observer to the first assistant row after the server commits the turn
+  useEffect(() => {
+    if (serverProjection) observeResponse(environmentId, serverProjection.runs, timelineMessages);
+  }, [environmentId, serverProjection, timelineMessages]);
+  // SCIENT-FORK:END
   // SCIENT-FORK:START — a fork opened from the fork dialog shows once, in place.
   const forkLanding = useForkLanding(routeThreadKey);
   // SCIENT-FORK:END
@@ -3942,8 +3957,9 @@ function ChatViewContent(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
-  const compactDisabled =
-    compactThreadUnavailable || composerHasDraftContent || isWorking || missingWorkspace !== null;
+  // Draft content only gates the imperative Compact action. Reading it there keeps
+  // the first keystroke and clearing a prompt from re-rendering the conversation.
+  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -4624,7 +4640,13 @@ function ChatViewContent(props: ChatViewProps) {
     forkTarget || frozenReplyForkable || scientRunningTurnForkable ? forkLatest : undefined;
   // SCIENT-FORK:END
   const onCompactContext = () => {
-    if (compactDisabled) return;
+    if (
+      compactDisabled ||
+      composerDraftHasUserContent(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      )
+    )
+      return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
 
@@ -5410,6 +5432,13 @@ function ChatViewContent(props: ChatViewProps) {
               threadErrorCode={
                 threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
               }
+              // SCIENT-FORK: feedback uses this desktop's analytics installation only.
+              failedRunId={
+                threadErrorIsServerRuntimeError &&
+                activeThread.environmentId === primaryEnvironment?.environmentId
+                  ? (serverRuntime?.lastErrorRunId ?? null)
+                  : null
+              }
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
@@ -5741,6 +5770,7 @@ function ChatViewContent(props: ChatViewProps) {
                             {!composerMounted ? null : (
                               <ChatComposer
                                 key={composerTargetKey(baseComposerDraftTarget)}
+                                embedded={embedded}
                                 onPromptEdit={prepareWorktreeOnEdit}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}

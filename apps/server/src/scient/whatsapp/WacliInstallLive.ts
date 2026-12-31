@@ -344,7 +344,7 @@ const make = Effect.gen(function* () {
         new WacliInstallError({ reason: "unsupported-platform", message: lookup.message }),
       );
 
-  return WacliInstall.of({ supported: lookup.supported, executable });
+  return WacliInstall.of({ supported: lookup.supported, version: manifest.version, executable });
 });
 
 export const layer = Layer.effect(WacliInstall, make).pipe(

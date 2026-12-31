@@ -52,3 +52,6 @@ export const READ_SESSIONS = "scient:accounts:read-sessions";
 export const CHROME_SIGN_IN_BROWSER = "scient:accounts:chrome-sign-in-browser";
 export const CHROME_SIGN_IN = "scient:accounts:chrome-sign-in";
 export const END_CHROME_SIGN_IN = "scient:accounts:end-chrome-sign-in";
+export const DETAIL_FOCUS = "scient:accounts:detail-focus";
+export const INSERT_DETAIL = "scient:accounts:insert-detail";
+export const DETAIL_RESULT = "scient:accounts:detail-result";
