@@ -240,30 +240,32 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
-  // A token sent later than the address check can reach another machine.
-  it.effect("a socket carries no token while the device id still loads from storage", () => {
-    const box = Story.Host.define("env-ticket-only", {
-      label: "Ticket Only",
+  // SCIENT-FORK:START — Scient never waits on an analytics identity after checking the address.
+  it.effect("opens a paired header socket without reading the analytics device id", () => {
+    const box = Story.Host.define("env-header", {
+      label: "Paired Box",
       httpBaseUrl: "http://192.168.1.63:3773",
       dpopEnabled: true,
     });
     return Story.make({
-      name: "header-upgrade-not-offered",
+      name: "header-upgrade-without-analytics",
       connection: { directWebSocketHeaders: "dpop" },
       hosts: [box],
     })(
       Story.Client.pair(box),
-      Connection.stepUntil(box, { step: "50 millis", maxSteps: 20, connected: true }),
-      Connection.expectState(box, { phase: "connected" }),
-      Story.do("the only socket used a ticket", (state) => {
-        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([undefined]);
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("the only socket used headers", (state) => {
+        expect(state.host(box).sockets.map((socket) => socket.headers)).toEqual([
+          expect.any(Object),
+        ]);
       }),
     ).pipe(
       Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-        id: Effect.delay(Effect.succeedNone, "200 millis"),
+        id: Effect.die("Unexpected analytics device read"),
       }),
     );
   });
+  // SCIENT-FORK:END
 
   it.effect("a socket that is not open yet keeps its token when the network changes", () => {
     const box = Story.Host.define("env-moved-network", {

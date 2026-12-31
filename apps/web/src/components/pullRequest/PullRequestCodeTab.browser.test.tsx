@@ -475,7 +475,8 @@ it("keeps an inline draft across whitespace toggles and background refreshes", a
     />
   );
   const container = document.createElement("div");
-  container.className = "flex flex-col h-[700px] w-[900px]";
+  // SCIENT-FORK: keep the review toolbar wide even without test-only Tailwind classes.
+  container.style.cssText = "display: flex; flex-direction: column; height: 700px; width: 900px;";
   await using screen = await render(reviewTab(0), { container });
   const header = screen.getByText("early-0.ts", { exact: true }).first();
   await expect.element(header).toBeVisible();
