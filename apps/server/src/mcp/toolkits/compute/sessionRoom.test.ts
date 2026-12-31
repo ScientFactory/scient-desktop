@@ -1,5 +1,6 @@
 import { ComputeOperationError } from "@scientfactory/compute";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -60,6 +61,24 @@ it.effect("gives up when the wait is over, counting the time each check takes", 
     yield* TestClock.adjust("3200 millis");
     expect((yield* Fiber.join(run)).reason).toBe("capacity-reached");
     expect(asked).toEqual([3_000, 1_800, 600, 0]);
+  }),
+);
+
+// regression: a clock set back during the wait gave the time back to it.
+it.effect("ends on time when the computer's clock is set back", () =>
+  Effect.gen(function* () {
+    const { asked, start } = host(always(working));
+    const clock = yield* Clock.Clock;
+    let wall = 0;
+    const setBack = Effect.sync(() => (wall -= 300_000));
+    const run = yield* startWhenRoom(start, callWait(3)).pipe(
+      Effect.provideService(Clock.Clock, { ...clock, currentTimeMillis: setBack }),
+      Effect.flip,
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust("3 seconds");
+    expect((yield* Fiber.join(run)).reason).toBe("capacity-reached");
+    expect(asked).toEqual([3_000, 2_000, 1_000, 0]);
   }),
 );
 

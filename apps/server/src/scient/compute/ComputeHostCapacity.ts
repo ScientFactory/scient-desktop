@@ -126,8 +126,8 @@ export const layer = Layer.effect(
     ) {
       const held = yield* countHeld;
       // The extra slot, which only another clean run can hold, is at work beside the limit.
-      const working =
-        Math.max(0, limit - held.idle - held.kept) + (oneRun && oneRunLease !== null ? 1 : 0);
+      const extra = oneRun && oneRunLease !== null ? 1 : 0;
+      const working = Math.max(0, limit - held.idle - held.kept) + extra;
       const onlyKept = working === 0 && held.idle === 0;
       const advice =
         roomInMs !== null
@@ -140,7 +140,7 @@ export const layer = Layer.effect(
         new ComputeOperationError({
           operation: "start",
           reason: "capacity-reached",
-          message: `This host has ${limit} active or starting compute sessions, tests, or batch runs${by}. ${advice}`,
+          message: `This host has ${limit + extra} active or starting compute sessions, tests, or batch runs${by}. ${advice}`,
         }),
         { capacity: { limit, working, ...held, roomInMs } },
       );

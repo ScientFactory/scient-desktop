@@ -56,7 +56,9 @@ describe("compute host capacity", () => {
       const script = { requester: "agent", oneRun: true } as const;
       const running = yield* capacity.acquire(script);
       const second = yield* capacity.acquire(script).pipe(Effect.asVoid, Effect.flip);
-      expect(second.message).toContain("(1 at work, 1 open Console or notebook). Stop unused work");
+      expect(second.message).toBe(
+        "This host has 2 active or starting compute sessions, tests, or batch runs (1 at work, 1 open Console or notebook). Stop unused work and try again.",
+      );
       expect([roomMayCome(second, 1_000), roomMayCome(second, 0)]).toEqual([true, false]);
       expect(roomMayCome(agent, 1_000)).toBe(false);
       yield* running;
