@@ -58,30 +58,34 @@ function check(text: SourceText, source: string, rng: ReturnType<typeof random>)
 }
 
 describe("SourceText", () => {
-  it("answers line, line-ending and normalized-offset questions like the flat string", () => {
-    for (let seed = 1; seed <= 60; seed += 1) {
-      const rng = random(seed);
-      let source = generated(rng, 20 + rng.int(200));
-      let text = SourceText.from(source);
-      check(text, source, rng);
-      for (let edit = 0; edit < 25; edit += 1) {
-        const start = rng.int(source.length + 1);
-        const end = Math.min(source.length, start + rng.int(400));
-        let patches;
-        try {
-          patches = exactSourcePatches(source, [
-            { start, end, replacement: generated(rng, rng.int(4)) },
-          ]);
-        } catch {
-          continue;
-        }
-        source = applyExactSourcePatches(source, patches);
-        // Half the versions never see the flat text, so pieces are the only truth.
-        text = text.apply(patches, rng.next() < 0.5 ? source : undefined);
+  // Batches, so that a busy CI runner stays well inside one test's time limit.
+  it.each([1, 11, 21, 31, 41, 51])(
+    "answers line, line-ending and normalized-offset questions like the flat string, from seed %i",
+    (first) => {
+      for (let seed = first; seed < first + 10; seed += 1) {
+        const rng = random(seed);
+        let source = generated(rng, 20 + rng.int(200));
+        let text = SourceText.from(source);
         check(text, source, rng);
+        for (let edit = 0; edit < 25; edit += 1) {
+          const start = rng.int(source.length + 1);
+          const end = Math.min(source.length, start + rng.int(400));
+          let patches;
+          try {
+            patches = exactSourcePatches(source, [
+              { start, end, replacement: generated(rng, rng.int(4)) },
+            ]);
+          } catch {
+            continue;
+          }
+          source = applyExactSourcePatches(source, patches);
+          // Half the versions never see the flat text, so pieces are the only truth.
+          text = text.apply(patches, rng.next() < 0.5 ? source : undefined);
+          check(text, source, rng);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("knows each line's own ending and which ending a typed break takes", () => {
     const text = SourceText.from("one\r\ntwo\nthree\rfour");
