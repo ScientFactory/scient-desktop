@@ -7,6 +7,7 @@ import {
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
 import type { ScientVoiceComposerControlProps } from "./ScientVoiceComposerControl";
+import { useVoiceRecording } from "./voiceRecording";
 
 export function RawAudioControl(props: {
   environmentId: EnvironmentId;
@@ -19,13 +20,15 @@ export function RawAudioControl(props: {
   persistentDraft?: Parameters<typeof useEnvironmentSpeechInput>[0]["persistentDraft"];
   attachAudio: NonNullable<Parameters<typeof useEnvironmentSpeechInput>[0]["attachAudio"]>;
 }) {
+  // A dictation in another thread holds the microphone.
+  const disabled = useVoiceRecording() !== null || props.disabled;
   const audio = useEnvironmentSpeechInput({
     // This control draws the microphone level while recording.
     readsLevel: true,
     environmentId: props.environmentId,
     projectId: props.projectId,
     ownerKey: props.ownerKey,
-    disabled: props.disabled,
+    disabled,
     presented: props.presented,
     acceptsAudio: true,
     attachAudio: props.attachAudio,
@@ -39,7 +42,7 @@ export function RawAudioControl(props: {
     ...props.shortcut,
     enabled: audio.rawAudio,
     speech: audio,
-    disabled: props.disabled || !audio.rawAudio,
+    disabled: disabled || !audio.rawAudio,
   });
   const { onBusyChange } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submission must wait for the recording to reach its draft
@@ -69,7 +72,7 @@ export function RawAudioControl(props: {
         rawAudio
         state={audio.state}
         shortcutLabel={shortcutLabel}
-        disabled={props.disabled || !audio.available}
+        disabled={disabled || !audio.available}
         onStart={start}
       />
     </>

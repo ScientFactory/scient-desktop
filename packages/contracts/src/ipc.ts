@@ -1540,7 +1540,13 @@ export const DesktopPreviewAnnotationVoiceStateSchema = Schema.Struct({
   shortcutLabel: Schema.NullOr(Schema.String),
   freezesEditor: Schema.Boolean,
   blocksSubmission: Schema.Boolean,
-  draft: Schema.NullOr(Schema.Struct({ text: Schema.String, cursor: Schema.Int })),
+  // SCIENT-FORK: the editable guest applies a transcript to its current text at delivery.
+  draft: Schema.NullOr(
+    Schema.Union([
+      Schema.Struct({ text: Schema.String, cursor: Schema.Int }),
+      Schema.Struct({ append: Schema.String }),
+    ]),
+  ),
 });
 export type DesktopPreviewAnnotationVoiceState =
   typeof DesktopPreviewAnnotationVoiceStateSchema.Type;

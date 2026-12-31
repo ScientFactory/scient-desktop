@@ -1,4 +1,5 @@
 import { RecordingCapture } from "../scient/recordings/RecordingCapture";
+import { VoiceRecordingIndicator } from "../scient/voice/VoiceRecordingIndicator"; // SCIENT-FORK
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -26,6 +27,8 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <RecordingCapture />
+      {/* SCIENT-FORK: an open modal makes the page inert, so it shows its own. */}
+      <VoiceRecordingIndicator hidden={modalOpen} />
     </>
   );
 }

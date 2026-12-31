@@ -523,6 +523,31 @@ function activeRecording() {
   return null;
 }
 
+// SCIENT-FORK:START — dictation waits while an audio recording holds the microphone.
+function subscribeSessions(listener: () => void): () => void {
+  let unsubscribe: (() => void)[] = [];
+  const attach = () => {
+    for (const release of unsubscribe) release();
+    unsubscribe = [...sessions.keys()].map((session) => session.subscribe(listener));
+  };
+  attach();
+  const releaseRegistry = subscribeRegistry(() => {
+    attach();
+    listener();
+  });
+  return () => {
+    releaseRegistry();
+    for (const release of unsubscribe) release();
+  };
+}
+
+export function useRawRecordingActive(): boolean {
+  return useSyncExternalStore(subscribeSessions, () =>
+    [...sessions.keys()].some((session) => voiceInputBlocksSubmission(session.state)),
+  );
+}
+// SCIENT-FORK:END
+
 export function cancelRawRecordingMatching(matches: (ownerKey: string) => boolean): void {
   const recording = activeRecording();
   if (recording?.ownerKey && matches(recording.ownerKey)) recording.cancel();

@@ -786,6 +786,24 @@ function startAnnotation(
       ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
     ],
   ];
+  // SCIENT-FORK:START
+  const crossIcon: Parameters<typeof createSvg>[1] = [
+    "svg",
+    { viewBox: "0 0 24 24", width: "16", height: "16", "aria-hidden": "true" },
+    [
+      [
+        "path",
+        {
+          d: "m18 6-12 12M6 6l12 12",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": "2",
+          "stroke-linecap": "round",
+        },
+      ],
+    ],
+  ];
+  // SCIENT-FORK:END
   const voiceButton = createButton("", "Start voice input");
   voiceButton.replaceChildren(createSvg(document, micIcon));
   voiceButton.classList.remove("px-2");
@@ -797,6 +815,15 @@ function startAnnotation(
   voiceSkip.className += " h-8 shrink-0 px-2.5";
   voiceSkip.hidden = true;
   composerRow.insertBefore(voiceSkip, voiceButton);
+  // SCIENT-FORK:START — dictation can be dropped here without closing the annotation.
+  const voiceDiscard = createButton("", "Cancel dictation");
+  voiceDiscard.replaceChildren(createSvg(document, crossIcon));
+  voiceDiscard.classList.remove("px-2");
+  voiceDiscard.className += " w-7 shrink-0 p-0 text-muted-foreground";
+  voiceDiscard.hidden = true;
+  voiceDiscard.setAttribute("aria-label", voiceDiscard.title);
+  composerRow.insertBefore(voiceDiscard, voiceSkip);
+  // SCIENT-FORK:END
   // Only an error has a row of its own: what went wrong and a way to dismiss it.
   const voiceRow = document.createElement("div");
   voiceRow.className = "flex min-w-0 items-center justify-end gap-1 px-2 pb-2";
@@ -899,7 +926,8 @@ function startAnnotation(
     voice.shortcuts.some((shortcut) =>
       matchesKeybindingShortcut(event, shortcut, navigator.platform),
     );
-  for (const button of [voiceButton, voiceCancel, voiceSkip]) {
+  // SCIENT-FORK — voiceDiscard
+  for (const button of [voiceButton, voiceCancel, voiceSkip, voiceDiscard]) {
     button.addEventListener("pointerdown", (event) => event.preventDefault());
   }
   // Page scripts cannot reach the closed shadow root, and a synthetic click never counts.
@@ -917,6 +945,22 @@ function startAnnotation(
     pendingVoiceSubmission = null;
     sendVoice("cancel");
   });
+  // SCIENT-FORK:START
+  voiceDiscard.addEventListener("click", (event) => {
+    if (!event.isTrusted) return;
+    pendingVoiceSubmission = null;
+    sendVoice("cancel");
+  });
+  /** The levels fill an empty comment, and sit beside the buttons once it has text. */
+  const placeLevels = (inComment: boolean): void => {
+    if (inComment === (levelCanvas.parentElement === commentField)) return;
+    levelCanvas.className = inComment
+      ? "pointer-events-none absolute inset-x-0 top-0 h-8 w-full text-muted-foreground"
+      : "pointer-events-none h-5 w-8 min-w-8 flex-1 text-muted-foreground";
+    if (inComment) commentField.append(levelCanvas);
+    else composerRow.insertBefore(levelCanvas, voiceDiscard);
+  };
+  // SCIENT-FORK:END
   voiceSkip.addEventListener("click", (event) => {
     if (event.isTrusted) sendVoice("skip");
   });
@@ -935,8 +979,17 @@ function startAnnotation(
     comment.readOnly = state.freezesEditor;
     if (state.draft) {
       voiceSubmissionReady = pendingVoiceSubmission !== null;
-      comment.value = state.draft.text;
-      comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
+      // SCIENT-FORK:START — a renderer snapshot can predate the latest keystrokes.
+      if ("append" in state.draft) {
+        const words = state.draft.append.trim();
+        if (words)
+          comment.value += (comment.value && !/\s$/u.test(comment.value) ? " " : "") + words;
+        comment.setSelectionRange(comment.value.length, comment.value.length);
+      } else {
+        comment.value = state.draft.text;
+        comment.setSelectionRange(state.draft.cursor, state.draft.cursor);
+      }
+      // SCIENT-FORK:END
       resizeComment();
     }
     const recording = state.phase === "recording";
@@ -946,6 +999,9 @@ function startAnnotation(
       // Enter and Cmd/Ctrl+Enter submit only from the comment, whichever control started dictation.
       comment.focus({ preventScroll: true });
     }
+    // SCIENT-FORK:START — typing goes on while dictating, so what is typed must show.
+    if (!state.freezesEditor) voiceDraftHadText = comment.value.trim().length > 0;
+    // SCIENT-FORK:END
     // The bars cover an empty draft from the start of recording until the transcript lands.
     const covers =
       !voiceDraftHadText &&
@@ -959,7 +1015,10 @@ function startAnnotation(
         ? annotationLabel("Stop voice input")
         : active
           ? (state.status ?? "Voice input is busy")
-          : annotationLabel("Start voice input");
+          : annotationLabel(
+              // SCIENT-FORK
+              state.errorAction === "retry" ? "Retry voice input" : "Start voice input",
+            );
     voiceButton.title =
       (!active || recording) && !voiceSettings && state.shortcutLabel
         ? `${label} (${state.shortcutLabel})`
@@ -1008,18 +1067,25 @@ function startAnnotation(
         ),
       );
     voiceSkip.hidden = state.phase !== "post-processing";
+    voiceDiscard.hidden = !active; // SCIENT-FORK
     voiceRow.hidden = state.phase !== "error";
     voiceStatusText.textContent = state.phase === "error" ? state.status : "";
     voiceProgress.textContent = active && !recording ? (state.status ?? "") : "";
     const wasCovered = !levelCanvas.hidden;
-    levelCanvas.hidden = !covers;
+    // SCIENT-FORK:START
+    const besideText = !state.freezesEditor && recording && !covers;
+    placeLevels(!besideText);
+    levelCanvas.hidden = !covers && !besideText;
+    // SCIENT-FORK:END
     comment.style.color = covers ? "transparent" : "";
     comment.style.caretColor = covers ? "transparent" : "";
     comment.placeholder = covers ? "" : annotationLabel("Describe the change…");
-    if (covers && !wasCovered) levelHistory.fill(0);
+    if (!levelCanvas.hidden && !wasCovered) levelHistory.fill(0); // SCIENT-FORK
     // After Stop the bars hold their last shape, dimmed, until the transcript takes their place.
     levelCanvas.style.opacity = recording ? "1" : "0.5";
-    if (covers && (recording || !wasCovered)) drawLevel(recording ? state.level : null);
+    // SCIENT-FORK — also beside text
+    if (!levelCanvas.hidden && (recording || !wasCovered))
+      drawLevel(recording ? state.level : null);
     if (phaseChanged) queueEditorLayout();
     if (phaseChanged || submissionChanged || state.draft) updateStatus();
     if (pendingVoiceSubmission !== null) {
@@ -2119,6 +2185,12 @@ function startAnnotation(
       shadowRoot.activeElement === comment ? resolveAnnotationSubmission(event, sendEnabled) : null;
     if (!submission) return;
     event.preventDefault();
+    // SCIENT-FORK:START — Enter puts dictated words in the comment; only the buttons submit them.
+    if (voiceBusy) {
+      if (!event.repeat && voicePhase === "recording") sendVoice("stop");
+      return;
+    }
+    // SCIENT-FORK:END
     if (!event.repeat) submitAnnotation(submission);
   };
 

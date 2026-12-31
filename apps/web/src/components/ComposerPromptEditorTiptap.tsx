@@ -201,6 +201,7 @@ import type { ComposerDraftContextRecords } from "./composerContextPresentation"
 // SCIENT-FORK:START — content direction.
 import { useContentDirection } from "~/scient/bidi/ContentDirectionScope";
 // SCIENT-FORK:END
+import { DictationPreviewExtension, showDictationPreview } from "~/scient/voice/dictationPreview"; // SCIENT-FORK: live dictation.
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -248,6 +249,8 @@ export interface ComposerPromptEditorProps {
   placeholderSuffix?: ReactNode;
   /** Set while the placeholder is an offer the user can take, and different for each offer. */
   offerId?: string | null;
+  // SCIENT-FORK: what a dictation sounds like so far, shown after the draft and never part of it.
+  dictationPreview?: string;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1230,6 +1233,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    DictationPreviewExtension, // SCIENT-FORK
     ComposerImeSelectAll,
     ...(richText
       ? [
@@ -1342,6 +1346,7 @@ function ComposerPromptEditorTiptapInner(
     placeholderClassName,
     placeholderSuffix,
     offerId = null,
+    dictationPreview = "", // SCIENT-FORK
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -2239,6 +2244,11 @@ function ComposerPromptEditorTiptapInner(
         .setMeta("addToHistory", false),
     );
   }, [contentDirection, editor]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws the live dictation text in the imperative ProseMirror view
+  useLayoutEffect(
+    () => (editor ? showDictationPreview(editor, dictationPreview) : undefined),
+    [dictationPreview, editor],
+  );
   // SCIENT-FORK:END
 
   // Push attributes before layout measurements; Tiptap updates them later in a passive effect.
@@ -2823,7 +2833,10 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {(isEmpty || keepsOfferSpace) && contextRecords.size === 0 && placeholder ? (
+            {(isEmpty || keepsOfferSpace) &&
+            contextRecords.size === 0 &&
+            placeholder &&
+            !dictationPreview ? ( // SCIENT-FORK: live dictation takes the ghost text's place.
               <div
                 // SCIENT-FORK: the ghost text's direction follows its parsed blocks, like a prompt.
                 dir={placeholderDirection}

@@ -2507,8 +2507,10 @@ mounts through upstream reconciliation;
 `scient-onboarding-seams.json` is the machine-readable inventory. See
 [Scient getting started](docs/internals/scient-onboarding.md).
 
-Scient owns the composer and citation dictation controls and the Transcription
-settings surface. These use T3's environment speech service and native worker.
+Scient owns desktop dictation in the composer, comment and annotation fields and the Transcription
+settings surface. `useTextFieldSpeech` and `PreviewAnnotationSpeech` keep T3's dictation for web
+and select Scient's on desktop. The default `composer.dictation` chord is `mod+shift+space`, since
+`mod+shift+d` is Scient's Duplicate tab. These use T3's environment speech service and native worker.
 Electron owns microphone permission and old model file cleanup. ChatGPT
 dictation uses the Scient adapter in the Codex driver. Preserve these mounts
 during upstream reconciliation. See [Transcription](docs/internals/transcription.md).
