@@ -216,6 +216,12 @@ const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClien
 });
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
+  // SCIENT-FORK:START — macOS listens for activation before the relaunch mode is known.
+  on: (event) => {
+    assert.equal(event, "did-become-active");
+    return Effect.void;
+  },
+  // SCIENT-FORK:END
   quit: Effect.void,
   preferredSystemLanguages: Effect.succeed(["en-US"]),
 });
