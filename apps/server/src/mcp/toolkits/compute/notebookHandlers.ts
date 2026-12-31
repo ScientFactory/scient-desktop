@@ -57,6 +57,7 @@ import {
   stringifyJsonLossless,
   type AgentOutputRecord,
 } from "./agentOutputText.ts";
+import { adviseFreshRun } from "./pythonSetup.ts";
 import type { ComputeToolImage, ComputeToolNotebookCell } from "./tools.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
@@ -450,7 +451,13 @@ export const readScientNotebook = Effect.fn("ScientComputeToolkit.notebookRead")
         ...(input.freshRunId === undefined ? {} : { runId: input.freshRunId }),
       })
       .pipe(Effect.mapError(computeFailed));
-    return { ...describeNotebook(yield* requireNotebook(scope, input.path)), freshRun };
+    return {
+      ...describeNotebook(yield* requireNotebook(scope, input.path)),
+      freshRun:
+        freshRun?.outcome === undefined
+          ? freshRun
+          : { ...freshRun, outcome: adviseFreshRun(freshRun.outcome) },
+    };
   }
   if (input.includeAlternatives || input.savedRevision !== undefined) {
     const notebook = yield* requireNotebook(scope, input.path);
@@ -758,12 +765,18 @@ export const runScientNotebook = Effect.fn("ScientComputeToolkit.notebookRun")(f
       .pipe(Effect.mapError(computeFailed));
     yield* atComputeStep("output");
     yield* noteFreshRun(outcome);
+    // A run can end while its status is read, after the wait for it is over.
+    const ended = outcome ?? current?.outcome;
+    const answered = ended === undefined ? undefined : adviseFreshRun(ended);
     return {
       ...describeNotebook(yield* requireNotebook(scope, input.path)),
-      freshRun: current ?? { ...freshRun, ...(outcome === undefined ? {} : { outcome }) },
-      ...(outcome === undefined || outcome._tag === "completed" || input.sweep !== undefined
+      freshRun: {
+        ...(current ?? freshRun),
+        ...(answered === undefined ? {} : { outcome: answered }),
+      },
+      ...(answered === undefined || answered._tag === "completed" || input.sweep !== undefined
         ? {}
-        : { publication: outcome }),
+        : { publication: answered }),
     };
   }
   const view = yield* requireNotebook(scope, input.path);
