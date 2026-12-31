@@ -81,13 +81,16 @@ export function createVoiceRecorder(options: VoiceRecorderOptions = {}): VoiceRe
 
   const flushWorklet = (worklet: AudioWorkletNode): Promise<void> => {
     const requestId = (flushSequence += 1);
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const finish = () => {
         clearTimeout(timeout);
         flushResolvers.delete(requestId);
         resolve();
       };
-      const timeout = setTimeout(finish, WORKLET_FLUSH_TIMEOUT_MS);
+      const timeout = setTimeout(() => {
+        flushResolvers.delete(requestId);
+        reject(new Error("Audio worklet did not acknowledge flush"));
+      }, WORKLET_FLUSH_TIMEOUT_MS);
       flushResolvers.set(requestId, finish);
       const command: VoiceWorkletFlushCommand = { type: "flush", requestId };
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePort, not Window.postMessage.

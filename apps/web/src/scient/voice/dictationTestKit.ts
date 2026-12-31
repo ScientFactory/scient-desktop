@@ -42,7 +42,7 @@ export const useDictationSetup = () => ({
 });
 
 // oxlint-disable-next-line t3code/no-hookless-use-function -- stands in for the hook of this name.
-export const useDictationReady = () => true;
+export const useDictationReady = () => testDictation.signedIn;
 
 let skipped = 0;
 const now = performance.now.bind(performance);

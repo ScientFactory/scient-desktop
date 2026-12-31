@@ -97,6 +97,7 @@ export interface VoiceJobInput {
   readonly messages: MessageResolver;
   /** Called at most once, after the job has left the store. */
   readonly deliver: (text: string, send: boolean) => void;
+  readonly onQueueSend?: () => void;
   /** Called at most once, after the job has left the store. */
   readonly fail: (message: string, kind: VoiceErrorKind) => void;
 }
@@ -618,6 +619,7 @@ export function setVoiceJobSend(id: string, send: boolean): void {
   const job = jobsById.get(id);
   if (!job?.active || !job.input.canQueueSend || job.input.ownerKey !== job.recordingOwnerKey)
     return;
+  if (send && !job.send) job.input.onQueueSend?.();
   job.send = send;
   if (job.input.measure) job.input.measure.fields.autoSend = send;
   publishJobs();

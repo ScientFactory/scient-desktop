@@ -37,7 +37,6 @@ export function ScientVoiceCommentControl({
   const ready = useDictationReady(
     useDictationSetup({ environmentId, projectId, activeProviderInstanceId }),
   );
-  if (!ready) return null;
   return (
     <ScientVoiceComposerControl
       ariaLabel={gt`Dictate citation comment`}
@@ -49,7 +48,7 @@ export function ScientVoiceCommentControl({
       {...(onBusyChange ? { onBusyChange } : {})}
       onTranscript={onTranscript}
       presentation="compact"
-      readyModelOnly
+      modelReady={ready}
       levels={levels ?? true}
       {...(finishRef ? { finishRef } : {})}
     />

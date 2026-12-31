@@ -84,7 +84,8 @@ export interface ScientVoiceComposerControlProps {
     readonly targetRef?: React.RefObject<HTMLElement | null>;
   };
   readonly presentation?: "composer" | "compact";
-  readonly readyModelOnly?: boolean;
+  /** Citation fields require a ready model to start, but keep their recording on sign-out. */
+  readonly modelReady?: boolean;
   /** The microphone belongs to another recording that dictation does not own. */
   readonly microphoneTaken?: boolean;
   /** False while this control's thread is mounted but off screen. */
@@ -439,7 +440,7 @@ export function ScientVoiceComposerControl({
   shortcut,
   activeProviderInstanceId,
   presentation = "composer",
-  readyModelOnly = false,
+  modelReady,
   microphoneTaken = false,
   presented = true,
   levels = true,
@@ -485,12 +486,13 @@ export function ScientVoiceComposerControl({
 
   // A surface that offers dictation only when it is ready hides it while its engine is not.
   const readyModelBecameUnavailable =
-    readyModelOnly &&
-    (engine === "local" || engine === "auto") &&
-    (controller.phase === "setup-prompt" ||
-      (controller.modelSnapshot !== null &&
-        !hasReadySelectedVoiceModel(controller.modelSnapshot)) ||
-      (controller.modelSnapshot === null && controller.errorMessage !== null));
+    modelReady === false ||
+    (modelReady === true &&
+      (engine === "local" || engine === "auto") &&
+      (controller.phase === "setup-prompt" ||
+        (controller.modelSnapshot !== null &&
+          !hasReadySelectedVoiceModel(controller.modelSnapshot)) ||
+        (controller.modelSnapshot === null && controller.errorMessage !== null)));
   const shortcutLabel = useDictationShortcut({
     enabled: shortcut !== undefined,
     keybindings: shortcut?.keybindings ?? [],
@@ -510,7 +512,8 @@ export function ScientVoiceComposerControl({
       bindRecording: () => controller.startedRecording,
     },
   });
-  const hidden = !busy && (!setup.available || engine === "off" || readyModelBecameUnavailable);
+  const unavailable = !setup.available || engine === "off" || readyModelBecameUnavailable;
+  const hidden = !busy && !controller.retry && !controller.errorMessage && unavailable;
   useScientAnalyticsView(
     hidden
       ? null
@@ -531,7 +534,7 @@ export function ScientVoiceComposerControl({
     <VoiceControlView
       rootRef={rootRef}
       controller={controller}
-      disabled={disabled}
+      disabled={disabled || (!busy && unavailable)}
       busyElsewhere={busyElsewhere}
       shortcutLabel={shortcutLabel}
       presentation={presentation}
@@ -692,7 +695,10 @@ export function VoiceControlView({
               aria-label={gt`Transcribe and send`}
               aria-pressed={controller.sendWhenReady}
               title={controller.sendWhenReady ? gt`Undo` : gt`Transcribe and send`}
-              onClick={() => controller.setSendWhenReady(!controller.sendWhenReady)}
+              onClick={(event) => {
+                // A second click on Send can land on the newly appeared Undo.
+                if (event.detail <= 1) controller.setSendWhenReady(!controller.sendWhenReady);
+              }}
               size="icon-sm"
               variant="round-primary"
             >

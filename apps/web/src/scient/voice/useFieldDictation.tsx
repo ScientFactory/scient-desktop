@@ -71,7 +71,13 @@ export function useFieldDictation(input: Parameters<typeof useTextFieldSpeech>[0
     },
   });
   return {
-    dictation: { controller, shortcutLabel, busyElsewhere, shown: available || busy },
+    dictation: {
+      controller,
+      shortcutLabel,
+      busyElsewhere,
+      available,
+      shown: available || busy || !!controller.retry || !!controller.errorMessage,
+    },
     state: { phase: FIELD_DICTATION_PHASES[phase] },
     /** The words so far decide whether the levels fit inside the field. */
     draftHadText: input.text.length > 0,
@@ -115,7 +121,7 @@ export function FieldDictationControls({
   return (
     <VoiceControlView
       controller={dictation.controller}
-      disabled={disabled}
+      disabled={disabled || (!busy && !dictation.available)}
       busyElsewhere={dictation.busyElsewhere}
       shortcutLabel={dictation.shortcutLabel}
       presentation="compact"

@@ -15,6 +15,8 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { loadAppCode, openApp } from "../../../test/openApp";
+import { invalidatePendingSubmit } from "~/components/chat/preparingComposerImages";
+import { readVoiceRecording } from "./voiceRecording";
 import { passDoubleClick } from "./dictationTestKit";
 import type { VoiceJobTranscriber } from "./voiceProcessing";
 import type { VoiceRecorderOptions } from "./voiceRecorder";
@@ -191,9 +193,13 @@ it("dictates into the thread it started in, without ever sending by itself", asy
   const delayed = Promise.withResolvers<{ text: string }>();
   engine.transcribe.mockReturnValueOnce(delayed.promise);
   await record();
+  const target = readVoiceRecording()!.origin!.key;
   await insert.click();
+  invalidatePendingSubmit(target);
   await expect.element(send).toHaveAttribute("aria-pressed", "false");
   await send.click();
+  await expect.element(send).toHaveAttribute("aria-pressed", "true");
+  send.element().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
   await expect.element(send).toHaveAttribute("aria-pressed", "true");
   await send.click();
   await expect.element(send).toHaveAttribute("aria-pressed", "false");
@@ -216,8 +222,12 @@ it("dictates into the thread it started in, without ever sending by itself", asy
   // authorizes transcription of what we kept, and it never sends a message.
   await mic.click();
   await expect.element(insert).toBeVisible();
+  engine.off = true;
   microphone.options!.onTrackEnded!();
-  await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Retry" })).toBeDisabled();
+  engine.off = false;
+  await show("beta");
+  await show("busy");
   expect(microphone.open).toBe(0);
   expect(engine.transcribe).toHaveBeenCalledTimes(7);
   await page.getByRole("button", { name: "Retry" }).click();

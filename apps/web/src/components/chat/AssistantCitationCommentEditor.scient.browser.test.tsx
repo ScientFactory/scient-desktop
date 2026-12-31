@@ -13,6 +13,7 @@ import {
   passDoubleClick,
   resetTestDictation,
   testTranscriber,
+  testDictation,
 } from "~/scient/voice/dictationTestKit";
 import { resetVoiceRecordingForTests } from "~/scient/voice/voiceRecording";
 import { AssistantCitationCommentEditor } from "./AssistantCitationCommentEditor";
@@ -58,8 +59,17 @@ it("saves a quote's comment with the words being dictated when Save is pressed",
 it("saves nothing when the transcription fails, or Enter ends the dictation", async () => {
   await using view = await openEditor();
   testTranscriber.transcribe.mockRejectedValueOnce(new Error("The engine stopped."));
+  testDictation.signedIn = false;
+  await userEvent.fill(page.getByRole("textbox"), "Checking");
+  await expect
+    .element(page.getByRole("button", { name: "Transcribe and insert (Enter)" }))
+    .toBeVisible();
   await save.click();
-  await page.getByRole("button", { name: "Retry" }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await expect.element(retry).toBeDisabled();
+  testDictation.signedIn = true;
+  await userEvent.fill(page.getByRole("textbox"), "Check");
+  await retry.click();
   await expect.element(page.getByRole("textbox")).toHaveValue("Check dictated words");
   await page.getByRole("button", { name: "Dictate citation comment" }).click();
   await expect

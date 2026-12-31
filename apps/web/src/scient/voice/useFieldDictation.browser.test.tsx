@@ -1,6 +1,7 @@
 /* oxlint-disable t3code/no-mock-soup-in-tests -- the microphone and the engine are the only fakes. */
 import "~/index.css";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { createRef } from "react";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -10,6 +11,7 @@ vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectro
 vi.mock("./voiceRecorder", () => import("./dictationTestKit"));
 vi.mock("./useDictationSetup", () => import("./dictationTestKit"));
 
+import { PullRequestReviewForm } from "~/components/pullRequest/PullRequestReviewForm";
 import { DiffCommentAnnotation } from "~/components/diffs/DiffCommentAnnotation";
 import {
   passDoubleClick,
@@ -136,4 +138,39 @@ it("does not open a second microphone", async () => {
   await act(async () => void (await cancelVoiceRecording(other!)));
   await expect.element(mic).toBeEnabled();
   expect(testMicrophone.start).not.toHaveBeenCalled();
+});
+
+it("keeps the dictated summary without posting a superseded approval", async () => {
+  resetTestDictation();
+  const pending = vi.fn();
+  const delayed = Promise.withResolvers<{ text: string }>();
+  testTranscriber.transcribe.mockReturnValueOnce(delayed.promise);
+  await using _screen = await render(
+    <PullRequestReviewForm
+      environmentId={EnvironmentId.make("local")}
+      active
+      reference={{ projectId: ProjectId.make("project"), repository: "org/repo", number: 123 }}
+      headSha="abc"
+      completionScope={null}
+      verdicts={["approve", "request-changes"]}
+      approvalAdvisory={false}
+      requestChangesSummaryRequired={false}
+      textareaRef={createRef<HTMLTextAreaElement>()}
+      pending={false}
+      onPendingChange={pending}
+      onSubmitted={vi.fn()}
+      onRefused={vi.fn()}
+    />,
+  );
+  await record();
+  await page.getByRole("button", { name: "Submit review" }).click();
+  await vi.waitFor(() => expect(testTranscriber.transcribe).toHaveBeenCalledOnce());
+  const verdict = page.getByRole("combobox", { name: "Review verdict" });
+  await expect.element(verdict).toHaveTextContent("Approve");
+  await verdict.click();
+  await page.getByRole("option", { name: "Request changes" }).click();
+  delayed.resolve({ text: "Check the last paragraph" });
+  await expect.element(field).toHaveValue("Check the last paragraph");
+  await expect.element(verdict).toHaveTextContent("Request changes");
+  expect(pending).not.toHaveBeenCalled();
 });

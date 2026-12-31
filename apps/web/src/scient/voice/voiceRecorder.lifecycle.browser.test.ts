@@ -77,13 +77,14 @@ describe("voice recorder", () => {
       const stopping = fixture.recorder.stop();
       expect(media.stop).not.toHaveBeenCalled();
       FakeWorklet.current.samples(120);
-      if (finish === "closed port") {
-        await expect(stopping).rejects.toThrow("flush failed");
-        expect(pieces[0]?.samples.length).toBe(360);
-      } else {
-        if (finish === "acknowledged") FakeWorklet.current.flushed();
-        else await vi.advanceTimersByTimeAsync(500);
+      if (finish === "acknowledged") {
+        FakeWorklet.current.flushed();
         expect((await stopping)?.durationMs).toBe(15);
+      } else {
+        const rejected = expect(stopping).rejects.toThrow("flush failed");
+        if (finish === "timeout") await vi.advanceTimersByTimeAsync(500);
+        await rejected;
+        expect(pieces[0]?.samples.length).toBe(360);
       }
       expect(media.stop).toHaveBeenCalledOnce();
     },

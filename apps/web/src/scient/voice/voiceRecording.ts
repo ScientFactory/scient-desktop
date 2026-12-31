@@ -300,6 +300,9 @@ export function commitVoiceAudio(input: {
 }): Promise<void> {
   const { ownerKey, config, measure } = input;
   const { origin, local } = config;
+  let deliver: VoiceJobInput["deliver"] = origin
+    ? captureVoiceDraftDelivery(origin, measure)
+    : (text, send) => local?.deliver(text, send);
   const { done } = startVoiceJob({
     measure,
     ownerKey,
@@ -316,9 +319,11 @@ export function commitVoiceAudio(input: {
     language: config.language,
     recordAnalytics: config.beginAnalytics(),
     messages: config.messages,
-    deliver: origin
-      ? captureVoiceDraftDelivery(origin, measure)
-      : (text, send) => local?.deliver(text, send),
+    deliver: (text, send) => deliver(text, send),
+    onQueueSend: () => {
+      // An attachment lost before the Send click should not veto it.
+      if (origin) deliver = captureVoiceDraftDelivery(origin, measure);
+    },
     fail: origin
       ? (message, kind) =>
           reportVoiceDraftFailure(origin, message, (shown) =>
