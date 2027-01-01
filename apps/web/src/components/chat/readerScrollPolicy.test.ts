@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
-import { canApplySendAnchor, readingIdentity, resolveReadingRow } from "./readerScrollPolicy";
+import {
+  canApplySendAnchor,
+  readerAtReadingEnd,
+  readingEndGapWithinAllowance,
+  readingIdentity,
+  resolveReadingRow,
+} from "./readerScrollPolicy";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 function message(
@@ -78,5 +84,40 @@ describe("reader-owned scrolling", () => {
     expect(
       resolveReadingRow(rows, { ...position, rowId: "optimistic", messageId: "same" }, false),
     ).toEqual({ index: 0, exact: true });
+  });
+});
+
+describe("the reading end's allowance", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // An answer 1000px tall whose text has 30px lines: its last three, 90px, may be hidden.
+  const body = {};
+  const element = {
+    isConnected: true,
+    querySelectorAll: (selector: string) => (selector === ".chat-markdown" ? [body] : []),
+  } as unknown as Element;
+  const stateHiding = (hidden: number) => ({
+    data: [message("prompt", "run", "user"), message("answer", "run")],
+    scroll: 600 - hidden,
+    scrollLength: 500,
+    positionAtIndex: (index: number) => (index === 0 ? 0 : 100),
+    sizeAtIndex: (index: number) => (index === 0 ? 100 : 1000),
+    elementAtIndex: (index: number) => (index === 1 ? element : undefined),
+  });
+
+  it.each([
+    { hidden: -200, atEnd: true, reads: 0 },
+    { hidden: 40, atEnd: true, reads: 0 },
+    { hidden: 41, atEnd: true, reads: 1 },
+    { hidden: 90, atEnd: true, reads: 1 },
+    { hidden: 91, atEnd: false, reads: 1 },
+  ])("with $hidden px hidden is $atEnd after $reads style reads", ({ hidden, atEnd, reads }) => {
+    const readStyle = vi.fn(() => ({ lineHeight: "30px" }));
+    vi.stubGlobal("getComputedStyle", readStyle);
+    expect(readerAtReadingEnd(stateHiding(hidden), 0)).toBe(atEnd);
+    expect(readStyle).toHaveBeenCalledTimes(reads);
+    readStyle.mockClear();
+    expect(readingEndGapWithinAllowance(hidden, stateHiding(hidden))).toBe(atEnd);
+    expect(readStyle).toHaveBeenCalledTimes(reads);
   });
 });

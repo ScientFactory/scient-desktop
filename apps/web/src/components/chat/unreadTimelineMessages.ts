@@ -1,8 +1,16 @@
+import type { TimelineEntry } from "../../session-logic";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+
 /** Window-local reading receipts. Old history is a baseline, not newly unread. */
 export interface UnreadTimelineMessages {
   known: Set<string>;
   unread: Set<string>;
   newestCreatedAt: string;
+  /** The entries last recorded here. Weak: a receipt must not keep a closed thread's text. */
+  recorded?: {
+    readonly entries: WeakRef<readonly TimelineEntry[]>;
+    readonly countable: WeakRef<ReadonlySet<string>>;
+  };
 }
 
 const threads = new Map<string, UnreadTimelineMessages>();
@@ -41,12 +49,26 @@ export function updateUnreadMessages(
   return state;
 }
 
+/**
+ * Runs on every scrolled frame, so entries already recorded are not read again: recording the same
+ * ones twice changes nothing. The mark lives on the thread's shared state, so another timeline
+ * recording other entries for the thread makes the next call record these again.
+ */
 export function unreadMessagesForThread(
   key: string,
-  messages: readonly { id: string; role: string; createdAt: string }[],
-  countable?: ReadonlySet<string>,
+  entries: readonly TimelineEntry[],
+  countable: ReadonlySet<string>,
 ) {
-  const state = updateUnreadMessages(threads.get(key), messages, countable);
+  let state = threads.get(key);
+  if (
+    !state ||
+    state.recorded?.entries.deref() !== entries ||
+    state.recorded.countable.deref() !== countable
+  ) {
+    const messages = entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : []));
+    state = updateUnreadMessages(state, messages, countable);
+    state.recorded = { entries: new WeakRef(entries), countable: new WeakRef(countable) };
+  }
   threads.delete(key);
   threads.set(key, state);
   if (threads.size > 100) threads.delete(threads.keys().next().value!);
@@ -68,4 +90,40 @@ export function countUnreadBelow(
     else if (message.top >= viewportBottom) count++;
   }
   return count;
+}
+
+/** `countUnreadBelow` for the listed rows, measuring only the unread ones. */
+export function countUnreadRowsBelow(
+  unread: UnreadTimelineMessages,
+  rows: readonly MessagesTimelineRow[],
+  state: {
+    readonly scroll: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+    readonly sizeAtIndex: (index: number) => number | undefined;
+    readonly elementAtIndex: (index: number) => Element | null | undefined;
+  },
+  viewport: HTMLElement,
+  composerInset: number,
+): number {
+  if (unread.unread.size === 0) return 0;
+  const viewportTop = viewport.getBoundingClientRect().top;
+  const bounds = rows.flatMap((row, index) => {
+    if (row.kind !== "message" || row.message.role !== "assistant") return [];
+    if (!unread.unread.has(row.message.id)) return [];
+    const measured = state.elementAtIndex(index)?.getBoundingClientRect();
+    const top = measured?.top ?? viewportTop + (state.positionAtIndex(index) ?? 0) - state.scroll;
+    return [
+      {
+        id: row.message.id,
+        top,
+        bottom: measured?.bottom ?? top + (state.sizeAtIndex(index) ?? 0),
+      },
+    ];
+  });
+  return countUnreadBelow(
+    unread,
+    bounds,
+    viewportTop,
+    viewportTop + viewport.clientHeight - composerInset,
+  );
 }

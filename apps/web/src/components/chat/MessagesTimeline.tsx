@@ -14,13 +14,13 @@ import {
   useSaveReadingPosition,
   watchReaderLeavingEnd,
 } from "./readerScrolling";
-import { countUnreadBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
+import { countUnreadRowsBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
 import {
   answerActionsBelow,
   latestTurnUnfinished,
   readerAtReadingEnd,
-  readingEndAllowance,
   readingEndGapOnScreen,
+  readingEndGapWithinAllowance,
 } from "./readerScrollPolicy";
 import {
   emptyAgentPanelModel,
@@ -1737,31 +1737,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     saveReadingPosition();
     const viewport = listRef.current?.getScrollableNode();
     if (state && viewport && onUnreadBelowChange) {
-      const messages = timelineEntries.flatMap((entry) =>
-        entry.kind === "message" ? [entry.message] : [],
+      const unread = unreadMessagesForThread(
+        listIdentityKey,
+        timelineEntries,
+        responseEndMessageIds,
       );
-      const unread = unreadMessagesForThread(listIdentityKey, messages, responseEndMessageIds);
-      const rect = viewport.getBoundingClientRect();
-      const bounds = rows.flatMap((row, index) => {
-        if (row.kind !== "message" || row.message.role !== "assistant") return [];
-        const element = state.elementAtIndex(index);
-        const measured = element?.getBoundingClientRect();
-        const top = measured?.top ?? rect.top + (state.positionAtIndex(index) ?? 0) - state.scroll;
-        return [
-          {
-            id: row.message.id,
-            top,
-            bottom: measured?.bottom ?? top + (state.sizeAtIndex(index) ?? 0),
-          },
-        ];
-      });
       onUnreadBelowChange(
-        countUnreadBelow(
-          unread,
-          bounds,
-          rect.top,
-          rect.top + viewport.clientHeight - contentInsetEndAdjustment,
-        ),
+        countUnreadRowsBelow(unread, rows, state, viewport, contentInsetEndAdjustment),
       );
     }
     if (state && anchorMessageId && !timelinePositioningPending) {
@@ -1806,7 +1788,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? readingEndGapOnScreen(state, viewport, contentInsetEndAdjustment)
       : null;
     restingAtReadingEndRef.current =
-      restingGap !== null && viewport && restingGap <= readingEndAllowance(state)
+      restingGap !== null && viewport && readingEndGapWithinAllowance(restingGap, state)
         ? {
             gap: restingGap,
             contentEnd: restingGap + viewport.scrollTop,
@@ -2204,7 +2186,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (!previous || previous.width === width) {
       const state = list.getState();
       const gap = readingEndGapOnScreen(state, viewport, contentInsetEndAdjustment);
-      atEnd = gap !== null && gap <= readingEndAllowance(state);
+      atEnd = gap !== null && readingEndGapWithinAllowance(gap, state);
     }
     readingEndByWidthRef.current = { width, atEnd };
     return atEnd;
