@@ -46,7 +46,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   bought idle runner time. Two packages at once already fill a runner, as each starts a worker per
   core, and a failing package does not stop the others. Three runners share it: `Test` runs every
   package the others don't name, so a new package always runs; `Test 2` runs client-runtime, shared,
-  both mobile apps and the client wire benchmark; and `Test 3` runs desktop, scripts,
+  mobile and the client wire benchmark; and `Test 3` runs desktop, scripts,
   provider-runtime, the relay, SSH, Library sources, sheets and the OpenCode, Pi and Cursor
   providers, with desktop's Electron runtime, browser secret helper libraries and export smokes.
   They are balanced for a run that includes mobile's React Compiler check, described next. Identical

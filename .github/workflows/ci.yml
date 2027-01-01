@@ -503,16 +503,15 @@ jobs:
               --filter '!@scientfactory/provider-runtime' --filter '!t3code-relay'
               --filter '!@t3tools/ssh' --filter '!@t3tools/provider-opencode'
               --filter '!@t3tools/provider-pi' --filter '!@t3tools/provider-cursor'
-              --filter '!@t3tools/mobile' --filter '!@t3tools/mobile-nitro'
+              --filter '!@t3tools/mobile'
               --filter '!@scientfactory/scient-sources' --filter '!@scientfactory/scient-sheets'
           # Mobile follows in steps of its own.
           - part: 2
             packages: >-
               --filter @t3tools/client-runtime --filter @t3tools/shared
-              --filter @t3tools/mobile-nitro
             install: >-
               --filter=@t3tools/client-runtime... --filter=@t3tools/shared...
-              --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro...
+              --filter=@t3tools/mobile...
           # The scripts tests load server and desktop sources.
           - part: 3
             packages: >-

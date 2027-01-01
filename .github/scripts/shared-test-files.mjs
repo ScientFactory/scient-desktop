@@ -77,6 +77,7 @@ const REACHES_NEXT_FILE =
   /\bvi\s*\.\s*(?:mock|doMock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers|spyOn)\b|\bprocess\.env(?:\.\w+|\[[^\]]+\])\s*=[^=]|\bdelete process\.env|\bprocess\.(?:chdir|on|once|umask)\b|\bglobalThis\.[\w.]+\s*=[^=]|\bObject\.(?:defineProperty|assign)\(\s*(?:globalThis|window|process|navigator)\b|\bMetric\.(?:snapshot|value|dump)\b|\bimport\s*\(?\s*["']fake-indexeddb\/auto["']/;
 // A process started without waiting can outlive its file, and a test that looks at its own children
 // or signals them would meet another file's. The `…Sync` calls end before they return.
+// Watching files is fine: a watcher reports only to whoever opened it, and no shared file leaves one.
 const STARTS_PROCESSES =
   /\b(?:Node)?ChildProcess\.(?:spawn|exec|execFile|fork)\b|import \{[^}]*\b(?:spawn|exec|execFile|fork)\b[^}]*\} from "node:child_process"/;
 // A helper module is evaluated once per process, so a hook it registers runs for the first file
