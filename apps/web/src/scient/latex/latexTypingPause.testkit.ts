@@ -35,6 +35,7 @@ export function pausableTasks({ createEditorBackgroundTask }: Tasks): Tasks {
           waiting.add(pause);
           quiet.schedule(run);
         },
+        flush: run,
         cancel,
       };
     },
