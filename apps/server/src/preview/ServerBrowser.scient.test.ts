@@ -3674,7 +3674,10 @@ it.live("calls on a tab answer inside their own time, whatever ran before them",
       );
       const expired = yield* script("window.ran = 'ran'", 300).pipe(Effect.flip);
       // The browser's answer, not the broker giving up on it.
-      expect(expired).toMatchObject({ remoteTag: "PreviewAutomationTimeoutError" });
+      expect(expired).toMatchObject({
+        remoteTag: "PreviewAutomationTimeoutError",
+        cause: { detail: { waitStage: "queue" } },
+      });
       expect(expired.message).toContain("expired in the queue before it could start");
       yield* Effect.promise(() => page.evaluate("window.finish('kept')"));
       expect(yield* Fiber.join(ahead)).toBe("kept");
@@ -3746,6 +3749,7 @@ it.live("a call that waits for the person's control back answers inside its own 
       expect(error).toMatchObject({
         _tag: "PreviewAutomationTimeoutError",
         remoteTag: "PreviewAutomationTimeoutError",
+        cause: { detail: { waitStage: "handback" } },
       });
       expect(sent).toEqual(["ahead()"]);
     }),

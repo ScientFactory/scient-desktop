@@ -4207,7 +4207,7 @@ const make = Effect.gen(function* () {
           temporary.pressedKeys.size === 0
         ) {
           // The handback drains the work ahead, which can outlast this request. It goes on then.
-          const deadline = startDeadline(deadlineMs);
+          const deadline = startDeadline(deadlineMs, "handback");
           await Promise.race([temporary.returnControl(), deadline.passed]).finally(deadline.clear);
         }
       });

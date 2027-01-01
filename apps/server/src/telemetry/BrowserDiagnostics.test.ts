@@ -71,6 +71,29 @@ describe("browser evidence", () => {
     }),
   );
 
+  it.effect("keeps only confirmed queue and control waits on server timeouts", () =>
+    Effect.gen(function* () {
+      for (const [reported, expected] of [
+        ["queue", "queue"],
+        ["handback", "handback"],
+        ["private text", "host_response"],
+      ] as const) {
+        const failure: ToolFailureFacts = {};
+        yield* noteToolFailure({
+          _tag: "PreviewAutomationTimeoutError",
+          remoteTag: "PreviewAutomationTimeoutError",
+          operation: "evaluate",
+          clientId: "server-browser",
+          timeoutMs: 15000,
+          cause: { detail: { waitStage: reported, reason: "private reason" } },
+        }).pipe(Effect.provideService(ToolFailureNote, failure));
+        const row = normalized(scientToolOutcome(failed, failure));
+        expect(row).toMatchObject({ browserStage: expected, failureOwner: "unknown" });
+        expect(JSON.stringify(row)).not.toContain("private");
+      }
+    }),
+  );
+
   it.effect("keeps a human takeover distinct from a cancelled request", () =>
     Effect.gen(function* () {
       const failure: ToolFailureFacts = {};

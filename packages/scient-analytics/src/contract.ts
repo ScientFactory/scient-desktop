@@ -2160,6 +2160,8 @@ function browserFailureProperties(input: Readonly<Record<string, unknown>>) {
     ...optionalClosed(input, "browserStage", [
       "host_response",
       "host_wait",
+      "queue",
+      "handback",
       "request_lookup",
       "routing",
       "access",

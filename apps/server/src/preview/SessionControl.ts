@@ -23,23 +23,30 @@ const settle = (work: Promise<unknown>) =>
   );
 
 // SCIENT-FORK:START
-const expiredBeforeStart = () =>
-  new DOMException(
-    "This browser request expired in the queue before it could start.",
-    "TimeoutError",
-  );
+export class BrowserWaitTimeout extends DOMException {
+  readonly waitStage: "queue" | "handback";
+  constructor(waitStage: "queue" | "handback" = "queue") {
+    super(
+      waitStage === "queue"
+        ? "This browser request expired in the queue before it could start."
+        : "This browser request expired while waiting for control to return.",
+      "TimeoutError",
+    );
+    this.waitStage = waitStage;
+  }
+}
 
 /**
  * Bounds a request's wait for its turn: `passed` rejects at the deadline, unless it is cleared
  * once the turn comes. The work ahead can outlast any one request, and goes on.
  */
-export const startDeadline = (deadlineMs: number) => {
+export const startDeadline = (deadlineMs: number, stage: "queue" | "handback" = "queue") => {
   const { promise: passed, reject } = Promise.withResolvers<never>();
   const deadline = { passed, expired: false, clear: () => clearTimeout(timer) };
   // oxlint-disable-next-line effecttsgo/global-timers -- The action queue runs outside the Effect runtime.
   const timer = setTimeout(() => {
     deadline.expired = true;
-    reject(expiredBeforeStart());
+    reject(new BrowserWaitTimeout(stage));
   }, deadlineMs - performance.now());
   return deadline;
 };
@@ -148,7 +155,7 @@ export class SessionControl {
       throw new BrowserControlInterrupted({ message: "You do not control this browser tab." });
     // SCIENT-FORK:START — queued work can sit behind a navigation, so a request already past its
     // deadline answers now; waiting would outlast the broker and disconnect the browser host.
-    if (deadlineMs !== undefined && performance.now() >= deadlineMs) throw expiredBeforeStart();
+    if (deadlineMs !== undefined && performance.now() >= deadlineMs) throw new BrowserWaitTimeout();
     // SCIENT-FORK:END
     const epoch = this.epoch;
     // Only agents act while nobody controls the tab.
@@ -163,7 +170,7 @@ export class SessionControl {
         if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
         // A timer can fire a fraction early by this clock, so its word counts too.
         if (deadline?.expired || (deadlineMs !== undefined && performance.now() >= deadlineMs))
-          throw expiredBeforeStart();
+          throw new BrowserWaitTimeout();
         return run();
       },
       agent,

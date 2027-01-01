@@ -38,7 +38,7 @@ import type {
 } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
-import { BrowserControlInterrupted } from "./SessionControl.ts";
+import { BrowserControlInterrupted, BrowserWaitTimeout } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import * as Function from "effect/Function";
@@ -108,6 +108,7 @@ export const toOperationError = (
           ? undefined
           : {
               ...(notStarted ? { reason: firstLine } : {}),
+              ...(cause instanceof BrowserWaitTimeout ? { waitStage: cause.waitStage } : {}),
               ...(timeoutMs === undefined ? {} : { timeoutMs }),
               ...(steps.length === 0 ? {} : { steps }),
             },

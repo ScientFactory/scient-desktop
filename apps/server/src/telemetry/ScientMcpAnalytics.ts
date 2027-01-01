@@ -101,6 +101,8 @@ export type BrowserCallFacts = {
   browserStage?:
     | "host_response"
     | "host_wait"
+    | "queue"
+    | "handback"
     | "request_lookup"
     | "routing"
     | "access"
@@ -306,6 +308,13 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
     const client = stringOf(error, "clientId");
     const timeout = fieldsOf(error).timeoutMs;
     const pendingStage = browserPendingStage(error);
+    // Only the in-process browser reports where it waited. No error text is read.
+    const waited =
+      tag === "PreviewAutomationTimeoutError" &&
+      client === SERVER_BROWSER_AUTOMATION_CLIENT_ID &&
+      stringOf(error, "remoteTag") === tag
+        ? stringOf(fieldsOf(fieldsOf(error).cause).detail, "waitStage")
+        : undefined;
     note.browser = {
       ...(isBrowserOperation(operation) ? { browserOperation: operation } : {}),
       ...(client === undefined
@@ -323,13 +332,15 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
       browserStage:
         tag === "PreviewAccountCheckTimeoutError"
           ? "access"
-          : stringOf(error, "remoteTag") !== undefined
-            ? "host_response"
-            : failureClass === "host_overrun"
-              ? "host_wait"
-              : tag === "PreviewAutomationNoAvailableHostError"
-                ? "routing"
-                : "unknown",
+          : waited === "queue" || waited === "handback"
+            ? waited
+            : stringOf(error, "remoteTag") !== undefined
+              ? "host_response"
+              : failureClass === "host_overrun"
+                ? "host_wait"
+                : tag === "PreviewAutomationNoAvailableHostError"
+                  ? "routing"
+                  : "unknown",
     };
   }
 });

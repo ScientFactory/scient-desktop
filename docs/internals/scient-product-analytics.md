@@ -1040,7 +1040,9 @@ underlying `browserOperation`, `browserRoute` (server, client or Chrome), `brows
 shorter than the full call including queueing, transport and other stages. A host that did
 not answer in time (`host_overrun`) and one reporting its own timeout (`page_not_ready`)
 both leave the cause unknown. Older versions assigned these to Scient and external
-respectively. Human control and account denials have their own classes. Tab closure
+respectively. The server can identify a call that expired before starting in the tab's
+queue (`queue`) or while waiting for control to return (`handback`). These stages
+leave ownership unknown. Human control and account denials have their own classes. Tab closure
 (`scient_preview_close`) stays in the ordinary tool summary even when its failure is
 included in browser diagnostics. A missing `preview_network` entry appears as `request_lookup`.
 The id may never have existed or the bounded tab history may have evicted it.
