@@ -460,8 +460,12 @@ test("a full run GitHub counts but does not list closes nothing", async () => {
   const failed = f.add(0, { ...nightly, ...red });
   f.land({});
   await f.report();
+  // However many newer runs have not finished.
+  for (let count = 0; count < 6; count++) f.add(1, { ...nightly, ...running });
+  await f.report();
+  assert.deepEqual(f.states(), ["open"]);
   f.hide(failed);
-  await assert.rejects(f.report(), /listed 0 of its newest schedule runs/);
+  await assert.rejects(f.report(), /listed 6 of its newest schedule runs/);
   assert.deepEqual(f.states(), ["open"]);
 });
 

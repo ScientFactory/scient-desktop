@@ -42,7 +42,7 @@ async function mainCommits({ github, repo }) {
 async function unresolvedFullRun({ github, repo }) {
   const runs = [];
   for (const event of ["schedule", "workflow_dispatch"]) {
-    const input = { workflow_id: "ci.yml", branch: "main", event, per_page: 5 };
+    const input = { workflow_id: "ci.yml", branch: "main", event, per_page: PAGE };
     const { data } = await github.rest.actions.listWorkflowRuns({ ...repo, ...input });
     if (data.workflow_runs.length < Math.min(data.total_count, input.per_page))
       throw new Error(`GitHub listed ${data.workflow_runs.length} of its newest ${event} runs`);

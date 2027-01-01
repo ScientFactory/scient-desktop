@@ -107,14 +107,12 @@ the stable scheduler and production gate.
   when prepared bytecode was used; otherwise modules outside the prepared set
   would compile on every launch.
 - On pull requests, CI selects Windows Packaging from the same immutable diff. Both installer
-  tiers build the slim NSIS installer, whose build runs the release verifier's own check, run
-  the packaged resource monitor, upload the installer, install it into a fresh folder, launch
-  the app, require a usable workspace, exercise the installed app's terminal and Cursor
-  helpers and check its server bytecode.
-- The pull request tier skips the separate checks of the unpacked app: the release verifier,
-  the terminal and Cursor helpers and the server bytecode. It does not test an upgrade, an
-  existing install, shared or linked folders, uninstalling, installer times, a forced stop
-  with a window open, or the update check.
+  tiers build the slim NSIS installer and check the unpacked app: the release verifier, the
+  resource monitor, the terminal and Cursor helpers and the server bytecode. They upload the
+  installer, install it into a fresh folder, launch the app, require a usable workspace, stop
+  it by force with a window open, and check the installed app's helpers and bytecode.
+- The pull request tier does not test an upgrade, an existing install, shared or linked
+  folders, uninstalling, installer times, or the update check.
 - The full tier adds an upgrade from the checksum-pinned 0.6.21 installer, checks that the
   upgrade removes its WSL payload and protects the original folder, and exercises uninstall,
   shared folders and junctions. Pull requests take it for installer, updater, ACL, native

@@ -9,7 +9,7 @@ function normal(eventName = "pull_request") {
 const failures = (f) => jobFailures(f.needs, f.eventName);
 
 test("all events require successful applicable jobs and permit only expected housekeeping skips", () => {
-  for (const event of ["pull_request", "push"]) {
+  for (const event of ["pull_request", "push", "schedule"]) {
     const f = normal(event);
     assert.deepEqual(failures(f), []);
     for (const job of Object.keys(f.needs)) {
@@ -22,6 +22,8 @@ test("all events require successful applicable jobs and permit only expected hou
         );
       }
       f.needs[job].result = original;
+      const { [job]: _, ...others } = f.needs;
+      assert.deepEqual(failures({ ...f, needs: others }), [`${job}: missing`], event);
     }
     f.needs.fork_archives.result = "skipped";
     assert.ok(failures(f).includes("fork_archives: skipped without a reason"), event);
@@ -45,9 +47,9 @@ test("every conditional lane needs explicit false outputs from a successful Chan
   }
 });
 
-test("false change outputs cannot excuse missing test/build lanes", () => {
-  for (const event of ["pull_request", "push"]) {
-    for (const job of ["build", "test", "test_web", "test_server"]) {
+test("false change outputs cannot excuse missing lint, test or build lanes", () => {
+  for (const event of ["pull_request", "push", "schedule"]) {
+    for (const job of ["lint", "build", "test", "test_web", "test_server"]) {
       const f = normal(event);
       for (const key of ["typecheck", "build", "test", "test_web", "test_server"])
         f.needs.changes.outputs[key] = "false";
