@@ -98,6 +98,13 @@ const cases: Case[] = [
     holds: null,
   },
   {
+    name: "never moves into a longer word when its own is replaced",
+    source: "Check cat and category.",
+    on: "cat",
+    change: (s) => outside(s, "Check dog and category."),
+    holds: null,
+  },
+  {
     name: "is lost when text goes in at its caret",
     source: "Rates are 12%.",
     on: "%",
@@ -152,6 +159,36 @@ const cases: Case[] = [
     },
     holds: null,
   },
+  {
+    name: "is lost when an undo restores its link's old address",
+    source: "See [old](https://old.io) today.",
+    before: (s) => {
+      const from = at(s, "old");
+      const href = "https://new.io";
+      user(s, s.state.tr.addMark(from, from + 3, s.state.schema.marks.link!.create({ href })));
+    },
+    on: "old",
+    change: undoLast,
+    holds: null,
+  },
+  {
+    name: "is lost when an undo grows its link",
+    source: "See [old and new](https://old.io) today.",
+    before: (s) => {
+      const from = at(s, " and new");
+      user(s, s.state.tr.delete(from, from + 8));
+    },
+    on: "old",
+    change: undoLast,
+    holds: null,
+  },
+  {
+    name: "is lost when an outside edit grows its link",
+    source: "See [old](https://old.io) today.",
+    on: "old",
+    change: (s) => outside(s, "See [old and new](https://old.io) today."),
+    holds: null,
+  },
 ];
 
 describe("the text an open popup works on", () => {
@@ -164,8 +201,11 @@ describe("the text an open popup works on", () => {
     expect(popupTarget(session.state)).toEqual(range);
     change(session);
     const now = popupTarget(session.state);
-    expect(
-      now === null || now === "deleted" ? null : session.state.doc.textBetween(now.from, now.to),
-    ).toBe(holds);
+    // "deleted", not merely no target: that is what keeps the popup open, with nothing to act on.
+    if (holds === null) expect(now).toBe("deleted");
+    else {
+      const { from, to } = now as { from: number; to: number };
+      expect(session.state.doc.textBetween(from, to)).toBe(holds);
+    }
   });
 });

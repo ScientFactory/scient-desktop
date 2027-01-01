@@ -48,10 +48,9 @@ const change = (from: string, to: string) =>
     projectLatexVisualDocument(to).content,
   )?.source;
 
-// Line endings are read before containers are: both run at the top level, line feeds elsewhere.
-const cases = containers.flatMap(([container, wrap], at) =>
+const cases = containers.flatMap(([container, wrap]) =>
   gaps.flatMap(([kind, gap, rest]) =>
-    (at === 0 ? [false, true] : [false]).map((windows) => ({
+    [false, true].map((windows) => ({
       name: `${container}, ${kind}${windows ? ", CRLF" : ""}`,
       wrap: windows ? (body: string) => crlf(wrap(body)) : wrap,
       gap,

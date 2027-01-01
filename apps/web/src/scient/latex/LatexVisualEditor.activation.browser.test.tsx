@@ -516,6 +516,7 @@ const MENU_INPUTS = new Set([
   "Insert › Page break",
   "Insert › Table › Insert table with 1 column × 1 row",
   "Insert › Code block",
+  "Insert › Document blocks › Verse",
   "Insert › References › Citation",
   "Insert › References › Footnote",
   "Document › Title & authors › Add a title",
@@ -566,7 +567,7 @@ const FIELD_FIRST_INPUTS = new Set([
 ]);
 
 // Moves that land as another move in their list does: the next or previous cell of a row, out of
-// the first or last field, and between two bibliography entries.
+// the first or last field, and between two bibliography entries. Where each lands is in "commands like another".
 const LIKE_ANOTHER_MOVE = new Set([
   "table › Table row 1 column 2 › ArrowLeft",
   "table › Table row 2 column 1 › ArrowRight",
@@ -759,7 +760,8 @@ const TOOL_CARET = new Set([
 ]);
 
 // Each calls the handler of another item in its menu, with another argument: the table's
-// `onProperties` or `onAddRow`/`onAddColumn`, or the figure's `onAppearance`.
+// `onProperties` or `onAddRow`/`onAddColumn`, or the figure's `onAppearance`. What each does is
+// in "commands like another".
 const LIKE_ANOTHER_TOOL = new Set([
   "Figure appearance › Caption position › Above",
   "Figure appearance › Placement › Automatic",
@@ -896,6 +898,167 @@ describe("moving between fields", async () => {
   }
   const named = [...FIELD_INPUTS.keys(), ...FIELD_FIRST_INPUTS, ...LIKE_ANOTHER_MOVE];
   expect(named.filter((path) => !seen.has(path))).toEqual([]);
+});
+
+/**
+ * Commands that share a handler with one that has cases of its own: each runs once, for what it
+ * does and where it types. The handler's timing and other first inputs are in those cases.
+ */
+describe("commands like another", () => {
+  const EDITOR = "Visual LaTeX document editor";
+
+  /** Types "qMid" at once after the command, then Escape and "Mid". */
+  async function once(
+    source: string,
+    reach: (editor: Editor) => Promise<unknown>,
+    key: readonly CdpInput[] = ENTER,
+  ) {
+    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    await using mounted = await mount(source);
+    await reach(mounted.editor);
+    using keys = recordKeys();
+    await batch([...key, ...typing("q"), ...MID]);
+    const typed = keys.states.at(-1)!;
+    expect(typed.split("qMid"), typed).toHaveLength(2);
+    const kind = placeKind();
+    if (kind === "caret") expect(keys.caretText.at(-1), typed).toBe("Mid");
+    await batch([...ESCAPE, ...MID]);
+    const left = keys.states.at(-1)!;
+    expect(left.split("|")[0], left).toBe(EDITOR);
+    expect(placeKind()).toBe("caret");
+    expect(keys.caretText.at(-1), left).toBe("Mid");
+    await act(() => {
+      mounted.finish();
+    });
+    return { kind, place: typed.split("|")[0]!, source: mounted.shown.source };
+  }
+
+  /** `source` with `text` typed below its last object. */
+  const atEnd = (source: string, text: string) =>
+    source.replace("\n\\end{document}", `\n\n${text}\n\\end{document}`);
+  const FIGURE = document_(
+    "\\usepackage{graphicx}\n",
+    "Before.\n\n\\begin{figure}[t]\n\\centering\n\\includegraphics[width=0.5\\linewidth]{f}\n\\caption{Cap}\n\\end{figure}",
+  );
+  const TABLE = document_(
+    "",
+    "Before.\n\n\\begin{table}[t]\\centering\n\\caption{T}\n\\begin{tabular}{ll}\n\\hline\na & b \\\\\nc & d\n\\end{tabular}\n\\end{table}",
+  );
+  // Each tool's change to its source, and the place the next text goes to when it is a field.
+  const TOOLS: Readonly<
+    Record<string, readonly [source: string, from: string, to: string, place?: string]>
+  > = {
+    "Figure appearance › Caption position › Above": [
+      FIGURE,
+      "\\includegraphics[width=0.5\\linewidth]{f}\n\\caption{Cap}",
+      "\\caption{Cap}\n\\includegraphics[width=0.5\\linewidth]{f}",
+    ],
+    "Figure appearance › Placement › Automatic": [FIGURE, "{figure}[t]", "{figure}"],
+    "Rows & columns › Rows › Insert above": [
+      TABLE,
+      "a & b",
+      " qMid& \\\\\na & b",
+      "Table row 1 column 1",
+    ],
+    "Rows & columns › Columns › Insert left": [
+      TABLE,
+      "{ll}\n\\hline\na & b \\\\\nc & d",
+      "{lll}\n\\hline\nqMid& a & b \\\\\n& c & d",
+      "Table row 1 column 1",
+    ],
+    "Appearance › Borders › Add above": [
+      TABLE.replace("\\hline\n", ""),
+      "{ll}\n",
+      "{ll}\n\\cline{1-1}\n",
+    ],
+    "Appearance › Borders › Add below": [TABLE, "b \\\\\n", "b \\\\\n\\cline{1-1}\n"],
+    "Appearance › Borders › Remove above": [TABLE, "\\hline", "\\cline{2-2}"],
+    "Appearance › Layout › Caption position › Below": [
+      TABLE,
+      TABLE.slice(TABLE.indexOf("\\caption"), TABLE.indexOf("\\end{table}")),
+      "\n\\begin{tabular}{ll}\n\\hline\na & b \\\\\nc & d\n\\end{tabular}\n\\caption{T}\n\n",
+    ],
+    "Appearance › Layout › Placement › Automatic": [TABLE, "{table}[t]", "{table}[htbp]"],
+  };
+  const TO_ROW_2 = "Table row 2 column 2";
+  const LANDS: Readonly<Record<string, readonly [place: string, from: string, to: string]>> = {
+    "table › Table row 1 column 2 › ArrowLeft": ["Table row 1 column 1", "a &", "aqMid &"],
+    "table › Table row 2 column 1 › ArrowRight": [TO_ROW_2, "& d", "& dqMid"],
+    "table › Table row 2 column 1 › Tab": [TO_ROW_2, "& d", "& dqMid"],
+    "table › Table row 2 column 2 › Shift+Tab": ["Table row 2 column 1", "c &", "cqMid &"],
+    "one-column table › Table row 1 column 1 › Shift+Tab": [
+      EDITOR,
+      "\\begin{tabular}",
+      "qMid\n\n\\begin{tabular}",
+    ],
+    "one-column table › Table row 1 column 1 › ArrowLeft": [
+      EDITOR,
+      "\\begin{tabular}",
+      "qMid\n\n\\begin{tabular}",
+    ],
+    "one-column table › Table row 1 column 1 › ArrowRight": [
+      "Table row 2 column 1",
+      "a\n",
+      "a\\\\\nqMid\\\\\n",
+    ],
+    "bibliography › a › ArrowLeft": [EDITOR, "Text.", "Text.qMid"],
+    "bibliography › b › ArrowRight": [
+      EDITOR,
+      "\\end{thebibliography}",
+      "\\end{thebibliography}\n\nqMid",
+    ],
+    "bibliography › b › Shift+Tab": ["a", "First.", "First.qMid"],
+  };
+  it("covers every tool and move left out above", () => {
+    expect(Object.keys(TOOLS).toSorted()).toEqual([...LIKE_ANOTHER_TOOL].toSorted());
+    expect(Object.keys(LANDS).toSorted()).toEqual([...LIKE_ANOTHER_MOVE].toSorted());
+  });
+  it.for(Object.entries(TOOLS))("%s", async ([name, [source, from, to, place]]) => {
+    const path = name.split(" › ");
+    const result = await once(source, async (editor) => {
+      await selectNode(editor);
+      await reachTool({ path });
+    });
+    expect(result).toEqual({
+      kind: place ? "field" : "caret",
+      place: place ?? EDITOR,
+      source: atEnd(source.replace(from, to), place ? "Mid" : "qMidMid"),
+    });
+  });
+  it.for(Object.entries(LANDS))("%s", async ([name, [place, from, to]]) => {
+    const [object, label, key] = name.split(" › ") as [string, string, string];
+    const { source } = KEY_FIXTURES.find((fixture) => fixture.object === object)!;
+    const result = await once(
+      source,
+      (editor) => {
+        const index = objectFields().findIndex((field) => field.ariaLabel === label);
+        return caretAtEnd(editor, index, key === "ArrowLeft");
+      },
+      FIELD_KEYS[key]!,
+    );
+    expect(result).toEqual({
+      kind: place === EDITOR ? "caret" : "field",
+      place,
+      source:
+        place === EDITOR
+          ? source.replace(from, to.replace("qMid", "qMidMid"))
+          : atEnd(source.replace(from, to), "Mid"),
+    });
+  });
+  it("Insert › Right-aligned text", async () => {
+    const result = await once(PLAIN, async (editor) => {
+      await atCaret(editor);
+      await reachMenuItem(["Insert", "Right-aligned text"]);
+    });
+    expect(result).toEqual({
+      kind: "caret",
+      place: EDITOR,
+      source: PLAIN.replace(
+        " text",
+        "\n\n\\begin{flushright}\n\nqMidMid\\end{flushright}\n\n text",
+      ),
+    });
+  });
 });
 
 it("keeps the same first author and its caret across publication", async () => {

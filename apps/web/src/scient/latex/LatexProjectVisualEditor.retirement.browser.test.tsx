@@ -1137,8 +1137,7 @@ describe("retiring the project's recovery copy", () => {
   }
 
   describe("typing at the very edge of a chapter opened through its root", () => {
-    // Each edge and line ending is planned in latexProjectVisual.test.ts.
-    it.for([chapterEdges[0], chapterEdges[5]])(
+    it.for(chapterEdges)(
       "%j %s reaches the chapter's own session",
       async ([original, side, expected]) => {
         await using fixture = await setup();

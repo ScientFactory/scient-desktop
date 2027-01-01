@@ -552,14 +552,10 @@ describe("review findings", () => {
     ["minted", "", "\\setminted{mathescape=true}", "locked"],
     ["fancyvrb", "", "\\fvset{firstline=2}", "source"],
   ] as const;
-  // One reader finds the scopes for every setting: all run on the first, and each other setting
-  // in a group in the preamble and in a condition in the body.
   it.for(
-    kinds.flatMap(([family, proved, unproved, state], kind) =>
+    kinds.flatMap(([family, proved, unproved, state]) =>
       ["preamble", "body"].flatMap((region) =>
-        (kind === 0 ? scopes : [scopes[region === "preamble" ? 2 : 1]!]).map(
-          (scope) => [family, proved, scope(unproved), region, state] as const,
-        ),
+        scopes.map((scope) => [family, proved, scope(unproved), region, state] as const),
       ),
     ),
   )("keeps %s code after %s with %s in the %s %s", ([family, proved, unproved, region, state]) => {

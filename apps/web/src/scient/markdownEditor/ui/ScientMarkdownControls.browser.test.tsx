@@ -524,13 +524,15 @@ describe("keyboard popups with the formatting row hidden", () => {
 
   // A link replaced at the caret's side got Cmd+K's destination: `See [new](https://mine.io)`.
   it("never applies Cmd+K to a link that replaced the one it opened on", async () => {
-    await linkInertOnChange({
-      source: "See [old](https://old.io) today.",
-      href: "https://old.io",
-      choose: (view) => select(view, textAt(view, "old") + 3),
-      change: (controller) => applyAgentEdit(controller, () => "See [new](https://new.io) today."),
-      expected: "See [new](https://new.io) today.",
-    });
+    for (const side of [0, 3])
+      await linkInertOnChange({
+        source: "See [old](https://old.io) today.",
+        href: "https://old.io",
+        choose: (view) => select(view, textAt(view, "old") + side),
+        change: (controller) =>
+          applyAgentEdit(controller, () => "See [new](https://new.io) today."),
+        expected: "See [new](https://new.io) today.",
+      });
   });
 
   // After an outside edit, an undo whose change that edit had removed only moved the caret off

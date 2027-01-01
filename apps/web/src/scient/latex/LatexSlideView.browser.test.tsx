@@ -12,6 +12,7 @@ vi.mock("./editorBackgroundTask", async (importOriginal) => {
   const { pausableTasks } = await import("./latexTypingPause.testkit");
   return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
 });
+import { act } from "../../../test/render";
 import {
   article as articleDocument,
   mountVisual,
@@ -499,8 +500,8 @@ it.each(["burst"] as const)(
 
 // Re-check R25-R28 and R40: a wrapper stays a place while it is empty; typing or pasting over a
 // selection deletes it, then enters the text. Every case compares the whole source. How text
-// enters is the same for every wrapper, so one runs here; latexBeamer.test.ts ("writes each
-// wrapper in every place") checks the bytes each other mark and spelling saves.
+// enters is the same for every wrapper, so every way runs on one here, and the keys on the
+// others in "keeps every other wrapper a place, and its edges" below.
 const WRAPPER = "\\colorbox{red}";
 const TABLE_PLACES = {
   inline: (wrapper: string) => `A  ${wrapper}{AX}   tail`,
@@ -563,6 +564,58 @@ it.each(PLACES)("types over a selection across an edge of a wrapper %s", async (
         edge + " " + keys.join(""),
       );
     }
+});
+
+// The other marks and spellings on one page, as opening a page is most of a case's time: each
+// edit starts from the same source, as the one before it is undone. Inline takes every edit; the
+// other places those that read what stands beside the wrapper.
+// `\uncover<+->` reads and writes as `\only<+->` does.
+it.each(PLACES)("keeps every other wrapper a place, and its edges, %s", async (place) => {
+  const wrappers = ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"];
+  const bodies = wrappers.map(TABLE_PLACES[place]);
+  const deck = (at: number, body: string) => overlayDeck(bodies.with(at, body).join("\n\n"));
+  const input = overlayDeck(bodies.join("\n\n"));
+  await using visual = await mount(input);
+  const { editor } = visual;
+  const word = (at: number) => {
+    const found: number[] = [];
+    editor.state.doc.descendants((node, position) => {
+      if (node.isText && node.text === "AX") found.push(position);
+    });
+    return { from: found[at]!, to: found[at]! + 2 };
+  };
+  const outside = place === "alone" ? 3 : 1;
+  for (const [at, wrapper] of wrappers.entries()) {
+    const body = bodies[at]!;
+    const typed = body.replace("{AX}", "{Z}");
+    const edits: [name: string, before: number, after: number, steps: string[], saved: string][] = [
+      ["Backspace saved, then type", 0, 0, ["{Backspace}", SAVE, "Z"], typed],
+      ["left edge", outside, -1, ["Z"], EDGE_SAVED[place].left(wrapper)],
+      ["right edge", -1, outside, ["Z"], EDGE_SAVED[place].right(wrapper)],
+    ];
+    if (place === "inline") {
+      const saved = ["{Backspace}", SAVE, "Z"];
+      edits.push(
+        ["type over all", 0, 0, ["Z"], typed],
+        ["move away", 0, 0, ["{Backspace}", "{ArrowRight}"], body.replace(wrapper + "{AX}", "")],
+        ["left edge, Backspace saved", outside, -1, saved, EDGE_SAVED[place].left(wrapper)],
+        ["right edge, Backspace saved", -1, outside, saved, EDGE_SAVED[place].right(wrapper)],
+      );
+    }
+    for (const [name, before, after, steps, saved] of edits) {
+      const { from, to } = word(at);
+      await select(editor, { from: from - before, to: to + after });
+      await pressKeys(visual, steps);
+      await expectSource(visual, deck(at, saved), `${wrapper} ${name}`);
+      await act(() => {
+        for (let step = 0; step < 9 && visual.source !== input; step++) {
+          editor.commands.undo();
+          typingPaused();
+        }
+      });
+      await expectSource(visual, input, `${wrapper} ${name}, undone`);
+    }
+  }
 });
 
 // Re-check R31, the list writer's: an item's overlay stays when a wrapper in it is retyped.
@@ -986,25 +1039,25 @@ it("keeps both runs of spaces around a word deleted in a field", async () => {
 // Re-check R45 as written: a field edit is written where the field's transaction made it, as a
 // document edit is. Repeated text and repeated wrappers keep the occurrence that was edited.
 it("deletes the occurrence a field edit selected among repeated text and wrappers", async () => {
-  // Each field writes its own bytes; where the field's transaction made the edit is found alike.
   const text = "A AX  AX    AX Z \\emph{end}";
   const deleted = [
     "A AX    AX Z \\emph{end}",
     "A AX  AX Z \\emph{end}",
     "A AX  AX    Z \\emph{end}",
   ];
-  const [note, cell, caption] = FIELDS;
-  for (const [index, saved] of deleted.entries())
-    await deleteInField(note, text, saved, "\n", index);
-  await deleteInField(cell, text, deleted[2]!, "\r\n", 2);
-  await deleteInField(caption, text, deleted[1]!, "\n", 1);
-  for (const [field, wrapper, eol] of [
-    [note, "\\colorbox", "\n"],
-    [cell, "\\textcolor", "\n"],
-    [caption, "\\textcolor", "\r\n"],
-  ] as const) {
-    const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
-    await deleteInField(field, body, `A   ${wrapper} {red}  {BX}   Z`, eol);
+  for (const eol of ["\n", "\r\n"]) {
+    // Each line ending before a field moves all of its bytes alike: one case of each kind there.
+    const crlf = eol === "\r\n";
+    for (const field of FIELDS)
+      for (const [index, saved] of deleted.entries()) {
+        if (!crlf || index === deleted.length - 1)
+          await deleteInField(field, text, saved, eol, index);
+      }
+    for (const wrapper of crlf ? ["\\textcolor"] : ["\\textcolor", "\\colorbox"])
+      for (const field of FIELDS) {
+        const body = `A ${wrapper}{red}{AX}  ${wrapper} {red}  {BX}   Z`;
+        await deleteInField(field, body, `A   ${wrapper} {red}  {BX}   Z`, eol);
+      }
   }
 });
 
@@ -1127,52 +1180,48 @@ it("reads every numbered wrapper back from the page with its number", async () =
 // Re-check R41 as written: composition over two equal overlay commands saves what typing does,
 // and the deletion it starts with is written with the composed text.
 it("composes over the second of two equal overlay commands as typing does", async () => {
-  for (const [eol, command] of [
-    ["\n", "\\alert"],
-    ["\r\n", "\\only<2>"],
-  ] as const)
-    for (const [name, entry] of Object.entries(ENTRIES)) {
-      const input = overlayDeck(`See ${command}{one} and ${command}{two} now.`).replace(
-        /\n/gu,
-        eol,
-      );
-      await using visual = await mount(input);
-      const { editor } = visual;
-      await select(editor, firstTwo(editor, "o now"));
-      await entry.enter(editor);
-      await expectSource(
-        visual,
-        input.replace("{two} now.", `{tw}${entry.text}now.`),
-        command + name,
-      );
-      await expect.poll(() => showsSource(visual), SOON).toBe(true);
-      expect(visual.finishEditing?.()).toBe(true);
-    }
+  for (const eol of ["\n", "\r\n"])
+    for (const command of ["\\alert", "\\only<2>"])
+      for (const [name, entry] of Object.entries(ENTRIES)) {
+        const input = overlayDeck(`See ${command}{one} and ${command}{two} now.`).replace(
+          /\n/gu,
+          eol,
+        );
+        await using visual = await mount(input);
+        const { editor } = visual;
+        await select(editor, firstTwo(editor, "o now"));
+        await entry.enter(editor);
+        await expectSource(
+          visual,
+          input.replace("{two} now.", `{tw}${entry.text}now.`),
+          command + name,
+        );
+        await expect.poll(() => showsSource(visual), SOON).toBe(true);
+        expect(visual.finishEditing?.()).toBe(true);
+      }
 });
 
 // Re-check R44 as written: a selection across emphasis nested in bold deletes each command's
 // selected letters where they stand, by every way of entering text, on both line endings.
 it("replaces a selection across nested emphasis inside the commands it crosses", async () => {
-  for (const [eol, make] of [
-    ["\n", article],
-    ["\r\n", overlayDeck],
-  ] as const)
-    for (const steps of [["W"], ["PASTE"], ["{Backspace}", "W"]]) {
-      const input = make("Before \\textbf{one \\emph{High} two} after").replace(/\n/gu, eol);
-      await using visual = await mount(input);
-      const { editor } = visual;
-      await select(editor, textRange(editor, "h t"));
-      for (const step of steps)
-        if (step === "PASTE") pastePlain(editor, "W");
-        else await userEvent.keyboard(step);
-      await expectSource(
-        visual,
-        input.replace("{High} two}", "{HigW}wo}"),
-        steps.join("") + JSON.stringify(eol),
-      );
-      await expect.poll(() => showsSource(visual), SOON).toBe(true);
-      expect(visual.finishEditing?.()).toBe(true);
-    }
+  for (const eol of ["\n", "\r\n"])
+    for (const make of [article, overlayDeck])
+      for (const steps of [["W"], ["PASTE"], ["{Backspace}", "W"]]) {
+        const input = make("Before \\textbf{one \\emph{High} two} after").replace(/\n/gu, eol);
+        await using visual = await mount(input);
+        const { editor } = visual;
+        await select(editor, textRange(editor, "h t"));
+        for (const step of steps)
+          if (step === "PASTE") pastePlain(editor, "W");
+          else await userEvent.keyboard(step);
+        await expectSource(
+          visual,
+          input.replace("{High} two}", "{HigW}wo}"),
+          steps.join("") + JSON.stringify(eol),
+        );
+        await expect.poll(() => showsSource(visual), SOON).toBe(true);
+        expect(visual.finishEditing?.()).toBe(true);
+      }
 });
 
 // Re-check R43 as written: a selection that takes a whole reveal is the person's own deletion;

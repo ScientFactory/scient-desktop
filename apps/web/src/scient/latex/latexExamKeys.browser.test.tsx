@@ -265,24 +265,28 @@ it("deletes a selected counter piece inside a question as it does outside a list
   await waitFor(() => expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Gamma")));
 });
 
-it.each([["on a line of its own", "\\question Alpha\n% KEEP\n", "\\question Z\n"]])(
-  "makes a new question on Enter beside a comment %s",
-  async (_case, first, added) => {
-    const original = exam(`${first}\\question Beta`);
-    await using visual = await mount(original);
-    const { editor } = visual;
-    select(editor, position(editor, "Alpha"));
-    await userEvent.keyboard("{Enter}");
-    // The new item is saved before the next key; keys in the same frame are tested below.
-    await waitFor(() =>
-      expect(visual.source).toBe(exam(`${first}\\question \\par\n\\question Beta`)),
-    );
-    await userEvent.keyboard("Z");
-    await waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
-  },
-);
+it.each([
+  ["at the end of its line", "\\question Alpha% KEEP\n", "\\question Z\n"],
+  ["on a line of its own", "\\question Alpha\n% KEEP\n", "\\question Z\n"],
+])("makes a new question on Enter beside a comment %s", async (_case, first, added) => {
+  const original = exam(`${first}\\question Beta`);
+  await using visual = await mount(original);
+  const { editor } = visual;
+  select(editor, position(editor, "Alpha"));
+  await userEvent.keyboard("{Enter}");
+  // The new item is saved before the next key; keys in the same frame are tested below.
+  await waitFor(() =>
+    expect(visual.source).toBe(exam(`${first}\\question \\par\n\\question Beta`)),
+  );
+  await userEvent.keyboard("Z");
+  await waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
+});
 
-it.each([["with points", "\\setcounter{question}{5}\n\\question[4] Alpha% KEEP\n"]])(
+it.each([
+  ["after a comment", "\\question Alpha% KEEP\n"],
+  ["with points", "\\question[4] Alpha% KEEP\n"],
+  ["after a leading counter", "\\setcounter{question}{5}\n\\question Alpha% KEEP\n"],
+])(
   "types into the new question when Enter and letters come in one batch %s",
   async (_case, first) => {
     await using visual = await mount(exam(`${first}\\question Gamma`));
@@ -437,23 +441,21 @@ it.each([
     exam("\\question Alphabet\n\\question Gamma"),
   ],
 ])("deletes %s whole, by its place", async (_case, source, text, deleted) => {
-  for (const [n, how] of [
-    [0, "range"],
-    [text === "Alpha" ? 0 : 1, "node"],
-  ] as const) {
-    await using visual = await mount(source);
-    const { editor } = visual;
-    if (how === "node") selectItem(editor, text, n);
-    else {
-      const items = [...editor.view.dom.querySelectorAll("li")];
-      const at = items.filter((item) => item.textContent?.startsWith(text))[n]!;
-      const from = editor.view.posAtDOM(at.querySelector("p")!, 0);
-      const next = items[items.indexOf(at) + 1]!;
-      select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
+  for (const n of text === "Alpha" ? [0] : [0, 1])
+    for (const how of ["range", "node"]) {
+      await using visual = await mount(source);
+      const { editor } = visual;
+      if (how === "node") selectItem(editor, text, n);
+      else {
+        const items = [...editor.view.dom.querySelectorAll("li")];
+        const at = items.filter((item) => item.textContent?.startsWith(text))[n]!;
+        const from = editor.view.posAtDOM(at.querySelector("p")!, 0);
+        const next = items[items.indexOf(at) + 1]!;
+        select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
+      }
+      await userEvent.keyboard("{Delete}");
+      await waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
     }
-    await userEvent.keyboard("{Delete}");
-    await waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
-  }
 });
 
 it("joins identical plain questions", async () => {
@@ -526,11 +528,11 @@ function itemTexts(doc: JSONContent): string[] {
   return texts;
 }
 
-it.each([
-  ['" " and a comment', " ", "% KEEP"],
-  ['"  " and a comment below', "  ", "\n% KEEP"],
-  ['"   "', "   ", ""],
-])("Enter before %s splits an item as a fresh open reads it", async (_name, spaces, comment) => {
+it.each(
+  [" ", "  ", "   "].flatMap((spaces) =>
+    ["% KEEP", "\n% KEEP", ""].map((comment) => [JSON.stringify(spaces), spaces, comment]),
+  ),
+)("Enter before %s splits an item as a fresh open reads it", async (_name, spaces, comment) => {
   await using visual = await mount(
     exam(`\\question[4] Alpha${spaces}Beta${comment}\n\\question Gamma`),
   );
@@ -825,7 +827,7 @@ it.each(
     ["enumerate", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
     ["itemize", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
   ].flatMap(([kind, lead, opener, documentClass]) =>
-    (kind === "questions" ? ["Alpha", "Beta", "Gamma"] : ["Beta"]).map(
+    ["Alpha", "Beta", "Gamma"].map(
       (word) => [kind!, lead!, word, opener!, documentClass!] as const,
     ),
   ),
@@ -860,9 +862,7 @@ it.each(
       ["itemize", "\\item", ""],
     ] as const
   ).flatMap(([kind, opener, points]) =>
-    (kind === "parts" ? ["{Backspace}", "{Shift>}{Tab}{/Shift}"] : ["{Backspace}"]).map(
-      (key) => [kind, key, opener, points] as const,
-    ),
+    ["{Backspace}", "{Shift>}{Tab}{/Shift}"].map((key) => [kind, key, opener, points] as const),
   ),
 )("keeps the nested %s lead with A when %s lifts B", async (kind, key, opener, points) => {
   const lead = `\\ifprintanswers${opener}${points} Hidden\\fi`;
