@@ -912,6 +912,12 @@ export function parseMath(
 
   function atom(depth: number): InkNode | undefined {
     if (pos >= end) return;
+    // In ordinary LaTeX a tie contributes nonbreaking interword
+    // space. Keep its original source span outside editable math runs.
+    if (source[pos] === "~") {
+      const from = pos++;
+      return { kind: "symbol", text: "\u00a0", from, to: pos, space: { width: 1 / 3, unit: "em" } };
+    }
     if (source[pos] === "{") return group(depth);
     if (source[pos] === "\\") {
       if (source.startsWith("\\begin{", pos)) {

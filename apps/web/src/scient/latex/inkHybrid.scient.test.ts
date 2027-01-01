@@ -191,3 +191,15 @@ it("saves the original rich selection when typing continues after replacement", 
   expect(p.history(true)).toBe(true);
   expect(f.chapter.getSnapshot().draftSource).toBe("Start ab.");
 });
+
+it("keeps ties in math outside editable runs through edits and undo", () => {
+  const doc = open(String.raw`\[x~+~y\]`);
+  const before = doc.source();
+  const fields = doc.paper.block(0).fields;
+  const field = fields.findIndex((f) => f.math && f.text === "y");
+  expect(field).toBeGreaterThan(0);
+  expect(doc.paper.replace(0, { block: 0, field, caret: 1 }, "z")).toBe(true);
+  expect(doc.source()).toBe(before.replace("~y", "~z"));
+  expect(doc.paper.history(false)).toBe(true);
+  expect(doc.source()).toBe(before);
+});
