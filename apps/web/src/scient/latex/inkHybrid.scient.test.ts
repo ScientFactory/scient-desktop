@@ -135,3 +135,15 @@ Measure $\sample{x}$.
   for (const def of [String.raw`\textsf{\mathrm{d}#1}`, String.raw`\textbf{#1}_i`])
     expect(project(def).protectedBlock).toBeDefined();
 });
+
+it("edits and restores a guided reviewer quotation without touching the environment", () => {
+  const body = "\\begin{quote}\r\n% Guide: Paste the comment.\r\n\\end{quote}";
+  const doc = open(body);
+  const paper = doc.paper;
+  expect(paper.block(0).placeholder).toBe("Paste the comment.");
+  expect(paper.replace(0, { block: 0, field: 0, caret: 5 }, "Reply")).toBe(true);
+  expect(doc.source()).toContain(body.replace("% Guide: Paste the comment.", "Reply"));
+  expect(paper.history(false)).toBe(true);
+  expect(doc.source()).toContain(body);
+  expect(open(body.replace("Guide: ", "")).paper.block(0).placeholder).toBeUndefined();
+});

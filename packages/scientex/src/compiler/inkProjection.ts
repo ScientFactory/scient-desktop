@@ -239,13 +239,7 @@ function readRaw(state: BlockState): InkNode | null | undefined {
               items: [cell(state, arg.value, lead + arg.from, true, false, true)],
             });
           }
-          state.placeholder = envGuide;
-          state.placeholderReplace = { from: lead + body.from, to: lead + body.to };
-          const fieldFrom = state.offset;
-          state.fields.push({ from: fieldFrom, text: "", math: false });
-          state.ranges.push(lead + body.from);
-          state.offset = fieldFrom + 1;
-          items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+          items.push(guidedRun(state, envGuide, { from: lead + body.from, to: lead + body.to }));
           state.rich = true;
           return { kind: "row", items };
         }
@@ -425,8 +419,24 @@ function readDisplay(state: BlockState): InkNode | null | undefined {
     if (!range) return null;
     state.callout = { kind: env };
     state.rich = true;
-    return cell(state, state.source.slice(range.from, range.to), range.from, true);
+    return calloutBody(state, range);
   }
+}
+
+function calloutBody(state: BlockState, range: { from: number; to: number }): InkNode {
+  const body = state.source.slice(range.from, range.to);
+  const guide = guidanceText(body);
+  if (!guide) return cell(state, body, range.from, true);
+  return { kind: "row", items: [guidedRun(state, guide, range)] };
+}
+
+function guidedRun(state: BlockState, guide: string, range: { from: number; to: number }): InkNode {
+  state.placeholder = guide;
+  state.placeholderReplace = range;
+  const from = state.offset++;
+  state.fields.push({ from, text: "", math: false });
+  state.ranges.push(range.from);
+  return { kind: "run", text: "", from, to: from, math: false };
 }
 
 function readScientific(state: BlockState): InkNode | null | undefined {
@@ -531,7 +541,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
         return null;
       }
       state.rich = true;
-      return cell(state, state.source.slice(range.from, range.to), range.from, true);
+      return calloutBody(state, range);
     }
     if (layoutKind === "columns" && attrs.environment === "multicols") {
       const openMatch = /^\\begin\{multicols\}\{(\d+)\}\s*/u.exec(state.source);
@@ -588,13 +598,7 @@ function readScientific(state: BlockState): InkNode | null | undefined {
           items: [cell(state, arg.value, arg.from, true)],
         });
       }
-      state.placeholder = envGuide;
-      state.placeholderReplace = { from: body.from, to: body.to };
-      const fieldFrom = state.offset;
-      state.fields.push({ from: fieldFrom, text: "", math: false });
-      state.ranges.push(body.from);
-      state.offset = fieldFrom + 1;
-      items.push({ kind: "run", text: "", from: fieldFrom, to: fieldFrom, math: false });
+      items.push(guidedRun(state, envGuide, { from: body.from, to: body.to }));
       state.rich = true;
       return { kind: "row", items };
     }
