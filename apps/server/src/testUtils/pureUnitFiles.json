@@ -279,7 +279,6 @@
   "src/orchestration-v2/ProviderSessionTransitionPolicy.test.ts",
   "src/orchestration-v2/ProviderSwitchService.test.ts",
   "src/orchestration-v2/ProviderTurnControlService.scient.test.ts",
-  "src/orchestration-v2/ProviderTurnControlService.test.ts",
   "src/orchestration-v2/ProviderTurnStartService.scient.test.ts",
   "src/orchestration-v2/PullRequestWatchReactor.test.ts",
   "src/orchestration-v2/QueuedRunOrder.test.ts",
