@@ -335,7 +335,9 @@ it.effect.each(["queue", "auto"] as const)(
       const pending = yield* Queue.take(h.requests);
       const second = yield* Effect.forkChild(send(MessageId.make("second")));
       yield* Deferred.succeed(ready, undefined);
-      expect(yield* Fiber.join(first)).toEqual({ sequence: 4 });
+      // SCIENT-FORK:START — this private harness covers a still queued and an already started run.
+      expect(yield* Fiber.join(first)).toEqual({ sequence: 4, queued: dispatchMode === "auto" });
+      // SCIENT-FORK:END
       const next = yield* Queue.take(h.requests);
       expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
       yield* Deferred.succeed(next.reply, { sequence: 5 });

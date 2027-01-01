@@ -4,7 +4,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -17,6 +17,7 @@ import {
   deriveEffectiveComposerModelState,
   DraftId,
   partializeComposerDraftStoreState,
+  markUnconfirmedDraft,
   queuedRunEditDraftId,
   useComposerDraftStore,
 } from "./composerDraftStore";
@@ -326,4 +327,44 @@ describe("composer model under curated defaults", () => {
       }),
     ).toBe("openai-codex/gpt-6.1-sol");
   });
+});
+
+it("keeps a restored draft identity through image sync, file upload and reload until an edit", async () => {
+  const ref = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("restored-steer"));
+  const target = scopedThreadKey(ref);
+  const marker = { target, messageId: MessageId.make("qitem_example"), delivery: "steer" as const };
+  const store = useComposerDraftStore.getState();
+  store.setPrompt(ref, "Please compare");
+  const png = new File(["aaa"], "plot.png", { type: "image/png" });
+  const image = { id: "plot", name: png.name, mimeType: png.type, sizeBytes: png.size };
+  store.addImage(ref, { ...image, type: "image", file: png, previewUrl: "blob:plot" });
+  store.addFiles(
+    ref,
+    [
+      {
+        type: "file",
+        id: "file",
+        name: "notes.txt",
+        mimeType: "text/plain",
+        sizeBytes: 3,
+        file: new File(["abc"], "notes.txt"),
+      },
+    ],
+    { appendReference: false },
+  );
+  markUnconfirmedDraft(ref, marker);
+  await store.syncPersistedAttachments(ref, [{ ...image, dataUrl: "data:image/png;base64,YWFh" }]);
+  store.setFileUpload(ref, "file", TEST_ENVIRONMENT_ID, "saved");
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toEqual(marker);
+  const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+  const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+    saved,
+    useComposerDraftStore.getInitialState(),
+  );
+  useComposerDraftStore.setState(hydrated);
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toEqual(marker);
+  store.setPrompt(ref, "Unrelated");
+  store.setPrompt(ref, "Please compare");
+  expect(store.getComposerDraft(ref)?.unconfirmedSend).toBeUndefined();
+  resetComposerDraftStore();
 });

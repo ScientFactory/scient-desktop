@@ -5,6 +5,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+// SCIENT-FORK: keep the queue placement of a streamed admission.
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -173,32 +175,29 @@ export function createThreadEnvironmentAtoms<R, E>(
     // The run can arrive before its message. The mobile outbox drops its copy of the text on
     // release, so wait for both.
     const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
-      Stream.filter(
-        (state) =>
-          state.status === "live" &&
-          Option.exists(state.data, (thread) => {
-            // An explicit Queue send may have started already. Auto and Steer can restart a turn,
-            // so only a queued run confirms them.
-            const run = thread.runs.findLast(
-              (run) =>
-                run.userMessageId === input.message.messageId &&
-                (input.dispatchMode === "queue" || run.status === "queued"),
-            );
-            return (
-              run !== undefined &&
-              thread.messages.some(
-                (message) => message.id === run.userMessageId && message.runId === run.id,
-              )
-            );
-          }),
-      ),
+      // SCIENT-FORK:START — report queue placement from the same update that proved admission.
+      Stream.filterMap((state) => {
+        if (state.status !== "live" || Option.isNone(state.data)) return Result.failVoid;
+        const thread = state.data.value;
+        // An explicit Queue send may have started already. Auto and Steer can restart a turn,
+        // so only a queued run confirms them.
+        const run = thread.runs.findLast(
+          (run) =>
+            run.userMessageId === input.message.messageId &&
+            (input.dispatchMode === "queue" || run.status === "queued"),
+        );
+        if (
+          !run ||
+          !thread.messages.some(
+            (message) => message.id === run.userMessageId && message.runId === run.id,
+          )
+        )
+          return Result.failVoid;
+        return Result.succeed({ sequence: state.sequence, queued: run.status === "queued" });
+      }),
       Stream.runHead,
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.never,
-          onSome: ({ sequence }) => Effect.succeed({ sequence }),
-        }),
-      ),
+      Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+      // SCIENT-FORK:END
     );
     // Session setup and attachment uploads finish before the thread can show the message.
     const sent = yield* Deferred.make<void>();

@@ -732,7 +732,11 @@ export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
   Effect.runSync(Queue.offer(subscriber, { kind: "event", sequence, event }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+// SCIENT-FORK: distinguish a refused operation from an unanswered one.
+export async function rejectPendingCommand(
+  message: string,
+  disposition?: "rejected",
+): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -741,6 +745,8 @@ export async function rejectPendingCommand(message: string): Promise<void> {
       new OrchestrationV2DispatchCommandError({
         commandId: pending.command.commandId,
         commandType: pending.command.type,
+        // SCIENT-FORK: only a durable rejection allows a fresh identity.
+        ...(disposition ? { commandDisposition: disposition } : {}),
         message,
       }),
     ),

@@ -163,14 +163,38 @@ skills recomputed from the edited `$skill` mentions, as a new send computes them
 `context: null` clears context; an explicit empty skill-selection list clears selections. Every
 accepted native edit discards the previous composer snapshot.
 
-An ordinary send carries a durable submission identity from
+A single composer send, including an explicit steer, carries a durable submission identity from
 [`submission.ts`](../../apps/web/src/scient/threadQueue/submission.ts), so an unknown
 acknowledgment retries the same command and message IDs instead of submitting twice. The server
 reconciles accepted command receipts before repeating upload claims or bootstrap side effects. A
 queued acknowledgment removes the optimistic message and releases local dispatch immediately. An
-ordinary send clears its draft when its optimistic message appears, as upstream does. A failure
-removes that message and returns the draft to an empty composer; otherwise a persistent toast
-restores the whole snapshot once the composer is empty.
+ordinary send clears its draft when its optimistic message appears, as upstream does. A known failure
+returns the message to an empty composer or offers recovery once the composer is empty.
+
+When a dispatched message loses its reply, the composer checks the original thread for the
+message ID. If the outcome remains unknown, the composer restores the message without sending
+it. If a newer draft exists, the warning offers manual recovery once the composer is empty.
+A restored draft saves its original message ID, environment, thread and delivery mode. A content
+edit prevents a late acknowledgment from clearing the edited draft. Upload progress and
+saving an image preserve automatic cleanup. After reload, a file may have no local bytes.
+For an unconfirmed send the journal also records a fingerprint of the host upload IDs, file
+metadata, text, context and settings. Undoing an edit back to that same submission can then
+reuse its pending ID. Rehydration keeps the submitted text intact. Acknowledgment retires
+both fingerprints together.
+
+Plain Enter retains the original delivery mode even if the thread has since started or
+finished a run. Resolve any visible approval separately before retrying. A retry cannot
+decline an approval or use the restored prompt as approval feedback. Losing the connection
+during a retry leaves the first attempt unconfirmed.
+
+A matching run, user message or steering item confirms admission only. It retires the journal
+entry and clears only the unchanged restored draft. A mounted composer resumes this check after
+dismissal or reload. Before reusing a journal entry for a newly written message, the composer
+checks whether the thread already shows the earlier admission. An explicit change of delivery
+mode requires checking the original send first. New-thread and worktree launches use a separate RPC.
+
+The host marks a text message as rejected in the first reply only after recording the rejection.
+If an older host omits that proof, the warning includes its reason and the retry keeps the ID.
 
 Queue attachment ownership participates in existing revert pruning and removal
 cleanup. Bytes still referenced by a queued item or projected message are retained.

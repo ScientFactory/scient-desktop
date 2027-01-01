@@ -20,7 +20,11 @@ import { useLayoutEffect } from "react";
 import { act, render } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { useComposerDraftStore, composerTargetKey } from "../../composerDraftStore";
+import {
+  useComposerDraftStore,
+  composerTargetKey,
+  markUnconfirmedDraft,
+} from "../../composerDraftStore";
 import * as session from "../../state/session";
 import * as submission from "../../scient/threadQueue/submission";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -1309,6 +1313,82 @@ describe("mounted composer send admission owner", () => {
       expect.objectContaining({ title: "Queued message not updated" }),
     );
   });
+
+  // SCIENT-FORK:START — private composer fixture.
+  it.each([false, true])(
+    "never consumes an approval on a blocked retry (feedback %s)",
+    async (supportsFeedback) => {
+      const requestId = RuntimeRequestId.make("retry-approval");
+      const respond = vi.fn(async () => AsyncResult.success(undefined));
+      await using fixture = await setup({
+        pendingApprovals: [
+          {
+            requestId,
+            requestKind: "command",
+            createdAt: "2026-10-24T00:00:00Z",
+            responseCapability: "live",
+            supportsFeedback,
+          },
+        ],
+        onRespondToApproval: respond,
+      });
+      fixture.context = { ...fixture.context, shownPendingApprovalIds: [requestId] };
+      const draft = fixture.input.composerDraftTarget;
+      markUnconfirmedDraft(draft, {
+        target: composerTargetKey(draft),
+        messageId: MessageId.make("missing-id"),
+        delivery: "auto",
+      });
+      await fixture.send();
+      expect(respond).not.toHaveBeenCalled();
+      expect(fixture.command).not.toHaveBeenCalled();
+      expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+        fixture.context.prompt,
+      );
+    },
+  );
+
+  it("refuses to silently change a restored queue operation into an explicit steer", async () => {
+    await using fixture = await setup();
+    const draft = fixture.input.composerDraftTarget;
+    markUnconfirmedDraft(draft, {
+      target: composerTargetKey(draft),
+      messageId: MessageId.make("restored-queue"),
+      delivery: "queue",
+    });
+    await fixture.send(undefined, "auto", "foreground", undefined, { steer: true });
+    expect(fixture.command).not.toHaveBeenCalled();
+    expect(fixture.input.setThreadError).toHaveBeenCalledWith(
+      fixture.input.activeThread?.id,
+      expect.stringContaining("Delivery is unconfirmed"),
+    );
+    expect(useComposerDraftStore.getState().getComposerDraft(draft)?.prompt).toBe(
+      fixture.context.prompt,
+    );
+  });
+
+  it("keeps explicit steer identity on an unchanged retry and isolates ordinary sends", async () => {
+    await using fixture = await setup();
+    const failed = await settlePromise(async () => {
+      throw new Error("Lost reply");
+    });
+    if (failed._tag !== "Failure") throw new Error("Expected synthetic failure");
+    fixture.command.mockResolvedValueOnce(failed).mockResolvedValueOnce(failed);
+    const send = (steer: boolean) =>
+      fixture.send(undefined, "auto", "foreground", undefined, {
+        directPrompt: "Compare the samples",
+        steer,
+      });
+    await send(true);
+    await send(false);
+    await send(true);
+    const [first, ordinary, retry] = fixture.command.mock.calls.map(([{ input }]) => input);
+    expect(first?.dispatchMode).toBe("steer");
+    expect(ordinary?.commandId).not.toBe(first?.commandId);
+    expect(retry?.commandId).toBe(first?.commandId);
+    expect(retry?.message.messageId).toBe(first?.message.messageId);
+  });
+  // SCIENT-FORK:END
 
   it("reuses the journal's command and message identity after a lost acknowledgement", async () => {
     await using fixture = await setup();
