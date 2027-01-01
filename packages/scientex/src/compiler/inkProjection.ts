@@ -24,6 +24,7 @@ import { type LatexTableCellLayout, latexVisualTablePresentation, tableRowRules 
 import { type LatexVisualSourceBlock } from "../latexVisualDocument";
 import { parseLine } from "./inkParse";
 import { type FieldRange } from "./fields";
+import { figureCaptionRanges, readRawFigureLayout } from "./figures";
 import {
   BlockState,
   listingTheme,
@@ -260,6 +261,10 @@ function readRaw(state: BlockState): InkNode | null | undefined {
           return { kind: "row", items };
         }
       }
+    }
+    if (state.source.startsWith("\\begin{figure") && state.context.setup) {
+      const layout = readRawFigureLayout(state.node, state.source, state.context.setup);
+      if (layout) return readFigure(state, layout.attrs);
     }
     if (
       state.source.includes("\\begin{tikzpicture}") &&
@@ -841,11 +846,14 @@ function readText(state: BlockState): InkNode | null | undefined {
   }
 }
 
-function readFigure(state: BlockState): InkNode | null | undefined {
-  const attrs = state.node.attrs;
+function readFigure(state: BlockState, attrs = state.node.attrs): InkNode | null | undefined {
+  // Caption text in the model is decoded. Read the command's own bytes, and keep an
+  // unsupported command as a protected chip beside the text that can be edited.
+  const caption = ({ from, to }: { from: number; to: number }) =>
+    cell(state, state.source.slice(from, to), from, true, false, true);
   if (attrs?.kind === "figure" && attrs.raw === state.source && attrs.path && attrs.editable) {
-    const cap = attrs.sourceMeta?.captionRange as FieldRange | null;
-    if (!cap || state.source.slice(cap.from, cap.to) !== cap.original) return null;
+    const cap = figureCaptionRanges(state.source)[0];
+    if (!cap) return null;
     state.figure = true;
     const wMatch =
       /\\includegraphics\s*\[[^\]]*\bwidth\s*=\s*(\d*(?:\.\d+)?)\s*\\(?:linewidth|textwidth|columnwidth)\b/u.exec(
@@ -854,7 +862,7 @@ function readFigure(state: BlockState): InkNode | null | undefined {
     state.figureWidth = wMatch
       ? Math.max(20, Math.min(100, Math.round(Number(wMatch[1] || "1") * 100)))
       : 80;
-    return cell(state, cap.original, cap.from);
+    return caption(cap);
   }
   if (
     attrs?.kind === "figureLayout" &&
@@ -862,6 +870,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
     Array.isArray(attrs.sourceMeta?.panels)
   ) {
     const meta = attrs.sourceMeta;
+    const captions = figureCaptionRanges(state.source);
+    const captionAt = (range: FieldRange | null | undefined) =>
+      range && captions.find(({ from, to }) => from <= range.to && range.from <= to);
     const panels: InkFigurePanel[] = [];
     const treeItems: InkNode[] = [];
     state.panelArtworks = new Map();
@@ -873,17 +884,15 @@ function readFigure(state: BlockState): InkNode | null | undefined {
         subfigure?: boolean;
         textRange?: FieldRange | null;
         captionRange?: FieldRange | null;
+        graphicsOptions?: string;
         labelRange?: FieldRange | null;
       }[]
     ).entries()) {
       const panelId = `p${idx}`;
       let panelCaption: InkNode | undefined;
-      if (
-        panel.captionRange &&
-        state.source.slice(panel.captionRange.from, panel.captionRange.to) ===
-          panel.captionRange.original
-      ) {
-        panelCaption = cell(state, panel.captionRange.original, panel.captionRange.from, true);
+      const panelCap = captionAt(panel.captionRange);
+      if (panelCap) {
+        panelCaption = caption(panelCap);
         treeItems.push(panelCaption);
       }
       if (panel.tikz && panel.textRange?.original) {
@@ -893,8 +902,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
           kind: "image",
           path: panel.path,
           alt: panel.captionRange?.original ?? "",
-          options: "",
-          width: panel.panelWidth ?? "",
+          // The slot has the panel's width. The image keeps its own size within it.
+          options: panel.graphicsOptions ?? "",
+          width: "",
         });
       }
       panels.push({
@@ -905,9 +915,9 @@ function readFigure(state: BlockState): InkNode | null | undefined {
       });
     }
     let outerCaption: InkNode | undefined;
-    const cap = meta.captionRange as FieldRange | null;
-    if (cap && state.source.slice(cap.from, cap.to) === cap.original) {
-      outerCaption = cell(state, cap.original, cap.from, true);
+    const cap = captionAt(meta.captionRange as FieldRange | null);
+    if (cap) {
+      outerCaption = caption(cap);
       treeItems.push(outerCaption);
     }
     state.figureLayout = {

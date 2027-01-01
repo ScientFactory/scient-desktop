@@ -199,6 +199,12 @@ function parseFigureArtwork(
   };
 }
 
+/** An argument kept as its exact bytes, for a caption no plain field can hold. */
+function sourceField(argument: { source: string; from: number }, offset = 0): FieldRange {
+  const from = offset + argument.from;
+  return { from, to: from + argument.source.length, original: argument.source };
+}
+
 function figureField(name: string, argument: { source: string; from: number }, offset = 0) {
   const cell =
     name === "label"
@@ -208,8 +214,16 @@ function figureField(name: string, argument: { source: string; from: number }, o
   return fieldRange(cell);
 }
 
-/** Boxes and panels are a bounded source projection, never arbitrary TeX execution. */
-export function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent | null {
+/**
+ * Boxes and panels are a bounded source projection, never arbitrary TeX execution.
+ * The document model edits captions as plain text and refuses any other. A reader that
+ * parses each caption from its source passes `sourceCaptions` to accept those too.
+ */
+export function parseFigureLayout(
+  source: string,
+  setup: LatexVisualSetup,
+  { sourceCaptions = false }: { sourceCaptions?: boolean } = {},
+): JSONContent | null {
   const opening = /^\\begin\{(figure\*?)\}(?:\[[^\]]*\])?/u.exec(source);
   if (!opening || source.length > 100_000) return null;
   const ending = `\\end{${opening[1]}}`;
@@ -248,7 +262,9 @@ export function parseFigureLayout(source: string, setup: LatexVisualSetup): JSON
       const command = /^\\(caption|label)\b/u.exec(source.slice(cursor, to));
       const argument = command && requiredArgument(source, cursor + command[0].length);
       if (!command || !argument || argument.next > to) return false;
-      const range = figureField(command[1]!, argument);
+      const range =
+        figureField(command[1]!, argument) ??
+        (sourceCaptions && command[1] === "caption" ? sourceField(argument) : null);
       if (!range) return false;
       if (command[1] === "caption") {
         if (caption) return false;
@@ -367,13 +383,8 @@ export function parseFigureLayout(source: string, setup: LatexVisualSetup): JSON
     ] as const) {
       if (!range) continue;
       const cell = editableTableCell(range.argument.source, cursor + range.argument.from);
-      if (paired && !cell && name === "caption") {
-        const from = cursor + range.argument.from;
-        outer.captionRange = {
-          from,
-          to: from + range.argument.source.length,
-          original: range.argument.source,
-        };
+      if ((paired || sourceCaptions) && !cell && name === "caption") {
+        outer.captionRange = sourceField(range.argument, cursor);
         outer.captionLocked = true;
         continue;
       }
@@ -388,12 +399,7 @@ export function parseFigureLayout(source: string, setup: LatexVisualSetup): JSON
         /\\subref\{[A-Za-z0-9:._-]+\}/u.test(range.argument.source) &&
         !/[\\{}%$#&^_]/u.test(range.argument.source.replace(/\\subref\{[A-Za-z0-9:._-]+\}/gu, ""))
       ) {
-        const from = cursor + range.argument.from;
-        outer.captionRange = {
-          from,
-          to: from + range.argument.source.length,
-          original: range.argument.source,
-        };
+        outer.captionRange = sourceField(range.argument, cursor);
         outer.captionLocked = true;
         continue;
       }
@@ -426,6 +432,42 @@ export function parseFigureLayout(source: string, setup: LatexVisualSetup): JSON
 export function panelCaptionParts(value: string) {
   const match = /^([^\\{}%$#&^_~\r\n]+?)([ ~]*\\subref\{[A-Za-z0-9:._-]+\}[.,;:!?]?)$/u.exec(value);
   return match && match[1]!.trim() === match[1] ? { lead: match[1]!, tail: match[2]! } : null;
+}
+
+/**
+ * Every live caption's own bytes. Model fields hold decoded text (a tie is U+00A0, a
+ * line break a space), so their value never addresses the source. Line breaks beside
+ * the braces stay outside the range; a space on the caption's line belongs to it, or
+ * one typed at the end would be lost.
+ */
+export function figureCaptionRanges(source: string): { from: number; to: number }[] {
+  const ranges: { from: number; to: number }[] = [];
+  for (const command of latexSourceCommands(source)) {
+    const argument = commandFullRange(source, "caption", [command])?.argument;
+    if (!argument) continue;
+    const from = argument.from + (/^[ \t]*\r?\n\s*/u.exec(argument.source)?.[0].length ?? 0);
+    const tail = /\r?\n\s*$/u.exec(source.slice(from, argument.to))?.[0].length ?? 0;
+    ranges.push({ from, to: argument.to - tail });
+  }
+  return ranges;
+}
+
+/**
+ * Panels whose captions contain math, references or citations. The document model holds only
+ * plain captions and leaves the figure raw, with this same bounded structure. A figure it
+ * left raw because TeX syntax or a definition changed stays source.
+ */
+export function readRawFigureLayout(
+  node: JSONContent,
+  source: string,
+  setup: LatexVisualSetup,
+): JSONContent | null {
+  if (!node.attrs?.sourceFigure) return null;
+  const layout = parseFigureLayout(source, setup, { sourceCaptions: true });
+  const panels = (layout?.attrs?.sourceMeta?.panels ?? []) as readonly LatexFigurePanel[];
+  // The display has no slot for a panel of text. An empty frame would hide it.
+  if (!panels.every((panel) => panel.tikz || panel.path)) return null;
+  return layout;
 }
 
 export interface ImageAlias {

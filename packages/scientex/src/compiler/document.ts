@@ -663,13 +663,14 @@ export function createScientexCompiler(
         ) && (node.content ?? []).every(supportedColors);
       if (classified && !supportedColors(classified)) classified = null;
       const environment = /^\\begin\{([A-Za-z*]+)\}/u.exec(raw)?.[1];
-      const candidate =
+      const canPreview =
         classified === null &&
         !dynamicSyntax &&
         !opaqueUse &&
-        !(environment && setup.declarations.unsupported.has(environment))
-          ? atPlace(() => parseRichPreview(raw, source, blockSetup))
-          : null;
+        !(environment && setup.declarations.unsupported.has(environment));
+      const candidate = canPreview
+        ? atPlace(() => parseRichPreview(raw, source, blockSetup))
+        : null;
       let preview = candidate?.attrs?.editable === true ? candidate : null;
       let container =
         classified === null &&
@@ -680,6 +681,18 @@ export function createScientexCompiler(
           : null;
       if ((preview ?? container) && readsUnprovedName(raw, preview ?? container, place)) {
         preview = container = null;
+        opaqueUse = true;
+      }
+      // The visual reader can open a raw panel layout or parse a locked
+      // caption as prose. Check its commands in the actual document scope,
+      // including definitions in the body that the caption model skipped.
+      const figure = environment === "figure" || environment === "figure*";
+      const rawFigure = figure && canPreview && !opaqueUse && !preview && !container;
+      if (
+        (rawFigure || (figure && preview?.attrs?.sourceMeta?.captionLocked)) &&
+        readsUnprovedName(raw, { type: "latexRichPreview" }, place)
+      ) {
+        preview = null;
         opaqueUse = true;
       }
       // The grid's cell previews have their own math reader. A drawing macro
@@ -712,6 +725,7 @@ export function createScientexCompiler(
             attrs: {
               raw,
               label: "Raw LaTeX",
+              ...(rawFigure && !opaqueUse ? { sourceFigure: true } : {}),
               reason:
                 dynamicSyntax || opaqueUse
                   ? "Visual cannot evaluate commands that change TeX syntax or definitions."
