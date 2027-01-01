@@ -1,0 +1,38 @@
+# T3 alignment through 26d5ea2a22f, 2027-01-01
+
+[Scient PR #1780](https://github.com/ScientFactory/scient-desktop/pull/1780) brings T3's draft, queue,
+workflow, linked machine, preview, provider and mobile changes into Scient.
+
+## Boundary
+
+- Owned base: `f7711ac1a5ecca5377d644388278b01f6a4fdc96`.
+- Previous official boundary: `fef5e73d5402b74b3132d34131c6020e51ccf5ad`.
+- Frozen official target: `26d5ea2a22f85bd075277026674b160f214838b5`, no tag at the target (nearest reachable: `v0.1.18-nightly.20261224.6746`).
+- Range: 304 official commits, 788 incoming paths, 405 same-path overlaps with Scient, 111 initially unmerged paths.
+- Literal integration merge: `70e8b866aa8951de3a2d88ac819277ebc1348271`, tree `723b46ae63f61259f672256f84035168579a773a`. Its parents are the owned base and the frozen official target.
+- Branch `codex/t3-sync-26d5ea2a22f-20270101`. Only origin receives pushes. The upstream push URL is `DISABLED`.
+
+## Composition and fork footprint
+
+- **Chat and reading.** Use T3's queue busy state, draft warnings, diff scroll timing and Markdown append boundaries, including saved voice drafts. After the merge, reuse its end-button debounce and retain only the bounded-reading condition. Find, pop-outs, explicit return to the end, window-specific state, targeted retries and manual file and Office refresh still matter to Scient. Keep Scient's document viewers. No incoming commit touched a replaced T3 area.
+- **Commands and links.** Take T3's palette copying and version navigation, with Scient release destinations and copy-only development versions. Combine decimal searches and abbreviated private addresses with DOI lookup, punctuation in filenames and line ranges. Use Scient's repository for the mobile commit link. Typechecking caught a silently dropped saved image identifier on the way to the mobile gallery. Pass it through with the file reference.
+- **Desktop.** Adopt primary-instance startup and the shared local input handler. Remove obsolete actor tracking, the redundant relay cleanup and the constant primary flag. Retain download attribution, operation window cleanup, the annotation paint timeout, quit handling for workbooks, Scient browser relay ownership, user data locations and multiwindow identity. Keep packaged Node for WSL with upstream PATH ordering. Consider isolating download attribution and held input if the host keeps colliding.
+- **Orchestration.** Adopt T3's batched SQLite publication and child cleanup. Drop the duplicate permit, parallel cleanup logic and unused provider test fields. Reject publication inside an existing transaction. Keep frozen forks, workspace validation, portable history, deferred batches, retry attachments and skill-aware budgeting. Carry the explicit skill restart reason through Stop and held work. Keep first and latest handoff context in upstream order.
+- **Tools and transfers.** Combine link requests and issue grants with the existing Sources and WhatsApp tools. Preserve internal-only link parameters, socket client kind, one activity identity per connection and consent-based analytics. Map Scient CLI and thread inspection names to upstream activity categories. Use upstream missing-folder and side-chat recovery with one lock. Negotiate compressed handoffs before upload and retain the plain format for older peers.
+- **Storage and services.** Keep Windows service matching, block-size-aware free space, reservation and busy errors and compatibility with existing cache records. Use T3's temporary cleanup and concurrent submodule reuse with Scient's overall deadline and cleanup. Preserve existing migration history, local secret ownership and decoding checks before pruning release settings.
+- **Providers.** Combine registry cancellation handling and inventory generations. Use upstream Antigravity release cleanup and command discovery for paired and local paths. Preserve supported installations, account checks, sign-in diagnostics and suppression of empty quota rows. Keep deferred Codex behavior, Droid leases during ACP approvals and completed OpenCode shell owners for late registrations, which differ from provisional exits.
+- **Repository and publication.** Retain Scient's owner instructions, merge queue and release tooling. T3's squash attribution check and release generator do not apply. The relay can filter activity by environment when requested. Existing clients retain their default. Follow normal Connect deployment checks on main. No new service, account, telemetry, mobile activation, signing or release. No additional agent access limit identified under principle 9.
+
+## Help and translations
+
+- `7826a9fbf79` updated [keybindings](../user/keybindings.md) for the command palette.
+- `fc97dbf7880` updated [Antigravity](../user/providers-antigravity.md) for the default per-process environment and opt-in behavior.
+- `ed3d308cad8` is inapplicable to Scient. The removed upstream FAQ contains personal provider recommendations and T3 setup guidance. Keep Scient's existing provider pages.
+- The catalog merge reported no disputed keys or new terminology warnings. Regenerated all three catalogs, translated the new Hebrew keys and preserved localized Scient names. The term scan still flags 18 existing Polish web values containing `odrocz`.
+
+## Qualification
+
+- [Hosted provenance](https://github.com/ScientFactory/scient-desktop/actions/runs/53077638517/job/164359678893) passed on the literal merge before advancing the pointers. Frozen install, formatting, typecheck, unused code, brand, catalogs, whitespace and nine seam and test placement checks passed locally.
+- Lint passed with 135 warnings. The existing counts are 79 error causes, 16 Promise.all, 15 exit handlers, 11 nested generators, eight loops, four unbounded retries and two schema types. Revisit on touching those paths or before enforcement.
+- Local suites covered orchestration, transfers, provider adapters, tools, desktop, previews, queue and timeline behavior. Desktop passed 1,680 tests with 36 skipped. The isolated preview rerun passed 274 with one skipped after supplying the browser cache. The CLI fixture now describes the current harness. Rechecked abbreviated loopback addresses. Both Find cases and the 100 reading and timeline tests passed after the debounce cleanup.
+- See the PR for independent review, live evidence and final CI. Live provider accounts, physical mobile hardware, Windows and Linux GUI sessions and signed builds were outside local qualification.
