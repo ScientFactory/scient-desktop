@@ -40,9 +40,9 @@ export const EXTERNAL_PROVIDER_AUTH_TYPES: ReadonlySet<string> = new Set([
   "bedrock",
 ]);
 
-// Match only the leading connection diagnostic. A gateway can quote a refused
-// upstream connection in an HTTP error. Never echo the socket address or URL.
-const SOCKET_REFUSAL = /^(?:connect )?ECONNREFUSED\b/iu;
+// Match the whole diagnostic. A gateway can quote a refused upstream
+// connection. Accept a socket target or URL without echoing it.
+const SOCKET_REFUSAL = /^(?:connect )?ECONNREFUSED(?: (?:https?:\/\/\S+|\S+:\d+))?\.?$/iu;
 const CLI_REFUSAL =
   /^(?:Connection refused(?: — a firewall or proxy may be blocking it)?|Unable to connect to (?:the )?API) \((?:ConnectionRefused|ECONNREFUSED)\)\.?$/iu;
 

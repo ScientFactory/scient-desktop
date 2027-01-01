@@ -5010,6 +5010,13 @@ describe("ClaudeAdapter custom API endpoint failures", () => {
       result: "API Error: Unable to connect to API (ConnectionRefused)",
       expected: "transport_error",
     },
+    { result: "API Error: ECONNREFUSED", expected: "transport_error" },
+    { result: "API Error: connect ECONNREFUSED [::1]:8080", expected: "transport_error" },
+    { result: "API Error: ECONNREFUSED by upstream (502)", expected: "assistant_server_error" },
+    {
+      result: "API Error: connect ECONNREFUSED 192.0.2.1:443 from upstream model server",
+      expected: "assistant_server_error",
+    },
     { result: "API Error: connect ECONNREFUSED 127.0.0.1:1234", expected: "transport_error" },
     {
       result: "API Error: Unable to connect to API (ECONNREFUSED)",
