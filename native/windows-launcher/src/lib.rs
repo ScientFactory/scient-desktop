@@ -399,6 +399,11 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
             continue;
         }
         let dir = entry.path();
+        if name_str.starts_with(".scient-repair-")
+            && release_dir_for(install_dir, version)?.exists()
+        {
+            continue;
+        }
         let marker = dir.join(ACTIVATED_MARKER_FILE);
         let exe = dir.join("Scient.exe");
         let asar = dir.join("resources").join("app.asar");

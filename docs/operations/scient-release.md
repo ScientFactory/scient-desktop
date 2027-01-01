@@ -212,11 +212,13 @@ SHA-256 arch-matched `7z.exe` and `7z.dll` into `resources/windows-launcher/` (s
 automatically by `scripts/lib/windows-jsign.ts` and enforced by
 `validateWindowsPackagedPayload`). The launcher gets the app's icon and name there,
 because shortcuts, the installed apps list and `.scic` files show the launcher's.
-The installer puts the app only into `$INSTDIR\releases\app-<version>\` and the
-launcher in front of it
-([how](../internals/scient-desktop-updates.md)). It removes an older flat or
-two-copy layout, and keeps shortcuts, pins, file and URL associations and the
-install folder's protection.
+The installer stages the app on the destination volume before switching
+`$INSTDIR\Scient.exe` to launch `$INSTDIR\app-<version>\Scient.exe`
+([design](../internals/scient-desktop-updates.md)). Allow space for both
+versions during the update. It repairs 0.6.46 shortcuts before removing the
+old flat and nested files. If an earlier update already broke Start Menu and
+taskbar shortcuts, open the root executable or run the new installer over
+the existing installation. No profile deletion or uninstall is needed.
 
 ### Native update qualification & rollout gates
 

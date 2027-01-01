@@ -17,7 +17,7 @@ import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 const WINDOWS_CURRENT_POINTER_FILE = "current.json";
 const WINDOWS_RELEASES_DIR = "releases";
-const WINDOWS_STAGING_DIR = "staging";
+const WINDOWS_STAGING_DIR = NodePath.join(WINDOWS_RELEASES_DIR, "staging");
 const WINDOWS_STAGE_RECEIPT_FILE = "stage-receipt.json";
 const DATABASE_MIGRATION_GUARD_FILE = "database-migration-version.json";
 
@@ -366,7 +366,6 @@ export async function stageWindowsUpdateReversibly(input: {
       error: `Bundled Windows update extractor not found at ${input.sevenZipPath}.`,
     };
   }
-  const releasesRoot = NodePath.join(input.installDir, WINDOWS_RELEASES_DIR);
   const targetReleaseDir = NodePath.join(input.installDir, `app-${input.version}`);
   const receiptPath = NodePath.join(targetReleaseDir, WINDOWS_STAGE_RECEIPT_FILE);
 
@@ -407,7 +406,7 @@ export async function stageWindowsUpdateReversibly(input: {
     .update(`${input.version}:${input.installerPath}`)
     .digest("hex")
     .slice(0, 12);
-  const stagingRoot = NodePath.join(releasesRoot, WINDOWS_STAGING_DIR);
+  const stagingRoot = NodePath.join(input.installDir, WINDOWS_STAGING_DIR);
   const stageDir = NodePath.join(stagingRoot, `app-${input.version}-${hash}`);
   const outerDir = NodePath.join(stageDir, "outer");
   const payloadDir = NodePath.join(stageDir, "payload");
@@ -530,7 +529,13 @@ export async function stageWindowsUpdateReversibly(input: {
     }
 
     // 4) Promote verified payload into `$INSTDIR\app-<version>\` (reversible — current.json unchanged!).
-    await NodeFSP.rm(targetReleaseDir, { recursive: true, force: true }).catch(() => undefined);
+    // The install root can be shared. A matching name alone never owns a directory.
+    if (
+      NodeFS.existsSync(receiptPath) &&
+      !NodeFS.existsSync(NodePath.join(targetReleaseDir, ".scient-activated"))
+    ) {
+      await NodeFSP.rm(targetReleaseDir, { recursive: true, force: true });
+    }
     await NodeFSP.rename(extractedPayloadRoot, targetReleaseDir);
 
     const receipt: WindowsStageReceipt = {
@@ -594,16 +599,21 @@ export async function confirmWindowsReleaseHealthAndPrune(input: {
   }
   const pruned: string[] = [];
   const entries = await NodeFSP.readdir(input.installDir).catch(() => [] as string[]);
-  if (!input.skipStagingCleanup)
-    entries.push(NodePath.join(WINDOWS_RELEASES_DIR, WINDOWS_STAGING_DIR));
+  if (
+    !input.skipStagingCleanup &&
+    NodeFS.existsSync(NodePath.join(input.installDir, WINDOWS_STAGING_DIR))
+  ) {
+    entries.push(WINDOWS_STAGING_DIR);
+  }
   for (const entry of entries) {
     if (keep.has(entry)) continue;
     const folder = NodePath.join(input.installDir, entry);
     if (
-      entry === NodePath.join(WINDOWS_RELEASES_DIR, WINDOWS_STAGING_DIR) ||
+      entry === WINDOWS_STAGING_DIR ||
+      // Installer releases belong to NSIS. A new one can be visible just
+      // before the pointer switch, while the previous app still runs.
       (entry.startsWith("app-") &&
-        (NodeFS.existsSync(NodePath.join(folder, ".scient-activated")) ||
-          NodeFS.existsSync(NodePath.join(folder, WINDOWS_STAGE_RECEIPT_FILE))))
+        NodeFS.existsSync(NodePath.join(folder, WINDOWS_STAGE_RECEIPT_FILE)))
     ) {
       const removed = await NodeFSP.rm(folder, {
         recursive: true,

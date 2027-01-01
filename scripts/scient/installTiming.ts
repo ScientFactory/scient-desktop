@@ -7,10 +7,10 @@ import { WINDOWS_INSTALL_TIMING_FILE } from "@t3tools/shared/scientInstallerTime
 // durations. The Windows qualification reads the original file before the app consumes it.
 const phases = [
   "processCheck",
-  "uninstall", // Includes the previous version's independent process check.
+  "uninstall", // Retained for older timing readers. Versioned packages skip the old uninstaller.
   "archiveCopy", // Embedded archive to the temporary directory.
   "decompress",
-  "payloadCopy", // Staged files to the install folder, including retries and last-resort extraction.
+  "payloadCopy", // Publish the verified release, launcher and pointer.
   "installerCopy", // Installer to the updater's differential cache.
 ];
 const localMs = Object.fromEntries(phases.map((phase) => [phase, `$scientPhase_${phase}`]));
@@ -55,7 +55,7 @@ export function renderWindowsInstallTimingMacros() {
     "  Pop $0",
     "!macroend",
     "",
-    // Before the old app is removed: a registration can outlive a deleted app.
+    // Before the new version is installed: a registration can outlive a deleted app.
     "!macro customInit",
     '  StrCpy $scientInstallKind "fresh"',
     '  ${If} $PerUserInstallationFolder != ""',

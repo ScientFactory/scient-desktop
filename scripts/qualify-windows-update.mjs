@@ -6,7 +6,6 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
-
 import * as NodePath from "node:path";
 
 // eslint-disable-next-line t3code/no-global-process-runtime -- Standalone target-host probe runs outside the Effect application runtime.
@@ -21,6 +20,10 @@ const readPointer = () =>
 const windowsPowerShellEnv = Object.fromEntries(
   Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PSMODULEPATH"),
 );
+windowsPowerShellEnv.SCIENT_NEXT_HOME = NodeFS.mkdtempSync(
+  NodePath.join(process.env.RUNNER_TEMP, "update-"),
+);
+windowsPowerShellEnv.T3CODE_DISABLE_AUTO_UPDATE = "true";
 const powershell = (script, env = {}) =>
   NodeChildProcess.execFileSync(
     "powershell.exe",

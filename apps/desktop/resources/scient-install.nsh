@@ -2,6 +2,7 @@
 ; uninstaller on update. In particular, 0.6.46 deletes the only launchable
 ; release before it learns that a file is in use.
 !ifndef BUILD_UNINSTALLER
+Var /GLOBAL scientLegacy
 
 !macro scientReplace FROM TO
   StrCpy $1 5
@@ -18,6 +19,15 @@
 !macroend
 
 !macro customExtractPackage ARCHIVE
+  ; Remember ownership before the template writes InstallLocation. Keep
+  ; the cleanup record through a reboot or a lock on an old loose file.
+  ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $0 == $INSTDIR
+  ${AndIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+  ${AndIf} ${FileExists} "$INSTDIR\resources\app.asar"
+  ${AndIf} ${FileExists} "$INSTDIR\resources\app-update.yml"
+    StrCpy $scientLegacy 1
+  ${EndIf}
   ; Use the same pinned extractor as the app. The NSIS plugin does not
   ; report a failed extraction and its last-resort copy ignores errors.
   SetOutPath "$PLUGINSDIR"
@@ -36,6 +46,10 @@
   FileOpen $0 "$2\.scient-installing" w
   IfErrors scientInstallFailed
   FileClose $0
+  ; A killed installer can leave 7-Zip running. Its old output path must
+  ; never be the next installer's payload, even on an immediate retry.
+  ${GetFileName} "$PLUGINSDIR" $0
+  StrCpy $2 "$2\$0"
   nsExec::Exec /TIMEOUT=240000 '"$PLUGINSDIR\7z.exe" x -y -bsp0 -o"$2" "${ARCHIVE}"'
   Pop $0
   StrCmp $0 0 +2
@@ -58,8 +72,11 @@
   System::Call 'kernel32::CopyFileW(w "$2\resources\windows-launcher\scient-win-launcher.exe", w "$2\launcher.exe", i 1) i .r0'
   StrCmp $0 0 scientInstallFailed
 
-  ; Stage the executable alongside its final name.
-  !insertmacro scientReplace "$2\launcher.exe" "$INSTDIR\Scient.exe.launcher.tmp"
+  ${If} $scientLegacy == 1
+    FileOpen $0 "$INSTDIR\.scient-legacy" w
+    IfErrors scientInstallFailed
+    FileClose $0
+  ${EndIf}
 
   ; A repair can have the same version. The launcher also recognizes the
   ; old directory under its temporary name between these two renames.
@@ -75,11 +92,11 @@
   ClearErrors
   Rename "$2" "$3"
   IfErrors scientInstallFailed
-  Delete "$3\.scient-installing"
+  RMDir /r "$INSTDIR\.scient-installing"
 
   ; A flat app stays intact up to this rename. From then on the new
   ; launcher can recover the marked directory even without current.json.
-  !insertmacro scientReplace "$INSTDIR\Scient.exe.launcher.tmp" "$appExe"
+  !insertmacro scientReplace "$3\launcher.exe" "$appExe"
   !insertmacro scientReplace "$3\current.json" "$INSTDIR\current.json"
   !insertmacro customInstallPhase payloadCopy
   ; The template writes its signed uninstaller relative to OUTDIR.
@@ -87,12 +104,15 @@
   Goto scientInstalled
 
   scientInstallFailed:
+    ; Return the staging space even when extraction filled the volume.
+    ${If} ${FileExists} "$INSTDIR\.scient-installing\.scient-installing"
+      RMDir /r "$INSTDIR\.scient-installing"
+    ${EndIf}
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK
     SetErrorLevel 2
     Quit
   scientInstalled:
 !macroend
-
 
 ; Electron 44 on 0.6.46 wrote a disposable path into the user's Start
 ; menu. A pin is a copy and may be renamed or already dangling. Read
@@ -133,11 +153,35 @@
   FindClose $0
 !macroend
 
+!macro scientVersionedLayoutInstall
+  SetOutPath "$INSTDIR"
+  !insertmacro scientReplace "$INSTDIR\app-${VERSION}\${UNINSTALL_FILENAME}" "$INSTDIR\${UNINSTALL_FILENAME}"
+  ; Reopen through the launcher, independently of shell shortcut state.
+  StrCpy $launchLink "$appExe"
+  ; 0.6.46 registered its disposable path for browser sign-in. Migrate
+  ; only that registration, including for a silent install without launch.
+  ReadRegStr $0 HKCU "Software\Classes\scient\shell\open\command" ""
+  ${GetParent} "$0" $1
+  ${GetParent} "$1" $2
+  ${GetFileName} "$1" $3
+  StrCpy $3 $3 4
+  ${If} $2 == '"$INSTDIR\releases'
+  ${AndIf} $3 == "app-"
+  ${AndIf} $0 == '$1\${APP_EXECUTABLE_FILENAME}" "%1"'
+    WriteRegStr HKCU "Software\Classes\scient\shell\open\command" "" '"$appExe" "%1"'
+  ${EndIf}
+  !insertmacro scientRepairLinks "$SMPROGRAMS"
+  !insertmacro scientRepairLinks "$DESKTOP"
+  !insertmacro scientRepairLinks "$QUICKLAUNCH\User Pinned\TaskBar"
+  Delete "$INSTDIR\current.json.bak"
+  !insertmacro scientRemoveObsolete
+!macroend
+!endif
+
 ; 0.6.21 through 0.6.46 left Electron's files loose at the root.
 ; Explicit names only. A shared install folder can have unrelated files.
 !macro scientRemoveLegacy
-  ${If} ${FileExists} "$INSTDIR\resources\app.asar"
-  ${AndIf} ${FileExists} "$INSTDIR\resources\app-update.yml"
+  ${If} ${FileExists} "$INSTDIR\.scient-legacy"
     Delete "$INSTDIR\LICENSE.electron.txt"
     Delete "$INSTDIR\LICENSES.chromium.html"
     Delete "$INSTDIR\chrome_100_percent.pak"
@@ -155,47 +199,75 @@
     Delete "$INSTDIR\vulkan-1.dll"
     RMDir /r "$INSTDIR\locales"
     RMDir /r "$INSTDIR\resources"
-  ${EndIf}
-  FindFirst $0 $1 "$INSTDIR\releases\app-*"
-  ${DoWhile} $1 != ""
-    ${If} ${FileExists} "$INSTDIR\releases\$1\.scient-activated"
-      RMDir /r "$INSTDIR\releases\$1"
+    ${IfNot} ${FileExists} "$INSTDIR\resources\*.*"
+    ${AndIfNot} ${FileExists} "$INSTDIR\locales\*.*"
+      Delete "$INSTDIR\.scient-legacy"
     ${EndIf}
-    FindNext $0 $1
-  ${Loop}
-  FindClose $0
-  RMDir "$INSTDIR\releases"
+  ${EndIf}
 !macroend
 
-!macro scientVersionedLayoutInstall
-  SetOutPath "$INSTDIR"
-  !insertmacro scientReplace "$INSTDIR\app-${VERSION}\${UNINSTALL_FILENAME}" "$INSTDIR\${UNINSTALL_FILENAME}"
-  ; Reopen through the launcher, independently of shell shortcut state.
-  StrCpy $launchLink "$appExe"
-  !insertmacro scientRepairLinks "$SMPROGRAMS"
-  !insertmacro scientRepairLinks "$DESKTOP"
-  !insertmacro scientRepairLinks "$QUICKLAUNCH\User Pinned\TaskBar"
-  Delete "$INSTDIR\current.json.bak"
-  !insertmacro scientRemoveLegacy
-  !insertmacro scientRemoveObsolete
+; Rename first so a reader blocking deletion cannot leave a partially
+; deleted release eligible for launcher recovery. The next repair or
+; uninstall removes any residue with the release that owns it.
+!macro scientRetire FOLDER
+  ${If} ${FileExists} "${FOLDER}\.scient-activated"
+    !ifdef BUILD_UNINSTALLER
+      RMDir /r "${FOLDER}"
+    !else
+      ClearErrors
+      Rename "${FOLDER}" "$INSTDIR\app-${VERSION}\.retired"
+      ${IfNot} ${Errors}
+        RMDir /r "$INSTDIR\app-${VERSION}\.retired"
+      ${EndIf}
+    !endif
+  ${EndIf}
 !macroend
-!endif
 
-; Only remove our own installations. Never enumerate or move a user's
-; entire install root, which can contain unrelated documents or links.
 !macro scientRemoveObsolete
+  !insertmacro scientRemoveLegacy
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\releases") i .r0'
+  IntOp $0 $0 & 0x400
+  ${If} $0 = 0
+    FindFirst $0 $1 "$INSTDIR\releases\app-*"
+    ${DoWhile} $1 != ""
+      !insertmacro scientRetire "$INSTDIR\releases\$1"
+      FindNext $0 $1
+    ${Loop}
+    FindClose $0
+    RMDir "$INSTDIR\releases"
+  ${EndIf}
   FindFirst $0 $1 "$INSTDIR\app-*"
   ${DoWhile} $1 != ""
     ${If} $1 != "app-${VERSION}"
-    ${AndIf} ${FileExists} "$INSTDIR\$1\.scient-activated"
-      RMDir /r "$INSTDIR\$1"
+      !insertmacro scientRetire "$INSTDIR\$1"
     ${EndIf}
     FindNext $0 $1
   ${Loop}
   FindClose $0
-  ${If} ${FileExists} "$INSTDIR\.scient-repair-${VERSION}\.scient-activated"
-    RMDir /r "$INSTDIR\.scient-repair-${VERSION}"
-  ${EndIf}
+  !insertmacro scientRetire "$INSTDIR\.scient-repair-${VERSION}"
   ClearErrors
 !macroend
+
+!ifdef BUILD_UNINSTALLER
+; A shared destination may contain files we have never installed.
+!macro customRemoveFiles
+  SetOutPath "$TEMP"
+  ReadRegStr $0 HKCU "Software\Classes\scient\shell\open\command" ""
+  ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+    DeleteRegKey HKCU "Software\Classes\scient"
+  ${EndIf}
+  !insertmacro scientRemoveObsolete
+  ${If} ${FileExists} "$INSTDIR\app-${VERSION}\.scient-activated"
+    RMDir /r "$INSTDIR\app-${VERSION}"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\.scient-installing\.scient-installing"
+    RMDir /r "$INSTDIR\.scient-installing"
+  ${EndIf}
+  Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+  Delete "$INSTDIR\current.json"
+  Delete "$INSTDIR\current.json.bak"
+  RMDir "$INSTDIR"
+!macroend
+!endif
 ; SCIENT-FORK:END
