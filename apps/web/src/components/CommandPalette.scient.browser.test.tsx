@@ -174,6 +174,15 @@ it("waits for a fresh Enter before cloning into the proposed folder", async () =
     });
     expect(dispatch).not.toHaveBeenCalled();
   }
+  await input.fill("/workspace/edited");
   await userEvent.keyboard("{Enter}");
   expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        destinationPath: "/workspace/edited",
+        remoteUrl: "https://example.com/team/project.git",
+      }),
+    }),
+  );
 });
