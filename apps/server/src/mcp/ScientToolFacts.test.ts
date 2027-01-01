@@ -329,6 +329,8 @@ const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
     "scient_podcast_create",
     "scient_podcast_edit",
     "scient_podcast_start",
+    // T3 reserves this destructive claim release for linked environments.
+    "scient_thread_delegation_claims",
     "scient_thread_force_stop",
     "scient_thread_group",
     // WhatsApp writes act on the linked account, just like whatsapp_send.
