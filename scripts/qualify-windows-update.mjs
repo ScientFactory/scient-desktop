@@ -48,7 +48,7 @@ async function whileHeld(path, run) {
   );
   try {
     await NodeEvents.once(holder.stdout, "data", { signal: AbortSignal.timeout(60_000) });
-    run();
+    await run();
   } finally {
     holder.kill();
     await NodeEvents.once(holder, "exit");
@@ -109,15 +109,8 @@ const stopApp = () => {
 
 /** An update as the app's updater runs it, after Electron and a pin took the release's own path. */
 async function reopeningUpdate() {
-  NodeFS.mkdirSync(NodePath.dirname(pin), { recursive: true });
   NodeFS.copyFileSync(programs, pin);
-  // A release folder that the update deletes, as an older version's is.
-  const gone = NodePath.join(installDir, "releases", "app-0.6.46", "Scient.exe");
-  for (const link of [programs, pin])
-    powershell(
-      "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SCIENT_LINK); $link.TargetPath = $env:SCIENT_TARGET; $link.Save()",
-      { SCIENT_LINK: link, SCIENT_TARGET: gone },
-    );
+  for (const link of [programs, pin]) setLegacyTarget(link);
   const update = NodeChildProcess.spawn(installer, ["--updated", "/S", "--force-run"], {
     env: windowsPowerShellEnv,
     stdio: "ignore",
@@ -157,4 +150,29 @@ NodeFS.writeFileSync(partial, "");
 await blockedUpdate(partial);
 await blockedUpdate(launcher);
 NodeAssert.equal(NodeFS.existsSync(staging), false, "Retry left an interrupted extraction");
+// 0.6.46 could leave ASARs behind after every download. Its pins can still
+// reference an old release even when another program prevents editing one.
+const releases = NodePath.join(installDir, "releases");
+const debris = NodePath.join(releases, "staging", "app-0.6.47-0123456789ab");
+const stale = NodePath.join(debris, "payload", "resources");
+NodeFS.mkdirSync(stale, { recursive: true });
+NodeFS.writeFileSync(NodePath.join(stale, "app.asar"), "old");
+const older = NodePath.join(releases, "app-0.6.46");
+const target = NodePath.join(older, "Scient.exe");
+NodeFS.mkdirSync(older);
+NodeFS.writeFileSync(NodePath.join(older, ".scient-activated"), "0.6.46");
+NodeFS.writeFileSync(target, "old");
+const heldPin = NodePath.join(NodePath.dirname(pin), "Scient locked.lnk");
+NodeFS.mkdirSync(NodePath.dirname(pin), { recursive: true });
+const setLegacyTarget = (link) =>
+  powershell(
+    "$link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SCIENT_LINK); $link.TargetPath = $env:SCIENT_TARGET; $link.Save()",
+    { SCIENT_LINK: link, SCIENT_TARGET: target },
+  );
+setLegacyTarget(heldPin);
+await whileHeld(heldPin, reopeningUpdate);
+NodeAssert.ok(NodeFS.existsSync(target), "Retired the target of a locked pin");
+NodeAssert.ok(!NodeFS.existsSync(debris), "Left the failed background extraction");
 await reopeningUpdate();
+NodeAssert.equal(shortcutTarget(heldPin).toLowerCase(), launcher.toLowerCase());
+NodeAssert.ok(!NodeFS.existsSync(older), "Left an obsolete release after repairing the pin");

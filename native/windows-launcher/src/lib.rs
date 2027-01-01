@@ -415,6 +415,61 @@ pub fn resolve_launch_target(install_dir: &Path) -> Option<(String, PathBuf)> {
     candidates.pop()
 }
 
+/// Electron 44 can leave real ASAR files in what it thinks are directories.
+/// Only remove the two extraction trees made by WindowsUpdateStaging, even in
+/// a shared folder. No ancestor below the install root may redirect cleanup.
+pub fn clear_legacy_staging(root: &Path) {
+    fn plain_dir(path: &Path) -> bool {
+        let Ok(meta) = path.symlink_metadata() else {
+            return false;
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return false;
+            }
+        }
+        meta.is_dir()
+    }
+
+    let releases = root.join("releases");
+    let staging = releases.join(STAGING_DIR);
+    if !plain_dir(root) || !plain_dir(&releases) || !plain_dir(&staging) {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(&staging) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((version, hash)) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix("app-"))
+            .and_then(|s| s.rsplit_once('-'))
+        else {
+            continue;
+        };
+        if !is_safe_version_component(version)
+            || parse_semver(version).is_none()
+            || hash.len() != 12
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+            || !plain_dir(&entry.path())
+        {
+            continue;
+        }
+        for part in ["outer", "payload"] {
+            let tree = entry.path().join(part);
+            if plain_dir(&tree) {
+                // remove_dir_all does not follow links inside the tree.
+                let _ = fs::remove_dir_all(tree);
+            }
+        }
+        let _ = fs::remove_dir(entry.path());
+    }
+    let _ = fs::remove_dir(staging);
+}
+
 /// Activates a pre-staged and verified release atomically by marking `.scient-activated`
 /// and advancing `current.json`, preserving uninstall registry metadata.
 pub fn activate_staged_release(
@@ -765,6 +820,22 @@ pub fn finish_silent_install(path: &Path) -> bool {
         let _ = fs::remove_file(path);
     }
     true
+}
+
+/// A launch of the previous app would otherwise be intercepted for three minutes.
+/// Only the matching NSIS handoff can fail here. Keep queued files and links for startup.
+pub fn fail_installer_session(path: &Path, version: &str) {
+    let Some(_lock) = lock_session(path) else {
+        return;
+    };
+    if read_session_snapshot(path).is_some_and(|s| {
+        s.stage == "installing"
+            && s.target_version == version
+            && s.new_app_pid.is_none()
+            && s.helper_pid.is_none()
+    }) {
+        patch_stage_locked(path, "failed", now_ms(), None);
+    }
 }
 
 /// NSIS writes the pointer after copying the complete payload. Never use the

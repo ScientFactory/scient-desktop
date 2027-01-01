@@ -153,13 +153,18 @@ automatic installation.
      works. Afterwards the new launcher can also recover by marker. During a
      same-version repair it recognizes the previous directory under its
      temporary name. Repair old Start Menu, desktop and pinned links before
-     retiring their targets. Reopen directly through the launcher.
+     retiring their targets. If a shortcut is locked, defer retiring its
+     target until the next install. Reopen directly through the launcher.
+     On failure the installer marks its matching session failed before a
+     requested reopen, so the previous app can recover queued activations.
    - `scripts/qualify-windows-update.mjs` holds the launcher open, checks for
      a bounded failure and a working app, then verifies retry, shortcut
      recovery, the icon and automatic reopening on Windows.
-   - Fast activation remains separate. Packaged Electron treats `app.asar`
-     as a directory during the existing preparation check, so Windows still
-     falls back to the ordinary installer. These changes do not enable it.
+   - Windows downloads the installer but skips background unpacking. Electron
+     treats ASARs as directories during both payload verification and cleanup.
+     Install and uninstall use a private copy of the native launcher to remove
+     0.6.46's leftover extraction trees under `releases/staging`.
+     Fast activation remains disabled.
    - `apps/desktop/src/scient/updatePreparation/WindowsUpdateStaging.ts`
      extracts and Authenticode-verifies downloaded installers against the
      pinned publisher CN from `app-update.yml`, checks complete payload and

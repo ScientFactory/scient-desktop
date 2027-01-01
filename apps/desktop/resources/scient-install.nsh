@@ -19,8 +19,18 @@
   RMDir "$INSTDIR\.scient-installing"
 !macroend
 
+!macro scientCleanLegacyStaging
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\scient-install-helper.exe" "${BUILD_RESOURCES_DIR}\windows-launcher\scient-win-launcher.exe"
+  ${If} ${FileExists} "$INSTDIR\releases\staging\*.*"
+    nsExec::Exec /TIMEOUT=60000 '"$PLUGINSDIR\scient-install-helper.exe" "--clean-staging=$INSTDIR"'
+    Pop $0
+  ${EndIf}
+!macroend
+
 !ifndef BUILD_UNINSTALLER
 Var /GLOBAL scientLegacy
+Var /GLOBAL scientKeepRelease
 
 !macro scientReplace FROM TO
   StrCpy $1 5
@@ -49,6 +59,7 @@ Var /GLOBAL scientLegacy
   ; Use the same pinned extractor as the app. The NSIS plugin does not
   ; report a failed extraction and its last-resort copy ignores errors.
   SetOutPath "$PLUGINSDIR"
+  !insertmacro scientCleanLegacyStaging
   File "${BUILD_RESOURCES_DIR}\windows-launcher\7z.exe"
   File "${BUILD_RESOURCES_DIR}\windows-launcher\7z.dll"
   StrCpy $2 "$INSTDIR\.scient-installing"
@@ -65,7 +76,8 @@ Var /GLOBAL scientLegacy
   ; never be the next installer's payload, even on an immediate retry.
   ${GetFileName} "$PLUGINSDIR" $0
   StrCpy $2 "$2\stage-$0"
-  nsExec::Exec /TIMEOUT=240000 '"$PLUGINSDIR\7z.exe" x -y -bsp0 -o"$2" "${ARCHIVE}"'
+  ; nsExec resets its inactivity timeout when 7-Zip reports progress.
+  nsExec::Exec /TIMEOUT=240000 '"$PLUGINSDIR\7z.exe" x -y -bsp1 -o"$2" "${ARCHIVE}"'
   Pop $0
   StrCmp $0 0 +2
     Goto scientInstallFailed
@@ -96,10 +108,22 @@ Var /GLOBAL scientLegacy
   ; A repair can have the same version. The launcher also recognizes the
   ; old directory under its temporary name between these two renames.
   ${If} ${FileExists} "$3\*.*"
-    IfFileExists "$3\.scient-activated" +1 scientInstallFailed
-    !insertmacro scientRetire "$4"
-    ClearErrors
-    Rename "$3" "$4"
+    System::Call 'kernel32::GetFileAttributesW(w r3) i .r0'
+    IntOp $0 $0 & 0x400
+    StrCmp $0 0 +2
+      Goto scientInstallFailed
+    ${If} ${FileExists} "$3\.scient-activated"
+      !insertmacro scientRetire "$4"
+      ClearErrors
+      Rename "$3" "$4"
+    ${Else}
+      ; Supersede a prepared release without making it a launchable backup.
+      IfFileExists "$3\stage-receipt.json" +1 scientInstallFailed
+      IfFileExists "$3\Scient.exe" +1 scientInstallFailed
+      IfFileExists "$3\resources\app.asar" +1 scientInstallFailed
+      ClearErrors
+      Rename "$3" "$INSTDIR\.scient-installing\stage-prepared"
+    ${EndIf}
     IfErrors scientInstallFailed
   ${EndIf}
   ClearErrors
@@ -119,6 +143,15 @@ Var /GLOBAL scientLegacy
   scientInstallFailed:
     ; Return the staging space even when extraction filled the volume.
     !insertmacro scientClearStaging
+    ${If} ${isUpdated}
+      ; The old app defers to a live install session. Release it first.
+      nsExec::Exec /TIMEOUT=15000 '"$PLUGINSDIR\scient-install-helper.exe" "--failed-update=${VERSION}"'
+      Pop $0
+      ${If} ${isForceRun}
+      ${AndIf} ${FileExists} "$appExe"
+        ${StdUtils.ExecShellAsUser} $0 "$appExe" "open" ""
+      ${EndIf}
+    ${EndIf}
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(decompressionFailed)" /SD IDOK
     SetErrorLevel 2
     Quit
@@ -166,8 +199,11 @@ Function scientRepairLink
   ${IPersistFile::Save} $4 '(r2,1).r5'
   ; Do not retire the target under a shortcut Windows would not let us save.
   ${If} $5 <> 0
-    SetErrorLevel 2
-    Quit
+    ${If} $scientKeepRelease == ""
+      StrCpy $scientKeepRelease "$7"
+    ${ElseIf} $scientKeepRelease != "$7"
+      StrCpy $scientKeepRelease "*"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -182,6 +218,15 @@ FunctionEnd
         ${IPersistFile::Load} $4 '(r2,0).r5'
         ${If} $5 = 0
           Call scientRepairLink
+        ${Else}
+          ; Defer retirement for an unreadable pin, not for malformed links.
+          ClearErrors
+          FileOpen $5 "$2" r
+          ${If} ${Errors}
+            StrCpy $scientKeepRelease "*"
+          ${Else}
+            FileClose $5
+          ${EndIf}
         ${EndIf}
         ${IUnknown::Release} $4 ""
       ${EndIf}
@@ -253,10 +298,13 @@ FunctionEnd
     !ifdef BUILD_UNINSTALLER
       RMDir /r "${FOLDER}"
     !else
-      ClearErrors
-      Rename "${FOLDER}" "$INSTDIR\app-${VERSION}\.retired"
-      ${IfNot} ${Errors}
-        RMDir /r "$INSTDIR\app-${VERSION}\.retired"
+      ${If} $scientKeepRelease != "*"
+      ${AndIf} $scientKeepRelease != "${FOLDER}"
+        ClearErrors
+        Rename "${FOLDER}" "$INSTDIR\app-${VERSION}\.retired"
+        ${IfNot} ${Errors}
+          RMDir /r "$INSTDIR\app-${VERSION}\.retired"
+        ${EndIf}
       ${EndIf}
     !endif
   ${EndIf}
@@ -296,6 +344,7 @@ FunctionEnd
 ; A shared destination may contain files we have never installed.
 !macro customRemoveFiles
   SetOutPath "$TEMP"
+  !insertmacro scientCleanLegacyStaging
   ReadRegStr $0 HKCU "Software\Classes\scient\shell\open\command" ""
   ${If} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
     DeleteRegKey HKCU "Software\Classes\scient"

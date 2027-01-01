@@ -178,6 +178,6 @@ describe("BackgroundUpdatePreparation & fast-activation lifecycle", () => {
       .filter((name) => name.startsWith("app-"))
       .sort();
     expect(remaining).toEqual(["app-1.1.0", "app-1.2.0", "app-notes"]);
-    await expect(NodeFSP.stat(staging)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await NodeFSP.readdir(staging)).toEqual(["stale-1.1.5"]);
   });
 });

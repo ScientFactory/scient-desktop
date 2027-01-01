@@ -536,8 +536,6 @@ export async function stageWindowsUpdateReversibly(input: {
     ) {
       await NodeFSP.rm(targetReleaseDir, { recursive: true, force: true });
     }
-    await NodeFSP.rename(extractedPayloadRoot, targetReleaseDir);
-
     const receipt: WindowsStageReceipt = {
       schemaVersion: 1,
       version: input.version,
@@ -548,7 +546,13 @@ export async function stageWindowsUpdateReversibly(input: {
       // oxlint-disable-next-line effecttsgo/global-date -- Standalone non-Effect helper recording receipt timestamp.
       verifiedAtMs: Date.now(),
     };
-    await NodeFSP.writeFile(receiptPath, `${encodeStageReceipt(receipt)}\n`, "utf8");
+    // The verified payload and proof of ownership must appear together.
+    await NodeFSP.writeFile(
+      NodePath.join(extractedPayloadRoot, WINDOWS_STAGE_RECEIPT_FILE),
+      `${encodeStageReceipt(receipt)}\n`,
+      "utf8",
+    );
+    await NodeFSP.rename(extractedPayloadRoot, targetReleaseDir);
     await NodeFSP.rm(stageDir, { recursive: true, force: true }).catch(() => undefined);
     return { ok: true, receipt };
   } catch (error) {
@@ -562,14 +566,13 @@ export async function stageWindowsUpdateReversibly(input: {
 
 /**
  * Confirms health of `runningVersion` in `current.json` (clearing `pendingHealthVersion`)
- * and prunes obsolete `app-*` and leftover `releases\staging\*` directories while
+ * and prunes obsolete prepared `app-*` directories while
  * preserving active, previous, and any in-flight staged versions.
  */
 export async function confirmWindowsReleaseHealthAndPrune(input: {
   readonly installDir: string;
   readonly runningVersion: string;
   readonly preserveVersions?: ReadonlySet<string>;
-  readonly skipStagingCleanup?: boolean;
 }): Promise<{ readonly confirmed: boolean; readonly pruned: ReadonlyArray<string> }> {
   const ptr = readWindowsReleasePointer(input.installDir);
   if (ptr === null || ptr.activeVersion !== input.runningVersion) {
@@ -599,21 +602,14 @@ export async function confirmWindowsReleaseHealthAndPrune(input: {
   }
   const pruned: string[] = [];
   const entries = await NodeFSP.readdir(input.installDir).catch(() => [] as string[]);
-  if (
-    !input.skipStagingCleanup &&
-    NodeFS.existsSync(NodePath.join(input.installDir, WINDOWS_STAGING_DIR))
-  ) {
-    entries.push(WINDOWS_STAGING_DIR);
-  }
   for (const entry of entries) {
     if (keep.has(entry)) continue;
     const folder = NodePath.join(input.installDir, entry);
     if (
-      entry === WINDOWS_STAGING_DIR ||
-      // Installer releases belong to NSIS. A new one can be visible just
-      // before the pointer switch, while the previous app still runs.
-      (entry.startsWith("app-") &&
-        NodeFS.existsSync(NodePath.join(folder, WINDOWS_STAGE_RECEIPT_FILE)))
+      // Installer releases and cleanup of 0.6.46 staging belong to NSIS.
+      entry.startsWith("app-") &&
+      NodeFS.existsSync(NodePath.join(folder, WINDOWS_STAGE_RECEIPT_FILE)) &&
+      !NodeFS.existsSync(NodePath.join(folder, ".scient-activated"))
     ) {
       const removed = await NodeFSP.rm(folder, {
         recursive: true,
