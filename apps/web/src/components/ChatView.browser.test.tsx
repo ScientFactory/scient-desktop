@@ -2023,7 +2023,7 @@ it("offers Cite after a touch long press and follows selection handle changes", 
   reply.dispatchEvent(new PointerEvent("pointercancel", touch));
   // Android Chrome shows its Copy bar only when the page leaves this event alone.
   expect(menu.defaultPrevented).toBe(false);
-  const cite = page.getByRole("button", { name: "Cite selection in composer" });
+  const cite = page.getByRole("button", { name: "Ask in chat" });
   await expect.element(cite).toBeVisible();
 
   // Chromium moves the selection handles without delivering mouseup.
