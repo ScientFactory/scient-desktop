@@ -6,14 +6,20 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Manages versioned release directories, Authenticode checks, and atomic pointer writes on Windows.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
+import type * as NodeFSModule from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimers from "node:timers";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+
+// Electron's `node:fs` shows an `.asar` file as a folder: a complete release looked incomplete, and
+// an old one could not be deleted. `original-fs` is its unpatched fs; plain Node has none.
+const NodeFS: typeof NodeFSModule =
+  (process.getBuiltinModule("original-fs") as typeof NodeFSModule | undefined) ??
+  process.getBuiltinModule("node:fs");
+const NodeFSP = NodeFS.promises;
 
 const WINDOWS_CURRENT_POINTER_FILE = "current.json";
 const WINDOWS_RELEASES_DIR = "releases";
@@ -229,6 +235,34 @@ export function readDatabaseMigrationGuard(stateDir: string): DatabaseMigrationG
   }
 }
 
+/** Runs Windows PowerShell and resolves with its exit code and output. */
+function runWindowsPowerShell(
+  script: string,
+): Promise<{ readonly code: number | null; readonly stdout: string }> {
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", script],
+      {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+        // PowerShell 7 points PSModulePath at its own modules, which Windows PowerShell can't
+        // load, so an app started from a pwsh terminal would find no Get-AuthenticodeSignature.
+        env: Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PSMODULEPATH"),
+        ),
+      },
+    );
+    let stdout = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.once("error", () => resolve({ code: -1, stdout: "" }));
+    child.once("close", (code) => resolve({ code, stdout }));
+  });
+}
+
 /**
  * Verifies Authenticode signature & optional pinned publisher CN on Windows.
  * Unsigned builds (publisherName == null) still reject damaged/tampered signatures.
@@ -247,22 +281,7 @@ async function verifyWindowsAuthenticode(input: {
     `[Console]::Write("$($sig.Status)|$cn")`,
   ].join("; ");
 
-  const result = await new Promise<{ readonly code: number | null; readonly stdout: string }>(
-    (resolve) => {
-      const child = NodeChildProcess.spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
-      );
-      let stdout = "";
-      child.stdout?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk) => {
-        stdout += chunk;
-      });
-      child.once("error", () => resolve({ code: -1, stdout: "" }));
-      child.once("close", (code) => resolve({ code, stdout }));
-    },
-  );
+  const result = await runWindowsPowerShell(script);
   if (result.code !== 0) {
     return { ok: false, signed: false, error: "Could not inspect Windows Authenticode signature." };
   }
@@ -296,22 +315,7 @@ async function readWindowsExeProductVersion(filePath: string): Promise<string | 
   }
   const escaped = filePath.replaceAll("'", "''");
   const script = `$vi = (Get-Item -LiteralPath '${escaped}').VersionInfo; [Console]::Write("$($vi.ProductVersion)|$($vi.FileVersion)")`;
-  const result = await new Promise<{ readonly code: number | null; readonly stdout: string }>(
-    (resolve) => {
-      const child = NodeChildProcess.spawn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", script],
-        { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
-      );
-      let stdout = "";
-      child.stdout?.setEncoding("utf8");
-      child.stdout?.on("data", (chunk) => {
-        stdout += chunk;
-      });
-      child.once("error", () => resolve({ code: -1, stdout: "" }));
-      child.once("close", (code) => resolve({ code, stdout }));
-    },
-  );
+  const result = await runWindowsPowerShell(script);
   if (result.code !== 0) return null;
   const [product = "", file = ""] = result.stdout.trim().split("|");
   return product.trim() || file.trim() || null;

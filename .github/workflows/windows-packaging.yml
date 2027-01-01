@@ -559,8 +559,9 @@ jobs:
       - name: Require the fresh install to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
-      # SCIENT-FORK:START — updates of that install: one that finds a file in use, and one of an
-      # app that has run, which must open again from shortcuts that still work.
+      # SCIENT-FORK:START — updates of that install: one that finds a file in use, one of an app that
+      # has run, which must open again from shortcuts that still work, and the published release as
+      # the app prepares it in the background, which the launcher starts.
       - name: Update the fresh install
         if: ${{ inputs.tier != 'pr' }}
         shell: pwsh

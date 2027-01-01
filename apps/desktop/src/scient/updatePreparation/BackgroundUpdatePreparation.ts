@@ -16,6 +16,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as Electron from "electron";
+
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -52,6 +54,7 @@ import {
   stageWindowsUpdateReversibly,
   type WindowsStageReceipt,
 } from "./WindowsUpdateStaging.ts";
+import { pointShortcutsAtLauncher } from "./windowsShortcuts.ts";
 import {
   evaluatePreparationThrottle,
   readFreeDiskBytes,
@@ -253,6 +256,12 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
             });
             if (helperPid === undefined) return false;
             recordHelperPidSync(helperPid, isForceRunAfter);
+            pointShortcutsAtLauncher({
+              installDir,
+              appDataDirectory: environment.appDataDirectory,
+              appName: Electron.app.getName(),
+              shell: Electron.shell,
+            });
             runFork(authorizedUpdaterQuit(electronApp));
             return true;
           },
