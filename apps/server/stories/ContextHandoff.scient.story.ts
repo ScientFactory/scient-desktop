@@ -1362,7 +1362,12 @@ describe("Spec: a native session that cannot continue", () => {
         Story.emit(Provider.streamEnded(t)),
         Story.when(named ? send : legacy.before(send, unnamedAttempts)),
         ...losesSession(t, claude),
-        ...answers(t, claude, /FIRST[\s\S]*SECOND$/),
+        Story.call(claude.startTurn, { threadId: t, text: /FIRST[\s\S]*SECOND$/ }),
+        // New to its session, not to the conversation: a reused number never finishes the run.
+        Story.projection(t, () => assert.isAbove(turns[1]!.providerTurnOrdinal, 1)),
+        Story.succeed(claude.startTurn),
+        Story.emit(Provider.turnRunning(t)),
+        Story.emit(Provider.turnCompleted(t)),
         Story.when(Thread.send(t, "THIRD")),
         ...answers(t, claude, "THIRD"),
         Story.runs(t, ["completed", "completed", "completed"]),
@@ -1372,8 +1377,6 @@ describe("Spec: a native session that cannot continue", () => {
             turns.slice(1).map((turn) => turn.nativeThreadHasTurns),
             [false, true],
           );
-          // New to its session, not to the conversation.
-          assert.isAbove(turns[1]!.providerTurnOrdinal, 1);
           assert.isString(sentTo(turns[1]));
           assert.notEqual(sentTo(turns[1]), sentTo(turns[0]));
           assert.equal(sentTo(turns[2]), sentTo(turns[1]));
