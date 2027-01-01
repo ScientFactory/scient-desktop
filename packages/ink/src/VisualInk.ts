@@ -1271,6 +1271,21 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       direct,
     );
   }
+  // Selection.modify clamps to the editable root on its first and last lines.
+  // Use the same measured text hit as a click in the adjacent mounted paragraph.
+  function adjacentLine(block: number, up: boolean, origin: DOMRect) {
+    const index = block + (up ? -1 : 1);
+    const row = painted.get(index)?.element;
+    if (!row) return;
+    const next = paper.block(index);
+    if (!next.paragraph && !next.richParagraph) return;
+    const rect = row.getBoundingClientRect();
+    const inset = Math.min(origin.height, rect.height) / 2;
+    const y = up ? rect.bottom - inset : rect.top + inset;
+    const point = hitAt(origin.left, y, row)?.point;
+    if (point && !next.fields[point.field]?.math) return point;
+  }
+
   let returnPosition: { top: number; revision: number } | undefined;
   function resetReturn() {
     if (!returnPosition) return;
@@ -1989,7 +2004,18 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
         if (sel?.modify) {
           const node = sel.focusNode,
             offset = sel.focusOffset;
+          const origin = rich.caret();
+          const base = anchor();
           sel.modify(e.shiftKey ? "extend" : "move", direction, "line");
+          const after = rich.caret();
+          if (origin && after && Math.abs(after.top - origin.top) < origin.height / 2) {
+            const target = adjacentLine(active.block, backward, origin);
+            if (target && (!e.shiftKey || select(base, target))) {
+              if (!e.shiftKey) choose(target);
+              e.preventDefault();
+              return;
+            }
+          }
           if (sel.focusNode !== node || sel.focusOffset !== offset) {
             e.preventDefault();
             rich.read();

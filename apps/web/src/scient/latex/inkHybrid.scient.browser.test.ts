@@ -581,3 +581,17 @@ it("preserves journal affiliations, title math and unknown commands without gues
   expect(lines.slice(1).map((line) => line.textContent)).toEqual(["Ada", "Lab", "Bob"]);
   expect(f.doc.source()).toBe(source);
 });
+
+it("moves vertically between rich paragraphs and preserves the selection anchor", async () => {
+  using f = mounted("First $x$ line.\n\nSecond $y$ line.");
+  document.getSelection()!.collapse(activeRun(f.host).firstChild, 3);
+  await expect.poll(() => f.input.selectionStart).toBe(3);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(f.view.readSelection().active?.block).toBe(1);
+  const end = f.view.readSelection().selectionStart;
+  expect(end).toBeGreaterThan(0);
+  await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+  const range = f.view.readSelection().selectionRange;
+  expect(range?.from.block).toBe(0);
+  expect(range?.to).toMatchObject({ block: 1, field: 0, caret: end });
+});
