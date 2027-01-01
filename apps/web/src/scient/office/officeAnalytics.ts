@@ -400,6 +400,11 @@ export class OfficeSession {
     });
   }
 
+  /** How they work in the editor now. Whoever reports later what was asked for takes this at once. */
+  get via(): OfficeVia {
+    return this.#via;
+  }
+
   /** They did something, and it was done. */
   did(action: OfficeAction, via: OfficeVia = this.#via) {
     safely(() => {
@@ -723,6 +728,9 @@ export class OfficeEditing {
   /** Once `ready`: listens to where in the editor the person works. */
   watch(root: Element): () => void {
     return this.#session?.watch(root) ?? nothing;
+  }
+  get via(): OfficeVia | undefined {
+    return this.#session?.via;
   }
   did(action: OfficeAction, via?: OfficeVia) {
     this.#session?.did(action, via);
