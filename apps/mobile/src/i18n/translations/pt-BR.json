@@ -2315,6 +2315,8 @@
   "3a77f85dc1edd82f": ["Excluir ", ["model"]],
   "adecb0913c179110": ["O Scient usa o nome ", ["name"], " para o próprio provedor. Escolha outro para esta conta."],
   "964bf1f1730cb384": [["provider"], " não está instalado"],
+  "3ec291a05872d6fc": "Segurar os alertas do celular enquanto você está no computador",
+  "cfeaffbcbdad649a": "Um turno concluído espera até dois minutos, e ler antes disso cancela o alerta. Aprovações, perguntas e falhas alertam na hora.",
   "5b811fe10c8da6b8": "Ainda não disponível",
   "fc230b458d2e6847": ["Nenhuma versão ", ["channel"], " foi encontrada."],
   "eef2e73fa6620cea": "fixado pelo fork de markdown",

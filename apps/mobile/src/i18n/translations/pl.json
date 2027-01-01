@@ -2341,6 +2341,8 @@
   "3a77f85dc1edd82f": ["Usuń ", ["model"]],
   "adecb0913c179110": ["Scient używa nazwy ", ["name"], " dla samego dostawcy. Wybierz inną dla tego konta."],
   "964bf1f1730cb384": [["provider"], " nie jest zainstalowany"],
+  "3ec291a05872d6fc": "Wstrzymuj alerty na telefonie, gdy jesteś przy komputerze",
+  "cfeaffbcbdad649a": "Zakończona tura czeka do dwóch minut, a przeczytanie jej wcześniej anuluje alert. Zatwierdzenia, pytania i niepowodzenia alarmują od razu.",
   "5b811fe10c8da6b8": "Jeszcze niedostępne",
   "fc230b458d2e6847": ["Nie znaleziono wydania ", ["channel"], "."],
   "eef2e73fa6620cea": "wersja przypięta przez fork Markdowna",

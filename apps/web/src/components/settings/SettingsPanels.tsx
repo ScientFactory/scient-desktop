@@ -106,6 +106,7 @@ import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting";
 import { ScopedSwitch } from "./ScopedSwitch";
 // SCIENT-FORK:START
 import { AppBadgeSettings } from "../../scient/answerAttention/AppBadgeSettings";
@@ -931,6 +932,7 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        <PhoneAlertHoldSetting />
         <SettingsRow
           {...setting("in-app-notifications")}
           description={

@@ -2315,6 +2315,8 @@
   "3a77f85dc1edd82f": ["Supprimer ", ["model"]],
   "adecb0913c179110": ["Scient utilise le nom ", ["name"], " pour le fournisseur lui-même. Choisissez-en un autre pour ce compte."],
   "964bf1f1730cb384": [["provider"], " n’est pas installé"],
+  "3ec291a05872d6fc": "Retenir les alertes du téléphone quand vous êtes à l’ordinateur",
+  "cfeaffbcbdad649a": "Un tour terminé attend jusqu’à deux minutes, et le lire avant annule l’alerte. Les approbations, questions et échecs alertent tout de suite.",
   "5b811fe10c8da6b8": "Pas encore disponible",
   "fc230b458d2e6847": ["Aucune version ", ["channel"], " trouvée."],
   "eef2e73fa6620cea": "fixé par le fork Markdown",

@@ -2315,6 +2315,8 @@
   "3a77f85dc1edd82f": ["Ta bort ", ["model"]],
   "adecb0913c179110": ["Scient använder namnet ", ["name"], " för själva leverantören. Välj ett annat för det här kontot."],
   "964bf1f1730cb384": [["provider"], " är inte installerat"],
+  "3ec291a05872d6fc": "Håll tillbaka mobilnotiser medan du är vid datorn",
+  "cfeaffbcbdad649a": "En avslutad tur väntar i upp till två minuter, och läser du den först skickas ingen notis. Godkännanden, frågor och fel meddelas direkt.",
   "5b811fe10c8da6b8": "Inte tillgängligt än",
   "fc230b458d2e6847": ["Ingen ", ["channel"], "-version hittades."],
   "eef2e73fa6620cea": "fäst av markdown-forken",

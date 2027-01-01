@@ -143,6 +143,7 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
+  timelineEndBandCoversScrollRange,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
@@ -455,7 +456,13 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
-export function MessagesTimeline(props: MessagesTimelineProps) {
+export function MessagesTimeline({
+  awaitingSync = false,
+  ...props
+}: MessagesTimelineProps & {
+  /** The entries are a kept copy shown as live, which its sync has not confirmed yet. */
+  readonly awaitingSync?: boolean;
+}) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
@@ -470,7 +477,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
       {/* SCIENT-FORK:START — Scient's reading sizes, for the rows and the empty view. */}
       <div className="scient-reading-ui h-full min-h-0">
-        <ConversationTimeline {...props} {...find} />
+        <ConversationTimeline
+          {...props}
+          {...find}
+          syncing={props.syncing === true || awaitingSync}
+        />
       </div>
       {/* SCIENT-FORK:END */}
     </McpServerIconsProvider>
@@ -1198,7 +1209,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:START — the reader navigating while older history loads keeps their place: the
   // restore waiting for it is given up.
   const awaitingRestoreHistory =
-    restoringThreadPosition && (positionHistoryLoading || waitingForReadingHistory);
+    restoringThreadPosition && (positionHistoryLoading || waitingForReadingHistory || syncing);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for reader navigation on the attached viewport while a restore waits for history
   useEffect(() => {
     if (!awaitingRestoreHistory || !attachedViewport) return;
@@ -1263,6 +1274,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const list = listRef.current;
     const viewport = attachedViewport;
     if (!restoreReady || !list || !viewport) return;
+    // SCIENT-FORK: A short, unconfirmed copy has no meaningful scroll range. Keep the
+    // opening target until sync answers, unless the reader navigates first.
+    const openingState = list.getState();
+    if (
+      syncing &&
+      timelineEndBandCoversScrollRange(openingState) &&
+      !citationRequest &&
+      !findOpenAtOpening &&
+      !restoreInputsRef.current.anchorMessageId
+    )
+      return;
     const {
       restoreRowIndex,
       restoreOffset,
@@ -1355,6 +1377,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rememberedPosition,
     reportLeftEnd,
     restoreReady,
+    syncing,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
   useLayoutEffect(() => {
@@ -1694,6 +1717,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // An upstream raw save would overwrite it. Share reader input, end reports, unread counts and room release
     // through readerScrolling and readerScrollPolicy.
     if (restoringThreadPosition || positionHistoryLoading || state?.data !== rows) return;
+    if (syncing && followingPromptId() === null && state && timelineEndBandCoversScrollRange(state))
+      return;
     saveReadingPosition();
     const viewport = listRef.current?.getScrollableNode();
     if (state && viewport && onUnreadBelowChange) {
