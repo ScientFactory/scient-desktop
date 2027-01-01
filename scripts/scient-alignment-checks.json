@@ -111,8 +111,8 @@
         "ChatComposer/ComposerPrimaryActions -> Stop/Resume callbacks; shared composer hosts select the full bundle conservatively"
       ],
       "decidingAssertions": [
-        "ThreadStop targets exact provider turn and holds queues; synthetic execution must acknowledge interruption before child terminalizes.",
-        "BackgroundWorkStop preserves superseded attempts, replacement sessions, parent/peer/user/frozen/wrong-workflow projections; released descendants include resumed coordinators and active children behind settled parents. Live/nonretryable owners remain running.",
+        "SteeringAndStop.scient targets exact provider turns, holds queues and ends the work earlier providers left; ThreadStop.scient and ForceStop.scient cover orphaned follow-ups, lock order and unconfirmed Stops.",
+        "NativeSubagentStop.scient preserves replacement sessions and parent/peer/user/frozen/wrong-workflow projections; released descendants include active children behind settled parents. Live/nonretryable owners remain running.",
         "EventSink.pendingStart rejects wrong run/attempt/session/native-thread/root/receipt without events/outbox/projection writes; accepted replay emits no second effect.",
         "NativeStopConjunctions captures exact control request, truthful close-failure owner and real child-process ESRCH after successful shutdown, preserving peer process/queue.",
         "StopDuringPreparation exercises public Stop through the actual Git checkpoint and EventSink/worker path: the blocked local baseline is interrupted before a native offer, while the workspace lock remains reusable and original untracked bytes remain intact. PendingStartPreparation covers already-declined eligibility and the cursor/subscription gap, exact owner eligibility, listener retirement before native offering, and failed ownership reads.",
@@ -122,8 +122,10 @@
       ],
       "checks": {
         "server": [
-          "src/orchestration-v2/ThreadStop.test.ts",
-          "src/orchestration-v2/BackgroundWorkStop.integration.test.ts",
+          "stories/SteeringAndStop.scient.story.ts",
+          "src/orchestration-v2/ThreadStop.scient.test.ts",
+          "src/orchestration-v2/ForceStop.scient.test.ts",
+          "src/orchestration-v2/NativeSubagentStop.scient.test.ts",
           "src/orchestration-v2/RestartContinuation.test.ts",
           "src/orchestration-v2/EventSink.pendingStart.test.ts",
           "src/orchestration-v2/NativeStopConjunctions.integration.test.ts",
