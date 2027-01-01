@@ -529,3 +529,17 @@ it("quotes plain clipboard punctuation while preserving the surrounding math", (
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(before);
 });
+
+it("joins literal paragraph edges without changing a distant formula or citation", async () => {
+  using f = mounted("One $x$ with \\cite{k}.\n\nNext sentence.");
+  const original = f.doc.source();
+  const point = { block: 1, field: 0, caret: 0 };
+  f.view.goToBlock(1);
+  f.view.focus();
+  expect(f.view.readSelection().active).toEqual(point);
+  await userEvent.keyboard("{Backspace}Q");
+  expect(f.doc.source()).toBe(original.replace(".\n\nNext", ".QNext"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});

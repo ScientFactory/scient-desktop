@@ -41,6 +41,28 @@ function unwrapStyleAt(
   return null;
 }
 
+function canJoinParagraphs(left: Entry | undefined, right: Entry | undefined) {
+  if (!left || !right || !/^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(left.gap)) return false;
+  const last = left.view.fields.at(-1);
+  const first = right.view.fields[0];
+  if (!last || !first || last.math || first.math) return false;
+  if (left.view.paragraph && right.view.paragraph) return true;
+  // The paragraph may contain objects away from the join. Only
+  // remove a gap between two literal runs at the exact source edges.
+  return (
+    left.block.node.type === "paragraph" &&
+    right.block.node.type === "paragraph" &&
+    !left.hasOpaqueChip &&
+    !right.hasOpaqueChip &&
+    !left.view.generatedInvocation &&
+    !right.view.generatedInvocation &&
+    last.text.length > 0 &&
+    first.text.length > 0 &&
+    left.ranges.at(-1)! + last.text.length === left.source.length &&
+    right.ranges[0] === 0
+  );
+}
+
 export function createActions(edit: EditContext) {
   const { blocks, eol, compile, compileFresh, insertBlocksAt, commit } = edit;
   function actions(p: InkPoint): InkAction[] {
@@ -124,19 +146,18 @@ export function createActions(edit: EditContext) {
     ) {
       a.push("split");
     }
-    if (item.view.paragraph && !f.math) {
-      a.push("split");
-      const joinable = (j: number) =>
-        blocks[j] &&
-        blocks[j + 1] &&
-        blocks[j]!.view.paragraph &&
-        blocks[j]!.view.fields.at(-1)?.math === false &&
-        blocks[j + 1]!.view.paragraph &&
-        blocks[j + 1]!.view.fields[0]?.math === false &&
-        /^[ \r\n\t]*\n[ \t]*\r?\n[ \t]*$/u.test(blocks[j]!.gap);
-      if (item.ranges[p.field] === 0 && p.caret === 0 && joinable(p.block - 1))
+    if (item.view.paragraph && !f.math) a.push("split");
+    if (isPara && !f.math) {
+      if (
+        item.ranges[p.field] === 0 &&
+        p.caret === 0 &&
+        canJoinParagraphs(blocks[p.block - 1], item)
+      )
         a.push("joinPrevious");
-      if (item.ranges[p.field]! + p.caret === item.source.length && joinable(p.block))
+      if (
+        item.ranges[p.field]! + p.caret === item.source.length &&
+        canJoinParagraphs(item, blocks[p.block + 1])
+      )
         a.push("joinNext");
     }
     const cell = item.owners[p.field];
@@ -244,16 +265,19 @@ export function createActions(edit: EditContext) {
       );
       const fieldIndex = left.view.fields.length - 1;
       const caret = left.view.fields[fieldIndex]!.text.length;
-      if (!next?.view.fields[fieldIndex] || next.ranges[fieldIndex] !== left.ranges[fieldIndex])
+      const joined = next?.view.fields[fieldIndex];
+      if (!next || !joined || next.ranges[fieldIndex] !== left.ranges[fieldIndex]) return false;
+      if (
+        (!left.view.paragraph || !right.view.paragraph) &&
+        (joined.math ||
+          joined.text !== left.view.fields[fieldIndex]!.text + right.view.fields[0]!.text)
+      )
         return false;
-      return (
-        !!next &&
-        commit({
-          at,
-          before: { point: { ...p }, items: [left, right] },
-          after: { items: [next], point: { block: at, field: fieldIndex, caret } },
-        })
-      );
+      return commit({
+        at,
+        before: { point: { ...p }, items: [left, right] },
+        after: { items: [next], point: { block: at, field: fieldIndex, caret } },
+      });
     }
     if (action === "deleteTable") {
       if (blocks.length === 1) {

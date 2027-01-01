@@ -203,3 +203,14 @@ it("keeps ties in math outside editable runs through edits and undo", () => {
   expect(doc.paper.history(false)).toBe(true);
   expect(doc.source()).toBe(before);
 });
+
+it("does not join a paragraph inside a group or across an opaque command", () => {
+  for (const left of ["See \\emph{this}", "One \\unknowncmd{k} here."]) {
+    const doc = open(left + "\n\nNext sentence.");
+    const before = doc.source();
+    expect(doc.paper.transform!(0, { block: 1, field: 0, caret: 0 }, 0, "joinPrevious")).toBe(
+      false,
+    );
+    expect(doc.source()).toBe(before);
+  }
+});
