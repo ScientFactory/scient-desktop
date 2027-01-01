@@ -5,6 +5,7 @@ import {
   sharedLocalStorage,
   type SharedLocalStorage,
 } from "../test/scientAppWindows";
+import "../test/scientWindowPackages";
 import {
   MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,

@@ -30,6 +30,6 @@ const compile = async (file: string) => {
 
 // Lint reports most compiler bailouts, but not every one (try/finally, throw
 // inside try). A skipped file still builds, just unmemoized, so check the output.
-describe("React Compiler coverage", () => {
+describe.concurrent("React Compiler coverage", () => {
   it.each(webSourceFiles)("compiles %s", compile);
 });

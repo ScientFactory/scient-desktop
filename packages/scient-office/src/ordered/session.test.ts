@@ -168,6 +168,131 @@ it("keeps a pending word separate at both ends of a cut, including a paragraph j
   expect(check(at(0, 2), at(0, 5), at(1, 0))).toBeNull();
 });
 
+const named = (text: string) =>
+  '<w:bookmarkStart w:id="1" w:name="Study"/>' +
+  (text && runXml(text)) +
+  '<w:bookmarkEnd w:id="1"/>';
+const inserted = (text: string) => `<w:ins w:id="1" w:author="Ada">${runXml(text)}</w:ins>`;
+const moved = (part: "From" | "To", id: number) =>
+  `<w:move${part}RangeStart w:id="${id}" w:author="Ada" w:name="move1"/>` +
+  `<w:move${part} w:id="${id + 1}" w:author="Ada">${runXml("old")}</w:move${part}>` +
+  `<w:move${part}RangeEnd w:id="${id}"/>`;
+const cited = runXml("number ") + citationXml("(1)") + runXml(" ");
+const target = runXml("Move here Z");
+// The places are what the editor says when the words are dragged in Chromium.
+// WordCards.browser.test.tsx has one drag for each kind of place, and the refusals with a comment.
+it.each([
+  {
+    what: "part of a bookmark",
+    source: named("number") + runXml(" "),
+    from: 3,
+    says: "entire bookmark",
+  },
+  {
+    what: "a copied point bookmark",
+    source: runXml("number") + named("") + runXml(" "),
+    copy: true,
+    says: "Copying this text would move a bookmark",
+  },
+  {
+    what: "a suggested move of a bookmark",
+    source: named("number") + runXml(" "),
+    end: 9,
+    suggest: true,
+    says: "Rejecting this move would remove a bookmark",
+  },
+  {
+    what: "a word with a suggested suffix",
+    source: runXml("number") + inserted("ed") + runXml(" "),
+    suggest: true,
+    says: "pending change",
+  },
+  {
+    what: "part of a suggested word",
+    source: inserted("numbers") + runXml(" "),
+    says: "pending change",
+  },
+  {
+    what: "a drop against a suggested suffix",
+    source: runXml("number "),
+    end: 9,
+    onto: runXml("Move here") + inserted("Z"),
+    drop: 9,
+    says: "pending change",
+  },
+  {
+    what: "a copy onto the end of a replacement",
+    source: runXml("number "),
+    to: 9,
+    end: 9,
+    onto:
+      runXml("Move here ") +
+      '<w:del w:id="2" w:author="Ada"><w:r><w:delText>5</w:delText></w:r></w:del>' +
+      inserted("50") +
+      runXml(" mg"),
+    drop: 13,
+    copy: true,
+    says: "pending change",
+  },
+  {
+    what: "a citation beside a tracked move",
+    source: cited + runXml("before ") + moved("From", 5) + runXml(" and ") + moved("To", 7),
+    to: 11,
+    end: 11,
+    suggest: true,
+    says: "tracked move",
+  },
+  {
+    what: "a bookmark into a link",
+    source: named("number") + runXml(" "),
+    end: 9,
+    onto: runXml("Move ") + `<w:hyperlink w:anchor="Study">${runXml("here Z")}</w:hyperlink>`,
+    says: "Drop outside",
+  },
+  {
+    what: "a note into a link",
+    source: runXml("number") + '<w:r><w:footnoteReference w:id="1"/></w:r>' + runXml(" "),
+    to: 9,
+    end: 9,
+    onto: runXml("Move ") + `<w:hyperlink w:anchor="Study">${runXml("here Z")}</w:hyperlink>`,
+    says: "Drop outside",
+  },
+  {
+    what: "a citation into a content control",
+    source: cited,
+    to: 11,
+    end: 11,
+    onto:
+      runXml("Move ") + `<w:sdt><w:sdtPr/><w:sdtContent>${runXml("here Z")}</w:sdtContent></w:sdt>`,
+    says: "Drop outside",
+  },
+])(
+  "refuses to drag $what",
+  ({
+    source,
+    onto = target,
+    from = 2,
+    to = 8,
+    end = 8,
+    drop = 10,
+    copy = false,
+    suggest = false,
+    says,
+  }) => {
+    const { session, b, take } = attached([
+      `<w:p>${runXml("A ")}${source}${runXml("to review")}</w:p>`,
+      "Dose 50",
+      `<w:p>${onto}</w:p>`,
+    ]);
+    take();
+    const at = (i: number, offset: number) => ({ paragraphId: b.place(i), offset });
+    const selection = { anchor: at(0, from), head: at(0, to) };
+    const span = { start: at(0, from), end: at(0, end), drop: at(2, drop), split: false };
+    const drag = session.scientTextDrag(b.pkg, selection);
+    expect(drag.problem(b.pkg, selection, span, copy, suggest, true)).toContain(says);
+  },
+);
+
 it("protects the middle of a bibliography and keeps nearby text draggable", () => {
   const field = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
   const { session, b, take } = attached([

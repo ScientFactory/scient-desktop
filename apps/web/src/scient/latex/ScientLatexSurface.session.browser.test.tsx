@@ -1274,18 +1274,20 @@ describe("the LaTeX surface on a document session", () => {
       await mount(screen, mode === "chapter" ? "split" : "source");
       const textbox = page.getByRole("textbox").last();
       await expect.element(textbox).toHaveAttribute("contenteditable", "true");
+      // The textbox can render before Source attaches.
+      await expect.poll(() => sourcePane.editor?.getFile()?.contents).toBe(BASE);
       await userEvent.click(textbox, { position: { x: 72, y: 5 } });
       await userEvent.keyboard("{End}");
       await userEvent.keyboard("q");
       const typed = BASE.replace("{article}", "{article}q");
-      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
       const replay = vi.fn(() => false);
       const checkNativeHistory = async () => {
         await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
         expect(replay).not.toHaveBeenCalled();
-        expect(lease.getSnapshot().draftSource).toBe(BASE);
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(BASE);
         await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-        expect(lease.getSnapshot().draftSource).toBe(typed);
+        await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
         expect(replay).not.toHaveBeenCalled();
       };
       await act(() => visual.props!.liveHistory!(replay));
@@ -1328,7 +1330,7 @@ describe("the LaTeX surface on a document session", () => {
       await act(() => visual.props!.sourceSession!.visualEdited());
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
       expect(replay).toHaveBeenCalledOnce();
-      expect(lease.getSnapshot().draftSource).toBe(typed);
+      await expect.poll(() => lease.getSnapshot().draftSource).toBe(typed);
       await save();
     },
   );
