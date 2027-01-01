@@ -298,6 +298,30 @@ describe("Spec: a delegated result reaches the parent once", () => {
     },
   );
 
+  it.effect.each(["finished", "still runs"] as const)(
+    "but not for a task that %s when Stop ends its sibling's wake",
+    (sibling) =>
+      Story.make({ name: "wake-stopped", providers: cannotSteer })(
+        Story.runningTurn(parent, "delegate"),
+        delegates(parent, "one", first),
+        delegates(parent, "two", second),
+        ends(parent),
+        answers(first, "RESULT_ONE"),
+        Story.turnStarts(parent, /RESULT_ONE/),
+        ...(sibling === "finished" ? answers(second, "RESULT_TWO") : []),
+        Story.when(Thread.interrupt(parent, { holdQueue: true })),
+        Story.turnInterrupts(parent),
+        ...(sibling === "finished" ? [] : Story.turnInterrupts(second)),
+        Story.reconcile("startup"),
+        Story.resumeQueuedRuns(),
+        tasks(
+          "completed, disposed",
+          sibling === "finished" ? "completed, disposed" : "interrupted, disposed",
+        ),
+        Story.runs(parent, ["completed", "interrupted"]),
+      ),
+  );
+
   it.effect("for each task in turn while the idle parent shows what it still waits for", () =>
     Story.make({ name: "idle-parent" })(
       Story.runningTurn(parent, "delegate"),
