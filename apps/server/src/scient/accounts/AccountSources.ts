@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import {
   AccountsError,
   type AccountCustomModelKey,
+  type CodeSourceAvailability,
   type AccountId,
   type AccountKeyConsumer,
   type AccountDetails,
@@ -43,7 +44,7 @@ import {
 
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
 import { makeSettledQueue } from "./settledQueue.ts";
-import { codeSourcesReadable, lastCodeSourcesCheck } from "./signIn/codeSourcesHelper.ts";
+import { checkMacCodeSources, lastCodeSourcesCheck } from "./signIn/codeSourcesHelper.ts";
 import { pwnedRange } from "./passwordHealth.ts";
 
 const requireKeyring = NodeModule.createRequire(import.meta.url);
@@ -96,6 +97,7 @@ export class AccountSources extends Context.Service<
     readonly codesHost?: Effect.Effect<{
       readonly computer: string;
       readonly readable: boolean;
+      readonly availability?: CodeSourceAvailability;
       readonly messages?: boolean;
       readonly mail?: boolean;
     }>;
@@ -182,7 +184,7 @@ export const layer = Layer.effect(
         const now = yield* Clock.currentTimeMillis;
         const known = lastCodeSourcesCheck();
         if (known && now - known.at < (known.readable ? 60_000 : 2_000)) return known;
-        yield* codeSourcesReadable();
+        yield* checkMacCodeSources();
         return lastCodeSourcesCheck()!;
       }),
     );
@@ -191,7 +193,8 @@ export const layer = Layer.effect(
       platform,
       ...(platform === "macos"
         ? {
-            codesHost: Effect.map(codesReadable, ({ readable, messages, mail }) => ({
+            codesHost: Effect.map(codesReadable, ({ readable, messages, mail, availability }) => ({
+              availability,
               computer: NodeOS.hostname().replace(/\.local$/u, ""),
               readable,
               messages,

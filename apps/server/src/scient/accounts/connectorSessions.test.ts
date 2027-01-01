@@ -268,7 +268,9 @@ describe("connector sessions", () => {
                 signedIn: false,
               } as A;
             }
-            if (request.operation === "accountWaitForLoad" && input.settleMs === 400) {
+            // The code card waits between polls on the server, outside the browser queue.
+            const browserDelay = scenario === "code" && polls >= 2 ? 0 : 400;
+            if (request.operation === "accountWaitForLoad" && input.settleMs === browserDelay) {
               polls++;
               if (polls === (scenario === "early check" ? 1 : 2)) {
                 yield* Deferred.succeed(reached, undefined);

@@ -152,6 +152,7 @@ describe("credential events", () => {
       outcome: "needs_2fa",
       twoFactor: "mail",
       codeWaitBucket: "under-5m",
+      codeDelayBucket: "1-3m",
       attemptsBucket: "2-3",
       sinceSignInBucket: "7-30d",
     });
@@ -163,6 +164,44 @@ describe("credential events", () => {
         hujiAutomatic: true,
       }),
     ).toMatchObject({ hujiAutomatic: true });
+  });
+
+  it("closes every code observation, even with a hostile reader or page", () => {
+    expect(
+      wire("feature.used", {
+        feature: "accounts.code_attempt",
+        trigger: "manual_tab",
+        outcome: "passed_step",
+        match: "single",
+        entry: "selected",
+        source: "whatsapp",
+        whatsappRead: "found",
+        mailRead: "PRIVATE-CONTENT",
+        messagesRead: "timeout",
+        matchMs: 1234,
+        offerMs: 4987,
+        entryMs: 5150,
+        durationMs: 16000,
+        code: "123456",
+        sender: "example",
+        site: "example.org",
+        ...hostile,
+      }),
+    ).toEqual({
+      feature: "accounts.code_attempt",
+      trigger: "manual_tab",
+      outcome: "passed_step",
+      match: "single",
+      entry: "selected",
+      source: "whatsapp",
+      whatsappRead: "found",
+      retried: false,
+      messagesRead: "timeout",
+      matchBucket: "1-5s",
+      offerBucket: "1-5s",
+      entryBucket: "5-15s",
+      durationBucket: "15-60s",
+    });
   });
 
   it("keeps a key event's listed reason and its consumers as a bucket", () => {

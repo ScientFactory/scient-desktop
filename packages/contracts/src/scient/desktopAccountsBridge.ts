@@ -369,7 +369,36 @@ export type DetailFocus = {
     height: number;
   };
 };
+/** The found codes drawn at a tab's code box, in Scient's own frame around the page. */
+export interface DesktopCodeOffer {
+  readonly buttons: ReadonlyArray<{
+    readonly id: string;
+    /** Where the code came from. */
+    readonly label: string;
+    /** The same in fewer words, for a box with less room. */
+    readonly short: string;
+    /** The code itself; absent for one the server makes when pressed, or from an older server. */
+    readonly code?: string | undefined;
+    readonly note?: string | undefined;
+  }>;
+  readonly dir: "ltr" | "rtl";
+  /** Rises after each press, so the buttons can be pressed again when nothing else changed. */
+  readonly attempt: number;
+}
+
+/** `shown`: the code box is in view, so its codes are too. `pressed`: the id of one. */
+export type DesktopCodeOfferEvent =
+  | { readonly tabId: string; readonly shown: boolean }
+  | { readonly tabId: string; readonly pressed: string };
+
 export interface DesktopAccountsBridge {
+  /**
+   * Keeps these codes in the tab's code box, or beside it, as it moves, drawn over the page where
+   * the site can't read them; without buttons it only says whether the box is in view. Null ends it.
+   * Absent on older desktops.
+   */
+  readonly offerCodes?: (tabId: string, offer: DesktopCodeOffer | null) => Promise<void>;
+  readonly onCodeOffer?: (listener: (event: DesktopCodeOfferEvent) => void) => () => void;
   readonly onDetailFocus?: (listener: (message: DetailFocus) => void) => () => void;
   readonly insertDetail?: (
     input: Pick<DetailFocus, "tabId" | "origin" | "profileId" | "token"> & {

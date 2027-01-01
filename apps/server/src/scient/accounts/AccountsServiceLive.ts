@@ -107,7 +107,7 @@ import {
   withRowsIntoMain,
   withSignedOutSite,
 } from "./mainRecord.ts";
-import { SignInAttempts } from "./agent/signInAttempts.ts";
+import { SignInAttempts, wakeCodeWait } from "./agent/signInAttempts.ts";
 import {
   backupCodeList,
   backupCodesValue,
@@ -115,7 +115,7 @@ import {
   usedCodeDigest,
 } from "./backupCodes.ts";
 import { sourceIdOf, sourceName, SOURCES_EXPIRE_MS, SOURCES_FRESH_MS } from "./browserSources.ts";
-import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
+import { checkMacCodeSources } from "./signIn/codeSourcesHelper.ts";
 import { codeSenderSites } from "./signIn/mailCodes.ts";
 import {
   type ConnectedCodeReader,
@@ -900,6 +900,8 @@ export const layer = Layer.effect(
     // page. The account autofill put into a tab, keyed by thread and tab.
     const filledTabs = new Map<string, { accountId: AccountId; url: string }>();
     const handoffReveals = new Map<string, Effect.Effect<void, AccountsError>>();
+    /** The digits behind each hand-off's `codes`: kept out of the snapshot, by hand-off. */
+    const handoffDigits = new Map<string, ReadonlyMap<string, Redacted.Redacted<string>>>();
     const cancelledHandoffs = new Set<string>();
     const chosenCodes = new Map<string, HandoffCodeChoice>();
     /** Hand-offs whose one click has been made: a second, from any device, is refused. */
@@ -1391,7 +1393,12 @@ export const layer = Layer.effect(
           onePassword: state.onePasswordStatus,
           cli: cliStores.statuses(),
         },
-        handoffs: [...handoffs.values()],
+        // A source just turned off takes its codes with it, before its sign-in looks again.
+        handoffs: [...handoffs.values()].map((handoff) =>
+          handoff.codes?.every(codeSourceOn) === false
+            ? { ...handoff, codes: handoff.codes.filter(codeSourceOn) }
+            : handoff,
+        ),
         ...(needsYou.length ? { needsYou } : {}),
         attempts: [...attempts.values()],
         signInEnds: [...signInEnds.values()],
@@ -2054,6 +2061,8 @@ export const layer = Layer.effect(
       sourceId === "whatsapp"
         ? state.codeSources?.whatsapp === true
         : state.codeSources?.mailboxes?.includes(sourceId) === true;
+    const codeSourceOn = ({ sourceId }: { readonly sourceId?: string | undefined }) =>
+      sourceId === undefined ? macCodesOn() : connectedOn(sourceId);
     /**
      * A switch that is on, whether or not its source can be read this moment: a code already found
      * stays usable while WhatsApp syncs or a connector's status flips.
@@ -5560,11 +5569,13 @@ export const layer = Layer.effect(
         }
         return values;
       }).pipe(Effect.withSpan("AccountsService.redactionValues")),
-      setHandoff: Effect.fn("AccountsService.setHandoff")((handoff, reveal) =>
+      setHandoff: Effect.fn("AccountsService.setHandoff")((handoff, reveal, digits) =>
         locked(
           Effect.gen(function* () {
             if (cancelledHandoffs.has(handoff.handoffId)) return;
             handoffs.set(handoff.handoffId, handoff);
+            if (digits?.size) handoffDigits.set(handoff.handoffId, digits);
+            else handoffDigits.delete(handoff.handoffId);
             // A newer card, or one offering no Use saved, ends a click on the one before.
             forgetSaved(handoff.handoffId, handoff.useSavedRevision ?? "");
             if (reveal) handoffReveals.set(handoff.handoffId, reveal);
@@ -5578,6 +5589,7 @@ export const layer = Layer.effect(
             signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
             handoffReveals.delete(handoffId);
+            handoffDigits.delete(handoffId);
             cancelledHandoffs.delete(handoffId);
             forgetSaved(handoffId);
             chosenCodes.delete(handoffId);
@@ -5765,6 +5777,7 @@ export const layer = Layer.effect(
             cancelledHandoffs.add(handoffId);
             signInAttempts.privateSignIns.endCard(handoffId);
             handoffs.delete(handoffId);
+            handoffDigits.delete(handoffId);
             forgetSaved(handoffId);
             yield* publish(false);
           }),
@@ -5850,15 +5863,29 @@ export const layer = Layer.effect(
               return yield* fail("not-found", "The code is no longer waiting.");
             // A backup code, the saved key and a text the phone read are the person's own; a found
             // code goes in only while the switch it was found under is on, before the click counts.
-            if (
-              found &&
-              !(found.sourceId === undefined ? macCodesOn() : connectedOn(found.sourceId))
-            )
+            if (found && !codeSourceOn(found))
               return yield* fail("denied", "Sign-in codes are off.");
             if (claimedCodes.has(handoffId))
               return yield* fail("conflict", "A code already went in for this sign-in.");
             claimedCodes.add(handoffId);
             chosenCodes.set(handoffId, choice);
+            yield* wakeCodeWait(signInAttempts, handoffId);
+          }),
+        ),
+      ),
+      showHandoffCodes: Effect.fn("AccountsService.showHandoffCodes")((handoffId) =>
+        locked(
+          Effect.gen(function* () {
+            const handoff = handoffs.get(handoffId);
+            if (!handoff || Date.parse(handoff.expiresAt) <= (yield* Clock.currentTimeMillis))
+              return yield* fail("not-found", "The code is no longer waiting.");
+            const digits = handoffDigits.get(handoffId);
+            return (handoff.codes ?? []).flatMap((offered) => {
+              const code = digits?.get(offered.codeId);
+              return code && codeSourceOn(offered)
+                ? [{ codeId: offered.codeId, code: Redacted.value(code) }]
+                : [];
+            });
           }),
         ),
       ),
@@ -8326,7 +8353,7 @@ export const layer = Layer.effect(
       codeSourcesOn: Effect.sync(anyCodeSourceOn),
       macCodesOn: Effect.sync(macCodesOn),
       codeSourceOn: Effect.fn("AccountsService.codeSourceOn")((sourceId) =>
-        Effect.sync(() => (sourceId === undefined ? macCodesOn() : connectedOn(sourceId))),
+        Effect.sync(() => codeSourceOn({ sourceId })),
       ),
       codeSourcesVersion: Effect.sync(() => codeSourcesVersion),
       registerCodeReader: Effect.fn("AccountsService.registerCodeReader")((reader) =>
@@ -8337,7 +8364,7 @@ export const layer = Layer.effect(
       readConnectedCodes: Effect.fn("AccountsService.readConnectedCodes")((look) =>
         state.codeSources?.whatsapp !== true && !state.codeSources?.mailboxes?.length
           ? Effect.succeed([])
-          : readConnectedSources(codeReaders, connectedOn, look),
+          : readConnectedSources(codeReaders, connectedOn, look, state.codeSources),
       ),
       undoPasswordUpdate: Effect.fn("AccountsService.undoPasswordUpdate")(function* (undoId) {
         const { result, mirrors } = yield* locked(
@@ -8540,10 +8567,10 @@ export const layer = Layer.effect(
       checkCodeSources: Effect.gen(function* () {
         if (sources.codesHost === undefined)
           return yield* fail("unavailable", "Sign-in codes come from a Mac's Messages and Mail.");
-        const readable = yield* codeSourcesReadable();
+        const result = yield* checkMacCodeSources();
         // Every client's row reads the answer just written.
         yield* publish(false);
-        return readable;
+        return result;
       }),
       setCodeSources: Effect.fn("AccountsService.setCodeSources")((input) =>
         locked(

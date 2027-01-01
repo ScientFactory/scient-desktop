@@ -104,6 +104,7 @@ import { authorize } from "./accountUse.ts";
 import { previewInvoker, refuseChromeTab } from "./broker.ts";
 import { keepPrivateUntil, showsTab } from "../signIn/keepPrivate.ts";
 import { signedOutHere, signedOutSince } from "../signOuts.ts";
+import { observeCodeAttempt } from "./codeAttempt.ts";
 import { signInCodes } from "./signInCodes.ts";
 import { noteAttempt, notePage, type Pending, type Typed } from "./signInAttempts.ts";
 import { needsYou, personTimeLeft } from "./cardAllowance.ts";
@@ -1728,8 +1729,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         : {}),
       totp: values.totp !== undefined,
     };
+    const observation = yield* observeCodeAttempt(renewalTrigger(caller), codes.codes);
     const ran = yield* signIn(session, account, values, resume?.tabId ?? request.page?.tabId, {
       ...options,
+      observeCode: observation.observe,
       onPasswordReturn: (refused) =>
         huji && (!refused || options.personSubmitted?.())
           ? Effect.void
@@ -1752,7 +1755,10 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
               undefined,
               true,
             ),
-    }).pipe(Effect.provideService(AgentInvocationContext, invocation));
+    }).pipe(
+      Effect.provideService(AgentInvocationContext, invocation),
+      Effect.onExit((exit) => observation.finish(exit)),
+    );
     if (ran.outcome === "signed-in" && gate) {
       if (personal && !personal.active())
         return yield* new AccountsError({

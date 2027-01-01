@@ -45,6 +45,7 @@ const preloadTests = [
   "src/scient/permissions/macGuide.test.ts",
   // SCIENT-FORK:START — Scient Accounts: exercise login forms in the guest preload environment.
   "src/scient/accounts/loginForm.test.ts",
+  "src/scient/accounts/codeBox.test.ts",
   // SCIENT-FORK:END
 ];
 

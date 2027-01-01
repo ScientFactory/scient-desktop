@@ -11,6 +11,8 @@ import {
   GOOGLE_SITE,
   AccountId,
   type AccountCodeSources,
+  type AccountCodeSourcesResult,
+  type CodeSourceAvailability,
   type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
@@ -1577,6 +1579,23 @@ function ApiKeysDialog({
   );
 }
 
+function localSourceStatus(status: CodeSourceAvailability["mail"], gt: ReturnType<typeof useGT>) {
+  switch (status) {
+    case "ready":
+      return gt`Available`;
+    case "missing":
+      return gt`Not set up`;
+    case "denied":
+      return gt`Access denied`;
+    case "unknown":
+      return gt`Couldn't check`;
+  }
+}
+
+function needsDiskAccess(status: CodeSourceAvailability) {
+  return status.messages === "denied" || status.mail === "denied";
+}
+
 /** Enabled, Off or needing Full Disk Access on the Mac, then the mailboxes and WhatsApp on. */
 function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof useGT>) {
   const host = snapshot.codeSourcesHost;
@@ -1590,9 +1609,18 @@ function signInCodesDetail(snapshot: AccountsSnapshot, gt: ReturnType<typeof use
       : gt`You type them in`;
   const mac = !snapshot.codeSources?.messages
     ? gt`Off on ${{ computer: host.computer }}`
-    : host.readable
-      ? gt`Enabled on ${{ computer: host.computer }}`
-      : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
+    : host.availability && needsDiskAccess(host.availability)
+      ? gt`Needs Full Disk Access on ${{ computer: host.computer }}`
+      : host.readable
+        ? gt`Enabled on ${{ computer: host.computer }}`
+        : host.availability
+          ? localSourceStatus(
+              host.availability.messages === "missing" && host.availability.mail === "missing"
+                ? "missing"
+                : "unknown",
+              gt,
+            )
+          : gt`Needs Full Disk Access on ${{ computer: host.computer }}`;
   return [mac, ...connected].join(" · ");
 }
 
@@ -1664,9 +1692,12 @@ export function SignInCodesDialog({
     window.desktopBridge?.openSystemSettings !== undefined;
   const remote = onServerMac ? undefined : host;
   const [chosen, setChosen] = useState(sources);
-  const [switched, setSwitched] = useState<boolean | undefined>(undefined);
+  const [switched, setSwitched] = useState<AccountCodeSourcesResult>();
   // The freshest answer wins: the switch's own check, else the snapshot's.
-  const needsAccess = switched ?? (host ? !host.readable : false);
+  const availability = switched?.availability ?? host?.availability;
+  const needsAccess =
+    switched?.messagesNeedAccess ??
+    (availability ? needsDiskAccess(availability) : host ? !host.readable : false);
   // Opened Full Disk Access, then came back: still denied asks for a restart.
   const [opened, setOpened] = useState(false);
   const [returned, setReturned] = useState(false);
@@ -1675,7 +1706,7 @@ export function SignInCodesDialog({
     // is never turned back on from this dialog's view of the switch.
     const result = await check({});
     if (!result.ok) return;
-    setSwitched(result.value.messagesNeedAccess);
+    setSwitched(result.value);
     refresh();
     setReturned(true);
   });
@@ -1697,7 +1728,7 @@ export function SignInCodesDialog({
     setChosen(next);
     const result = await set(next);
     if (result.ok) {
-      setSwitched(result.value.messagesNeedAccess);
+      setSwitched(result.value);
       refresh();
     } else setChosen(sources);
   };
@@ -1725,15 +1756,22 @@ export function SignInCodesDialog({
           description={
             !chosen.messages || !host
               ? gt`Messages and Mail`
-              : needsAccess
-                ? gt`Messages and Mail. Needs Full Disk Access.`
-                : host.messages === false && host.mail
-                  ? gt`Mail is available. Messages is unavailable.`
-                  : host.mail === false && host.messages
-                    ? gt`Messages is available. Mail is unavailable.`
-                    : host.mail && host.messages
-                      ? gt`Messages and Mail are available.`
-                      : gt`Messages and Mail`
+              : availability
+                ? [
+                    gt({ context: "the macOS Messages app" })`Messages` +
+                      " · " +
+                      localSourceStatus(availability.messages, gt),
+                    gt`Mail` + " · " + localSourceStatus(availability.mail, gt),
+                  ].join("  /  ")
+                : needsAccess
+                  ? gt`Messages and Mail. Needs Full Disk Access.`
+                  : host.messages === false && host.mail
+                    ? gt`Mail is available. Messages is unavailable.`
+                    : host.mail === false && host.messages
+                      ? gt`Messages is available. Mail is unavailable.`
+                      : host.mail && host.messages
+                        ? gt`Messages and Mail are available.`
+                        : gt`Messages and Mail`
           }
           control={
             <Switch

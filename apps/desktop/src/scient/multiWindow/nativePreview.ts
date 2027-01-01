@@ -28,6 +28,17 @@ interface Surface {
 }
 const surfaces = new Map<string, Surface>();
 
+/** Told after a tab's page moved or changed size inside its frame. */
+export const previewSurfaceLayouts = new Set<(tabId: string) => void>();
+
+/** Scient's own frame around a tab's page, where overlays the site can't read are drawn. */
+export function previewSurfaceFrame(tabId: string, guest: Electron.WebContents) {
+  const surface = surfaces.get(tabId);
+  return surface?.guest === guest && !surface.view.webContents.isDestroyed()
+    ? surface.view.webContents
+    : undefined;
+}
+
 const watchedHosts = new WeakSet<Electron.WebContents>();
 
 /**
@@ -303,6 +314,7 @@ export async function updatePreviewSurface(
       )
       .catch(() => {});
     view.setVisible(layout.visible || parked);
+    for (const listener of previewSurfaceLayouts) listener(tabId);
   }
   return guest && !guest.isDestroyed() ? guest.id : 0;
 }

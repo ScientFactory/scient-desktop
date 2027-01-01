@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import type { CodeSourceAvailability } from "@t3tools/contracts/scient/accounts";
 import type { CodeCandidate } from "./messageCodes.ts";
 
 /** What one look needs: the service's words, and the account's sites and username for Mail. */
@@ -17,8 +18,8 @@ export interface CodeLook {
 }
 
 export interface CodeReaders {
-  readonly messagesReadable: () => boolean;
-  readonly mailReadable: () => boolean;
+  readonly messagesStatus: () => CodeSourceAvailability["messages"];
+  readonly mailStatus: () => CodeSourceAvailability["messages"];
   readonly readMessageCodes: (
     sinceMs: number,
     service: ReadonlyArray<string>,
@@ -31,14 +32,30 @@ export interface CodeReaders {
     account: { readonly sites: ReadonlyArray<string>; readonly username?: string | undefined },
     database?: string,
     shared?: boolean,
-  ) => ReadonlyArray<CodeCandidate>;
+  ) => ReadonlyArray<CodeCandidate> | undefined;
 }
 
-const quietly = <A>(read: () => ReadonlyArray<A>) => {
+const readSource = (read: () => ReadonlyArray<CodeCandidate> | undefined) => {
   try {
-    return read();
+    const rows = read();
+    if (rows === undefined) return "absent";
+    return rows.map(
+      ({ key, code, source, at, sender, toAccount, named, bound, embedded, ambiguous }) => ({
+        key,
+        code,
+        source,
+        at,
+        sender,
+        ...(toAccount === undefined ? {} : { toAccount }),
+        ...(named === undefined ? {} : { named }),
+        ...(bound === undefined ? {} : { bound }),
+        ...(embedded === undefined ? {} : { embedded }),
+        ...(ambiguous === undefined ? {} : { ambiguous }),
+      }),
+    );
   } catch {
-    return [];
+    // null means the read failed. An empty list means a successful read with no matches.
+    return null;
   }
 };
 
@@ -48,34 +65,22 @@ const quietly = <A>(read: () => ReadonlyArray<A>) => {
  */
 export function runSignInCodesWorker(args: ReadonlyArray<string>, readers: CodeReaders) {
   if (args[0] === "readable")
-    return { messages: readers.messagesReadable(), mail: readers.mailReadable() };
+    return { messages: readers.messagesStatus(), mail: readers.mailStatus() };
   if (args[0] !== "codes" || args[1] === undefined) return [];
   const look = JSON.parse(args[1]) as CodeLook;
   const account = { sites: look.sites, username: look.username };
-  return [
-    ...quietly(() =>
+  return {
+    messages: readSource(() =>
       readers.readMessageCodes(look.sinceMs, look.service, undefined, look.shared === true),
     ),
-    ...quietly(() =>
+    mail: readSource(() =>
       readers.readMailCodes(look.sinceMs, look.service, account, undefined, look.shared === true),
     ),
-    // Whether it names the service travels with it: the engine decides by it.
-  ].map(({ key, code, source, at, sender, toAccount, named, bound, embedded, ambiguous }) => ({
-    key,
-    code,
-    source,
-    at,
-    sender,
-    ...(toAccount === undefined ? {} : { toAccount }),
-    ...(named === undefined ? {} : { named }),
-    ...(bound === undefined ? {} : { bound }),
-    ...(embedded === undefined ? {} : { embedded }),
-    ...(ambiguous === undefined ? {} : { ambiguous }),
-  }));
+  };
 }
 
 /** Runs the reader with these arguments and returns its JSON, or nothing when it can't run. */
-export type CodeReaderRun = (args: ReadonlyArray<string>) => Promise<unknown>;
+export type CodeReaderRun = (args: ReadonlyArray<string>, signal: AbortSignal) => Promise<unknown>;
 
 /** The built reader beside the server's bundle, or the source entry in a source run. */
 const workerPath = () => {
@@ -88,7 +93,7 @@ const workerPath = () => {
 };
 
 /** A new process for each run, so macOS asks again about Full Disk Access. */
-const runCodeReader: CodeReaderRun = (args) =>
+const runCodeReader: CodeReaderRun = (args, signal) =>
   new Promise((resolve) => {
     const path = workerPath();
     // A single executable has no reader beside it: nothing reads.
@@ -98,7 +103,7 @@ const runCodeReader: CodeReaderRun = (args) =>
       [path, ...args],
       {
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        timeout: 10_000,
+        signal,
         maxBuffer: 256 * 1024,
         windowsHide: true,
       },
@@ -120,7 +125,9 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
     typeof row.code === "string" &&
     /^\d{4,8}$/u.test(row.code) &&
     (row.source === "messages" || row.source === "mail") &&
-    typeof row.at === "number" &&
+    Number.isSafeInteger(row.at) &&
+    (row.toAccount === undefined || typeof row.toAccount === "boolean") &&
+    (row.named === undefined || row.named === false || row.named === "shared") &&
     typeof row.sender === "string" &&
     (row.bound === undefined || typeof row.bound === "string") &&
     (row.embedded === undefined || row.embedded === true) &&
@@ -128,9 +135,20 @@ const isCandidate = (value: unknown): value is CodeCandidate => {
   );
 };
 
+function encodeLook(look: CodeLook) {
+  return JSON.stringify(look);
+}
+
+const runReader = (run: CodeReaderRun, args: ReadonlyArray<string>) =>
+  Effect.tryPromise({
+    try: (signal) => run(args, signal),
+    catch: () => "unavailable" as const,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
 /** The last answer and when it came, which snapshots reuse for a moment. */
 let lastCheck:
   | {
+      readonly availability: CodeSourceAvailability;
       readonly readable: boolean;
       readonly messages: boolean;
       readonly mail: boolean;
@@ -139,28 +157,68 @@ let lastCheck:
   | undefined;
 export const lastCodeSourcesCheck = () => lastCheck;
 
-/** Whether a fresh process can read Messages or Mail on this Mac; snapshots reuse the answer. */
-export const codeSourcesReadable = Effect.fn("Accounts.codeSourcesReadable")(function* (
+function indexStatus(status: unknown) {
+  if (status === true) return "ready";
+  return status === "ready" || status === "missing" || status === "denied" ? status : "unknown";
+}
+
+export const checkMacCodeSources = Effect.fn("Accounts.checkMacCodeSources")(function* (
   run: CodeReaderRun = runCodeReader,
 ) {
-  const answer = yield* Effect.promise(() => run(["readable"]));
+  const answer = yield* runReader(run, ["readable"]).pipe(
+    Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.undefined }),
+  );
   const read = answer as { readonly messages?: unknown; readonly mail?: unknown } | undefined;
-  const readable = read?.messages === true || read?.mail === true;
+  const availability: CodeSourceAvailability = {
+    messages: indexStatus(read?.messages),
+    mail: indexStatus(read?.mail),
+  };
+  const messages = availability.messages === "ready";
+  const mail = availability.mail === "ready";
   lastCheck = {
-    readable,
-    messages: read?.messages === true,
-    mail: read?.mail === true,
+    readable: messages || mail,
+    messages,
+    mail,
+    availability,
     at: yield* Clock.currentTimeMillis,
   };
-  return readable;
+  return {
+    availability,
+    messagesNeedAccess: availability.messages === "denied" || availability.mail === "denied",
+  };
 });
 
-/** The codes a fresh process finds for one look; none when it can't read or run. */
-export const readCodesFresh = (look: CodeLook, run: CodeReaderRun = runCodeReader) =>
-  Effect.promise(() => run(["codes", encodeLook(look)])).pipe(
-    Effect.map((answer) => (Array.isArray(answer) ? answer.filter(isCandidate) : [])),
-  );
-
-function encodeLook(look: CodeLook) {
-  return JSON.stringify(look);
+export interface MacCodeRead {
+  readonly source: "messages" | "mail";
+  readonly issue?: "unavailable" | "timeout";
+  readonly found: ReadonlyArray<CodeCandidate>;
 }
+
+const macSources = ["messages", "mail"] as const;
+
+/** A missing worker, malformed reply or failed database must not look like a successful search. */
+export const readCodesFresh = (look: CodeLook, run: CodeReaderRun = runCodeReader) =>
+  runReader(run, ["codes", encodeLook(look)]).pipe(
+    Effect.map((answer) =>
+      macSources
+        .filter(
+          (source) =>
+            source !== "mail" || (answer as { mail?: unknown } | undefined)?.mail !== "absent",
+        )
+        .map((source): MacCodeRead => {
+          const rows = (answer as Partial<Record<MacCodeRead["source"], unknown>> | null)?.[source];
+          if (!Array.isArray(rows)) return { source, found: [], issue: "unavailable" };
+          const found = rows.filter(isCandidate).filter((row) => row.source === source);
+          return found.length === rows.length
+            ? { source, found }
+            : { source, found, issue: "unavailable" };
+        }),
+    ),
+    Effect.timeoutOrElse({
+      duration: "5 seconds",
+      orElse: () =>
+        Effect.succeed(
+          macSources.map((source): MacCodeRead => ({ source, found: [], issue: "timeout" })),
+        ),
+    }),
+  );

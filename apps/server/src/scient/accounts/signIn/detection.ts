@@ -540,7 +540,10 @@ export const detectionScriptFor = (huji?: "id") => String.raw`(() => {
   const captcha = captchaFrame || captchaContent;
   // A page that never painted shows no text, no control and no frame, whatever boxes it holds.
   const blank = !captcha && frames.length === 0 && !(document.body?.innerText ?? "").trim() && !Array.from(document.querySelectorAll("input, button, select, textarea, img, svg, canvas, video")).some(visible);
-  const push = /approve.*(phone|device)|check your (phone|device)|enter the number|number shown|tap the number|matching number|verification code shown|verify with (a )?number/i.test(text);
+  // "Check your phone" over a box for a code the page says it sent is about that text, unless the
+  // page also asks for an approval there: the box is then its other way in.
+  const push = /approve.*(phone|device)|enter the number|number shown|tap the number|matching number|verification code shown|verify with (a )?number/i.test(text) ||
+    (/check your (phone|device)/i.test(text) && (!(otp && otpSent) || /\bapprov(e|al)\b|notification|\btap (yes|allow)\b/i.test(text)));
   const numbers = new Set();
   if (push) for (const element of document.querySelectorAll("p, div, span, section")) {
     if (!visible(element) || !/enter the number|number shown|tap the number|matching number|verification code shown|verify with (a )?number/i.test(element.innerText ?? "")) continue;

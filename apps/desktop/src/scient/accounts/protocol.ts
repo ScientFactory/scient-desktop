@@ -55,3 +55,9 @@ export const END_CHROME_SIGN_IN = "scient:accounts:end-chrome-sign-in";
 export const DETAIL_FOCUS = "scient:accounts:detail-focus";
 export const INSERT_DETAIL = "scient:accounts:insert-detail";
 export const DETAIL_RESULT = "scient:accounts:detail-result";
+/** App to desktop: a tab's code buttons. Back: whether its code box is in view, and presses. */
+export const OFFER_CODES = "scient:accounts:offer-codes";
+export const CODE_OFFER = "scient:accounts:code-offer";
+/** Desktop to page preload: watch the code box. Back: where it is. */
+export const WATCH_CODE_BOX = "scient:accounts:watch-code-box";
+export const CODE_BOX = "scient:accounts:code-box";

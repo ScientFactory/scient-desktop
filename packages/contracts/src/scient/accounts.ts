@@ -1613,6 +1613,14 @@ export const AccountHandoffInsertCodeInput = Schema.Union([
   }),
 ]);
 export type AccountHandoffInsertCodeInput = typeof AccountHandoffInsertCodeInput.Type;
+/**
+ * The found codes themselves, for the app window drawing them at the page's code box: asked for
+ * there, and never part of the snapshot every client gets.
+ */
+export const AccountHandoffShowCodesInput = Schema.Struct({ handoffId: TrimmedNonEmptyString });
+export const AccountHandoffShowCodesResult = Schema.Struct({
+  codes: Schema.Array(Schema.Struct({ codeId: TrimmedNonEmptyString, code: Schema.String })),
+});
 
 /**
  * Which browser profile a tab opens in, as the user chose it: per project, and per conversation
@@ -2098,10 +2106,19 @@ export const AccountConnectedCodeSource = Schema.Struct({
 });
 export type AccountConnectedCodeSource = typeof AccountConnectedCodeSource.Type;
 
-export const AccountCodeSourcesResult = Schema.Struct({
-  /** Neither local source is readable on this Mac. */
-  messagesNeedAccess: Schema.Boolean,
+const CodeIndexStatus = Schema.Literals(["ready", "missing", "denied", "unknown"]);
+export const CodeSourceAvailability = Schema.Struct({
+  messages: CodeIndexStatus,
+  mail: CodeIndexStatus,
 });
+export type CodeSourceAvailability = typeof CodeSourceAvailability.Type;
+
+export const AccountCodeSourcesResult = Schema.Struct({
+  /** An OS permission error occurred checking a local index. */
+  messagesNeedAccess: Schema.Boolean,
+  availability: Schema.optional(CodeSourceAvailability),
+});
+export type AccountCodeSourcesResult = typeof AccountCodeSourcesResult.Type;
 
 /**
  * Accounts' protocol between a client and a server, which may run different builds; the server
@@ -2109,7 +2126,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 14;
+export const ACCOUNTS_PROTOCOL = 15;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2157,6 +2174,8 @@ export const ACCOUNTS_PROTOCOL_13 = 13;
  * task runs as (`accounts.pinTask`, `taskPins`), and Undo of a changed access (`allowedProjects`).
  */
 export const ACCOUNTS_PROTOCOL_14 = 14;
+/** 15: the digits of a hand-off's found codes, shown at the page (`accounts.handoffs.showCodes`). */
+export const ACCOUNTS_PROTOCOL_15 = 15;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2255,6 +2274,7 @@ export const AccountsSnapshot = Schema.Struct({
       readable: Schema.Boolean,
       messages: Schema.optional(Schema.Boolean),
       mail: Schema.optional(Schema.Boolean),
+      availability: Schema.optional(CodeSourceAvailability),
     }),
   ),
   /** Mailboxes and WhatsApp on the server's computer, whatever it runs on; absent when none. */

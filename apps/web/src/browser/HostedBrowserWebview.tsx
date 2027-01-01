@@ -43,6 +43,7 @@ import {
   type WebviewCrashRecoveryState,
 } from "./webviewCrashRecovery";
 // SCIENT-FORK:START — Account suggestions and on-screen time per site.
+import { CodesAtPage } from "~/scient/accounts/CodesAtPage";
 import { DetailSuggestions } from "~/scient/accounts/personalDetails/DetailSuggestions";
 import { useBrowserVisibleTime } from "~/scient/analytics/browserVisibleTime";
 // SCIENT-FORK:END
@@ -494,6 +495,9 @@ export function HostedBrowserWebview(props: {
           threadRef={threadRef}
           recording={recordingActive}
         />
+      ) : null}
+      {active && !pictureInPicture && desktopTab?.hasWebContents ? (
+        <CodesAtPage threadRef={threadRef} tabId={tabId} runtimeTabId={runtimeTabId} />
       ) : null}
       {/* SCIENT-FORK:END */}
       {active ? <BrowserSurfaceGuard tabId={runtimeTabId} edge={-1} /> : null}

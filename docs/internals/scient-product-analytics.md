@@ -2025,6 +2025,32 @@ Successful agent sends and explicit reads now count alongside failures in
 clients cannot measure successful usage. No phone number, conversation identifier,
 group name, content or attachment is collected by these events.
 
+## Verification codes
+
+With product consent, `feature.used` with `accounts.code_attempt` summarizes each sign-in
+engine invocation that encounters a code step. A resumed engine can emit a separate event.
+Repeated looks within an invocation contribute to one summary. Group by trigger, including
+`manual_tab`. Each observed source has a closed result in `messagesRead`, `mailRead`,
+`outlookRead` or `whatsappRead`. The current step retains the strongest result across
+readers of that kind in the order found, timeout, unavailable, empty. A switch change
+or new challenge resets these reader fields. Absence means no completed observation.
+
+`match` describes the first qualifying lookup, or none or unchecked. Automatic means
+eligible at lookup. Only a successful typing operation sets `entry` and `source`.
+`retried` means a second entry occurred, which can be a different challenge. The buckets
+`matchBucket`, `offerBucket`, `entryBucket` and `durationBucket` start at first detection.
+The first publication of a card with candidates sets `offerBucket`. It cannot tell
+whether the person saw the card. Renewals
+keep `codeWaitBucket` and add the finer `codeDelayBucket` for the same wait.
+
+Compare match and entry rates within a trigger. Report signed in, passed the step,
+rejected, needs user, unconfirmed, cancelled and error separately. Passing a step
+requires evidence for a sourced code. Sign-in success alone does not establish which
+message was accepted. A person can type directly in the page. Missing entries do not
+measure manual use. Unobserved delivery cannot be used as a denominator for recall.
+Use labelled fixtures for correctness. No sender, message, code, host, login, account,
+tab or project identifier belongs in these summaries.
+
 ## Personal details and autofill
 
 Three product-consent `feature.used` summaries cover different parts of the flow. Use the feature property to separate them from general RPC and tool counts. Browser observations retain the consent context from focus. An absent context suppresses collection. A development build may send nothing.

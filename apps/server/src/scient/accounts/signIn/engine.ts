@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
@@ -57,6 +58,7 @@ import type { PrivateSignIn } from "../agent/PrivateSignIns.ts";
 import type { PersistentOpen } from "../agent/persistentOpen.ts";
 import { paperHandoffShown, paperSignInWaiting } from "../../papers/paperRouteDeadline.ts";
 import { decodeTabHistory, holdTypedCodes } from "./privateHistory.ts";
+import type { CodeStage } from "../agent/codeAttempt.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { hujiAccount } from "@t3tools/shared/scientLoginIdentity";
 import { accountOtp, parseTotp, hujiAuthenticator } from "./totp.ts";
@@ -72,6 +74,7 @@ const REJECTION_SETTLE_CHECKS = 5;
 const EMPTY_PAGE_SETTLE_CHECKS = 3;
 
 export interface SignInOptions {
+  readonly observeCode?: (event: CodeStage) => void;
   /** Server-derived, never accepted from tool arguments or page script. */
   readonly persistentFor?: (profileId: string) => Effect.Effect<PersistentOpen, AccountsError>;
   readonly privatePage?: (
@@ -561,8 +564,10 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   const observe = (page: SignInDetection) => {
     lastObserved = page;
     if (page.codeCue === true) cueSeen = true;
-    if (page.otp !== null)
+    if (page.otp !== null) {
+      options.observeCode?.({ stage: "detected" });
       options.onCodeBox?.(codeBoxId(page, page.otp), keyFitsFor(page) ? "fits" : "seen");
+    }
     return page;
   };
   const decide = (page: SignInDetection) => {
@@ -634,6 +639,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   // continues with what is on screen.
   let filled: Array<Typed> = [];
   const submissions: SignInSubmission[] = [...(options.resume?.submissions ?? [])];
+  // A refused message still counts against automatic entry. Its answer is settled, though:
+  // it cannot reject the next explicit choice or earn credit for a manual sign-in.
+  let refusedThrough = 0;
   // A code sent in reply to a submit can arrive before the page shows it asks for one.
   let submittedAt: number | undefined = options.resume?.submittedAt;
   // Only a submit that sent something asks a site for a code; a link or "stay signed in" doesn't.
@@ -692,7 +700,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
   /** The code field of the last challenge seen: a new one makes earlier messages someone else's. */
   let lastChallenge: string | undefined;
   let agentCode = options.agentCode;
-  const { privateSignIns, tabWaits } = yield* accounts.signInAttempts;
+  const { privateSignIns, tabWaits, codePollDelay } = yield* accounts.signInAttempts;
   const attemptKey = options.attemptId ?? NodeCrypto.randomUUID();
   const switchVersion = options.codes?.version ?? Effect.succeed(0);
   /** Held: granted by the login's budget. Spent: something may have been typed with it. */
@@ -821,7 +829,13 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                   message: "The account's two-factor setup is invalid.",
                 }),
             });
-      const continuation = decideSignInContinuation(page, submissions, step, otpPeriod);
+      const continuation = decideSignInContinuation(
+        page,
+        refusedThrough ? submissions.slice(refusedThrough) : submissions,
+        step,
+        otpPeriod,
+        options.codeOnly,
+      );
       return { page, timestamp, otpPeriod, continuation };
     });
     /** Reads the prompt until two reads half a second apart agree, a few times at most. */
@@ -969,6 +983,21 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               page.refused === true || continuation.type === "password-rejected",
             );
         }
+      } else if (
+        options.codeOnly &&
+        continuation.type === "code-rejected" &&
+        step < MAX_SIGN_IN_STEPS &&
+        !page.signedIn &&
+        !page.limited &&
+        submissions.at(-1)?.sourced &&
+        submissions.at(-1)?.origin === page.origin
+      ) {
+        refusedThrough = submissions.length;
+        // A message brought the code box back. Keep the tab private, clear only our
+        // own value and let the person choose a replacement on a new card. Never learn from it.
+        const last = typedCodes.at(-1);
+        if (last) yield* clearTyped([last]);
+        if (options.codes) yield* options.codes.used(undefined, false);
       } else if (continuation.type !== "continue" && !page.signedIn && !page.limited)
         return {
           outcome:
@@ -1037,7 +1066,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           !page.refused &&
           anySiteMatches(details.sites, page.origin);
         if (codeTaken) clearFilled = false;
-        const lastCode = submissions.findLast(({ fields }) => fields.includes("otp"));
+        const lastCode = submissions
+          .slice(refusedThrough)
+          .findLast(({ fields }) => fields.includes("otp"));
         return {
           outcome: "needs-user" as const,
           message: "Finish signing in on the site's page.",
@@ -1126,6 +1157,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
         let codeField: string | null = null;
         /** Someone signs in here from another device, or did: the card can be shared at any time. */
         const shared = () => privatePage !== undefined || privateSignIns.wasShared(handoffId);
+        const codeChosen = yield* Latch.make();
         const codeNeeded = yield* Deferred.make<void>();
         const noteCodeNeeded = Effect.suspend(() => {
           if (action.type !== "needs-user" || action.kind !== "code") return Effect.void;
@@ -1217,7 +1249,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           }
           if (
             found &&
-            (submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||
+            ((options.codeOnly && submissions.some((entry) => entry.sourced)) ||
+              submissions.some((entry) => entry.found && entry.challenge === challengeId()) ||
               !(yield* mayResubmit(["otp"])) ||
               (options.stillAllowed !== undefined && (yield* options.stillAllowed) !== undefined) ||
               // The person's click and Scient's own code claim the hand-off; the first wins.
@@ -1271,6 +1304,14 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
             ({ page, timestamp } = field);
             return "busy" as const;
           }
+          options.observeCode?.({
+            stage: "typed",
+            via: candidate ? (found ? "automatic" : "selected") : "provided",
+            source:
+              candidate?.source === "mail" && candidate.sourceId
+                ? "outlook"
+                : (candidate?.source ?? "other"),
+          });
           options.onCodeBox?.(codeBoxId(field.page, field.page.otp), "other");
           submissions.push({
             origin: field.page.origin,
@@ -1368,7 +1409,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 ),
               )
             : Effect.never;
-        /** The codes offered for Insert, by the id the person's click sends; digits stay here. */
+        /** The codes offered for Insert, by the id the person's click sends. */
         let codeIssue: AccountHandoff["codeIssue"];
         let offered = new Map<string, CodeCandidate>();
         const codeIds = new Map<string, string>();
@@ -1399,7 +1440,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               action.kind === "code" &&
               findsCodes &&
               offered.size === 0 &&
-              codeIssue === undefined &&
+              (codeIssue === undefined || codeIssue === "empty") &&
               timestamp < startedAt + CODE_ALONE_MS
             )
               return;
@@ -1483,7 +1524,9 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 },
                 target,
               ).pipe(Effect.asVoid),
+              new Map([...offered].map(([codeId, { code }]) => [codeId, Redacted.make(code)])),
             );
+            if (action.kind === "code" && codes.length) options.observeCode?.({ stage: "offered" });
             share(site);
             published = signature;
           });
@@ -1524,11 +1567,20 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
               if (password !== undefined) return "continue" as const;
             }
             // The user's actions navigate the page; a look that fails mid-navigation is retried.
-            const looked = yield* invoke(
-              "accountWaitForLoad",
-              { settleMs: waitFor.lookGapMs },
-              target,
-            ).pipe(Effect.andThen(inspect(step)), Effect.option);
+            // Browser commands run in order. A delay in the browser would block the inspection
+            // even after a click interrupted our wait, so idle outside its queue while offering.
+            const pause =
+              action.type === "needs-user" && action.kind === "code"
+                ? invoke("accountWaitForLoad", { settleMs: 0 }, target).pipe(
+                    Effect.andThen(codePollDelay(waitFor.lookGapMs)),
+                    Effect.raceFirst(codeChosen.await),
+                  )
+                : invoke("accountWaitForLoad", { settleMs: waitFor.lookGapMs }, target);
+            const looked = yield* pause.pipe(
+              Effect.andThen(codeChosen.close),
+              Effect.andThen(inspect(step)),
+              Effect.option,
+            );
             if (yield* accounts.handoffCancelled(handoffId)) return "cancelled" as const;
             if (privatePage && !(yield* privatePage.current)) return "cancelled" as const;
             if (looked._tag === "None") {
@@ -1625,12 +1677,24 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
                 requestedAt,
                 host: new URL(codeOrigin ?? page.origin).host,
               });
+              options.observeCode?.({
+                stage: "lookup",
+                match: look.automatic
+                  ? "automatic"
+                  : look.offered.length > 1
+                    ? "multiple"
+                    : look.offered.length === 1
+                      ? "single"
+                      : "none",
+              });
               codeIssue = look.codeIssue;
               const previous = offered;
               offered = new Map(
                 look.offered.map((candidate) => {
-                  const codeId = codeIds.get(candidate.key) ?? NodeCrypto.randomUUID();
-                  codeIds.set(candidate.key, codeId);
+                  // An id stands for its digits: an edited message's new code is another offer.
+                  const own = `${candidate.key}\n${candidate.code}`;
+                  const codeId = codeIds.get(own) ?? NodeCrypto.randomUUID();
+                  codeIds.set(own, codeId);
                   return [codeId, candidate];
                 }),
               );
@@ -1654,7 +1718,12 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           return "timeout" as const;
         });
         // The browser says the tab closed: no look still on its way to that page is waited for.
-        const tabWait = { tabId: target, closed: yield* Deferred.make<void>() };
+        const tabWait = {
+          tabId: target,
+          handoffId,
+          codeChosen,
+          closed: yield* Deferred.make<void>(),
+        };
         tabWaits.add(tabWait);
         const closed = Deferred.await(tabWait.closed).pipe(Effect.as("cancelled" as const));
         // One race: a close that comes while the losers clean up doesn't undo what already won.
@@ -1699,6 +1768,8 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           clearFilled = false;
           return { outcome: "signed-in" as const, tabId: target };
         }
+        // An explicit key choice hasn't submitted anything. Its own steady reads still apply.
+        if (options.codeOnly && totp !== undefined && chosenHere(page)) continue;
         // Back to the top: it waits for a slow answer, and catches a limit or a refusal.
         yield* invoke("accountWaitForLoad", { settleMs: 1000 }, target);
         continue;
@@ -1840,6 +1911,7 @@ export const signIn = Effect.fn("AccountsAgent.signIn")(function* (
           : typing;
         // Only once it is in.
         if (field.field === "otp") {
+          options.observeCode?.({ stage: "typed", via: "authenticator", source: "other" });
           options.onSavedCode?.();
           options.onCodeBox?.(
             codeBoxId(page, field.selector),

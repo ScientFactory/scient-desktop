@@ -124,7 +124,7 @@ export function AccountHandoffs({
             <p className="border-t px-3 py-1.5 text-xs text-muted-foreground">{handoff.reason}</p>
           ) : null}
           {handoff.codes?.length ? (
-            <div className="flex flex-wrap gap-2 border-t px-3 py-1.5">
+            <div className="flex flex-wrap gap-2 border-t px-3 py-1.5 empty:hidden">
               <HandoffCodeButtons
                 environmentId={environmentId}
                 handoff={handoff}

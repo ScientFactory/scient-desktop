@@ -8,6 +8,8 @@ import {
   type HujiStage,
 } from "./hujiEnrollment.ts";
 import { previewOwner } from "../multiWindow/previewHostWindows.ts";
+import { previewSurfaceFrame, previewSurfaceLayouts } from "../multiWindow/nativePreview.ts";
+import { decodeCodeOffer, makeCodeOffers } from "./codeOffers.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Local restart request binds the vault marker to a native confirmation.
 import {
   AccountPageOffer,
@@ -1110,6 +1112,7 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
   });
   yield* ipc.handle({ channel: Channels.FILL, handler: fill });
   yield* ipc.handle({ channel: Channels.INSERT_DETAIL, handler: insertDetail });
+  yield* ipc.handle({ channel: Channels.OFFER_CODES, handler: offerCodes });
   yield* ipc.handle({ channel: Channels.LOGIN_FORM, handler: inspectLoginForm });
   yield* ipc.handle({ channel: Channels.SIGN_IN_PAGE, handler: inspectSignInPage });
   yield* ipc.handle({
@@ -1251,6 +1254,9 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
       }),
     ).catch(() => undefined);
   };
+  const codeBox = (event: Electron.IpcMainEvent, raw: unknown) => {
+    if (isCaptureGuest(event)) codeOffers.moved(event.sender, raw);
+  };
   const detected = (event: Electron.IpcMainEvent) => {
     void runPromise(forwardLoginForm(event).pipe(Effect.ignore)).catch(() => undefined);
   };
@@ -1280,6 +1286,8 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
       Electron.ipcMain.on(Channels.CAPTURE_ALLOWED, allowed);
       Electron.ipcMain.on(Channels.CAPTURE, capture);
       Electron.ipcMain.on(Channels.DETAIL_FOCUS, focus);
+      Electron.ipcMain.on(Channels.CODE_BOX, codeBox);
+      previewSurfaceLayouts.add(codeOffers.redraw);
       Electron.ipcMain.on(Channels.LOGIN_FORM_REPORT, detected);
     }),
     () =>
@@ -1287,6 +1295,8 @@ export const installAccountsIpc = Effect.fn("DesktopAccounts.installIpc")(functi
         Electron.ipcMain.removeListener(Channels.CAPTURE_ALLOWED, allowed);
         Electron.ipcMain.removeListener(Channels.CAPTURE, capture);
         Electron.ipcMain.removeListener(Channels.DETAIL_FOCUS, focus);
+        Electron.ipcMain.removeListener(Channels.CODE_BOX, codeBox);
+        previewSurfaceLayouts.delete(codeOffers.redraw);
         Electron.ipcMain.removeListener(Channels.LOGIN_FORM_REPORT, detected);
       }),
   );
@@ -1705,6 +1715,26 @@ const decodeInsert = Schema.decodeUnknownOption(
     review: Schema.Boolean,
   }),
 );
+const codeOffers = makeCodeOffers(previewSurfaceFrame);
+const offerCodes = Effect.fn("DesktopAccounts.offerCodes")(function* (
+  raw: unknown,
+  event?: AccountsInvokeEvent,
+) {
+  const input = decodeCodeOffer(raw);
+  if (Option.isNone(input) || !event || !(yield* appWindowSender(event))) return;
+  const { tabId, offer } = input.value;
+  if (offer === null) {
+    codeOffers.end(tabId, event.sender.id);
+    return;
+  }
+  const guest = yield* (yield* PreviewManager)
+    .accountsWebContents(tabId)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (!guest || guest.isDestroyed()) return;
+  const host = previewOwner(guest);
+  if (host?.id === event.sender.id) codeOffers.offer(tabId, host, guest, offer);
+});
+
 const insertDetail = Effect.fn("DesktopAccounts.insertDetail")(function* (
   raw: unknown,
   event?: AccountsInvokeEvent,

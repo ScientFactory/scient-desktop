@@ -1357,3 +1357,33 @@ it("keeps a library repair with its computer and removes stale controls while di
     delete state.results["accounts:signInAsPerson"];
   }
 });
+
+it.each(["missing", "unknown", "denied"] as const)(
+  "limits Mac access guidance when Messages is %s and Mail works",
+  async (messages) => {
+    using _fixture = fixture();
+    state.primary = "synthetic";
+    Object.defineProperty(window, "desktopBridge", {
+      configurable: true,
+      value: { openSystemSettings: vi.fn() },
+    });
+    await using _screen = await render(
+      <SignInCodesDialog
+        sources={{ messages: true }}
+        host={{ computer: "Lab Mac", readable: true, availability: { messages, mail: "ready" } }}
+        environmentId={EnvironmentId.make("synthetic")}
+        canWrite
+        onClose={() => undefined}
+      />,
+    );
+    const status = { missing: "Not set up", unknown: "Couldn't check", denied: "Access denied" }[
+      messages
+    ];
+    await expect
+      .element(page.getByText("Messages · " + status + " / Mail · Available"))
+      .toBeVisible();
+    expect(page.getByRole("button", { name: "Open Full Disk Access" }).elements()).toHaveLength(
+      messages === "denied" ? 1 : 0,
+    );
+  },
+);

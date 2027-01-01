@@ -64,7 +64,6 @@ import { openThroughUniversity, takeUniversityRoute } from "./universityBrowsing
 import { signOutUniversity } from "./universitySignOut.ts";
 import { searchUniversities } from "../papers/universityDirectory.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import type { ScientRpcObservers } from "../ScientRpcObservers.ts";
@@ -533,21 +532,17 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUndoPassword]: (input) =>
       observe(WS_METHODS.accountsUndoPassword, accounts.undoPasswordUpdate(input.undoId)),
     [WS_METHODS.accountsCheckCodeSources]: () =>
-      observe(
-        WS_METHODS.accountsCheckCodeSources,
-        accounts.checkCodeSources.pipe(
-          Effect.map((readable) => ({ messagesNeedAccess: !readable })),
-        ),
-      ),
+      observe(WS_METHODS.accountsCheckCodeSources, accounts.checkCodeSources),
     [WS_METHODS.accountsSetCodeSources]: (input) =>
       observe(
         WS_METHODS.accountsSetCodeSources,
         accounts.setCodeSources(input).pipe(
           // Messages and Mail are read only on a Mac: elsewhere nothing needs macOS's access.
           Effect.flatMap((mac) =>
-            mac && input.messages ? codeSourcesReadable() : Effect.succeed(true),
+            mac && input.messages
+              ? accounts.checkCodeSources
+              : Effect.succeed({ messagesNeedAccess: false }),
           ),
-          Effect.map((readable) => ({ messagesNeedAccess: !readable })),
         ),
       ),
     [WS_METHODS.accountsPaperForSource]: (input) =>
@@ -788,6 +783,11 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(
         WS_METHODS.accountsHandoffInsertCode,
         accounts.insertHandoffCode(input.handoffId, "code" in input ? input.code : input.codeId),
+      ),
+    [WS_METHODS.accountsHandoffShowCodes]: (input) =>
+      observe(
+        WS_METHODS.accountsHandoffShowCodes,
+        accounts.showHandoffCodes(input.handoffId).pipe(Effect.map((codes) => ({ codes }))),
       ),
     [WS_METHODS.accountsHandoffUseSaved]: (input) =>
       observeEmpty(
@@ -1171,6 +1171,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         ),
         cancelHandoff: unavailable,
         insertHandoffCode: unavailable,
+        showHandoffCodes: unavailable,
         claimHandoffCode: Effect.fn("AccountsService.claimHandoffCode")(() =>
           Effect.succeed(false),
         ),

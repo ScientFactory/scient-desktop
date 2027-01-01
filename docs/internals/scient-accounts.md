@@ -1354,6 +1354,22 @@ unless turned off and readable only with Full Disk Access; a `code` the agent pa
 (`askCode`), which reaches every device and never completes when no one can answer. Gmail's Atom
 feed is not a source: it answers 401 even with the inbox open in the same profile.
 
+On the desktop the found codes are offered at the page's code box. The guest preload (`codeBox.ts`)
+reports only the empty box's rectangle, the part of it free of the page's words and icons, and
+whether its text is light, or null; `codeOffers.ts` draws the codes in Scient's own frame around the
+page (`codeOfferView.ts`), which the site can neither read nor press: inside the box when there is
+one code and it fits, else just under it or above it, where it covers none of the page's links and
+buttons, including the form's submit button. The toolbar remains available if neither side fits.
+The digits stay out of the Accounts snapshot, which every client gets. The app window at the page (`CodesAtPage.tsx`) asks for them with
+`accounts.handoffs.showCodes` (protocol 15, `AuthSettingsWriteScope`), gets none whose source was
+turned off, and passes them to that frame alone; an older server leaves the line without digits.
+Insert still sends only an id. An accepted choice wakes the matching handoff. For every code card,
+including one with only a saved key, the server waits between page checks outside the browser's
+command queue. A click triggers a fresh inspection. Authenticator entry still requires two
+stable readings of the prompt. While the suggestions show, the
+toolbar, the chat card and the pop-up leave them out (`codesBesideBox.ts`); a box in an
+embedded frame, out of view or with something typed in it leaves them in the toolbar.
+
 A code box in the person's own tab gets the same handler (`agent/tabCodes.ts`). The desktop reports
 a page whose only login box is a code box (`DesktopLoginForm.code`), unless the box's autocomplete
 names other data by a real autofill name (`postal-code`, `cc-*`, `street-address`, `address-*`,
@@ -1366,12 +1382,19 @@ marked `new-password` is no code box to the field kit at all. Autofill never fil
 password box showed in the same tab on the same registrable site in the last five minutes. With
 neither, the server reads the page first and goes on only if it says the code was texted or mailed
 (`via: "text"`, `otpSent`) or names an authenticator (`otpApp`); `otpContext` is no evidence, since
-"ZIP code" and "Promo code" say "code". The server takes it only for a tab no attempt holds, not an
+"ZIP code" and "Promo code" say "code". The server first asks for a page where a
+code went in before to be shown clear (`historyClear`), since the browser gives no address until then.
+It takes it only for a tab no attempt holds, not an
 agent's or a private window's, on the reported https origin, whose profile has logins of exactly
 one identity there. It runs the engine with `codeOnly` on that tab as a resume of the person's
 submit (`requestedAt` is now): nothing but a code is typed, the tab never moves, and the run ends at
 the first step that isn't a code (`codeTaken` when a code Scient typed took the page past it, on
-the site and asking nothing). Releasing the person's tab after a code is a proof of absence: every
+the site and asking nothing). If the same site returns a code box after a message code,
+the engine keeps that tab private and offers a replacement on a fresh card. The old
+message stays spent. Each later message code in that tab attempt requires a click, even on
+a redrawn or genuinely different field. The previous refusal cannot reject the next explicit
+choice or credit the message for a manual completion.
+Releasing the person's tab after a code is a proof of absence: every
 code Scient typed there is cleared with `absent` on every outcome, signed in included, and the tab
 goes back only once nothing in it shows the code; when that can't be shown it stays private
 (`keepPrivateUntil`). The clear empties the box while it still holds the code; past the step
@@ -1463,10 +1486,11 @@ whether or not its source can be read this moment, so a code already shown stays
 WhatsApp syncs or a connector's status flips: Insert checks it, and the engine's entry checks the
 chosen code's own switch (`sourceOn`). Only sources on and `ready` are read, through
 `readConnectedCodes`, in a background fiber per sign-in (`agent/signInCodes.ts`), tied to the code
-step that asked (`sinceMs`): at most every 10 s, at once for a new code step, again after any
-switch change (`codeSourcesVersion`), each listing and read cut off after 5 s (the connector's
-request is aborted). A new step drops the earlier step's codes and replaces its read, whose late
-answer is discarded, and only codes after the step's `sinceMs` are offered. A source that fails or
+step that asked (`sinceMs`). Read immediately on a new step or switch change
+(`codeSourcesVersion`). If every connected reader returned empty without an error, allow
+one retry after 3 s. Otherwise wait at least 10 s between starts. Each listing and read
+has a separate 5 s deadline. Each reader can publish its answer while others are pending. A new step drops the earlier step's codes and replaces its read, whose late
+answer is discarded, and the next step starts with its own time window. A source that fails or
 doesn't answer keeps the codes it gave earlier in the same step. The look never waits on a read;
 it uses the latest read's codes, so a hung connector holds up neither the person's Insert nor the
 deadline. Each candidate carries its `sourceId` (`mailbox:<connectorId>`, `whatsapp`, none for this
@@ -1486,21 +1510,23 @@ picks one folder and can't leave Junk Email out, and searching only the Inbox wo
 rules move. `connectorMailCodes` reads outlook-mcp's summary (`from_email`, `received` as Python's
 `str(datetime)`) and Graph's own shape, and applies Mail's rules again (`mailCandidate`, shared with
 Mail on a Mac): sender domain, naming, recipient, time. outlook-mcp's `$select` returns no
-recipients, so its codes have `toAccount` unknown and are offered, never typed alone. Codes match
+recipients. Connected codes always need a click, even if the reader supplies the recipient. Codes match
 the login's own registrable sites only, so a university login's code from a shared provider's domain
 (`microsoft.com`) isn't offered. Other mail connectors are listed as `unsupported`, and services
 that only send an app's mail (SendGrid, Resend and the like) aren't listed; an Outlook-named
 connector or a mailbox provider (IMAP, Gmail) that also sends is still a mailbox; Gmail apps that belong to a
 provider (Claude's, ChatGPT's) are not Scient connectors and can't be reached. WhatsApp reads at
-most five one-to-one chats with a message since the wait began and keeps only codes whose message
+most five one-to-one chats in the time window, prioritizing service names then recency. It keeps only codes whose message
 names the service (the chat's name as the person saved it, else the sender's, or the text), never
 one that names nothing; wacli exposes no business
 flag, so that is the business test. A chat names no recipient, so a WhatsApp code is never typed by
 itself, and its card names the chat (`from`). Its hand-off code is `source: "messages"` with
 `app: "whatsapp"`, which clients before it still decode.
 
-A reader returns every message that names the service (`namedCodeInText`) since the wait began (−10 s
-for a phone's clock, for offering only); mail only from the site's registrable domain. A message's
+Mac Messages and Mail report read errors separately from an empty search. The first step in
+a person's tab or a wait with no observed submit can offer service-specific or bound matches
+up to 60 s before the watch began. The usual clock allowance is 10 s. Neither allowance
+qualifies an earlier message for automatic use. Mail must match the site's registrable domain. A message's
 code (`codeInText`) is its one 4–8 digit number that is no date, price, phone number or unnamed year; among
 several, the one a code word names ("code is 200653. Ref 4471"), marked `ambiguous`, which is only
 offered: its hand-off code carries `ambiguous: true` (never its digits), and the web card and Needs
@@ -1543,8 +1569,10 @@ right before the submit, where a change clears the typed code unsent. A claimed 
 to its code across looks. Scient's own code and the person's Insert claim the
 hand-off atomically (`claimHandoffCode`); the loser is refused. Otherwise the candidates go on the
 hand-off as `codes` (ids, source and time); `accounts.handoffs.insertCode` records the person's
-choice until the wait's `expiresAt`, and the engine takes it before it looks again. Digits never
-leave the engine; a used message and its digits stay used for an hour (`usedCodes`). A found code
+choice until the wait's `expiresAt`, and the engine takes it before it looks again. The
+digits go with the hand-off but never into its published form: only the window at the page reads them
+(`accounts.handoffs.showCodes`, below), and a code id stands for its digits, so an edited message is
+a new offer; a used message and its digits stay used for an hour (`usedCodes`). A found code
 the site refuses is a `found` submission, so the step waits for the next candidate instead of ending
 as `code-rejected`; one the person chose ends the attempt as before. Inside one sign-in the engine
 sends a password and a code once each; a second of either that Scient sends by itself (a found or
@@ -1607,10 +1635,14 @@ Mac and the step.
 Messages and Mail are read only by a short-lived process (`sign-in-codes-worker.mjs`, beside the
 server bundle; `signIn/codeSourcesHelper.ts`), one per check and per code look: macOS may keep a
 long-running process's earlier denial, and a new one is asked afresh, so a grant works with no
-restart. It prints whether each source reads, or the matched codes with their message key, sender,
-time and recipient match, never a message's text. Snapshots reuse an answer for 2 s after a denial
-and a minute after access; the row's return re-check saves the switch as it is, which always asks
-a new process. If that still says no, the row offers only **Restart Scient**. A single-executable
+restart. The availability check distinguishes ready, missing, denied and unknown for each
+index. An OS open before SQLite distinguishes a missing file from a permission error.
+Only EPERM or EACCES triggers permission guidance. A failed worker or an unreadable
+schema is unknown. Snapshots also carry the old booleans for older clients. Code lookups
+return matched codes with message key, sender, time and recipient match, never message text.
+Snapshots reuse the answer for two seconds if neither index reads and a minute otherwise.
+Returning from System Settings checks again without rewriting any switch. A confirmed
+denial after the check offers **Restart Scient**. A single-executable
 server has no worker beside it and reads nothing.
 
 **Needs you** is one store (`AccountsService.setNeedsYou` / `clearNeedsYou`, persisted in Accounts
