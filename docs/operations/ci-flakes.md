@@ -106,10 +106,20 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   without reporting a result. Its last output named the narrow-panel link editor case.
   The logs do not establish where execution stopped. The other files continued for
   nearly two minutes, followed by over ten minutes without test output.
-  The [#1785 PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/53107790959/job/164454838147)
-  passed all 258 files with the same web tree as #1787. All 25 controls tests also
-  passed in local Chromium on both PR heads. Editors and the web test harness team
-  own identifying the last unfinished operation. Keep the job blocking.
+  The [queue retry](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164464879287)
+  passed all 25 controls tests in 40 seconds on the same commit, `864e39e890e`.
+  Editors and the web test harness team own identifying the last unfinished operation.
+
+- Test Web 5 › Test › `ScientLatexSurface.session.browser.test.tsx` › keeps native Undo for Source input before Visual takes over in chapter.
+  The [#1785 queue retry](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164464879287)
+  read the original draft immediately after typing `q` at the end of the first line.
+  The assertion failed before Undo. All 42 tests in the file passed on
+  [attempt 1](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164458767930)
+  on the same commit, `864e39e890e`, and locally on `19c1a691997` with
+  `SCIENT_TEST_CPU_THROTTLE=4`. The Split textbox can appear before the editor
+  attaches. The trace records the click and keystrokes but cannot establish whether
+  Source had attached or held focus. Editors owns checking input delivery and draft
+  publication in that interval.
 
 ### December 31, 2026
 
