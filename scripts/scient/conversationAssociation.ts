@@ -56,7 +56,7 @@ export function renderWindowsConversationAssociationInclude(
       ? [
           `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\CLSID\\${clsid}" "" "Scient Conversation Preview (${channel})"`,
           `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\CLSID\\${clsid}" "AppID" "${WINDOWS_PREVIEW_APP_ID}"`,
-          `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\CLSID\\${clsid}\\InprocServer32" "" "$INSTDIR\\resources\\conversation-preview\\${WINDOWS_PREVIEW_DLL}"`,
+          `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\CLSID\\${clsid}\\InprocServer32" "" "$INSTDIR\\app-\${VERSION}\\resources\\conversation-preview\\${WINDOWS_PREVIEW_DLL}"`,
           `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\CLSID\\${clsid}\\InprocServer32" "ThreadingModel" "Apartment"`,
           `  WriteRegStr SHELL_CONTEXT "Software\\Classes\\${progId}\\shellex\\${previewKey}" "" "${clsid}"`,
           `  WriteRegStr SHELL_CONTEXT "Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers" "${clsid}" "Scient Conversation Preview (${channel})"`,
@@ -77,9 +77,6 @@ export function renderWindowsConversationAssociationInclude(
         ]
       : []),
     `  DeleteRegKey SHELL_CONTEXT "Software\\Classes\\${progId}"`,
-    "  !ifmacrodef scientVersionedLayoutUninstall",
-    "    !insertmacro scientVersionedLayoutUninstall",
-    "  !endif",
     "!macroend",
     "",
     // A bare name resolves to electron-builder's own installer.nsh. NSIS needs

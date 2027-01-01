@@ -515,11 +515,13 @@ jobs:
           if (!(Test-Path $exe)) { throw 'Installed executable missing' }
           $active = (Get-Content -Raw -LiteralPath "$installDir/current.json" | ConvertFrom-Json).activeVersion
           if ($active -ne '0.6.22') { throw "Unexpected active release $active" }
-          $installedVersion = (Get-Item -LiteralPath "$installDir/releases/app-$active/Scient.exe").VersionInfo.ProductVersion
+          $installedVersion = (Get-Item -LiteralPath "$installDir/app-$active/Scient.exe").VersionInfo.ProductVersion
           Write-Host "Installed Windows product version: $installedVersion"
           if ($installedVersion -ne '0.6.22.0') { throw "Installed version $installedVersion is not 0.6.22.0" }
+          # 0.6.21's own files go, WSL runtime included, and the app is only in its release folder.
+          if (Test-Path -LiteralPath "$installDir/resources") { throw "The upgrade left 0.6.21's resources" }
           foreach ($name in @('wsl-runtime.tar.gz', 'wsl-runtime.tar.gz.sha256')) {
-            if (Test-Path -LiteralPath (Join-Path $installDir "resources/$name")) { throw "The upgrade left 0.6.21's resources/$name" }
+            if (Test-Path -LiteralPath "$installDir/app-$active/resources/$name") { throw "The slim installer installed $name" }
           }
           node scripts/qualify-windows-install-folder.mjs installed "$installDir" "$folderId"
           if ($LASTEXITCODE -ne 0) { throw 'The installer did not protect the upgraded folder' }
@@ -557,6 +559,14 @@ jobs:
       - name: Require the fresh install to accept its server bytecode
         shell: pwsh
         run: node scripts/native-server-compile-cache.mjs check 'C:\scient-install-fresh' Scient.exe
+      # SCIENT-FORK:START — updates of that install: one that finds a file in use, and one of an
+      # app that has run, which must open again from shortcuts that still work.
+      - name: Update the fresh install
+        if: ${{ inputs.tier != 'pr' }}
+        shell: pwsh
+        timeout-minutes: 15
+        run: node scripts/qualify-windows-update.mjs (Resolve-Path 'release/Scient-0.6.22-x64.exe').Path 'C:\scient-install-fresh'
+      # SCIENT-FORK:END
       # SCIENT-FORK:START — the installer's times, on installs of their own after the checks above,
       # so none of those runs differently. It deletes the fresh install and replaces its registration.
       - name: Time a first install and an update
@@ -663,7 +673,7 @@ jobs:
           $installer = (Resolve-Path 'release-wsl/Scient-0.6.22-x64.exe').Path
           $process = Start-Process $installer -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Full installer failed with exit $($process.ExitCode)" }
-          $installed = (Get-FileHash (Join-Path $installDir 'resources/wsl-runtime.tar.gz') -Algorithm SHA256).Hash
+          $installed = (Get-FileHash (Join-Path $installDir 'app-0.6.22/resources/wsl-runtime.tar.gz') -Algorithm SHA256).Hash
           $qualified = (Get-FileHash wsl-qualification/wsl-runtime.tar.gz -Algorithm SHA256).Hash
           if ($installed -ne $qualified) { throw "Installed WSL runtime $installed is not the uploaded $qualified" }
       - name: Launch the installed full WSL app

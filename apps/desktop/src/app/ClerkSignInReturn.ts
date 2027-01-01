@@ -4,7 +4,10 @@
 // provider's last page. During a sign-in this listener gives the browser a local page to land on
 // and hands the same callback to the bridge, so the tab says the sign-in finished.
 import * as Electron from "electron";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
+import * as NodeFS from "node:fs";
 import { SCIENT_SYMBOL_SVG } from "./scientSymbolSvg.ts";
 
 /** @clerk/electron's IPC channel for the OAuth redirect URL and its attempt parameter (0.1.10). */
@@ -207,6 +210,15 @@ export function createClerkBridgeWithSignInReturn<Bridge extends { cleanup(): vo
     bridge = createBridge();
   } finally {
     ipcMain.handle = handle;
+  }
+  // Clerk registers process.execPath for OAuth. A Windows release lives
+  // only until the next update, so give the scheme the stable launcher.
+  if (app.isPackaged && HostProcess.Platform.defaultValue() === "win32") {
+    const release = NodePath.dirname(app.getPath("exe"));
+    const launcher = NodePath.join(release, "..", "Scient.exe");
+    if (NodePath.basename(release).startsWith("app-") && NodeFS.existsSync(launcher)) {
+      app.setAsDefaultProtocolClient(input.scheme, launcher);
+    }
   }
   const redirectUrl = libraryRedirectUrl as RedirectUrlHandler | null;
   if (!redirectUrl) return bridge;

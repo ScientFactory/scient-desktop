@@ -154,6 +154,38 @@ export async function resolveWindowsSevenZipExecutable(input: {
   }
 }
 
+/**
+ * Gives the launcher the app's icon and name. Shortcuts, the installed apps list, "Open with" and
+ * `.scic` files show the launcher's, and electron-builder edits only the app's own executable, with
+ * this editor. The version is the launcher's: an update can replace the app behind it.
+ */
+export async function brandLauncher(
+  launcher: string,
+  brand: { readonly icon: string; readonly productName: string; readonly version: string },
+): Promise<void> {
+  const desktop = NodeModule.createRequire(
+    new URL("../apps/desktop/package.json", import.meta.url),
+  );
+  const builder = NodeModule.createRequire(desktop.resolve("electron-builder"));
+  const { editWindowsResources } = builder("app-builder-lib/out/util/resEdit.js") as {
+    editWindowsResources: (options: {
+      readonly file: string;
+      readonly versionStrings: Record<string, string>;
+      readonly fileVersion: string;
+      readonly productVersion: string;
+      readonly iconPath: string;
+    }) => Promise<void>;
+  };
+  const version = brand.version.split(/[+-]/u)[0] + ".0";
+  await editWindowsResources({
+    file: launcher,
+    versionStrings: { FileDescription: brand.productName, ProductName: brand.productName },
+    fileVersion: version,
+    productVersion: version,
+    iconPath: brand.icon,
+  });
+}
+
 export async function stageWindowsUpdateTools(input: {
   readonly repoRoot: string;
   readonly arch: "x64" | "arm64";

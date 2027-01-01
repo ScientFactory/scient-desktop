@@ -574,7 +574,9 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
     return BackgroundUpdatePreparation.of({
       start: Effect.gen(function* () {
         if (!environment.isPackaged && !overrides?.forceEnableInTests) return;
-        if (environment.platform !== "darwin" && environment.platform !== "win32") return;
+        // Electron treats ASARs as directories. Windows cannot verify a staged
+        // payload or remove it afterwards. Keep the download for NSIS only.
+        if (environment.platform !== "darwin") return;
         const scope = yield* Effect.scope;
         const { latest, changes } = yield* updates.subscribe;
 
@@ -674,7 +676,6 @@ export const makeBackgroundUpdatePreparation = Effect.fn("BackgroundUpdatePrepar
                 installDir,
                 runningVersion: environment.appVersion,
                 preserveVersions,
-                skipStagingCleanup: active !== null,
               }),
             ).pipe(Effect.ignore);
           }

@@ -210,12 +210,15 @@ notarization. On Windows, `scripts/stage-windows-update-tools.ts` builds
 `native/windows-launcher` for the target architecture and stages the pinned
 SHA-256 arch-matched `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed
 automatically by `scripts/lib/windows-jsign.ts` and enforced by
-`validateWindowsPackagedPayload`). `scripts/scient/windowsVersionedLayout.ts`
-wires safe `CopyFileW`/`MoveFileExW` NSIS migration macros into
-`apps/desktop/resources/installer.nsh` and `conversationAssociation.ts` so NSIS
-installs migrate legacy flat layouts to `$INSTDIR\releases\app-<version>\`
-with atomic `current.json` pointers while preserving shortcuts, pins, file/URL
-associations, protected ACLs, flat fallback, and clean uninstall.
+`validateWindowsPackagedPayload`). The launcher gets the app's icon and name there,
+because shortcuts, the installed apps list and `.scic` files show the launcher's.
+The installer stages the app on the destination volume before switching
+`$INSTDIR\Scient.exe` to launch `$INSTDIR\app-<version>\Scient.exe`
+([design](../internals/scient-desktop-updates.md)). Allow space for both
+versions during the update. It repairs 0.6.46 shortcuts before removing the
+old flat and nested files. If an earlier update already broke Start Menu and
+taskbar shortcuts, open the root executable or run the new installer over
+the existing installation. No profile deletion or uninstall is needed.
 
 ### Native update qualification & rollout gates
 

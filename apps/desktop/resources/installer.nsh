@@ -44,12 +44,10 @@
       WinShell::SetLnkAUMI "$QUICKLAUNCH\User Pinned\TaskBar\${SHORTCUT_NAME}.lnk" "${APP_ID}"
     ${EndIf}
   !endif
-  ; SCIENT-FORK:START — compose install-folder protection, versioned layout migration, and conversation registration with shortcut recovery.
+  ; SCIENT-FORK:START — compose install-folder protection and conversation registration with shortcut recovery.
+  !insertmacro scientVersionedLayoutInstall
   !ifmacrodef scientInstallFolderInstall
     !insertmacro scientInstallFolderInstall
-  !endif
-  !ifmacrodef scientVersionedLayoutInstall
-    !insertmacro scientVersionedLayoutInstall
   !endif
   !ifmacrodef scientConversationInstall
     !insertmacro scientConversationInstall

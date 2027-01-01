@@ -130,12 +130,41 @@ automatic installation.
      `7z.exe` and `7z.dll` into `resources/windows-launcher/` (signed automatically by
      `scripts/lib/windows-jsign.ts` and enforced by
      `validateWindowsPackagedPayload`).
-   - `scripts/scient/windowsVersionedLayout.ts` uses Win32 `CopyFileW` and
-     `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)` (never `Delete` before
-     `Rename`) and verifies complete payload before switching, keeping flat
-     fallback intact on failure; `scientVersionedLayoutUninstall` is composed
-     inside `conversationAssociation.ts`'s `customUnInstall` macro (verified
-     with real `makensis` compilation).
+   - **Installer contract.** Once installed, a complete app must remain
+     reachable through the same root executable at every interruption.
+     Shell links must survive release cleanup. A silent failure must terminate
+     and allow an unattended retry. Keep one payload after cleanup, preserve
+     unrelated files and leave profiles outside the transaction.
+   - A flat in-place replacement has the fewest pieces, but a failed copy or
+     an interrupted uninstall can leave a mixture of releases. Swapping the
+     whole install directory takes two renames, leaves a gap and moves
+     unrelated files. [VS Code](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss)
+     and [Chromium](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/chrome/installer/setup/setup_util.cc)
+     keep version-specific files behind a stable entry point. Use the
+     [Squirrel](https://github.com/Squirrel/Squirrel.Windows/blob/develop/docs/using/update-process.md)
+     arrangement with `app-<version>` directly under the launcher.
+     [Electron](https://github.com/electron/electron/blob/v44.13.3/shell/browser/notifications/win/windows_toast_activator.cc)
+     looks exactly one directory up when rewriting Start Menu links on launch.
+     The extra `releases` level in 0.6.46 defeated that lookup.
+   - `apps/desktop/resources/scient-install.nsh` unpacks on the destination
+     volume and checks 7-Zip's exit code. It promotes a complete, marked
+     directory, replaces the launcher and then replaces the pointer. Before
+     the first file replacement the old launcher or flat executable still
+     works. Afterwards the new launcher can also recover by marker. During a
+     same-version repair it recognizes the previous directory under its
+     temporary name. Repair old Start Menu, desktop and pinned links before
+     retiring their targets. If a shortcut is locked, defer retiring its
+     target until the next install. Reopen directly through the launcher.
+     On failure the installer marks its matching session failed before a
+     requested reopen, so the previous app can recover queued activations.
+   - `scripts/qualify-windows-update.mjs` holds the launcher open, checks for
+     a bounded failure and a working app, then verifies retry, shortcut
+     recovery, the icon and automatic reopening on Windows.
+   - Windows downloads the installer but skips background unpacking. Electron
+     treats ASARs as directories during both payload verification and cleanup.
+     Install and uninstall use a private copy of the native launcher to remove
+     0.6.46's leftover extraction trees under `releases/staging`.
+     Fast activation remains disabled.
    - `apps/desktop/src/scient/updatePreparation/WindowsUpdateStaging.ts`
      extracts and Authenticode-verifies downloaded installers against the
      pinned publisher CN from `app-update.yml`, checks complete payload and

@@ -16,7 +16,7 @@ fn two_observers_reopen_one_committed_target() {
         std::process::id(),
         scient_win_launcher::now_ms()
     ));
-    let slot = root.join("releases/app-1.1.0");
+    let slot = root.join("app-1.1.0");
     fs::create_dir_all(slot.join("resources")).unwrap();
     fs::write(slot.join("resources/app.asar"), "test").unwrap();
     fs::write(

@@ -19,16 +19,19 @@ describe("WindowsUpdateStaging", () => {
   it("stages reversibly without modifying current.json, verifies signatures, confirms health, and prunes obsolete data", async () => {
     const installDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-win-stage-"));
     try {
-      const releasesRoot = NodePath.join(installDir, "releases");
-      await NodeFSP.mkdir(NodePath.join(releasesRoot, "app-0.6.23", "resources"), {
+      await NodeFSP.mkdir(NodePath.join(installDir, "app-0.6.23", "resources"), {
         recursive: true,
       });
-      await NodeFSP.mkdir(NodePath.join(releasesRoot, "app-0.6.24", "resources"), {
-        recursive: true,
-      });
-      await NodeFSP.writeFile(NodePath.join(releasesRoot, "app-0.6.24", "Scient.exe"), "old");
       await NodeFSP.writeFile(
-        NodePath.join(releasesRoot, "app-0.6.24", "resources", "app.asar"),
+        NodePath.join(installDir, "app-0.6.23", "stage-receipt.json"),
+        "0.6.23",
+      );
+      await NodeFSP.mkdir(NodePath.join(installDir, "app-0.6.24", "resources"), {
+        recursive: true,
+      });
+      await NodeFSP.writeFile(NodePath.join(installDir, "app-0.6.24", "Scient.exe"), "old");
+      await NodeFSP.writeFile(
+        NodePath.join(installDir, "app-0.6.24", "resources", "app.asar"),
         "asar",
       );
       await writeWindowsReleasePointerAtomic(installDir, {
@@ -41,7 +44,7 @@ describe("WindowsUpdateStaging", () => {
 
       expect(
         resolveWindowsVersionedInstallDir({
-          execPath: NodePath.join(releasesRoot, "app-0.6.24", "Scient.exe"),
+          execPath: NodePath.join(installDir, "app-0.6.24", "Scient.exe"),
         }),
       ).toBe(installDir);
 
