@@ -514,6 +514,13 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       : yield* fetchWindows("fetchAvailableModels", (response) =>
           decodeModels(response).pipe(Effect.map(modelWindows)),
         );
+    // Pay-as-you-go accounts report full per-model buckets without a window or reset.
+    const measured = windows.filter(
+      (window) =>
+        window.windowDurationMins !== undefined ||
+        window.resetsAt !== undefined ||
+        window.usedPercent > 0,
+    );
     if (windows.length === 0) {
       if (administratorOnly) {
         return {
@@ -552,7 +559,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       };
     }
     return {
-      ...makeUsageLimits({ checkedAt, windows }),
+      ...(measured.length
+        ? makeUsageLimits({ checkedAt, windows: measured })
+        : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })),
       credentialFingerprint: account,
       ...(source !== tokenPath && original !== undefined
         ? {

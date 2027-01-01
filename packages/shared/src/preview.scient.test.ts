@@ -32,12 +32,10 @@ describe("resolveAddressBarInput (Scient)", () => {
     expect(resolveAddressBarInput("https://doi.org/10.1056/x")).toBe("https://doi.org/10.1056/x");
   });
 
-  it("never reads a dotted number as a website", () => {
+  it("searches for incomplete paper identifiers and opens domain names", () => {
     expect(resolveAddressBarInput("10.1056")).toBe("https://duckduckgo.com/?q=10.1056");
-    expect(resolveAddressBarInput("3.14")).toBe("https://duckduckgo.com/?q=3.14");
     expect(resolveAddressBarInput("v1.2")).toBe("https://duckduckgo.com/?q=v1.2");
     expect(resolveAddressBarInput("123456")).toBe("https://duckduckgo.com/?q=123456");
-    expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
     expect(resolveAddressBarInput("nejm.org/doi/x")).toBe("https://nejm.org/doi/x");
     expect(resolveAddressBarInput("münchen.de")).toBe("https://xn--mnchen-3ya.de/");
   });

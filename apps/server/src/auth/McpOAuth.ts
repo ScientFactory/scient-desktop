@@ -667,6 +667,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   "orchestration",
                   "worktree",
                   "pull-requests",
+                  "issues",
                   // SCIENT-FORK:START — the Library, as the approved mode allows; never a peer link.
                   ...(client.peerLink
                     ? []

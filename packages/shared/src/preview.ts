@@ -98,6 +98,9 @@ const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\
 // name@1.2, name@1.2.3, or name@v1.2.3-beta: URL parsing would read the name as a username and the version as a host.
 const BARE_PACKAGE_VERSION_PATTERN =
   /^[a-z\d-][a-z\d._-]*@v?\d+\.\d+(?:\.\d+)?(?:[-+][a-z\d.+-]+)?$/i;
+// 3.14, 1.2.3 or 1.2.3-beta and nothing else: URL parsing would expand 1.2.3 to the IPv4 address 1.2.0.3.
+// A port, path, query or fragment makes it an address, whose contents must not reach a search engine.
+const BARE_VERSION_PATTERN = /^(?:\d+\.){1,2}\d[^\s@:/?#\\.]*\.?$/;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
 // SCIENT-FORK:START — paper IDs open the paper, and a bare name needs a real domain ending.
 const DOI_INPUT = /^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/iu;
@@ -243,29 +246,32 @@ export function resolveAddressBarInput(
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
       return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
-    const packageVersion = BARE_PACKAGE_VERSION_PATTERN.test(address);
-    if (!protocolRelative && (packageVersion || BARE_EMAIL_PATTERN.test(address))) {
+    const version =
+      BARE_VERSION_PATTERN.test(address) || BARE_PACKAGE_VERSION_PATTERN.test(address);
+    if (!protocolRelative && (version || BARE_EMAIL_PATTERN.test(address))) {
       let opensDirectly = false;
       try {
         const { hostname } = new URL(`https://${address}`);
-        // alice@10.0.1 may be a private host, which must not reach a search engine. Nothing is
-        // reachable in 0.0.0.0/8 except the wildcard, so 0.x versions still search.
+        // 10.0.1 or alice@10.0.1 may be a private host, which must not reach a search engine.
+        // Nothing is reachable in 0.0.0.0/8 except the wildcard, so 0.x versions still search.
         opensDirectly =
           isLoopbackHostname(hostname) ||
-          (packageVersion && !hostname.startsWith("0.") && isPrivateNetworkHost(hostname));
+          (version && !hostname.startsWith("0.") && isPrivateNetworkHost(hostname));
       } catch {}
       if (!opensDirectly) return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
     const hasPort = host.length < authority.replace(/^[^@]*@/, "").length;
-    // SCIENT-FORK:START — a dotted number is no website; a domain ends in letters. Any
+    // SCIENT-FORK:START — keep a bare DOI prefix searchable. Short IPv4 addresses
+    // with a path or a private address recognized above still open directly. Any
     // `.localhost` name is loopback, and with credentials (`alice@127.1`) a dotted name is an
     // address. The host ends at a backslash, as browsers read one as a slash.
     const typedHost = (address.split(/[/?#\\]/, 1)[0] ?? "")
       .replace(/^[^@]*@/, "")
       .replace(/:\d+$/, "");
     const named =
+      (/^\d+(?:\.\d+){1,2}$/.test(typedHost) && !/^10\.\d{4,9}$/.test(address)) ||
       DOMAIN_NAME_PATTERN.test(typedHost) ||
       normalizeHostname(typedHost).endsWith(".localhost") ||
       (authority.includes("@") && /^[^.]+(?:\.[^.]+)+\.?$/.test(typedHost));

@@ -88,6 +88,7 @@ import {
   runFoldsAfterLatestRunChange,
   toggleRunFold,
 } from "@t3tools/client-runtime/work-log/run-folds";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
@@ -153,6 +154,7 @@ import {
   timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
@@ -351,6 +353,7 @@ interface MessagesTimelineProps {
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  workflowAgents?: MessagesTimelineRowsInput["workflowAgents"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -529,6 +532,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenToolDiff,
   onOpenThread,
   subagentRequests,
+  workflowAgents,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -668,6 +672,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // The thread whose opening was shown before it reported positioned (OPENING_REVEAL_FALLBACK_MS).
   const [openingShownKey, setOpeningShownKey] = useState<string | null>(null);
   // SCIENT-FORK:END
+  const ownerWindow = useOwnerWindow();
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
@@ -754,13 +759,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useEffect(() => {
     return () => {
       if (disclosureSettleFrameRef.current !== null) {
-        cancelAnimationFrame(disclosureSettleFrameRef.current);
+        ownerWindow.cancelAnimationFrame(disclosureSettleFrameRef.current);
       }
       if (disclosureSettleSecondFrameRef.current !== null) {
-        cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
+        ownerWindow.cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
       }
     };
-  }, []);
+  }, [ownerWindow]);
 
   // SCIENT-FORK:START — a toggle never pins the end; the toggled row keeps its place
   // (no settling identity, no end pin).
@@ -768,13 +773,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     disclosureAnchorKeyRef.current = anchorKey;
     setDisclosureToggleSettling(true);
     if (disclosureSettleFrameRef.current !== null) {
-      cancelAnimationFrame(disclosureSettleFrameRef.current);
+      ownerWindow.cancelAnimationFrame(disclosureSettleFrameRef.current);
     }
     if (disclosureSettleSecondFrameRef.current !== null) {
-      cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
+      ownerWindow.cancelAnimationFrame(disclosureSettleSecondFrameRef.current);
     }
-    disclosureSettleFrameRef.current = requestAnimationFrame(() => {
-      disclosureSettleSecondFrameRef.current = requestAnimationFrame(() => {
+    disclosureSettleFrameRef.current = ownerWindow.requestAnimationFrame(() => {
+      disclosureSettleSecondFrameRef.current = ownerWindow.requestAnimationFrame(() => {
         disclosureAnchorKeyRef.current = null;
         setDisclosureToggleSettling(false);
         disclosureSettleFrameRef.current = null;
@@ -989,6 +994,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds,
     subagentRequests,
+    workflowAgents,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
@@ -1154,12 +1160,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
         viewportRef.current?.navigate({ releasesFollow: true });
         void listRef.current?.scrollToIndex({
           index,
-          animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          animated: !ownerWindow.matchMedia("(prefers-reduced-motion: reduce)").matches,
           viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
         });
         return true;
       }),
-    [rows, routeThreadKey, listRef],
+    [rows, routeThreadKey, listRef, ownerWindow],
   );
   // SCIENT-FORK:START — the restore waits while older history pages in for its saved message.
   const restoreReady =
@@ -1200,6 +1206,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }, [attachedViewport, awaitingRestoreHistory, listIdentityKey]);
   // SCIENT-FORK:END
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const releaseFollowAfterFindJump = () => {
+    if (readerAtReadingEndNow()) return;
+    navigateTimeline();
+    reportLeftEnd();
+  };
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
     readonly identity: string;
     readonly target: TimelineRowTarget;
@@ -1581,7 +1592,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const scheduleMinimapRefresh = useStableCallback(() => {
     if (minimapRefreshFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
-    minimapRefreshFrameRef.current = requestAnimationFrame(() => {
+    minimapRefreshFrameRef.current = ownerWindow.requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
       refreshMinimap();
     });
@@ -1615,7 +1626,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const headerSizeRef = useRef(0);
   const cancelAutoLoadSettleFrame = () => {
     if (autoLoadSettleFrameRef.current !== null) {
-      cancelAnimationFrame(autoLoadSettleFrameRef.current);
+      ownerWindow.cancelAnimationFrame(autoLoadSettleFrameRef.current);
       autoLoadSettleFrameRef.current = null;
     }
   };
@@ -1819,7 +1830,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return undefined;
       }
       cancelAutoLoadSettleFrame();
-      autoLoadSettleFrameRef.current = requestAnimationFrame(() => {
+      autoLoadSettleFrameRef.current = ownerWindow.requestAnimationFrame(() => {
         autoLoadSettleFrameRef.current = null;
         if (historyAutoLoadRef.current.phase === "settling") {
           dispatchHistoryAutoLoadStable("layout-settled");
@@ -2238,10 +2249,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const laidOutData = list.getState().data;
       if (contentSizeFrame !== null) {
         if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
+        ownerWindow.cancelAnimationFrame(contentSizeFrame);
       }
       scheduledData = laidOutData;
-      contentSizeFrame = requestAnimationFrame(() => {
+      contentSizeFrame = ownerWindow.requestAnimationFrame(() => {
         contentSizeFrame = null;
         settleHistoryAutoLoadStable(scheduledData);
         // SCIENT-FORK: the per-frame reading bookkeeping replaces the end settling.
@@ -2268,13 +2279,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       // SCIENT-FORK:END
       cancelAutoLoadSettleFrame();
       headerSizeRef.current = 0;
-      if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
+      if (contentSizeFrame !== null) ownerWindow.cancelAnimationFrame(contentSizeFrame);
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
       setAttachedViewport((current) => (current === viewport ? null : current));
       if (minimapRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(minimapRefreshFrameRef.current);
+        ownerWindow.cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
       }
       listRef.current = null;
@@ -2328,6 +2339,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
     listRef,
     contentInsetEndAdjustment,
+    onJump: releaseFollowAfterFindJump,
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
@@ -2569,7 +2581,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   navigateTimeline();
                   void listRef.current?.scrollToIndex({
                     index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                    animated: !ownerWindow.matchMedia("(prefers-reduced-motion: reduce)").matches,
                     viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
                   });
                 }}

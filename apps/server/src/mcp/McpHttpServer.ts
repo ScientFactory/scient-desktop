@@ -11,6 +11,7 @@ import {
   ScientPodcastsToolkitHandlersLive,
 } from "./toolkits/podcasts/tools.ts";
 // SCIENT-FORK:END
+import { hasThreadLinks } from "@t3tools/shared/threadLinks";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -127,7 +128,7 @@ import {
   MAX_REPORTED_DEPTH,
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
-import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { advertisedJsonSchema, linkOnlyParameters } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 // SCIENT-FORK:START — Scient tools return figures as MCP image content.
 import { liftScientToolImages } from "./scientToolImages.ts";
@@ -996,8 +997,9 @@ const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.U
  */
 const advertisedArgumentsOnly = (tool: Tool.Any) => {
   const { properties } = advertisedJsonSchema(tool);
-  const accepted = new Set(Predicate.isObject(properties) ? Object.keys(properties) : []);
-  const acceptedText = [...accepted].join(", ") || "none";
+  const advertised = Predicate.isObject(properties) ? Object.keys(properties) : [];
+  const accepted = new Set([...advertised, ...linkOnlyParameters(tool)]);
+  const acceptedText = advertised.join(", ") || "none";
   const targetSchema =
     tool.name === "delegate_task" && Predicate.isObject(properties) ? properties.target : undefined;
   const acceptedTarget =
@@ -1742,6 +1744,14 @@ const isMcpInvalidParams = Schema.is(McpSchema.InvalidParams);
 
 // SCIENT-FORK: unresultedToolFailure (ScientMcpAnalytics) names refused and cancelled calls.
 
+// A peer returns the error code but keeps its lookup hints. Only classify what the caller knows.
+const missingThreadMode = (args: unknown, localEnvironmentId: string | undefined) => {
+  if (!Predicate.isObject(args) || typeof args.threadId !== "string") return "unknown";
+  if (args.threadId === localEnvironmentId || args.threadId === args.environmentId)
+    return "environment_id";
+  return hasThreadLinks(args.threadId) ? "thread_link" : "unknown";
+};
+
 /** Tool analytics must never include IDs, prompts or free text. */
 const withToolAnalytics =
   /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -1814,7 +1824,7 @@ const withToolAnalytics =
             hasAction(RESULT_TARGET_ACTIONS, tool, args);
           // SCIENT-FORK: a closed error code even when the result carries only a message.
           let outcome = scientToolOutcome(result, failure);
-          // Client credentials (no calling thread) report an unknown caller.
+          // Client credentials (no calling thread) report an unknown provider and how they connected.
           const scope = Option.getOrUndefined(
             yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
           );
@@ -1836,8 +1846,9 @@ const withToolAnalytics =
             const route = failure.linked || scope?.client?.linked ? "linked" : "local";
             outcome = { ...outcome, errorCode: `orchestration_error_${route}_${failure.stage}` };
           }
-          // Agents call status, read, and preview tools in tight loops, so an
-          // event per successful call floods analytics. Only failures count there.
+          // Count a forwarded read once, at the caller. Keep inbound failures for diagnosis.
+          const read = tool === "t3_thread_read";
+          const inbound = scope?.client?.linked === true;
           // SCIENT-FORK:START — Scient's tools that do work, wait on a person or return only part of an answer count every call.
           const answer =
             outcome.outcome === "ok"
@@ -1845,6 +1856,7 @@ const withToolAnalytics =
               : undefined;
           if (
             !handoff &&
+            (!read || inbound) &&
             outcome.outcome === "ok" &&
             outcome.failureClass === undefined &&
             !SCIENT_ACTION_TOOLS.has(tool) &&
@@ -1865,6 +1877,7 @@ const withToolAnalytics =
               )
             : [];
           const targets = yield* Effect.forEach(targetIds, shellOf);
+          const mcpClient = yield* Effect.serviceOption(McpSchema.McpServerClient);
           for (const properties of agentToolProperties({
             tool,
             providers,
@@ -1872,6 +1885,16 @@ const withToolAnalytics =
             ...(invocation === undefined
               ? {}
               : { callerProviderInstanceId: invocation.providerInstanceId }),
+            ...(scope?.client === undefined
+              ? {}
+              : {
+                  callerClient: inbound
+                    ? "linked"
+                    : Option.getOrUndefined(mcpClient)?.clientInfo.name ===
+                        McpInvocationContext.CLI_CLIENT_NAME
+                      ? "cli"
+                      : "mcp_client",
+                }),
             ...(caller === undefined || invocation === undefined
               ? {}
               : {
@@ -1884,16 +1907,26 @@ const withToolAnalytics =
             targets: targets.filter((thread) => thread !== null),
             // SCIENT-FORK: what the person answered, for tools that wait on one.
             outcome: answer === undefined ? outcome : { ...outcome, ...answer },
-            ...(handoff
+            ...(read
               ? {
                   settings: {
-                    ...handoffSettings(tool, args, result?.structuredContent),
-                    // SCIENT-FORK:START — a refused delegation reports the target it asked for.
-                    ...refusedDelegateTarget(tool, args, outcome, providers),
-                    // SCIENT-FORK:END
+                    delivery: inbound ? "inbound" : failure.linked ? "linked" : "local",
+                    mode:
+                      outcome.errorCode === "thread_not_found"
+                        ? (failure.missingThread ?? missingThreadMode(args, scope?.environmentId))
+                        : undefined,
                   },
                 }
-              : {}),
+              : handoff
+                ? {
+                    settings: {
+                      ...handoffSettings(tool, args, result?.structuredContent),
+                      // SCIENT-FORK:START — a refused delegation reports the target it asked for.
+                      ...refusedDelegateTarget(tool, args, outcome, providers),
+                      // SCIENT-FORK:END
+                    },
+                  }
+                : {}),
             durationMs,
           })) {
             // SCIENT-FORK: a skill tool names the skill it loaded or saved.

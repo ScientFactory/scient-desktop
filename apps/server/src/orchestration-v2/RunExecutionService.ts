@@ -21,6 +21,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  RUN_STOPPED_BY_PROVIDER_REASON,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   CommandId,
@@ -120,7 +121,6 @@ import {
 // SCIENT-FORK:START — native workflow coordinators own their runless members.
 import {
   isWorkflowMemberNode,
-  releaseRevokedWorkflowTracking,
   revokedOwnershipForEvent,
   routeWorkflowSubagentEvent,
 } from "./scient-fork/NativeWorkflowOwnership.ts";
@@ -131,12 +131,25 @@ import { withRecordedWorkspace } from "./scient-provider/RecordedWorkspace.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
 
+interface ChildCall {
+  readonly id: NodeId;
+  /** Null for a call made by a child, which belongs to the run that owns that child. */
+  readonly runId: OrchestrationV2Run["id"] | null;
+  readonly startedAt: OrchestrationV2Subagent["startedAt"];
+  readonly active: boolean;
+}
+
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
+  /** The latest call to each child, by any run. While it is active, its run takes in what the child starts. */
+  readonly latestCalls: ReadonlyMap<ThreadId, ChildCall>;
   // After root settlement, new children belong to the live run unless their coordinator still holds this run open.
   readonly rootTurnEnded: boolean;
   readonly workflowMemberParents: ReadonlyMap<ThreadId, ThreadId>;
-  readonly ownedProviderThreadIds: ReadonlySet<ProviderThreadId>;
+  /** Each with the child it was reported for, when known. */
+  readonly ownedProviderThreadIds: ReadonlyMap<ProviderThreadId, ThreadId | null>;
+  /** Provider threads of children handed to another run, which this run's older calls still name. */
+  readonly releasedProviderThreadIds: ReadonlySet<ProviderThreadId>;
   readonly ownedProviderTurns: ReadonlyMap<ProviderTurnId, ProviderThreadId>;
   readonly inheritedBackgroundTurnItems: ReadonlyMap<TurnItemId, InheritedBackgroundTurnItemRoute>;
   readonly rootProviderTurnId: ProviderTurnId | null;
@@ -519,12 +532,16 @@ export function makeProviderEventRoutingState(input: {
 }): ProviderEventRoutingState {
   return {
     ownedThreadIds: new Set([input.identity.threadId, ...(input.relatedThreadIds ?? [])]),
+    latestCalls: new Map(),
     rootTurnEnded: false,
     workflowMemberParents: new Map(),
-    ownedProviderThreadIds: new Set([
-      input.identity.providerThreadId,
-      ...(input.relatedProviderThreadIds ?? []),
-    ]),
+    ownedProviderThreadIds: new Map(
+      [input.identity.providerThreadId, ...(input.relatedProviderThreadIds ?? [])].map((id) => [
+        id,
+        null,
+      ]),
+    ),
+    releasedProviderThreadIds: new Set(),
     ownedProviderTurns:
       input.providerTurnId === null
         ? new Map()
@@ -585,6 +602,87 @@ export function makeProviderSnapshotFilter(
   };
 }
 
+function releaseChildThread(
+  state: ProviderEventRoutingState,
+  // SCIENT-FORK:START — a workflow can release its provider without a child conversation.
+  childThreadId: ThreadId | null,
+  providerThreadId: ProviderThreadId | null,
+): ProviderEventRoutingState {
+  const ownedThreadIds = new Set(state.ownedThreadIds);
+  if (childThreadId !== null) ownedThreadIds.delete(childThreadId);
+  // SCIENT-FORK:END
+  const ownedProviderThreadIds = new Map(state.ownedProviderThreadIds);
+  const releasedProviderThreadIds = new Set(state.releasedProviderThreadIds);
+  const ownedProviderTurns = new Map(state.ownedProviderTurns);
+  // Claude reports a child's provider thread without naming it on the child or its call.
+  const childProviderThreadIds = new Set(
+    [...ownedProviderThreadIds].flatMap(([id, threadId]) =>
+      threadId !== null && threadId === childThreadId ? [id] : [],
+    ),
+  );
+  if (providerThreadId !== null) childProviderThreadIds.add(providerThreadId);
+  for (const id of childProviderThreadIds) {
+    ownedProviderThreadIds.delete(id);
+    releasedProviderThreadIds.add(id);
+  }
+  for (const [turnId, id] of ownedProviderTurns) {
+    if (childProviderThreadIds.has(id)) ownedProviderTurns.delete(turnId);
+  }
+  return {
+    ...state,
+    ownedThreadIds,
+    ownedProviderThreadIds,
+    releasedProviderThreadIds,
+    ownedProviderTurns,
+  };
+}
+
+/** Whether `call` was made before the latest known call to the same child. */
+function isOlderCall(
+  call: OrchestrationV2Subagent,
+  latest: ChildCall | undefined,
+  runId: OrchestrationV2Run["id"],
+): boolean {
+  // One record that changes runs is a resume, never an older call.
+  if (latest === undefined || latest.id === call.id) return false;
+  if (call.startedAt === null || latest.startedAt === null) {
+    return latest.runId === runId && call.runId !== runId;
+  }
+  return DateTime.isLessThan(call.startedAt, latest.startedAt);
+}
+
+function withLatestCall(
+  state: ProviderEventRoutingState,
+  call: OrchestrationV2Subagent,
+  runId: OrchestrationV2Run["id"],
+): ProviderEventRoutingState {
+  // A workflow's coordinator lists its members, so they are taken in by that list instead.
+  if (
+    call.origin !== "provider_native" ||
+    call.childThreadId === null ||
+    call.workflow !== undefined
+  ) {
+    return state;
+  }
+  const latest = state.latestCalls.get(call.childThreadId);
+  const active = isOrchestrationV2WorkActive(call.status);
+  if (
+    isOlderCall(call, latest, runId) ||
+    (latest?.id === call.id && latest.runId === call.runId && latest.active === active)
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    latestCalls: new Map(state.latestCalls).set(call.childThreadId, {
+      id: call.id,
+      runId: call.runId,
+      startedAt: call.startedAt,
+      active,
+    }),
+  };
+}
+
 export function routeProviderEvent(
   event: ProviderAdapter.ProviderAdapterEvent,
   input: ProviderEventRouteIdentity,
@@ -598,9 +696,12 @@ export function routeProviderEvent(
   // thread reported. Only an active root turn adopts those rows, never a lingering run.
   const adoptsEarlierPlan = (threadId: ThreadId): boolean =>
     threadId === input.threadId && !state.rootTurnEnded;
-  const addProviderThread = (providerThreadId: ProviderThreadId): ProviderEventRoutingState => ({
+  const addProviderThread = (
+    providerThreadId: ProviderThreadId,
+    threadId = state.ownedProviderThreadIds.get(providerThreadId) ?? null,
+  ): ProviderEventRoutingState => ({
     ...state,
-    ownedProviderThreadIds: new Set([...state.ownedProviderThreadIds, providerThreadId]),
+    ownedProviderThreadIds: new Map(state.ownedProviderThreadIds).set(providerThreadId, threadId),
   });
   const addProviderTurn = (
     providerTurnId: ProviderTurnId,
@@ -624,16 +725,32 @@ export function routeProviderEvent(
       if (event.appThread.id === input.threadId) {
         return [true, state];
       }
+      const parentThreadId = event.appThread.lineage.parentThreadId;
+      const parentCall =
+        parentThreadId === null ? undefined : state.latestCalls.get(parentThreadId);
       const isOwnedSubagent =
         event.appThread.lineage.relationshipToParent === "subagent" &&
-        event.appThread.lineage.parentThreadId !== null &&
-        ownsThread(event.appThread.lineage.parentThreadId) &&
+        parentThreadId !== null &&
+        ownsThread(parentThreadId) &&
         (!state.rootTurnEnded ||
           event.runId === input.runId ||
-          state.workflowMemberParents.get(event.appThread.id) ===
-            event.appThread.lineage.parentThreadId);
+          // Not every provider names the run, and no newer run owns a parent this run still calls.
+          (event.runId === undefined &&
+            parentCall?.active === true &&
+            (parentCall.runId === null || ownsRun(parentCall.runId))) ||
+          state.workflowMemberParents.get(event.appThread.id) === parentThreadId);
       if (!isOwnedSubagent) {
-        return [false, state];
+        // The run whose active call has the parent takes this child in with this event.
+        // Without such a call no other run may know the child, so it stays here.
+        return parentThreadId !== null &&
+          !ownsThread(parentThreadId) &&
+          parentCall?.active === true &&
+          ownsChildThread(event.appThread.id)
+          ? [
+              false,
+              releaseChildThread(state, event.appThread.id, event.appThread.activeProviderThreadId),
+            ]
+          : [false, state];
       }
       return [
         true,
@@ -649,7 +766,15 @@ export function routeProviderEvent(
       const belongs =
         state.ownedProviderThreadIds.has(event.providerThread.id) ||
         (event.providerThread.appThreadId !== null && ownsThread(event.providerThread.appThreadId));
-      return belongs ? [true, addProviderThread(event.providerThread.id)] : [false, state];
+      return belongs
+        ? [
+            true,
+            addProviderThread(
+              event.providerThread.id,
+              event.providerThread.appThreadId ?? undefined,
+            ),
+          ]
+        : [false, state];
     }
     case "provider_turn.updated": {
       const isRoot = event.providerTurn.runAttemptId === input.attemptId;
@@ -680,13 +805,18 @@ export function routeProviderEvent(
         // SCIENT-FORK:START — an accepted runless native workflow member's node.
         isWorkflowMemberNode(event.node, state.workflowMembers.get(event.node.id), event.driver);
       // SCIENT-FORK:END
-      if (!belongs || event.node.providerThreadId === null) {
+      if (
+        !belongs ||
+        event.node.providerThreadId === null ||
+        state.releasedProviderThreadIds.has(event.node.providerThreadId)
+      ) {
         return [belongs, state];
       }
       return [true, addProviderThread(event.node.providerThreadId)];
     }
     case "subagent.updated": {
       const moved = event.subagent;
+      const called = withLatestCall(state, moved, input.runId);
       if (
         moved.origin === "provider_native" &&
         !state.workflowCoordinators.has(moved.id) &&
@@ -694,17 +824,10 @@ export function routeProviderEvent(
         moved.runId !== null &&
         !ownsRun(moved.runId) &&
         moved.childThreadId !== null &&
-        ownsChildThread(moved.childThreadId)
+        ownsChildThread(moved.childThreadId) &&
+        !isOlderCall(moved, state.latestCalls.get(moved.childThreadId), input.runId)
       ) {
-        const ownedThreadIds = new Set(state.ownedThreadIds);
-        ownedThreadIds.delete(moved.childThreadId);
-        const ownedProviderThreadIds = new Set(state.ownedProviderThreadIds);
-        if (moved.providerThreadId !== null) ownedProviderThreadIds.delete(moved.providerThreadId);
-        const ownedProviderTurns = new Map(state.ownedProviderTurns);
-        for (const [turnId, threadId] of ownedProviderTurns) {
-          if (threadId === moved.providerThreadId) ownedProviderTurns.delete(turnId);
-        }
-        return [false, { ...state, ownedThreadIds, ownedProviderThreadIds, ownedProviderTurns }];
+        return [false, releaseChildThread(called, moved.childThreadId, moved.providerThreadId)];
       }
       const coordinator = event.subagent;
       // Resumes reattribute child threads to the live run, which may not have observed their creation.
@@ -716,12 +839,13 @@ export function routeProviderEvent(
         coordinator.childThreadId !== null &&
         !ownsThread(coordinator.childThreadId)
           ? {
-              ...state,
+              ...called,
               ownedThreadIds: new Set([...state.ownedThreadIds, coordinator.childThreadId]),
             }
-          : state;
+          : called;
       // SCIENT-FORK:START — native workflow coordinators and their runless members.
       return routeWorkflowSubagentEvent(event, input, adopted, {
+        releaseChildThread,
         ownsRun: ownsRun(coordinator.runId),
         ownsChildThread: ownsChildThread(coordinator.threadId),
       });
@@ -900,6 +1024,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+  /** Whether this provider turn asked for something and no acceptance or answer is stored. */
+  readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
   readonly loadWorktreeHandoffTool?: (
     providerTurnId: ProviderTurnId,
@@ -1043,6 +1169,7 @@ export const layer: Layer.Layer<
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
+        readonly hasUnacceptedRequest?: (providerTurnId: ProviderTurnId) => Effect.Effect<boolean>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
         readonly terminal: RunTerminalOutcome;
@@ -1157,6 +1284,20 @@ export const layer: Layer.Layer<
                 ? undefined
                 : yield* input.loadRunInterruptReason()) ?? input.terminal.reason)
             : undefined;
+        // Codex reports a hook that stops the turn as completed. A cancel nobody here asked for
+        // would otherwise end the run in silence; "broken" means the session itself closed.
+        const providerStopReason =
+          input.terminal.status === "completed"
+            ? input.terminal.reason
+            : input.terminal.status === "cancelled" &&
+                input.terminal.threadDisposition === "reusable" &&
+                !(yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false)) &&
+                !(yield* (
+                  input.hasUnacceptedRequest?.(input.terminal.providerTurnId) ??
+                  Effect.succeed(true)
+                ))
+              ? (input.terminal.reason ?? RUN_STOPPED_BY_PROVIDER_REASON)
+              : undefined;
         const open = input.openRunOwnedSubagents ?? emptyOpenRunOwnedSubagentProjection();
         const hasOpenSubagentProjection =
           open.subagents.size > 0 ||
@@ -1317,8 +1458,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            // Codex reports a hook that stops the turn as completed; keep its reason visible.
-            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+            ...(providerStopReason !== undefined
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1331,7 +1471,11 @@ export const layer: Layer.Layer<
                     payload: {
                       id: idAllocator.derive.runSignalTurnItem({
                         runId: input.run.id,
-                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                        // A Stop stored later replaces this row when the checkpoint settles it.
+                        signal:
+                          input.terminal.status === "cancelled"
+                            ? "interrupt-result"
+                            : PROVIDER_STOP_REASON_SIGNAL,
                       }),
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1348,7 +1492,7 @@ export const layer: Layer.Layer<
                       updatedAt: completedAt,
                       type: "system_notice" as const,
                       level: "warning" as const,
-                      message: input.terminal.reason,
+                      message: providerStopReason,
                     },
                   },
                 ]
@@ -1889,6 +2033,9 @@ export const layer: Layer.Layer<
                 ...(input.loadRunInterruptReason === undefined
                   ? {}
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
+                ...(input.hasUnacceptedRequest === undefined
+                  ? {}
+                  : { hasUnacceptedRequest: input.hasUnacceptedRequest }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
                 ...(handoffTool === undefined ? {} : { handoffTool }),
@@ -2359,61 +2506,55 @@ export const layer: Layer.Layer<
           const previous = yield* Ref.get(eventRouting);
           const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
           yield* Ref.set(eventRouting, routing);
-          // SCIENT-FORK:START — stop tracking rows a transferred child or workflow took with it.
-          const revoked = revokedOwnershipForEvent(event, previous, routing);
-          if (revoked !== undefined) {
-            yield* releaseRevokedWorkflowTracking(revoked, {
-              openRunOwnedSubagents,
-              activeBackgroundTurnItems,
-              activeChildProviderTurns,
-              activeChildSubagents,
-              ownedProviderTurns: routing.ownedProviderTurns,
-              ownedProviderThreadIds: routing.ownedProviderThreadIds,
-              pendingBackgroundProviderTurns,
-              childSnapshotPendingWork,
-            });
-          }
-          // SCIENT-FORK:END
-          if (
-            event.type === "subagent.updated" &&
-            event.subagent.childThreadId !== null &&
-            previous.ownedThreadIds.has(event.subagent.childThreadId) &&
-            !routing.ownedThreadIds.has(event.subagent.childThreadId)
-          ) {
-            const moved = event.subagent;
+          // SCIENT-FORK:START — a transferred workflow can take several children and
+          // runless member rows with it. Detach the whole set in the same update.
+          const moved = revokedOwnershipForEvent(event, previous, routing);
+          if (moved !== undefined) {
             const detached = yield* Ref.modify(openRunOwnedSubagents, (current) => {
-              const subagentIds = new Set([moved.id]);
+              const subagentIds = new Set(moved.ids);
               for (const subagent of current.subagents.values()) {
-                if (subagent.threadId === moved.childThreadId) subagentIds.add(subagent.id);
+                if (moved.threadIds.has(subagent.threadId)) subagentIds.add(subagent.id);
               }
               const childTurnItems = new Map(
                 [...current.childTurnItems].filter(
-                  ([, item]) => item.threadId !== moved.childThreadId,
+                  ([, item]) => !moved.threadIds.has(item.threadId),
                 ),
               );
               const turnItems = new Map(current.turnItems);
-              turnItems.delete(moved.id);
+              for (const id of subagentIds) turnItems.delete(id);
               const detachedItems = new Set(
                 [...current.childTurnItems.values(), ...current.turnItems.values()]
                   .filter(
-                    (item) => item.threadId === moved.childThreadId || item.nodeId === moved.id,
+                    (item) =>
+                      moved.threadIds.has(item.threadId) ||
+                      (item.type === "subagent" && subagentIds.has(item.subagentId)) ||
+                      (item.nodeId !== null && subagentIds.has(item.nodeId)),
                   )
                   .map((item) => item.id),
               );
+              const turnIds = new Set(
+                [...current.nodes.values()].flatMap((node) =>
+                  moved.threadIds.has(node.threadId) && node.providerTurnId !== null
+                    ? [node.providerTurnId]
+                    : [],
+                ),
+              );
               return [
-                { itemIds: detachedItems, subagentIds },
+                { itemIds: detachedItems, subagentIds, turnIds },
                 {
-                  ...current, // SCIENT-FORK: keep the workflow rows Scient also tracks here.
                   subagents: new Map([...current.subagents].filter(([id]) => !subagentIds.has(id))),
                   turnItems,
                   childTurnItems,
                   nodes: new Map(
                     [...current.nodes].filter(
-                      ([id, node]) => id !== moved.id && node.threadId !== moved.childThreadId,
+                      ([id, node]) => !subagentIds.has(id) && !moved.threadIds.has(node.threadId),
                     ),
                   ),
                   linkedChildThreadIds: new Set(
-                    [...current.linkedChildThreadIds].filter((id) => id !== moved.childThreadId),
+                    [...current.linkedChildThreadIds].filter((id) => !moved.threadIds.has(id)),
+                  ),
+                  linkedWorkflowMemberIds: new Set(
+                    [...current.linkedWorkflowMemberIds].filter((id) => !subagentIds.has(id)),
                   ),
                 },
               ];
@@ -2424,14 +2565,20 @@ export const layer: Layer.Layer<
                 new Map(
                   [...current].filter(
                     ([id, threadId]) =>
-                      !detached.subagentIds.has(id) && threadId !== moved.childThreadId,
+                      !detached.subagentIds.has(id) && !moved.threadIds.has(threadId),
                   ),
                 ),
             );
             yield* Ref.update(
               activeChildProviderTurns,
-              (current) => new Set([...current].filter((id) => routing.ownedProviderTurns.has(id))),
+              (current) =>
+                new Set(
+                  [...current].filter(
+                    (id) => !detached.turnIds.has(id) && routing.ownedProviderTurns.has(id),
+                  ),
+                ),
             );
+            // SCIENT-FORK:END
             for (const id of pendingBackgroundProviderTurns) {
               if (!routing.ownedProviderTurns.has(id)) {
                 pendingBackgroundProviderTurns.delete(id);

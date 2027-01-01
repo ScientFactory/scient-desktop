@@ -17,6 +17,7 @@ import { catalogModelLabel, toolOutcome } from "./ProviderDimensions.ts";
 const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 const TOOL_IDENTIFIERS: Readonly<Record<string, string>> = {
+  scient_thread_inspect: "t3_thread_read",
   scient_thread_launch: "t3_thread_launch",
   scient_thread_send: "t3_thread_send",
   scient_thread_send_attachments: "t3_thread_send_attachments",

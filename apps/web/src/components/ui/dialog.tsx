@@ -264,10 +264,9 @@ function DialogPopup({
       // SCIENT-FORK: the opening surface's `dir` and `lang`, not `<html>`'s.
       {...usePortalInterfaceProps()}
     >
-      {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
       {showBackdrop ? (
         <DialogBackdrop
-          className={cn(isViewer && "z-[60]", layer === "above-popovers" && "z-[145]")}
+          className={layer === "above-popovers" ? "z-[145]" : undefined}
           variant={variant}
         />
       ) : null}
@@ -276,7 +275,7 @@ function DialogPopup({
           !showBackdrop && "pointer-events-none",
           bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
           isViewer &&
-            "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
+            "grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
           isViewer &&
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",

@@ -36,13 +36,13 @@ import {
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
 const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-/** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
+const LOCAL_PRESS = new Set<string>(["mouseDown", "keyDown", "touchStart"]);
+/** The relayed input Electron reports as one of those. */
+const RELAYED_PRESS = new Set<unknown>(["mousePressed", "keyDown", "rawKeyDown", "touchStart"]);
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
 const LEAVE_METHODS = new Set(["Page.navigate", "Page.navigateToHistoryEntry", "Page.reload"]);
 const ANNOTATING_MESSAGE =
@@ -206,7 +206,6 @@ interface AttachedTab {
   downloadDirectory: string | null;
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
-  agentInputAt: number;
   // SCIENT-FORK:START — Scient Browser: a download belongs to whoever last acted on the page.
   /** Where the newest main-frame navigation the agent started went; a download from it is the agent's. */
   agentNavigationUrl: string | null;
@@ -214,12 +213,17 @@ interface AttachedTab {
   agentActedAt: number;
   /** When the person last pressed or typed in the page, at this window or through a viewer. */
   personActedAt: number;
-  readonly onMouse: (event: Electron.Event, mouse: Electron.MouseInputEvent) => void;
-  readonly onTouch: (event: Electron.Event, input: Electron.InputEvent) => void;
-  readonly onKey: (event: Electron.Event, input: Electron.Input) => void;
   // SCIENT-FORK:END
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
+  /**
+   * Relayed presses sent and not answered. Electron reports each as a press before its answer,
+   * but over some cross-site frames, such as a rounded one, only after the send has returned.
+   */
+  relayedPresses: number;
+  /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
+  pressedLocally: boolean;
+  readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -333,6 +337,8 @@ export class DesktopBrowserHost extends Context.Service<
       },
     ) => () => void;
     // SCIENT-FORK:END
+    /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
+    readonly pressedLocally: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -805,10 +811,29 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  /** The manager's debugger outlives a relay, and so would the domains that relay turned on. */
+  const resetDebugger = (tab: AttachedTab) => {
+    const reset = (method: string, params?: Record<string, unknown>) =>
+      void tab.debuggee.debugger.sendCommand(method, params).catch(() => {});
+    // Detaches child sessions and releases their debugger pauses.
+    reset("Target.setAutoAttach", {
+      autoAttach: false,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+    });
+    if (tab.screencasts.size > 0) reset("Page.stopScreencast");
+    reset("Page.setDownloadBehavior", { behavior: "default" });
+    reset("Fetch.disable");
+  };
+
   const dropRelay = (tab: AttachedTab) => {
+    if (tab.relay !== null) resetDebugger(tab);
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
+    tab.downloadDirectory = null;
+    tab.pendingDownloadGuid = null;
+    tab.leave = null;
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
@@ -912,7 +937,17 @@ export const make = Effect.gen(function* () {
         // SCIENT-FORK
         if (lease && press && method.startsWith("Input.")) assertAgentInputLease(tab, lease);
       };
-      checkInput();
+      let pressSent = false;
+      const beforeDispatch = () => {
+        checkInput();
+        if (pressSent || !method.startsWith("Input.") || !RELAYED_PRESS.has(params["type"])) return;
+        pressSent = true;
+        tab.relayedPresses += 1;
+      };
+      // Pointer input can wait its turn, and a person's press until then is still theirs.
+      if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent")
+        checkInput();
+      else beforeDispatch();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -943,9 +978,11 @@ export const make = Effect.gen(function* () {
             params,
             sessionId,
             routeMouse,
-            checkInput,
+            beforeDispatch,
             routeKeys,
-          ));
+          ).finally(() => {
+            if (pressSent) tab.relayedPresses -= 1;
+          }));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -1126,7 +1163,7 @@ export const make = Effect.gen(function* () {
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),
         setDownloadDirectory: (directory) => {
-          tab.downloadDirectory = directory;
+          if (tab.relay === relay) tab.downloadDirectory = directory;
         },
       },
       (message) => {
@@ -1138,17 +1175,7 @@ export const make = Effect.gen(function* () {
       // replay the same oversized event, so the tab stays detached.
       () => {
         if (tab.relay !== relay || tabs.get(keyOf(tab.key)) !== tab) return;
-        // Disabling auto-attach detaches child sessions and releases their debugger pauses.
-        void debuggee
-          .sendCommand("Target.setAutoAttach", {
-            autoAttach: false,
-            waitForDebuggerOnStart: false,
-            flatten: true,
-          })
-          .catch(() => {});
-        if (tab.screencasts.size > 0) {
-          void debuggee.sendCommand("Page.stopScreencast").catch(() => {});
-        }
+        resetDebugger(tab);
         setFocusEmulation(tab, false);
         detach(tab.key);
       },
@@ -1217,14 +1244,12 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.debuggee.webContents.off("before-mouse-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("before-input-event", tab.onLocalInput);
+    tab.debuggee.webContents.off("input-event", tab.onLocalInput);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
-    // SCIENT-FORK:START — Downloads from embedded viewers.
-    tab.debuggee.webContents.off("before-mouse-event", tab.onMouse);
-    tab.debuggee.webContents.off("input-event", tab.onTouch);
-    tab.debuggee.webContents.off("before-input-event", tab.onKey);
-    // SCIENT-FORK:END
     // Input routed to a frame would wait for a detach event the tab no longer hears.
     const listeners = [...tab.frameDetachListeners.values()].flatMap((set) => [...set]);
     tab.frameDetachListeners.clear();
@@ -1250,27 +1275,31 @@ export const make = Effect.gen(function* () {
       downloadDirectory: null,
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
-      agentInputAt: Number.NEGATIVE_INFINITY,
       // SCIENT-FORK:START
       agentNavigationUrl: null,
       agentActedAt: Number.NEGATIVE_INFINITY,
       personActedAt: Number.NEGATIVE_INFINITY,
-      // A press in an iframe or Chromium's PDF viewer never reaches the main-frame preload.
-      // The native events also include CDP input. personInput filters the agent's own echo.
-      onMouse: (_event, mouse) => {
-        if (mouse.type === "mouseDown" && (mouse.button === "left" || mouse.button === "middle"))
-          personInput(debuggee.webContents);
-      },
-      // Use the initial touch only. Chromium can synthesize a tap well after the press.
-      onTouch: (_event, input) => {
-        if (input.type === "touchStart") personInput(debuggee.webContents);
-      },
-      onKey: (_event, input) => {
-        if (input.type === "keyDown" && (input.key === "Enter" || input.key === " "))
-          personInput(debuggee.webContents);
-      },
       // SCIENT-FORK:END
       agentLedAt: Number.NEGATIVE_INFINITY,
+      relayedPresses: 0,
+      pressedLocally: false,
+      onLocalInput: (_event, input) => {
+        if (!LOCAL_PRESS.has(input.type)) return;
+        tab.pressedLocally = tab.relayedPresses === 0;
+        // SCIENT-FORK:START — An embedded viewer has no preload. Count activation presses
+        // for downloads too. personInput filters the agent's own echo.
+        if (
+          input.type === "touchStart" ||
+          (input.type === "mouseDown" &&
+            "button" in input &&
+            (input.button === "left" || input.button === "middle")) ||
+          (input.type === "keyDown" &&
+            "key" in input &&
+            (input.key === "Enter" || input.key === " "))
+        )
+          personInput(debuggee.webContents);
+        // SCIENT-FORK:END
+      },
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -1367,14 +1396,13 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
+    debuggee.webContents.on("before-mouse-event", tab.onLocalInput);
+    debuggee.webContents.on("before-input-event", tab.onLocalInput);
+    // The two above miss touch, and this one misses cross-site frames.
+    debuggee.webContents.on("input-event", tab.onLocalInput);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
-    // SCIENT-FORK:START — Downloads from embedded viewers.
-    debuggee.webContents.on("before-mouse-event", tab.onMouse);
-    debuggee.webContents.on("input-event", tab.onTouch);
-    debuggee.webContents.on("before-input-event", tab.onKey);
-    // SCIENT-FORK:END
     const announce = () => {
       for (const event of announcement(key)) emit(event);
     };
@@ -1574,7 +1602,6 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
@@ -1631,6 +1658,12 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  const pressedLocally = (source: Electron.WebContents) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    return tab === undefined || tab.pressedLocally;
+  };
+
+  let latestSubscription = 0;
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
@@ -1668,19 +1701,23 @@ export const make = Effect.gen(function* () {
     events: Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(outbox);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => ++latestSubscription),
+          (id) =>
+            Effect.sync(() => {
+              // A newer backend may already drive these tabs.
+              if (id !== latestSubscription) return;
+              agentTurns.clear();
+              // SCIENT-FORK:START — operation windows belong to the backend driving the tabs.
+              for (const window of operations.values()) window.destroy();
+              // SCIENT-FORK:END
+              for (const tab of tabs.values()) dropRelay(tab);
+            }),
+        );
         yield* announceAll;
         return Stream.fromSubscription(subscription);
       }),
-    ).pipe(
-      Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
-      Stream.ensuring(
-        Effect.sync(() => {
-          for (const window of operations.values()) window.destroy();
-          for (const tab of tabs.values()) setViewerSize(tab, null);
-        }),
-      ),
-    ),
+    ).pipe(Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`))),
     handleCommandLine,
     attach,
     detach,
@@ -1699,6 +1736,7 @@ export const make = Effect.gen(function* () {
     // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
     offerPopup,
     // SCIENT-FORK:END
+    pressedLocally,
   });
 });
 

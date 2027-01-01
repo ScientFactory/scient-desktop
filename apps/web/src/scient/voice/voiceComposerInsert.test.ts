@@ -3,6 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { buildVoiceDraftReplacement } from "./voiceComposerInsert.ts";
 
 describe("buildVoiceDraftReplacement", () => {
+  it("keeps dictated text outside the final code fence only in rich text", () => {
+    const draft = "~~~ts\ncode\n~~~";
+    expect(buildVoiceDraftReplacement(draft, "more", true).replacement).toBe(draft + "\nmore");
+    expect(buildVoiceDraftReplacement(draft, "more", false).replacement).toBe(draft + " more");
+  });
+
   it("preserves intentional trailing whitespace in the draft", () => {
     expect(buildVoiceDraftReplacement("Existing draft\n", "more").replacement).toBe(
       "Existing draft\nmore",

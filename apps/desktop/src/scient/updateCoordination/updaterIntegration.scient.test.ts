@@ -432,7 +432,7 @@ describe("assembled updater integration regressions", () => {
           Layer.mergeAll(
             harness.layer,
             DesktopBackgroundDefault.layer.pipe(Layer.provide(harness.layer)),
-            DesktopLifecycle.layer,
+            DesktopLifecycle.layer(() => {}),
             DesktopShutdown.layer,
             fakeElectronApp,
             layerElectronTheme,

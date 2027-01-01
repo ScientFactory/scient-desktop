@@ -254,7 +254,7 @@ export const makeCopilotDriver = (
               }),
             )
           : snapshot.getSnapshot,
-      listsWorkspaceModels: true,
+      needsWorkspaceModelScan: () => Effect.succeed(true),
       orchestrationAdapter,
       textGeneration,
       auth,

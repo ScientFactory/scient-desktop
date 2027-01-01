@@ -283,6 +283,10 @@ const browserTestProject = {
           await page.mouse.wheel(0, deltaY);
         },
         // SCIENT-FORK:END
+        // userEvent.wheel moves to its target first; this scrolls whatever is under the mouse.
+        pointerWheel: async ({ page }, deltaY: number) => {
+          await page.mouse.wheel(0, deltaY);
+        },
       },
     },
   },

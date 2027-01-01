@@ -28,11 +28,10 @@ Load native modules dynamically in Electron main. Only launch-critical work belo
 
 ## Scient
 
-- [`CommitPublication`](../../apps/server/src/orchestration-v2/scient-fork/CommitPublication.ts)
-  serializes commit and publication across command, provider and project writes. Once a commit
-  succeeds, publication finishes before cancellation releases the writer. Publishing writes own
-  their SQL transaction, so never nest one inside another; import preparation and its ledger write
-  run inside it, so a failed import cannot publish rolled-back events.
+- [`EventSink`](../../apps/server/src/orchestration-v2/EventSink.ts) orders commits and publication
+  across command, provider and project writes. Its [transaction guard](../../apps/server/src/orchestration-v2/scient-fork/CommitPublication.ts)
+  rejects a publishing write inside another transaction. Import preparation and the ledger write
+  run in the publishing transaction so a failed import cannot publish rolled-back events.
 - Event pruning also keeps Scient's V1 import events (`migration:v1:*`), which V1 source
   reconciliation compares edits against
   ([EventPruneRetention](../../apps/server/src/orchestration-v2/scient-fork/EventPruneRetention.ts)).

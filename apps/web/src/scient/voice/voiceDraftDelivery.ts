@@ -12,6 +12,7 @@ import {
 } from "../../composerDraftStore.ts";
 import { getMessages, msg } from "gt-react";
 
+import { getClientSettings } from "../../hooks/useSettings";
 import { composerAttachmentCancelGeneration } from "../../components/chat/preparingComposerImages";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast.tsx";
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -82,7 +83,11 @@ export function appendVoiceTranscriptToStoredDraft(
   )
     return false;
   const current = store.getComposerDraft(target)?.prompt ?? "";
-  store.setPrompt(target, buildVoiceDraftReplacement(current, text).replacement);
+  store.setPrompt(
+    target,
+    buildVoiceDraftReplacement(current, text, getClientSettings().composerRichTextEnabled)
+      .replacement,
+  );
   return true;
 }
 

@@ -39,7 +39,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useImperativeHandle, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -54,6 +54,10 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
+import { RegistryContext, useAtom } from "@effect/atom-react";
+import { useContext } from "react";
+import { queueBusyRunAtom, useSendQueuedRun } from "./useSendQueuedRun";
+
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
@@ -116,8 +120,8 @@ export function QueuedRunsControl({
   >;
   readonly editingRunId: RunId | null;
   readonly isSavingEdit?: boolean;
-  /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
+  /** Set while something else holds the composer, such as an open question or another edit. */
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -137,21 +141,12 @@ export function QueuedRunsControl({
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
-  const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
-  const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
   const [showAll, setShowAll] = useState(false);
   const queueListId = useId();
   const threadKey = scopedThreadKey(props);
-  const pendingRef = useRef(new Map<string, RunId>());
-  const [pending, setPending] = useState<ReadonlyMap<string, RunId>>(() => new Map());
-  const busyRunId = pending.get(threadKey) ?? null;
-  const setBusyRunId = (runId: RunId | null) => {
-    if (runId === null) pendingRef.current.delete(threadKey);
-    else pendingRef.current.set(threadKey, runId);
-    setPending(new Map(pendingRef.current));
-  };
+  const [busyRunId, setBusyRunId] = useAtom(queueBusyRunAtom(threadKey));
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
   const queuedImageAttachmentResources = queuedImageResources(projection);
@@ -169,6 +164,7 @@ export function QueuedRunsControl({
         !stopBlocksPromotion &&
         (!startsOwnTurn || workflow.promoteSkipsCompaction === true)));
   // SCIENT-FORK:START queue-scient-parts
+  const registry = useContext(RegistryContext);
   const scient = useScientQueueParts({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -177,9 +173,10 @@ export function QueuedRunsControl({
     error: props.error,
     threadKey,
     setBusyRunId,
-    isBusy: () => pendingRef.current.has(threadKey),
+    isBusy: () => registry.get(queueBusyRunAtom(threadKey)) !== null,
   });
   // SCIENT-FORK:END queue-scient-parts
+  const sendQueuedRun = useSendQueuedRun(scient.setActionError);
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -241,21 +238,7 @@ export function QueuedRunsControl({
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
     if (!canSendRun(startsOwnTurn)) return;
-    if (workflow?.canSendNow) {
-      await scient.perform(queuedRunId, () =>
-        resume({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: queuedRunId },
-        }),
-      );
-    } else if (activeRun !== null) {
-      await scient.perform(queuedRunId, () =>
-        promote({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
-        }),
-      );
-    }
+    await sendQueuedRun(props.environmentId, props.threadId, queuedRunId, activeRun);
   };
   // SCIENT-FORK:END queue-scient-parts
 

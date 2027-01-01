@@ -13,17 +13,15 @@ import {
 } from "./scient-fork/NativeModelContextWindow.ts";
 import { writeForkHistory, type ForkHistoryEntry } from "./scient-fork/ForkHistory.ts";
 import { writeConversationFork } from "./scient-fork/ConversationForkRecords.ts";
-import { prepareContextHistoryFreeze } from "./scient-fork/ContextHistorySource.ts";
-import { freezeShownHistory, prepareHistoryFreeze } from "./scient-fork/ForkHistoryFreeze.ts";
+import { freezeShownHistory, prepareHistoryBeforeInsert } from "./scient-fork/ForkHistoryFreeze.ts";
 import {
   pendingStartOwnerIsCurrent,
   type PendingStartOwner,
 } from "./scient-fork/PendingStartOwner.ts";
 import { retainCommittedQuestionAnswers } from "./scient-fork/committedQuestionAnswers.ts";
 import {
-  type CommitPublicationTransactionError,
   isCommitPublicationTransactionError,
-  makeCommitPublication,
+  requireOwnTransaction,
 } from "./scient-fork/CommitPublication.ts";
 import { makeSourcePlanConsumer } from "./scient-fork/sourcePlanConsumption.ts";
 import { needsFullCommitPath } from "./scient-fork/progressWritePath.ts";
@@ -52,6 +50,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   OrchestrationV2DelegatedCompletionCohort,
   OrchestrationV2DomainEvent,
@@ -503,47 +502,6 @@ const layerBase: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-    // SCIENT-FORK:START — one publication order for every commit, including T3's progress groups.
-    const commitPublication = yield* makeCommitPublication(sql);
-    const commitAndPublishNow = commitPublication.commitAndPublish;
-    // T3's in-order progress commits share that order. The permit is held before the SQL
-    // connection, so the lane is already taken when the commit asks for it.
-    const publishInOrder = <A, E, R>(
-      commit: (
-        takeLane: Effect.Effect<void>,
-        restore: typeof Effect.interruptible,
-      ) => Effect.Effect<A, E, R>,
-      publish: (committed: A) => Effect.Effect<void>,
-    ) => commitPublication.publishInOrder((restore) => commit(Effect.void, restore), publish);
-    // SCIENT-FORK:END
-    // SCIENT-FORK: T3's provider batches around Scient's commit order. Inside a batch a write
-    // joins its transaction and publishes after the batch commits.
-    // Waits only for queued provider snapshots of `threadIds`, the threads this write touches.
-    const commitAndPublish = <A, E, R>(
-      threadIds: ReadonlyArray<ThreadId>,
-      transaction: Effect.Effect<A, E, R>,
-      publish: (committed: A) => Effect.Effect<void>,
-      priority: "command" | "background" = "background",
-    ) =>
-      Effect.flatMap(CurrentProviderBatch, (batch) =>
-        batch === undefined
-          ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
-              Option.isSome(existing)
-                ? commitAndPublishNow(transaction, publish)
-                : coordinator.barrier(
-                    commitAndPublishNow(transaction, publish),
-                    threadIds,
-                    priority,
-                  ),
-            )
-          : transaction.pipe(
-              Effect.tap((committed) =>
-                Effect.sync(() => {
-                  batch.publish.push(publish(committed));
-                }),
-              ),
-            ),
-      );
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveReactorEvents: Record<
       ReactorEventStream,
@@ -603,12 +561,45 @@ const layerBase: Layer.Layer<
           }),
         );
       });
-    const runOutcomes = makeRunOutcomeRecorder((threadId) =>
-      // One payload row; unlike the shell, it still resolves a deleted child thread.
-      projectionStore
-        .getThread(threadId)
-        .pipe(Effect.map((thread) => thread.lineage.relationshipToParent === "subagent")),
-    );
+    // A thread's lineage never changes after creation. Knowing it lets a finished run commit without
+    // a read; see prepareKnownOutcomes.
+    const subagentThreads = new Map<ThreadId, boolean>();
+    const rememberLineage = ({ id, lineage }: Pick<OrchestrationV2AppThread, "id" | "lineage">) => {
+      const isSubagent = lineage.relationshipToParent === "subagent";
+      subagentThreads.set(id, isSubagent);
+      if (subagentThreads.size > 4096) {
+        subagentThreads.delete(subagentThreads.keys().next().value!);
+      }
+      return isSubagent;
+    };
+    const runOutcomes = makeRunOutcomeRecorder((threadId) => {
+      const known = subagentThreads.get(threadId);
+      return known === undefined
+        ? // One payload row; unlike the shell, it still resolves a deleted child thread.
+          projectionStore.getThread(threadId).pipe(Effect.map(rememberLineage))
+        : Effect.succeed(known);
+    });
+    // Outcomes without a read, so they can be prepared before the write starts. Undefined when a
+    // finished run's lineage is unknown and has to be read inside the transaction.
+    const prepareKnownOutcomes = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      let unknown = false;
+      const outcomes = yield* makeRunOutcomeRecorder((threadId) =>
+        Effect.sync(() => {
+          const created = events.find(
+            (event) => event.type === "thread.created" && event.payload.id === threadId,
+          );
+          const known =
+            created?.type === "thread.created"
+              ? created.payload.lineage.relationshipToParent === "subagent"
+              : subagentThreads.get(threadId);
+          unknown ||= known === undefined;
+          return known ?? false;
+        }),
+      ).prepare(events.map((event) => ({ event })));
+      return unknown ? undefined : outcomes;
+    });
     const linkStreamingText = makeStreamingTextLinker();
     // Recorded before publication, so an interrupted publish cannot lose a committed outcome.
     const publishStoredEvents = (
@@ -618,14 +609,115 @@ const layerBase: Layer.Layer<
       runOutcomes.record(outcomes).pipe(
         Effect.andThen(
           Effect.sync(() => {
-            // Links hold on to text, so a thread nobody is subscribed to gets none.
-            for (const { event } of events)
+            for (const { event } of events) {
+              if (event.type === "thread.created") rememberLineage(event.payload);
+              // Links hold on to text, so a thread nobody is subscribed to gets none.
               if (threadChannelCounts.has(event.threadId)) linkStreamingText(event);
+            }
           }),
         ),
         Effect.andThen(eventStore.publishCommitted(events)),
         Effect.andThen(publishLiveEvents(events)),
       );
+    const publishWrite = Effect.fnUntraced(function* (
+      effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>,
+      events: ReadonlyArray<OrchestrationV2StoredEvent>,
+      outcomes: ReadonlyArray<RunOutcome>,
+    ) {
+      if (effects.length > 0) {
+        yield* effectOutbox.notifyAvailable(EffectOutbox.lanesForEffects(effects), effects.length);
+      }
+      yield* publishStoredEvents(events, outcomes);
+    });
+
+    // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
+    const publishLane = yield* Semaphore.make(1);
+    const publishInOrder = <A, E, R>(
+      commit: (
+        takeLane: Effect.Effect<void>,
+        restore: typeof Effect.interruptible,
+      ) => Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      Effect.uninterruptibleMask((restore) => {
+        let holdsLane = false;
+        const takeLane = publishLane.take(1).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              holdsLane = true;
+            }),
+          ),
+          Effect.uninterruptible,
+        );
+        // Cancellation may roll back the transaction's work. Once it commits,
+        // every subscriber must hear about it before this writer can exit.
+        // Otherwise a failed child run can leave its parent's task running.
+        return commit(takeLane, restore).pipe(
+          Effect.tap(publish),
+          Effect.ensuring(Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void))),
+        );
+      });
+
+    // Waiting for the writer stays interruptible. Once the batch is sent it can commit, so from there
+    // publication completes even if the caller was interrupted meanwhile.
+    const commitAtomicAndPublish = <A, E, R>(
+      commit: (batch: SqlClient.SqlClient["batch"]) => Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      Effect.uninterruptibleMask((restore) => {
+        let holdsLane = false;
+        let committedResult: { readonly value: A } | undefined;
+        const takeLane = publishLane.take(1).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              holdsLane = true;
+            }),
+          ),
+          Effect.uninterruptible,
+        );
+        return restore(
+          NodeSqliteClient.withAtomicBatches(sql, (batch) =>
+            Effect.uninterruptible(
+              takeLane.pipe(
+                Effect.andThen(commit(batch)),
+                Effect.tap((value) =>
+                  sql.afterCommit(
+                    Effect.sync(() => {
+                      committedResult = { value };
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ).pipe(
+          Effect.ensuring(
+            Effect.suspend(() =>
+              (committedResult !== undefined ? publish(committedResult.value) : Effect.void).pipe(
+                Effect.ensuring(
+                  Effect.suspend(() => (holdsLane ? publishLane.release(1) : Effect.void)),
+                ),
+              ),
+            ),
+          ),
+        );
+      });
+
+    const commitThenPublishNow = <A, E, R>(
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+    ) =>
+      // SCIENT-FORK:START — a savepoint can roll back after publication.
+      requireOwnTransaction(sql).pipe(
+        Effect.andThen(
+          publishInOrder(
+            (takeLane, restore) =>
+              sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)),
+            publish,
+          ),
+        ),
+      );
+    // SCIENT-FORK:END
 
     // A user can answer after terminal normalization reads the pending request.
     // Recheck inside the write transaction so stale cleanup cannot erase answers.
@@ -869,18 +961,21 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-      keepStoredContextUsage = false,
-    ) => {
-      const runOrdinals = new Map(
+    const runOrdinalsIn = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+      new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
             ? [[event.payload.id, event.payload.ordinal] as const]
             : [],
         ),
       );
+
+    const normalizeEvents = (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
+      keepStoredContextUsage = false,
+    ) => {
+      const runOrdinals = runOrdinalsIn(events);
       // SCIENT-FORK:START — an accepted native turn consumes the plan it started from.
       const consumeSourcePlan = makeSourcePlanConsumer({ sql, projectionStore });
       return Effect.gen(function* () {
@@ -918,11 +1013,111 @@ const layerBase: Layer.Layer<
 
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-      Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* projectionStore.applyStoredEvents(storedEvents);
+      Effect.fnUntraced(function* (
+        storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>,
+        trailingWrites: ReadonlyArray<Statement.Statement<unknown>> = [],
+      ) {
+        yield* projectionStore.applyStoredEvents(storedEvents, trailingWrites);
         // Read lineage here, on the connection this transaction holds; see makeRunOutcomeRecorder.
         return yield* runOutcomes.prepare(storedEvents);
       });
+
+    // The events for which keepRecordedAnswer or keepNewerContextUsage reads a stored row.
+    const normalizationReadsStoredRow = (
+      event: OrchestrationV2DomainEvent,
+      keepStoredContextUsage = false,
+    ) =>
+      (event.type === "provider-thread.updated" &&
+        (keepStoredContextUsage || event.runId != null)) ||
+      (event.type === "runtime-request.updated" &&
+        event.payload.kind === "user_input" &&
+        event.payload.answers === undefined) ||
+      (event.type === "turn-item.updated" &&
+        event.payload.type === "user_input_request" &&
+        event.payload.questionAnswer === undefined);
+
+    // One batch for a whole write: per event its position, insert and projections, so that each
+    // projection's `last_insert_rowid()` is its own event, then the high-water mark and the outbox.
+    // Undefined when a statement depends on a row that has to be read first; those events are
+    // normalized, appended and projected step by step in a transaction.
+    const prepareWrite = Effect.fnUntraced(function* (input: {
+      readonly commandId?: CommandId;
+      readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+      readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+      readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
+      readonly keepStoredContextUsage?: boolean;
+      /** The events already went through normalizeEvents. */
+      readonly normalized?: boolean;
+    }) {
+      const { events, normalized = false } = input;
+      if (
+        events.length === 0 ||
+        events.some(
+          (event) =>
+            ProjectionStore.projectionReadsStoredRow(event) ||
+            // SCIENT-FORK:START — room rows use the anchor run, even without a live run.
+            (!normalized &&
+              event.type === "turn-item.updated" &&
+              event.payload.type === "room_message") ||
+            // SCIENT-FORK:END
+            (!normalized && normalizationReadsStoredRow(event, input.keepStoredContextUsage)),
+        )
+      ) {
+        return undefined;
+      }
+      const runOrdinals = runOrdinalsIn(events);
+      const positions: Array<ReturnType<typeof TurnItemPositionStore.preparePosition> | undefined> =
+        [];
+      for (const event of events) {
+        if (normalized || event.type !== "turn-item.updated") {
+          positions.push(undefined);
+          continue;
+        }
+        const position = TurnItemPositionStore.positionInput(
+          event.payload,
+          event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+          event.payload.id === input.moveTurnItemToEnd,
+        );
+        // The newest run is the one before this write, but its projection would land first.
+        if (runOrdinals.size > 0 && position.placement === "newest_run") return undefined;
+        positions.push(TurnItemPositionStore.preparePosition(sql, position));
+      }
+      const prepared = yield* eventStore.prepareAppend({
+        ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+        events,
+        ordinals: positions.map((position) => position?.ordinal),
+      });
+      if (prepared === undefined) return undefined;
+      const statements: Array<Statement.Statement<unknown>> = [];
+      const insertIndexes: Array<number> = [];
+      for (const [i, insert] of prepared.inserts.entries()) {
+        const position = positions[i];
+        const projections = yield* projectionStore.prepareProgress(
+          events[i]!,
+          insert.payloadJson,
+          position?.ordinal,
+        );
+        // SCIENT-FORK:START — freeze references before inserting the replacement.
+        prepareHistoryBeforeInsert(sql, events[i]!, statements, normalized);
+        // SCIENT-FORK:END
+        statements.push(...(position?.writes ?? []));
+        insertIndexes.push(statements.length);
+        statements.push(insert.statement, ...projections);
+      }
+      const providerBatch = yield* ProjectionStore.ProviderBatchProjectionState;
+      if (providerBatch === undefined) statements.push(yield* ProjectionStore.finishProgress(sql));
+      statements.push(...(yield* effectOutbox.prepareEnqueue(input.effects ?? [])));
+      return {
+        statements,
+        stored: (results: ReadonlyArray<ReadonlyArray<unknown>>) => {
+          const stored = prepared.stored(insertIndexes.map((index) => results[index]!));
+          if (providerBatch !== undefined) {
+            providerBatch.projectedSequence = stored.at(-1)!.sequence;
+          }
+          return stored;
+        },
+      };
+    });
 
     // The enclosing write or commit span already traces this per-event projection merge.
     const updateDelegatedCompletionOnly = Effect.fnUntraced(function* (
@@ -960,12 +1155,7 @@ const layerBase: Layer.Layer<
     interface ProgressGroup {
       readonly writes: ProgressWrite[];
       length: number;
-      // SCIENT-FORK:START — publication-ordered commits can also reject a nested transaction.
-      readonly done: Deferred.Deferred<
-        ReadonlyArray<ProgressResult>,
-        SqlError.SqlError | CommitPublicationTransactionError
-      >;
-      // SCIENT-FORK:END
+      readonly done: Deferred.Deferred<ReadonlyArray<ProgressResult>, SqlError.SqlError>;
     }
     let waiting: ProgressGroup | undefined;
     const commitProgress = (group: ProgressGroup) =>
@@ -980,13 +1170,7 @@ const layerBase: Layer.Layer<
                 const rows: number[] = [];
                 for (const write of writes) {
                   // SCIENT-FORK:START — freeze the prior version in the same atomic batch as its rewrite.
-                  const freeze = prepareHistoryFreeze(sql, write.event);
-                  if (freeze) statements.push(freeze);
-                  // Fork ranges now have their copy. Freeze direct handoffs before the event
-                  // insert so the projection can still read that insert's last_insert_rowid().
-                  if (write.event.type === "turn-item.updated") {
-                    statements.push(...prepareContextHistoryFreeze(sql, write.event));
-                  }
+                  prepareHistoryBeforeInsert(sql, write.event, statements);
                   // SCIENT-FORK:END
                   statements.push(...write.prefix);
                   rows.push(statements.length);
@@ -1120,10 +1304,9 @@ const layerBase: Layer.Layer<
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         // SCIENT-FORK:START — Scient's write options and committed-state reads need the full path.
-        !needsFullCommitPath(input, event) &&
+        !needsFullCommitPath(input) &&
         // SCIENT-FORK:END
         prepareInsert &&
-        projectionStore.prepareProgress &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
         const position =
@@ -1142,8 +1325,9 @@ const layerBase: Layer.Layer<
           position ||
           event.type === "node.updated" ||
           event.type === "message.updated" ||
-          event.type === "plan.updated" ||
-          (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+          // SCIENT-FORK:START — even a complete provider turn reads its original effort and plan.
+          event.type === "plan.updated"
+          // SCIENT-FORK:END
         ) {
           const insert = yield* prepareInsert(
             event,
@@ -1168,7 +1352,32 @@ const layerBase: Layer.Layer<
           );
         }
       }
-      const { committed } = yield* commitAndPublish(
+      if (
+        batch === undefined &&
+        input.onlyIf === undefined &&
+        input.unlessNativeThreadOwned === undefined &&
+        input.replaceProviderSessionSequences === undefined &&
+        input.updateDelegatedCompletionOnly !== true &&
+        input.guardPendingRequestCancellations !== true &&
+        input.skipUnchangedNode !== true &&
+        // SCIENT-FORK:START — run ownership and history guards inside the transaction.
+        !needsFullCommitPath(input) &&
+        // SCIENT-FORK:END
+        Option.isNone(yield* Effect.serviceOption(sql.transactionService))
+      ) {
+        const outcomes = yield* prepareKnownOutcomes(input.events);
+        const prepared = outcomes && (yield* prepareWrite(input));
+        if (prepared !== undefined) {
+          return yield* coordinator.barrier(
+            commitAtomicAndPublish(
+              (batch) => batch(prepared.statements).pipe(Effect.map(prepared.stored)),
+              (stored) => publishWrite(input.effects, stored, outcomes!),
+            ),
+            projectedThreadIds(input.events),
+          );
+        }
+      }
+      const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
           if (
@@ -1213,16 +1422,16 @@ const layerBase: Layer.Layer<
           }
           if (input.transactionHooks !== undefined) yield* input.transactionHooks.prepare;
           // SCIENT-FORK:START — legacy V1 history repairs recheck ownership in this transaction.
-          const prepared =
+          const requestedEvents =
             input.transactionHooks?.prepareEvents === undefined
               ? input.events
               : yield* input.transactionHooks.prepareEvents;
           yield* Effect.annotateCurrentSpan({
-            "orchestration_v2.event_count": prepared.length,
-            "orchestration_v2.thread_id": prepared[0]?.threadId ?? null,
+            "orchestration_v2.event_count": requestedEvents.length,
+            "orchestration_v2.thread_id": requestedEvents[0]?.threadId ?? null,
           });
-          const legacyRepairs = applyLegacyHistoryRepairGuards(sql, input, prepared);
-          const repaired = legacyRepairs === undefined ? prepared : yield* legacyRepairs;
+          const legacyRepairs = applyLegacyHistoryRepairGuards(sql, input, requestedEvents);
+          const repaired = legacyRepairs === undefined ? requestedEvents : yield* legacyRepairs;
           // Provider lifecycle ingestion keeps committed question answers.
           const positionGuarded =
             input.retainCommittedQuestionAnswers === true
@@ -1234,10 +1443,20 @@ const layerBase: Layer.Layer<
           const events = input.updateDelegatedCompletionOnly
             ? yield* updateDelegatedCompletionOnly(positionGuarded, () => true)
             : positionGuarded;
-          const normalized = yield* normalizeEvents(
+          const guardedEvents =
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)
-              : events,
+              : events;
+          const prepared =
+            input.replaceProviderSessionSequences === undefined && !needsFullCommitPath(input)
+              ? yield* prepareWrite({ ...input, events: guardedEvents })
+              : undefined;
+          if (prepared !== undefined) {
+            const committed = prepared.stored(yield* sql.batch(prepared.statements));
+            return { committed, outcomes: yield* runOutcomes.prepare(committed) };
+          }
+          const normalized = yield* normalizeEvents(
+            guardedEvents,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
           );
@@ -1260,21 +1479,14 @@ const layerBase: Layer.Layer<
                 AND event_type = 'provider-session.updated'
             `;
           }
-          const outcomes = yield* applyStoredEvents(committed);
-          yield* effectOutbox.enqueue(input.effects);
+          const outcomes = yield* applyStoredEvents(
+            committed,
+            yield* effectOutbox.prepareEnqueue(input.effects),
+          );
           if (input.transactionHooks !== undefined) yield* input.transactionHooks.finalize;
           return { committed, outcomes };
         }).pipe(Effect.withTracerEnabled(false)),
-        ({ committed, outcomes }) =>
-          Effect.gen(function* () {
-            yield* publishStoredEvents(committed, outcomes);
-            if (input.effects.length > 0) {
-              yield* effectOutbox.notifyAvailable(
-                EffectOutbox.lanesForEffects(input.effects),
-                input.effects.length,
-              );
-            }
-          }),
+        ({ committed, outcomes }) => publishWrite(input.effects, committed, outcomes),
       );
       return committed;
     });
@@ -1322,22 +1534,55 @@ const layerBase: Layer.Layer<
           "orchestration_v2.thread_id": input.threadId,
         });
 
-        const write = commitAndPublish(
+        const write = commitThenPublish(
           [input.threadId, ...projectedThreadIds(input.events)],
           Effect.gen(function* () {
-            const rows = yield* sql<{
+            const runQuery = sql<{
               readonly status: string;
               readonly active_attempt_id: string | null;
             }>`
-            SELECT
-              status,
-              json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
-            FROM orchestration_v2_projection_runs
-            WHERE run_id = ${input.runId}
-              AND thread_id = ${input.threadId}
-            LIMIT 1
-          `;
-            const current = rows[0];
+              SELECT
+                status,
+                json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id
+              FROM orchestration_v2_projection_runs
+              WHERE run_id = ${input.runId}
+                AND thread_id = ${input.threadId}
+              LIMIT 1
+            `;
+            const guardQueries: Array<Statement.Statement<unknown>> = [runQuery];
+            let interruptIdx = -1;
+            if (input.unlessInterruptRequested !== undefined) {
+              const { requestId, resultId } = input.unlessInterruptRequested;
+              interruptIdx = guardQueries.length;
+              guardQueries.push(sql<{ readonly pending: number }>`
+                SELECT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
+                ) AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
+                ) AS pending
+              `);
+            }
+            let turnsIdx = -1;
+            if (input.whileProviderTurnsStopped !== undefined) {
+              turnsIdx = guardQueries.length;
+              guardQueries.push(sql`
+                SELECT 1
+                FROM orchestration_v2_projection_provider_turns
+                WHERE provider_turn_id IN ${sql.in(input.whileProviderTurnsStopped)}
+                  AND status NOT IN ('cancelled', 'interrupted')
+                LIMIT 1
+              `);
+            }
+            const guardResults =
+              guardQueries.length === 1 ? [yield* runQuery] : yield* sql.batch(guardQueries);
+            const current = (
+              guardResults[0] as ReadonlyArray<{
+                readonly status: string;
+                readonly active_attempt_id: string | null;
+              }>
+            )[0];
             if (
               current === undefined ||
               (input.nativeModelCapacityOwner === undefined
@@ -1350,17 +1595,10 @@ const layerBase: Layer.Layer<
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
             }
-            if (input.unlessInterruptRequested !== undefined) {
-              const { requestId, resultId } = input.unlessInterruptRequested;
-              const pending = yield* sql<{ readonly pending: number }>`
-                SELECT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${requestId}
-                ) AND NOT EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_turn_items
-                  WHERE thread_id = ${input.threadId} AND turn_item_id = ${resultId}
-                ) AS pending
-              `;
+            if (interruptIdx !== -1) {
+              const pending = guardResults[interruptIdx] as ReadonlyArray<{
+                readonly pending: number;
+              }>;
               if (pending[0]?.pending === 1) {
                 return {
                   committed: false as const,
@@ -1368,15 +1606,8 @@ const layerBase: Layer.Layer<
                 };
               }
             }
-
-            if (input.whileProviderTurnsStopped !== undefined) {
-              const reported = yield* sql`
-                SELECT 1
-                FROM orchestration_v2_projection_provider_turns
-                WHERE provider_turn_id IN ${sql.in(input.whileProviderTurnsStopped)}
-                  AND status NOT IN ('cancelled', 'interrupted')
-                LIMIT 1
-              `;
+            if (turnsIdx !== -1 && input.whileProviderTurnsStopped !== undefined) {
+              const reported = guardResults[turnsIdx] as ReadonlyArray<unknown>;
               const reports =
                 reported.length > 0
                   ? []
@@ -1453,11 +1684,31 @@ const layerBase: Layer.Layer<
               undefined,
               input.keepStoredContextUsage,
             );
+            const prepared =
+              input.cancelUnsettledEffects === undefined && capacityOwner === undefined
+                ? yield* prepareWrite({
+                    ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                    events: normalized,
+                    effects: input.effects ?? [],
+                    normalized: true,
+                  })
+                : undefined;
+            if (prepared !== undefined) {
+              const storedEvents = prepared.stored(yield* sql.batch(prepared.statements));
+              return {
+                committed: true as const,
+                storedEvents,
+                outcomes: yield* runOutcomes.prepare(storedEvents),
+                cancelledEffectIds: [] as ReadonlyArray<string>,
+              };
+            }
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               events: normalized,
             });
-            const outcomes = yield* applyStoredEvents(storedEvents);
+            const outboxWrites = yield* effectOutbox.prepareEnqueue(input.effects ?? []);
+            const cancels = input.cancelUnsettledEffects !== undefined;
+            const outcomes = yield* applyStoredEvents(storedEvents, cancels ? [] : outboxWrites);
             // SCIENT-FORK:START
             if (capacityOwner !== undefined && capacity !== undefined)
               yield* recordNativeModelContextWindow(sql, capacityOwner, capacity);
@@ -1466,7 +1717,8 @@ const layerBase: Layer.Layer<
               input.threadId,
               input.cancelUnsettledEffects,
             );
-            yield* effectOutbox.enqueue(input.effects ?? []);
+            // Queued after the cancellation, which would otherwise take these effects too.
+            if (cancels) yield* sql.batch(outboxWrites);
             return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
           }),
           (result) =>
@@ -1545,7 +1797,7 @@ const layerBase: Layer.Layer<
         "orchestration_v2.expected_last_run_ordinal": input.expectedLastRunOrdinal,
       });
 
-      return yield* commitAndPublish(
+      return yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
           const rows = yield* sql<{
@@ -1610,7 +1862,7 @@ const layerBase: Layer.Layer<
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       matchesWithDefaults: (stored: string, expected: string) => Effect.Effect<boolean>,
     ) =>
-      commitAndPublish(
+      commitThenPublish(
         projectedThreadIds(events),
         Effect.gen(function* () {
           const rows = yield* readStoredPayload;
@@ -1702,6 +1954,11 @@ const layerBase: Layer.Layer<
       );
     });
 
+    // Matches the whole message: another constraint, or a trigger's error, is a failed command.
+    const isCommandIdTaken = ({ reason }: SqlError.SqlError) =>
+      (reason.cause as { readonly message?: unknown } | undefined)?.message ===
+      "UNIQUE constraint failed: orchestration_command_receipts.command_id";
+
     const existingCommandResult =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (commandId: CommandId) {
@@ -1732,7 +1989,7 @@ const layerBase: Layer.Layer<
     // SCIENT-FORK:START — a running fork's captured text, written with this sink's steps.
     const writeRunningForkText = makeRunningForkTextCapture({
       commitAndPublishFor: (threadIds) => (transaction, publish) =>
-        commitAndPublish(threadIds, transaction, publish),
+        commitThenPublish(threadIds, transaction, publish),
       readOwner: readRunningForkOwner,
       appendAndApply: Effect.fn("EventSink.appendAndApply")(function* (events) {
         const storedEvents = yield* eventStore.append({ events: yield* normalizeEvents(events) });
@@ -1769,7 +2026,76 @@ const layerBase: Layer.Layer<
           eventCount: input.events.length,
           cause,
         });
-      const result = yield* commitAndPublish(
+      if (
+        // SCIENT-FORK:START — these commands verify ownership or return bounded history.
+        input.commandType !== "legacy-queue.import" &&
+        input.runningForkSource === undefined &&
+        input.forkHistory === undefined &&
+        input.conversationFork === undefined &&
+        !input.events.some(
+          (event) => event.type === "turn-item.updated" && event.payload.type === "handoff",
+        ) &&
+        // SCIENT-FORK:END
+        input.commandType !== "thread.fork" &&
+        input.commandType !== "thread.merge_back" &&
+        input.commandType !== "thread.background-work.settle" &&
+        input.updateDelegatedCompletionOnlyRunId === undefined &&
+        input.cancelUnsettledEffects === undefined &&
+        (yield* CurrentProviderBatch) === undefined &&
+        Option.isNone(yield* Effect.serviceOption(sql.transactionService))
+      ) {
+        const outcomes = yield* prepareKnownOutcomes(input.events);
+        const prepared =
+          outcomes &&
+          (yield* prepareWrite({
+            commandId: input.commandId,
+            events: input.events,
+            effects: input.effects,
+          }));
+        if (prepared !== undefined) {
+          const reserved: CommandReceiptStore.CommandReceiptV2 = {
+            commandId: input.commandId,
+            threadId: input.threadId,
+            commandType: input.commandType,
+            acceptedAt: input.acceptedAt,
+            resultSequence: 0,
+            status: "accepted",
+            error: null,
+          };
+          const { reserve, settle } = commandReceipts.prepareCommit(reserved);
+          const storedEvents = yield* coordinator.barrier(
+            commitAtomicAndPublish(
+              (batch) =>
+                batch([reserve, ...prepared.statements, settle]).pipe(
+                  Effect.map((results) => prepared.stored(results.slice(1))),
+                  Effect.catchIf(isCommandIdTaken, () => Effect.undefined),
+                ),
+              (stored) =>
+                stored === undefined ? Effect.void : publishWrite(input.effects, stored, outcomes!),
+            ),
+            [input.threadId, ...projectedThreadIds(input.events)],
+            "command",
+          );
+          if (storedEvents !== undefined) {
+            return {
+              receipt: { ...reserved, resultSequence: storedEvents.at(-1)!.sequence },
+              storedEvents,
+              committed: true,
+              cancelledEffectCount: 0,
+            };
+          }
+          const existing = yield* sql
+            .withTransaction(existingCommandResult(input.commandId))
+            .pipe(NodeSqliteClient.readOnly);
+          return {
+            receipt: existing.receipt,
+            storedEvents: existing.storedEvents,
+            committed: false,
+            cancelledEffectCount: 0,
+          };
+        }
+      }
+      const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
           const reserved = yield* commandReceipts.insertIfAbsent({
@@ -1885,17 +2211,6 @@ const layerBase: Layer.Layer<
               new Error(`Command ${input.commandId} produced no orchestration events.`),
             );
           }
-          const outcomes = yield* applyStoredEvents(storedEvents);
-          // SCIENT-FORK:START
-          if (input.forkHistory !== undefined || input.conversationFork !== undefined)
-            yield* Effect.gen(function* () {
-              if (input.forkHistory !== undefined)
-                yield* writeForkHistory(sql, input.threadId, input.forkHistory);
-              if (input.conversationFork !== undefined)
-                yield* writeConversationFork(sql, input.threadId, input.conversationFork);
-            }).pipe(Effect.mapError(writeError));
-          // SCIENT-FORK:END
-          yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1905,7 +2220,21 @@ const layerBase: Layer.Layer<
             status: "accepted",
             error: null,
           };
-          yield* commandReceipts.upsert(receipt);
+          const trailingWrites = [
+            ...(yield* effectOutbox.prepareEnqueue(input.effects)),
+            commandReceipts.prepareUpsert(receipt),
+          ];
+          const cancels = input.cancelUnsettledEffects !== undefined;
+          const outcomes = yield* applyStoredEvents(storedEvents, cancels ? [] : trailingWrites);
+          // SCIENT-FORK:START
+          if (input.forkHistory !== undefined || input.conversationFork !== undefined)
+            yield* Effect.gen(function* () {
+              if (input.forkHistory !== undefined)
+                yield* writeForkHistory(sql, input.threadId, input.forkHistory);
+              if (input.conversationFork !== undefined)
+                yield* writeConversationFork(sql, input.threadId, input.conversationFork);
+            }).pipe(Effect.mapError(writeError));
+          // SCIENT-FORK:END
           // SCIENT-FORK:START — cancel pending work for every thread deleted by this command.
           let cancelledEffectIds: ReadonlyArray<string> = [];
           const cancellation = input.cancelUnsettledEffects;
@@ -1921,6 +2250,8 @@ const layerBase: Layer.Layer<
             });
           }
           // SCIENT-FORK:END
+          // Queued after the cancellation, which would otherwise take these effects too.
+          if (cancels) yield* sql.batch(trailingWrites);
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (committed) =>
@@ -1995,7 +2326,7 @@ const layerBase: Layer.Layer<
     const commitProjectEvent = Effect.fnUntraced(function* (
       input: Parameters<EventSinkV2Shape["commitProjectCommand"]>[0],
     ) {
-      const result = yield* commitAndPublish(
+      const result = yield* commitThenPublish(
         [],
         Effect.gen(function* () {
           const reserved: CommandReceiptStore.ProjectCommandReceiptV2 = {
@@ -2167,6 +2498,33 @@ const layerBase: Layer.Layer<
       );
     };
 
+    // Waits only for queued provider snapshots of `threadIds`, the threads this write touches.
+    const commitThenPublish = <A, E, R>(
+      threadIds: ReadonlyArray<ThreadId>,
+      transaction: Effect.Effect<A, E, R>,
+      publish: (committed: A) => Effect.Effect<void>,
+      priority: "command" | "background" = "background",
+    ) =>
+      Effect.flatMap(CurrentProviderBatch, (batch) =>
+        batch === undefined
+          ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
+              Option.isSome(existing)
+                ? commitThenPublishNow(transaction, publish)
+                : coordinator.barrier(
+                    commitThenPublishNow(transaction, publish),
+                    threadIds,
+                    priority,
+                  ),
+            )
+          : transaction.pipe(
+              Effect.tap((committed) =>
+                Effect.sync(() => {
+                  batch.publish.push(publish(committed));
+                }),
+              ),
+            ),
+      );
+
     const withProviderBatch: EventSinkV2Shape["withProviderBatch"] = Effect.fn(
       "orchestrationV2.EventSink.providerBatch",
     )(function* <A, E, R>(effect: Effect.Effect<A, E, R>) {
@@ -2181,7 +2539,7 @@ const layerBase: Layer.Layer<
         },
       };
       let started = false;
-      const result = yield* commitAndPublishNow(
+      const result = yield* commitThenPublishNow(
         // BEGIN goes out with the first statement, so run one before the body can start.
         sql`SELECT 1`.pipe(
           Effect.andThen(

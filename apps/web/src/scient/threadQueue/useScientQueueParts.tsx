@@ -101,6 +101,7 @@ export function useScientQueueParts(input: {
 
   return {
     perform,
+    setActionError,
     notice: errors.get(input.threadKey) ?? input.error ?? (failedHead ? FAILED_START_NOTICE : null),
     retry,
   };

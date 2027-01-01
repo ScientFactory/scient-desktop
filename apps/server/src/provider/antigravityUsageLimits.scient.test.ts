@@ -586,6 +586,20 @@ describe("Antigravity subscription limits", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.effect(
+    "reports unsupported for only full unmetered model quotas and retains the account",
+    () =>
+      Effect.gen(function* () {
+        const { probe } = yield* fixture({
+          summaryStatus: 404,
+          models: { models: { "gemini-a": { quotaInfo: { remainingFraction: 1 } } } },
+        });
+        const limits = yield* probe;
+        expect(limits.unavailable?.reason).toBe("unsupported");
+        expect(limits.credentialFingerprint).toBeTruthy();
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("falls back to model quotas without inventing a window duration", () =>
     Effect.gen(function* () {
       const { probe } = yield* fixture({
@@ -601,6 +615,7 @@ describe("Antigravity subscription limits", () => {
               quotaInfo: { remainingFraction: 0.6, resetTime: "2026-10-10T12:00:00Z" },
             },
             "claude-a": { quotaInfo: { remainingFraction: 0.2 } },
+            "gpt-a": { quotaInfo: { remainingFraction: 1 } },
           },
         },
       });

@@ -77,7 +77,14 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
+    expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("127.1")).toBe("http://127.0.0.1/");
+    expect(resolveAddressBarInput("10.0.1")).toBe("https://10.0.0.1/");
+    expect(resolveAddressBarInput("127.1:3000")).toBe("http://127.0.0.1:3000/");
+    expect(resolveAddressBarInput("127.1/reset?token=secret")).toBe(
+      "http://127.0.0.1/reset?token=secret",
+    );
     // SCIENT-FORK: a single-label name needs a port to open, with a backslash as with a slash.
     expect(resolveAddressBarInput("intranet\\report.pdf")).toBe(
       "https://duckduckgo.com/?q=intranet%5Creport.pdf",
@@ -119,6 +126,13 @@ describe("resolveAddressBarInput", () => {
       expect(resolveAddressBarInput(input)).toBe(
         `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
       );
+    },
+  );
+
+  it.each(["3.14", "1.2.3", "1.2.3-beta"])(
+    "searches for a bare decimal or version number: %s",
+    (input) => {
+      expect(resolveAddressBarInput(input)).toBe(`https://duckduckgo.com/?q=${input}`);
     },
   );
 

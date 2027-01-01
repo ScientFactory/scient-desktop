@@ -123,6 +123,7 @@ describe("orchestration V2 wire projection", () => {
       attempts: [],
       // SCIENT-FORK: Scient's shell also reads the thread's nodes.
       nodes: [],
+      subagents: [],
       runtimeRequests: [],
       messages: [
         {

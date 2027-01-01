@@ -511,6 +511,7 @@ const makeStartFixture = Effect.fnUntraced(function* (
               }),
             ]),
           getTurnStartContext: () => readContext,
+          getProviderWakeUpIds: () => Effect.succeed(new Set<MessageId>()),
           getRuntimeRecoveryProjection: () => readContext,
           getInheritedBackgroundTurnItems: () => Effect.succeed([]),
           getThread: () => Ref.get(projection).pipe(Effect.map((current) => current.thread)),

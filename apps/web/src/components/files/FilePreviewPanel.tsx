@@ -632,13 +632,11 @@ export function WorkspaceBrowserPreview(props: {
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  // SCIENT-FORK:START — Reload file and refreshing workspace files always reload the page.
-  // Without a server revision (a page outside the workspace, an older server), Scient's refresh of
-  // the page decides, as before.
-  const latestRevision =
-    fileRevision === undefined
-      ? `${props.refreshKey}:${props.manualReloadKey}${refreshSuffix}`
-      : `${fileRevision}:${props.manualReloadKey}${refreshSuffix}`;
+  // SCIENT-FORK:START — watcher changes stand in for missing file revisions. Reload is unconditional.
+  const latestRevision = withRefreshRevision(
+    `${fileRevision ?? props.refreshKey}:${props.manualReloadKey}`,
+    refreshRevision,
+  );
   // SCIENT-FORK:END
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
@@ -714,6 +712,7 @@ function WorkspaceVideoPreview(props: {
   readonly name: string;
   readonly workspaceMutationId: string | null;
   readonly refreshKey: number;
+  readonly refreshRevision: number;
 }) {
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
   const resource = workspaceAssetResource({
@@ -727,20 +726,22 @@ function WorkspaceVideoPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // SCIENT-FORK:START — native watcher changes refresh the media locator.
   useScientViewerRefreshKey(props.refreshKey, refreshAssetUrl);
   // SCIENT-FORK:END
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision =
+  const revision = withRefreshRevision(
     fileRevision ??
-    // SCIENT-FORK:START — older servers omit native file revisions.
-    (props.workspaceMutationId === null && props.refreshKey === 0
-      ? null
-      : `${props.workspaceMutationId ?? ""}:${props.refreshKey}`);
-  // SCIENT-FORK:END
+      // SCIENT-FORK:START — older servers omit native file revisions.
+      (props.workspaceMutationId === null && props.refreshKey === 0
+        ? null
+        : `${props.workspaceMutationId ?? ""}:${props.refreshKey}`),
+    // SCIENT-FORK:END
+    props.refreshRevision ?? 0,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -786,6 +787,7 @@ export function WorkspaceAudioPreview(
     readonly workspaceMutationId: string | null;
     /** Advances when the file's native watcher reports a change. */
     readonly refreshKey: number;
+    readonly refreshRevision?: number;
   } & (
     | { readonly threadRef: ScopedThreadRef; readonly draft: boolean }
     | { readonly threadRef?: undefined; readonly draft: true }
@@ -804,7 +806,7 @@ export function WorkspaceAudioPreview(
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    props.workspaceMutationId ?? undefined,
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -813,13 +815,15 @@ export function WorkspaceAudioPreview(
   useScientViewerRefreshKey(props.refreshKey, refreshAssetUrl, setFailedUrl);
   // SCIENT-FORK:END
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision =
+  const revision = withRefreshRevision(
     fileRevision ??
-    // SCIENT-FORK:START — older servers omit native file revisions.
-    (props.workspaceMutationId === null && props.refreshKey === 0
-      ? null
-      : `${props.workspaceMutationId ?? ""}:${props.refreshKey}`);
-  // SCIENT-FORK:END
+      // SCIENT-FORK:START — older servers omit native file revisions.
+      (props.workspaceMutationId === null && props.refreshKey === 0
+        ? null
+        : `${props.workspaceMutationId ?? ""}:${props.refreshKey}`),
+    // SCIENT-FORK:END
+    props.refreshRevision ?? 0,
+  );
   const revisionSuffix =
     revision === null
       ? ""
@@ -914,6 +918,14 @@ interface FileRevealState {
   /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
   savedBeforeClose: boolean;
+  /** The last resolved line, kept because every scroll that mounts rows asks for it again. */
+  resolved: {
+    readonly contents: string;
+    readonly line: number | null;
+    readonly citation: FileCitation | undefined;
+    readonly complete: boolean | undefined;
+    readonly target: number | null;
+  } | null;
 }
 
 const codeScrollPositions = createPositionMemory<{
@@ -968,6 +980,7 @@ export function useFileLineReveal(
       cancelRestore: null,
       revealedScrollTop: null,
       savedBeforeClose: false,
+      resolved: null,
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
@@ -984,6 +997,7 @@ export function useFileLineReveal(
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
     if (phase === "unmount") {
+      state.resolved = null;
       if (savePosition) savePosition.current = null;
       // A view torn down before its restore finished never showed the saved position, so keep it.
       const restorePending = state.cancelRestore !== null;
@@ -1013,10 +1027,23 @@ export function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine =
-      contents === undefined
-        ? null
-        : resolveFileRevealLine(contents, revealLine, citation, complete);
+    if ((revealLine === null && !citation?.sourceSelection) || contents === undefined) {
+      state.resolved = null;
+    } else if (
+      state.resolved?.line !== revealLine ||
+      state.resolved.citation !== citation ||
+      state.resolved.complete !== complete ||
+      state.resolved.contents !== contents
+    ) {
+      state.resolved = {
+        contents,
+        line: revealLine,
+        citation,
+        complete,
+        target: resolveFileRevealLine(contents, revealLine, citation, complete),
+      };
+    }
+    const targetLine = state.resolved?.target ?? null;
     updateFileLinkReveal(fileContainer, markLine ? targetLine : null);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -4232,7 +4259,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isAudio && absolutePath ? (
@@ -4244,7 +4272,8 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath}
-              workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+              workspaceMutationId={workspaceMutationId}
+              refreshRevision={fileRefreshRevision}
               refreshKey={viewerRefreshKey}
             />
           ) : relativePath && isImage && absolutePath ? (
