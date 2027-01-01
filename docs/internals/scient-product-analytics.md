@@ -986,7 +986,10 @@ for tabs people and agents drive:
   reflect a transfer still in progress, an observation outside the window or lost telemetry.
   Older clients send only the finish.
 - `browser.download.finished`: how a server-browser download ended (`saved`, `failed`,
-  `too_large`, `discarded` when its tab was closing) with a `downloadSize` bucket. Its `site` is
+  `too_large`, `discarded` when its tab was closing after a copy) with a `downloadSize` bucket.
+  A transfer interrupted before the copy can report `failed` even when its tab closed.
+  The gateway expires failed transfers after 60 days. Match the starts and finishes within
+  that window to avoid counting expired failures as missing finishes. Its `site` is
   the file's host, or the page's when the file has no web address (a paper fetched inside the
   page). Desktop-browser downloads report only their start, as a `download` page outcome.
 
@@ -1039,6 +1042,12 @@ respectively. Human control and account denials have their own classes. Tab clos
 (`scient_preview_close`) stays in the ordinary tool summary even when its failure is
 included in browser diagnostics. A missing `preview_network` entry appears as `request_lookup`.
 The id may never have existed or the bounded tab history may have evicted it.
+Network calls keep the broker's error code in analytics even when the tool tells the
+agent the network data was unavailable. A profile check can exhaust the budget before
+the browser receives a request. Its stage is `access`. The largest recorded timeout
+is the server's 660,000 ms budget for opening or recovering a browser. When a call ends
+after its run, its failure event keeps the evidence from that call. It cannot read the
+next run's site history or add to its totals.
 
 ### Accounts saves and fills
 

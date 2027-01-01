@@ -5,7 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { ANALYTICS_TEXT_INPUT_LIMIT, type FailureOwner } from "@scientfactory/analytics";
+import {
+  ANALYTICS_TEXT_INPUT_LIMIT,
+  isBrowserTimeoutMs,
+  type FailureOwner,
+} from "@scientfactory/analytics";
 import {
   PreviewAutomationOperation,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -281,6 +285,9 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
 ) {
   const note = yield* ToolFailureNote;
   if (note === undefined) return;
+  // preview_network wraps broker errors for the caller. Keep the broker's more specific
+  // reason. A failure writing a response file has no broker error and keeps its own code.
+  if (stringOf(error, "_tag") === "ScientBrowserNetworkError" && note.browser !== undefined) return;
   const tag = stringOf(error, "code") ?? stringOf(error, "_tag");
   const failureClass =
     stringOf(error, "failureClass") ??
@@ -294,7 +301,7 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
   if (failureOwner !== undefined) note.failureOwner = failureOwner;
   const compute = typeof error === "object" && error !== null ? notedCompute.get(error) : undefined;
   if (compute !== undefined) note.compute = { ...note.compute, ...compute };
-  if (tag?.startsWith("PreviewAutomation")) {
+  if (tag?.startsWith("PreviewAutomation") || tag === "PreviewAccountCheckTimeoutError") {
     const operation = stringOf(error, "operation");
     const client = stringOf(error, "clientId");
     const timeout = fieldsOf(error).timeoutMs;
@@ -311,21 +318,18 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
                   ? "chrome"
                   : "client",
           }),
-      ...(typeof timeout === "number" &&
-      Number.isSafeInteger(timeout) &&
-      timeout > 0 &&
-      timeout <= 600_000
-        ? { browserTimeoutMs: timeout }
-        : {}),
+      ...(isBrowserTimeoutMs(timeout) ? { browserTimeoutMs: timeout } : {}),
       ...(pendingStage === undefined ? {} : { pendingStage }),
       browserStage:
-        stringOf(error, "remoteTag") !== undefined
-          ? "host_response"
-          : failureClass === "host_overrun"
-            ? "host_wait"
-            : tag === "PreviewAutomationNoAvailableHostError"
-              ? "routing"
-              : "unknown",
+        tag === "PreviewAccountCheckTimeoutError"
+          ? "access"
+          : stringOf(error, "remoteTag") !== undefined
+            ? "host_response"
+            : failureClass === "host_overrun"
+              ? "host_wait"
+              : tag === "PreviewAutomationNoAvailableHostError"
+                ? "routing"
+                : "unknown",
     };
   }
 });
@@ -667,11 +671,11 @@ export function browserTurnSummary(
 const ACTION_PATTERN = /^[A-Za-z]{1,32}$/u;
 
 /**
- * Notes one finished browser call on its thread's ledger, and gives its failure, if any, the
- * site and action it worked on. Only the host of an address is kept.
+ * Attach failure evidence even after a run ends. Only a current call gets a ledger,
+ * so a late completion can neither read nor change the next run's sites and counts.
  */
 export function recordBrowserCall(
-  ledger: BrowserToolCallLedger,
+  ledger: BrowserToolCallLedger | undefined,
   threadId: string,
   call: {
     readonly tool: string;
@@ -697,7 +701,7 @@ export function recordBrowserCall(
     browserSite(fieldsOf(content.toolIcon).pageUrl) ??
     browserSite(args.url) ??
     browserSite(target.url) ??
-    ledger.lastSite(threadId, typeof args.tabId === "string" ? args.tabId : undefined);
+    ledger?.lastSite(threadId, typeof args.tabId === "string" ? args.tabId : undefined);
   const action =
     call.tool === "preview_act" &&
     typeof args.action === "string" &&
@@ -726,7 +730,7 @@ export function recordBrowserCall(
       ...(action === undefined ? {} : { action }),
     };
   }
-  ledger.record(
+  ledger?.record(
     threadId,
     {
       at: call.endedAt,

@@ -2135,6 +2135,11 @@ function optionalList<A extends string | number>(
   return items.length === 0 ? {} : { [key]: items.slice(0, MAX_BROWSER_LIST_ITEMS) };
 }
 
+/** Includes the server browser's eleven-minute install and recovery budget. */
+export function isBrowserTimeoutMs(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 660_000;
+}
+
 /** Browser failure diagnostics are closed even on the open MCP event. */
 function browserFailureProperties(input: Readonly<Record<string, unknown>>) {
   const tool = property(input, "tool");
@@ -2179,7 +2184,7 @@ function browserFailureProperties(input: Readonly<Record<string, unknown>>) {
       "networkRequest",
       ...BROWSER_ACT_ACTIONS,
     ]),
-    ...(isCount(timeout) && timeout > 0 && timeout <= 600_000 ? { browserTimeoutMs: timeout } : {}),
+    ...(isBrowserTimeoutMs(timeout) ? { browserTimeoutMs: timeout } : {}),
   };
 }
 

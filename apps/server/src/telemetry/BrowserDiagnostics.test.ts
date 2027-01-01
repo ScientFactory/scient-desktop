@@ -50,6 +50,27 @@ describe("browser evidence", () => {
       }),
   );
 
+  it.effect("reports the server recovery and profile check budgets without guessing a route", () =>
+    Effect.gen(function* () {
+      for (const [tag, timeoutMs, browserStage] of [
+        ["PreviewAutomationTimeoutError", 660_000, "host_wait"],
+        ["PreviewAccountCheckTimeoutError", 15_000, "access"],
+      ] as const) {
+        const failure: ToolFailureFacts = {};
+        yield* noteToolFailure({ _tag: tag, operation: "open", timeoutMs }).pipe(
+          Effect.provideService(ToolFailureNote, failure),
+        );
+        const row = normalized({ tool: "preview_open", ...scientToolOutcome(failed, failure) });
+        expect(row).toMatchObject({
+          browserOperation: "open",
+          browserTimeoutMs: timeoutMs,
+          browserStage,
+        });
+        expect(row).not.toHaveProperty("browserRoute");
+      }
+    }),
+  );
+
   it.effect("keeps a human takeover distinct from a cancelled request", () =>
     Effect.gen(function* () {
       const failure: ToolFailureFacts = {};

@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { AccountSessionFiles } from "../../../scient/accounts/agent/sessionFiles.ts";
 import type { NetworkDetail, NetworkListItem } from "../../../scient/browser/NetworkStudy.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
+import { noteToolFailure } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { PreviewAutomationBroker } from "../../PreviewAutomationBroker.ts";
 import { ScientBrowserNetworkError, ScientBrowserNetworkToolkit } from "./tools.ts";
 
@@ -25,7 +26,10 @@ export const ScientBrowserNetworkToolkitHandlersLive = ScientBrowserNetworkToolk
             ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
             updateCurrentTab: false,
           })
-          .pipe(Effect.mapError((error) => unavailable(error.message)));
+          .pipe(
+            Effect.tapError(noteToolFailure),
+            Effect.mapError((error) => unavailable(error.message)),
+          );
       if (input.requestId === undefined) {
         const listed = yield* invoke<ReadonlyArray<NetworkListItem>>(
           "networkList",

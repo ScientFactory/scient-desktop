@@ -1992,13 +1992,10 @@ const withToolAnalytics =
                     // SCIENT-FORK:START — each call's outcome and time, counted per turn: the
                     // browser's with its site, every other tool's for its success rate.
                     // A call whose run ended or was replaced while it ran counts in no run.
-                    if (
-                      collecting.available &&
-                      invocation !== undefined &&
-                      toolCalls.current(invocation.threadId, startedIn)
-                    ) {
+                    if (collecting.available && invocation !== undefined) {
+                      const current = toolCalls.current(invocation.threadId, startedIn);
                       if (isBrowserTool(tool))
-                        recordBrowserCall(browserCalls, invocation.threadId, {
+                        recordBrowserCall(current ? browserCalls : undefined, invocation.threadId, {
                           tool,
                           args: payload,
                           result: analyticsResult,
@@ -2006,7 +2003,7 @@ const withToolAnalytics =
                           startedAt,
                           endedAt,
                         });
-                      else
+                      else if (current)
                         toolCalls.record(
                           invocation.threadId,
                           {
