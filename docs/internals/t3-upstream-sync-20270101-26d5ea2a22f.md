@@ -43,3 +43,11 @@ workflow, linked machine, preview, provider and mobile changes into Scient.
 - T3 now scopes tool identities to a turn. A running Antigravity daemon needs the original owner after that turn completes, but a fresh call can reuse its identifier. Registered running daemons with the detached owner and verified both outcomes in 240 ACP and Antigravity tests.
 - A wider local run across 131 changed test files passed 3,321 tests with 18 skips. Parsed the changed Swift source with the local compiler. The first hosted Claude stopped-agent failure reproduced on the previous adapter as well. Keep that investigation separate from the alignment.
 - See the PR for independent review, live evidence and final CI. Live provider accounts, physical mobile hardware, Windows and Linux GUI sessions and signed builds were outside local qualification.
+
+## After independent review
+
+- Reused T3's native process checks for managed agent releases. An unrelated Node process could otherwise prevent cleanup on every run. Kept the stricter check for Scient server scripts. Simulated process tests passed with 108 tests and one platform skip. No live releases were removed.
+- Kept the provider wake checks and restricted full history reads to runs still owed attachments. The regression reproduced first. All 178 tests passed after the change.
+- Kept incomplete DOI searches working alongside T3's support for local addresses. All 30 address tests passed. Shared the storage failure response, removed redundant video refresh defaults and restored the settings explanation and client marker.
+- Folded the CLI alias, Windows and shim assertions into T3's installation fixture. The provider run passed 87 tests with one skip. T3's separate mise quota test invokes a CLI under a different home. Scient reads the account's quota over HTTP and never launches that command. Its quota tests cover stored sign-in and both endpoints.
+- Applied the agent context increase label for the measured five bytes per provider after independent review. Project write priority and the pre-existing Claude resume issue belong to separate fixes.
