@@ -219,12 +219,13 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
 it("does not swallow the wheel when the pointer rests on a tooltip over a scrolling list", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div data-testid="list" className="h-48 w-64 overflow-y-auto">
-        <div className="h-24" />
+      {/* SCIENT-FORK: Tailwind skips tests, so size the scroll area and its contents inline. */}
+      <div data-testid="list" style={{ height: 192, width: 256, overflowY: "auto" }}>
+        <div style={{ height: 96 }} />
         <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
           Snooze
         </SharedTooltipTrigger>
-        <div className="h-96" />
+        <div style={{ height: 384 }} />
       </div>
     </SharedTooltipProvider>,
   );
@@ -246,8 +247,9 @@ it("keeps a tooltip open while the wheel scrolls its own content", async () => {
     <SharedTooltipProvider>
       <SharedTooltipTrigger
         label={
-          <div data-testid="links" className="h-16 overflow-y-auto">
-            <div className="h-96">Linked pull requests</div>
+          // SCIENT-FORK: Tailwind skips tests, so give the popup real scrollable content inline.
+          <div data-testid="links" style={{ height: 64, overflowY: "auto" }}>
+            <div style={{ height: 384 }}>Linked pull requests</div>
           </div>
         }
         render={<button type="button" />}

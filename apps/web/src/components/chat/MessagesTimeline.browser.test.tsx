@@ -2767,8 +2767,9 @@ describe("MessagesTimeline thread find", () => {
     });
     return (
       <div
-        className="relative flex w-[640px] flex-col"
-        style={{ height: 540 }}
+        // SCIENT-FORK: Tailwind skips the test-only width.
+        className="relative flex flex-col"
+        style={{ width: 640, height: 540 }}
         data-positioned={positioned}
       >
         <MessagesTimeline
