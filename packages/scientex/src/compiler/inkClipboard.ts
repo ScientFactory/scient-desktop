@@ -1310,6 +1310,25 @@ export function createClipboard(
       const result = literalEdit(left, from, to, text);
       if (result !== undefined) return result;
     }
+    // A paragraph break in a literal run needs a separate compiled entry
+    // per paragraph. Neither edge may consume a neighboring command or split
+    // a group. Leave an unsafe draft to the editor's recovery path.
+    if (
+      from.block === to.block &&
+      lines.length > 1 &&
+      !unit &&
+      left.block.node.type === "paragraph" &&
+      from.field === to.field &&
+      !left.view.fields[from.field]?.math
+    ) {
+      const a = pointByteOffset(left, from.field, from.caret);
+      const z = pointByteOffset(left, to.field, to.caret);
+      if (a === null || z === null || a > z) return false;
+      const prefix = left.source.slice(0, a);
+      const suffix = left.source.slice(z);
+      if (!isBalancedLatexSlice(prefix) || !isBalancedLatexSlice(suffix)) return false;
+      return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
+    }
     // Rich single-block multi-field replacement (e.g. across bold/italic/math in one paragraph)
     if (from.block === to.block) {
       const a = edgeOffset(from, to, true);
@@ -1393,6 +1412,17 @@ export function createClipboard(
       suffix = splitRange(right.source, 0, z).suffix;
       if (!isBalancedLatexSlice(suffix)) return false;
     }
+    return spliceParagraphs(from, to, text, prefix, suffix, right.gap);
+  }
+
+  function spliceParagraphs(
+    from: InkPoint,
+    to: InkPoint,
+    text: string,
+    prefix: string,
+    suffix: string,
+    gap: string,
+  ) {
     const rawValues = text.replace(/\r\n?/gu, "\n").split(/\n\n?/u);
     rawValues[0] = prefix + rawValues[0]!;
     const lastIdx = rawValues.length - 1;
@@ -1401,7 +1431,7 @@ export function createClipboard(
     const items: Entry[] = [];
     if (!nonEmpty.length) {
       if (from.block === 0 && to.block === blocks.length - 1) {
-        const empty = compileFresh("\\par", right.gap, "clear");
+        const empty = compileFresh("\\par", gap, "clear");
         if (!empty) return false;
         items.push(empty);
       }
@@ -1409,7 +1439,7 @@ export function createClipboard(
       for (const [idx, val] of nonEmpty.entries()) {
         const compiled = compileFresh(
           val,
-          idx === nonEmpty.length - 1 ? right.gap : eol + eol,
+          idx === nonEmpty.length - 1 ? gap : eol + eol,
           `sel-${idx}`,
         );
         if (!compiled) return false;
