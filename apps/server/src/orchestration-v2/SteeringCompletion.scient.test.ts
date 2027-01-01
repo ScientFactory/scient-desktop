@@ -572,6 +572,182 @@ it.effect("sending a steer again after it was read reports the same delivery", (
   ),
 );
 
+// Agents act on what the send reports, so it must say where the message went.
+it.effect("an agent's send reports steering past its own queued message", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("agentSendReports")(function* (thread) {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const send = (text: string, mode: "auto" | "queue") =>
+        threads.sendToThread({
+          ...instruction,
+          projectId: thread.projectId,
+          threadId: thread.threadId,
+          commandId: CommandId.make(text),
+          messageId: MessageId.make(text),
+          text,
+          mode,
+          senderThreadId: ThreadId.make("thread:sender"),
+        });
+      const later = yield* send("later", "queue");
+      const now = yield* send("now", "auto");
+      yield* thread.worker.drain();
+      const { runs } = yield* thread.orchestrator.getThreadProjection(thread.threadId);
+      assert.deepEqual(
+        {
+          later: later.delivery,
+          now: now.delivery,
+          target: now.run.id,
+          received: thread.steered.map((text) => text.split("\n").at(-1)),
+          queued: runs.filter((run) => run.status === "queued").map((run) => run.id),
+        },
+        {
+          later: "queued",
+          now: "steered",
+          target: thread.runId,
+          received: ["now"],
+          queued: [later.run.id],
+        },
+      );
+      assert.lengthOf(thread.turns, 1);
+    }),
+  ),
+);
+
+it.effect("an agent's send to a run that is still stopping waits instead of steering it", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("sendWhileStopping")(function* (thread) {
+      const { orchestrator, projectId, threadId } = thread;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const send = (text: string, mode: "auto" | "queue") =>
+        threads.sendToThread({
+          ...instruction,
+          projectId,
+          threadId,
+          commandId: CommandId.make(text),
+          messageId: MessageId.make(text),
+          text,
+          mode,
+        });
+      yield* send("queued before Stop", "queue");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop"),
+        threadId,
+      });
+      assert.equal((yield* send("sent after Stop", "auto")).delivery, "queued");
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        runs.map((run) => [run.status, run.queueHeld === true]),
+        [
+          ["running", false],
+          ["queued", true],
+          ["queued", true],
+        ],
+      );
+    }),
+  ),
+);
+
+it.effect("messages sent now join one turn, and one queued again can be sent now again", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("promotedAgain")(function* (thread) {
+      const { orchestrator, threadId, worker } = thread;
+      const queue = (text: string, commandId: string) =>
+        orchestrator.dispatch({
+          ...instruction,
+          type: "message.dispatch",
+          commandId: CommandId.make(commandId),
+          threadId,
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const waiting = Effect.map(orchestrator.getThreadProjection(threadId), ({ runs }) =>
+        runs.filter((run) => run.status === "queued"),
+      );
+      const promote = Effect.fn("promote")(function* (text: string, commandId: string) {
+        const queued = (yield* waiting).find((run) => run.userMessageId === `message:${text}`);
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make(commandId),
+          threadId,
+          queuedRunId: queued!.id,
+          targetRunId: thread.runId,
+        });
+      });
+      const shown = (text: string) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), ({ turnItems }) =>
+          turnItems
+            .filter((item) => item.type === "user_message" && item.messageId === `message:${text}`)
+            .map((item) => item.status),
+        );
+      for (const text of ["one", "two", "remaining"]) yield* queue(text, `queue-${text}`);
+      yield* promote("one", "promote-one");
+      yield* promote("two", "promote-two");
+      yield* worker.drain();
+      assert.deepEqual(thread.steered, ["one", "two"]);
+
+      // A steer that loses the race with its turn's end is sent to the queue under its own id.
+      yield* queue("one", "requeue-one");
+      assert.deepEqual(yield* shown("one"), ["pending"]);
+      yield* promote("one", "promote-one-again");
+      yield* worker.drain();
+      assert.deepEqual(thread.steered, ["one", "two", "one"]);
+      assert.lengthOf(thread.turns, 1);
+      assert.deepEqual(
+        (yield* waiting).map((run) => run.userMessageId),
+        [MessageId.make("message:remaining")],
+      );
+      for (const text of ["one", "two"]) assert.deepEqual(yield* shown(text), ["completed"]);
+    }),
+  ),
+);
+
+it.effect("a steer on the turn's own model brings a thread moved elsewhere back to it", () =>
+  withRunningTurn(
+    "takes",
+    Effect.fn("steerBack")(function* (thread) {
+      const { orchestrator, threadId } = thread;
+      const other = { instanceId: ProviderInstanceId.make("codex-work"), model: "other" };
+      const { thread: row } = yield* orchestrator.getThreadProjection(threadId);
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("switched-away"),
+            type: "thread.provider-switched",
+            threadId,
+            providerInstanceId: other.instanceId,
+            occurredAt: yield* DateTime.now,
+            payload: { ...row, providerInstanceId: other.instanceId, modelSelection: other },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        ...instruction,
+        type: "message.dispatch",
+        commandId: CommandId.make("steer-back"),
+        threadId,
+        text: "steer back",
+        modelSelection,
+        dispatchMode: { type: "steer_active", targetRunId: thread.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* thread.worker.drain();
+      assert.deepEqual(thread.steered, ["steer back"]);
+      const { thread: back, attempts } = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(back.providerInstanceId, instanceId);
+      assert.deepEqual(back.modelSelection, modelSelection);
+      assert.lengthOf(attempts, 1);
+    }),
+  ),
+);
+
 it.effect.each(["queue", "steer"] as const)(
   "a web %s whose reply was lost after it was stored is admitted once",
   (mode) =>

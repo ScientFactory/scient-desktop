@@ -111,7 +111,7 @@ const makeSteerFixture = Effect.fnUntraced(function* (input: {
     providerSessionId,
     appThreadId: threadId,
     ownerNodeId: null,
-    nativeThreadRef: null,
+    nativeThreadRef: { driver, nativeId: "native-thread:skill-steer", strength: "strong" },
     nativeConversationHeadRef: null,
     status: "active",
     firstRunOrdinal: 1,
@@ -429,12 +429,21 @@ it.effect("steers with the sending agent named and the thread's MCP app report a
       sender: ThreadId.make("thread:steer-sender"),
       appReport: "Pressed: blue",
     });
+    yield* Ref.set(fixture.selection, []);
     yield* fixture.steer;
-    const [steer] = yield* fixture.delivered;
-    assert.include(
-      steer?.text,
-      '[Scient: the agent in Scient thread "thread:steer-sender" sent this message, not the user.]',
+    const steers = yield* fixture.delivered;
+    assert.lengthOf(steers, 1);
+    const [steer] = steers;
+    const [label, message, skills, ...rest] = steer!.text.split("\n\n");
+    assert.deepEqual(
+      [label, message, rest],
+      [
+        '[Scient: the agent in Scient thread "thread:steer-sender" sent this message, not the user.]',
+        `Continue $${release.name}`,
+        [],
+      ],
     );
+    assert.match(skills ?? "", /^\[Scient skill scope for this turn is complete and empty/);
     assert.deepEqual(steer?.appContext, [
       {
         key: "mcp_app_turn-item_call-1",
@@ -469,8 +478,12 @@ it.effect("only a restart into the recorded session may interrupt the session it
 
     yield* restartInto(target.providerSessionId);
     assert.deepEqual(
-      (yield* fixture.interrupted).map((thread) => [thread.id, thread.providerSessionId]),
-      [[target.providerThreadId, old.providerSessionId]],
+      (yield* fixture.interrupted).map((thread) => [
+        thread.id,
+        thread.providerSessionId,
+        thread.nativeThreadRef?.nativeId,
+      ]),
+      [[target.providerThreadId, old.providerSessionId, "native-thread:skill-steer"]],
     );
   }).pipe(provideFixture),
 );

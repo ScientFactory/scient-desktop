@@ -866,10 +866,131 @@ it.effect("thread.stop marks a turn it cannot interrupt so a late agent watch is
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("Stop leaves finished children alone but reaches the work they started since", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const parentThreadId = ThreadId.make("thread:finished-children");
+    yield* createWatchingThread(parentThreadId, 30);
+    yield* send(parentThreadId, "parent", "start_immediately");
+    const idle = yield* delegate(parentThreadId, "idle");
+    const middle = yield* delegate(parentThreadId, "left a task running");
+    const grandchild = yield* delegate(middle, "still running");
+    const followedUp = yield* delegate(parentThreadId, "followed up");
+    const now = yield* DateTime.now;
+    let sequence = 0;
+    const apply = (event: Omit<OrchestrationV2DomainEvent, "id">) =>
+      projections.apply({
+        ...event,
+        id: EventId.make(`event:finished-children:${sequence++}`),
+      } as OrchestrationV2DomainEvent);
+    const ended = { status: "completed", completedAt: now } as const;
+    for (const threadId of [idle, middle, followedUp]) {
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* apply({
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...run, ...ended, startedAt: now },
+      });
+    }
+    // Every task is done, the grandchild's too, though its own run goes on.
+    for (const threadId of [parentThreadId, middle]) {
+      const { subagents, turnItems } = yield* orchestrator.getThreadProjection(threadId);
+      for (const task of subagents)
+        yield* apply({
+          type: "subagent.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...task,
+            ...ended,
+            result: "done",
+            completionDelivery: { state: "acknowledged", observedByRunId: null },
+          },
+        });
+      if (threadId === middle)
+        for (const item of turnItems.filter((row) => row.type === "subagent"))
+          yield* apply({
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...item, ...ended },
+          });
+    }
+    yield* send(followedUp, "follow-up work", "start_immediately");
+
+    yield* threads.stopDelegatedTasks({
+      threadId: parentThreadId,
+      commandId: CommandId.make("stop-finished-children"),
+    });
+    for (const threadId of [idle, middle]) {
+      const state = yield* childStopState(threadId);
+      assert.deepInclude(state, { interruptRequests: 0, runs: ["completed"] });
+      assert.isFalse(state.stopRequested);
+    }
+    assert.deepEqual((yield* threadState(grandchild)).runs, ["interrupted"]);
+    assert.deepEqual((yield* threadState(followedUp)).runs, ["completed", "interrupted"]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// The sidebar's list, a single thread's row and a client's own copy must agree.
+it.effect.each([true, false])(
+  "every view of a finished watch tells whether Stop ended it (%s)",
+  (stopped) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:finished-watch");
+      yield* createWatchingThread(threadId, 7);
+      yield* send(threadId, "watch", "start_immediately");
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:finished-watch"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+      });
+      assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
+      yield* orchestrator.dispatch(
+        stopped
+          ? { type: "thread.stop", commandId: CommandId.make("stop-watch"), threadId }
+          : {
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make("finish-watch"),
+              threadId,
+              ...pullRequest(7),
+              watching: false,
+            },
+      );
+      for (const view of [
+        yield* projections.getThreadShell(threadId),
+        (yield* projections.getShellSnapshot()).threads.find((row) => row.id === threadId),
+        ProjectionStore.threadShellFromProjection(
+          yield* orchestrator.getThreadProjection(threadId),
+        ),
+      ]) {
+        assert.equal(view?.status, "completed");
+        assert.isEmpty(view?.pendingBackgroundTasks ?? []);
+        assert.equal(view?.latestRunStopRequested, stopped);
+      }
+      yield* send(threadId, "next", "start_immediately");
+      assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 // The public command once carried a flag that kept the children running.
-it.effect.each(["active", "idle"] as const)(
-  "a Stop sent with stopDelegatedTasks: false still ends the tasks of an %s parent, in one walk",
-  (parentState) =>
+it.effect.each([
+  ["thread.stop", "active"],
+  ["thread.stop", "idle"],
+  ["thread.stop", "on a later run"],
+  ["run.interrupt", "on a later run"],
+] as const)(
+  "%s on a parent that is %s ends its tasks at every level, in one walk",
+  ([type, parentState]) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -881,7 +1002,7 @@ it.effect.each(["active", "idle"] as const)(
       const childThreadId = yield* delegate(parentThreadId, "child work");
       const grandchildThreadId = yield* delegate(childThreadId, "grandchild work");
       yield* send(childThreadId, "held follow-up", "queue_after_active");
-      if (parentState === "idle") {
+      if (parentState !== "active") {
         const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
         const now = yield* DateTime.now;
         yield* projections.apply({
@@ -893,30 +1014,55 @@ it.effect.each(["active", "idle"] as const)(
           payload: { ...run, status: "completed", completedAt: now },
         });
       }
+      if (parentState === "on a later run")
+        yield* send(parentThreadId, "more parent work", "start_immediately");
       const command = {
-        type: "thread.stop" as const,
         commandId: CommandId.make("public-stop"),
         threadId: parentThreadId,
-        stopDelegatedTasks: false,
       };
-      assert.notProperty(yield* decodeDispatchCommand(command), "stopDelegatedTasks");
-      yield* orchestrator.dispatch(command);
+      const ignored = { ...command, type: "thread.stop" as const, stopDelegatedTasks: false };
+      assert.notProperty(yield* decodeDispatchCommand(ignored), "stopDelegatedTasks");
+      yield* orchestrator.dispatch(
+        type === "thread.stop"
+          ? ignored
+          : {
+              ...command,
+              type,
+              runId: (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!.id,
+              holdQueue: true,
+            },
+      );
       const walks = sql<{ readonly command_id: string }>`
         SELECT command_id FROM orchestration_v2_effect_outbox
         WHERE effect_type = 'delegated-tasks.stop'
       `.pipe(Effect.map((rows) => rows.map((row) => row.command_id)));
       assert.deepEqual(yield* walks, [command.commandId]);
 
-      yield* threads.stopDelegatedTasks({
-        threadId: parentThreadId,
-        commandId: command.commandId,
-      });
-      assert.deepEqual(yield* threadState(parentThreadId), {
-        runs: [parentState === "active" ? "interrupted" : "completed"],
-        watched: [],
-      });
-      assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted", "queued:held"]);
-      assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+      // A second walk of the same Stop, as after a restart, changes nothing more.
+      for (let walk = 1; walk <= 2; walk += 1) {
+        yield* threads.stopDelegatedTasks({
+          threadId: parentThreadId,
+          commandId: command.commandId,
+        });
+        assert.deepEqual(yield* threadState(parentThreadId), {
+          runs: {
+            active: ["interrupted"],
+            idle: ["completed"],
+            "on a later run": ["completed", "interrupted"],
+          }[parentState],
+          watched: [],
+        });
+        assert.deepEqual(yield* threadState(childThreadId), {
+          runs: ["interrupted", "queued:held"],
+          watched: [],
+        });
+        assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+      }
+      assert.equal(
+        (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]?.completionDelivery
+          ?.state,
+        "disposed",
+      );
       // The walk stops each level itself, so the child stops it sends queue no walk of their own.
       assert.deepEqual(yield* walks, [command.commandId]);
     }).pipe(Effect.provide(layerTest)),

@@ -39,6 +39,7 @@ import {
 } from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -65,6 +66,7 @@ const withNativeTree = <E>(
     void,
     E,
     | Orchestrator.OrchestratorV2
+    | EffectOutbox.EffectOutboxV2
     | EffectWorker.OrchestrationEffectWorkerV2
     | EventSink.EventSinkV2
     | ProviderSessionManager.ProviderSessionManagerV2
@@ -512,6 +514,7 @@ const seedNativeTree = Effect.fn("seedNativeTree")(function* (
         })
         .pipe(Effect.andThen(worker.drain())),
     orchestrator,
+    worker,
     sessions,
     write,
     now,
@@ -615,6 +618,8 @@ describe("Spec: stopping one native subagent", () => {
           }
           for (const fixture of tree.kept) {
             assert.deepEqual(rowsOf(after, fixture), rowsOf(original, fixture), fixture.name);
+            const own = fixture.parent.thread.id;
+            assert.deepEqual(after.get(own), original.get(own), fixture.name);
           }
           const row = (all: typeof after, id: NodeId) => {
             const { subagents, nodes } = all.get(threadId)!;
@@ -674,7 +679,9 @@ describe("Spec: stopping one native subagent", () => {
           for (const fixture of [...tree.ends, ...tree.kept]) {
             assert.deepEqual(tree.rowsOf(after, fixture), tree.rowsOf(original, fixture));
           }
-          assert.deepEqual(after.get(threadId)!.runs, original.get(threadId)!.runs);
+          const [was, is] = [original.get(threadId)!, after.get(threadId)!];
+          for (const key of ["runs", "attempts", "providerTurns", "providerThreads"] as const)
+            assert.deepEqual<unknown>(is[key], was[key]);
           assert.deepEqual(stopped, answer === "accepts" ? [nativeTaskId] : []);
         }),
       );
@@ -704,6 +711,28 @@ describe("Spec: stopping one native subagent", () => {
               completedAt: null,
             };
             const sink = yield* EventSink.EventSinkV2;
+            // A message waiting and a pull request watched on the coordinator's thread.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("queue"),
+              threadId,
+              messageId: MessageId.make("message:queued"),
+              text: "queued",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make("watch"),
+              threadId,
+              host: "github.com",
+              repository: "pingdotgg/t3code",
+              number: 20,
+              watching: true,
+              link: { url: "https://github.com/pingdotgg/t3code/pull/20", source: "agent" },
+            });
             yield* sink.write({
               events: [
                 {
@@ -717,18 +746,68 @@ describe("Spec: stopping one native subagent", () => {
             });
             const original = yield* tree.snapshot;
             yield* TestClock.adjust("10 seconds");
-            yield* tree.stop("stop");
+            const afterSequence = yield* sink.latestSequence();
+            const commandId = CommandId.make("stop");
+            yield* orchestrator.dispatch({
+              type: "subagent.stop",
+              commandId,
+              threadId,
+              runId: tree.run.id,
+              subagentId: target.task.id,
+            });
+            // Stop asks the provider about this one subagent; until it answers, nothing ends.
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            assert.deepEqual(
+              (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request),
+              [
+                {
+                  type: "provider-turn.interrupt",
+                  providerSessionId: tree.owner.providerSessionId!,
+                  providerThreadId: tree.owner.id,
+                  providerTurnId: tree.settle.providerTurnId,
+                  subagent: { id: target.task.id, nativeTaskId },
+                },
+              ],
+            );
+            assert.equal(rowsOf(yield* tree.snapshot, target).task.status, "running");
+            yield* tree.worker.drain();
             const after = yield* tree.snapshot;
             const rows = rowsOf(after, target);
             for (const row of [rows.task, rows.node, rows.item!, rows.root]) {
               assert.equal(row.status, status);
               assert.deepEqual(row.completedAt, completedAt);
             }
+            const stored = yield* sink
+              .stream({ threadId, afterSequence, throughSequence: yield* sink.latestSequence() })
+              .pipe(Stream.runCollect);
+            assert.deepEqual(
+              stored
+                .flatMap(({ event }) =>
+                  "status" in event.payload && event.payload.status === status
+                    ? [[event.type, event.nodeId]]
+                    : [],
+                )
+                .toSorted(),
+              (["node.updated", "subagent.updated", "turn-item.updated"] as const).map((type) => [
+                type,
+                target.task.id,
+              ]),
+            );
             assert.equal(rows.task.result, outcome.result);
             const own = after.get(target.parent.thread.id)!;
             assert.equal(own.providerTurns[0]?.status, status);
             assert.deepEqual(rowsOf(after, tree.sibling), rowsOf(original, tree.sibling));
-            assert.deepEqual(after.get(threadId)!.runs, original.get(threadId)!.runs);
+            const [was, is] = [original.get(threadId)!, after.get(threadId)!];
+            assert.deepEqual(
+              is.runs.map((run) => [run.status, run.queueHeld === true]),
+              [
+                ["running", false],
+                ["queued", false],
+              ],
+            );
+            assert.deepEqual(is.runs, was.runs);
+            assert.isDefined(is.thread.pullRequests?.[0]?.watch);
+            assert.deepEqual(is.thread.pullRequests, was.thread.pullRequests);
 
             // The same Stop arriving after the subagent was resumed does not end it again.
             const startedAt = yield* DateTime.now;

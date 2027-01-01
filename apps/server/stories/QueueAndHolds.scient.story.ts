@@ -1,18 +1,40 @@
 import { assert, describe, it } from "@effect/vitest";
-import { NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
+import {
+  CommandId,
+  NodeId,
+  type RunId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import { reportsGoal, waitingMessages } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { projectionOf } from "../testkit/story/ThreadCommands.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 const thread = Thread.ref("queue");
 const agent = { createdBy: "agent", creationSource: "mcp" } as const;
 
 const queue = (expected: Parameters<typeof waitingMessages>[1]) =>
   waitingMessages(thread, expected);
+
+/** Whether the transcript records a request to stop each run, in run order. */
+const stopsRequested = (...expected: ReadonlyArray<boolean>) =>
+  Story.projection(thread, ({ runs, turnItems }) =>
+    assert.deepEqual(
+      runs
+        .filter((run) => run.status !== "queued")
+        .map((run) =>
+          turnItems.some((item) => item.type === "run_interrupt_request" && item.runId === run.id),
+        ),
+      expected,
+    ),
+  );
 
 describe("Spec: what Stop holds and who releases it", () => {
   const story = Story.make({ name: "stop-holds-sends" });
@@ -53,24 +75,29 @@ describe("Spec: what Stop holds and who releases it", () => {
     ),
   );
 
-  it.effect("a scheduled task's message does not release the queue its user stopped", () =>
+  it.effect("only the user's own message releases the queue they stopped", () =>
     story(
       Story.runningTurn(thread, "first"),
       Story.when(Thread.queue(thread, "queued")),
       Story.when(Thread.stop(thread)),
       Story.turnInterrupts(thread),
+      // An agent's message starts on the idle thread, but the hold is the user's.
+      Story.when(Thread.send(thread, "nudge", agent)),
+      Story.turnStarts(thread, /nudge/),
+      Story.runs(thread, ["interrupted", "queued:held", "running"]),
+      Story.emit(Provider.turnCompleted(thread)),
       // The user made the task, but its run is not the user coming back.
       Story.when(
         Thread.send(thread, "nightly", { scheduledTaskId: ScheduledTaskId.make("task:nightly") }),
       ),
       Story.turnStarts(thread, /nightly/),
+      Story.runs(thread, ["interrupted", "queued:held", "completed", "running"]),
       Story.emit(Provider.turnCompleted(thread)),
-      Story.runs(thread, ["interrupted", "queued:held", "completed"]),
       // A wake that queues behind the user's own message is not held by the old Stop.
       Story.when(Thread.send(thread, "back")),
       Story.turnStarts(thread, "back"),
       Story.when(Thread.queue(thread, "task finished", agent)),
-      Story.runs(thread, ["interrupted", "queued", "completed", "running", "queued"]),
+      Story.runs(thread, ["interrupted", "queued", "completed", "completed", "running", "queued"]),
     ),
   );
 
@@ -121,16 +148,112 @@ describe("Spec: what Stop holds and who releases it", () => {
     },
   );
 
-  it.effect("Send now on a waiting message is refused while a turn runs", () =>
-    story(
+  it.effect("Send now on a waiting message is refused while a turn runs", () => {
+    let before: OrchestrationV2ThreadProjection["runs"] | undefined;
+    return story(
       Story.runningTurn(thread, "first"),
       Story.when(Thread.queue(thread, "queued")),
+      Story.projection(thread, ({ runs }) => void (before = runs)),
       Story.when(Thread.startQueued(thread)),
-      Story.rejected("OrchestratorDispatchError", /./),
+      Story.rejected("OrchestratorDispatchError", /only be sent now while the thread is stopped/),
+      Story.projection(thread, ({ runs }) => assert.deepEqual(runs, before)),
       queue([["queued", false]]),
       Story.runs(thread, ["running", "queued"]),
+    );
+  });
+
+  it.effect.each([
+    { text: "/context", again: /Commands can't be sent into a running turn; it will run next/ },
+    { text: "list it using $own", again: /will run when the turn ends/ },
+  ])("sending $text into a running turn moves it first, then says it runs next", (row) =>
+    Story.make({
+      name: "own-turn-promoted",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$own")),
+        },
+      },
+    })(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "queued"), Thread.queue(thread, row.text)),
+      Story.when(Thread.promoteQueued(thread, 1)),
+      queue([
+        [row.text, false],
+        ["queued", false],
+      ]),
+      Story.when(Thread.promoteQueued(thread, 0)),
+      Story.rejected("OrchestratorDispatchError", row.again),
+      queue([
+        [row.text, false],
+        ["queued", false],
+      ]),
+      stopsRequested(false),
+      Story.runs(thread, ["running", "queued", "queued"]),
     ),
   );
+
+  // A stale button must not release or start its neighbors once its own message has gone.
+  it.effect("Send now starts its held message once; pressed again, it changes nothing", () => {
+    let selected: RunId | undefined;
+    let before: OrchestrationV2ThreadProjection | undefined;
+    const sendNow = (commandId: string): CommandBuilder => ({
+      _tag: "CommandBuilder",
+      label: `queued-run.start (${commandId})`,
+      threadId: thread,
+      build: (_, threadId) =>
+        Effect.sync(() => ({
+          type: "queued-run.start" as const,
+          commandId: CommandId.make(commandId),
+          threadId,
+          runId: selected!,
+        })),
+    });
+    const unchanged = Story.projection(thread, (p) => assert.deepEqual(p, before));
+    return story(
+      Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "earlier"), Thread.queue(thread, "selected")),
+      Story.when(Thread.queue(thread, "later")),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      queue([
+        ["earlier", true],
+        ["selected", true],
+        ["later", true],
+      ]),
+      Story.projection(thread, ({ runs }) => void (selected = runs[2]?.id)),
+      Story.when(sendNow("send")),
+      Story.turnStarts(thread, "selected"),
+      Story.projection(thread, (p) => {
+        before = p;
+        assert.equal(p.runs.find((run) => run.status === "running")?.id, selected);
+        assert.equal(p.messages.find(({ text }) => text === "selected")?.runId, selected);
+        assert.lengthOf(p.messages, 4);
+      }),
+      queue([
+        ["earlier", false],
+        ["later", false],
+      ]),
+      Story.when(sendNow("send")),
+      unchanged,
+      Story.when(sendNow("send again")),
+      Story.rejected("OrchestratorDispatchError", /only be sent now while the thread is stopped/),
+      unchanged,
+      // The same once nothing runs, with the neighbors held again.
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread),
+      Story.projection(thread, (p) => void (before = p)),
+      Story.when(sendNow("send")),
+      unchanged,
+      Story.when(sendNow("send once more")),
+      Story.rejected("OrchestratorDispatchError", /only be sent now while the thread is stopped/),
+      unchanged,
+      queue([
+        ["earlier", true],
+        ["later", true],
+      ]),
+    );
+  });
 });
 
 describe("Spec: a turn stopped to run a command leaves the rest of the queue going", () => {
@@ -161,11 +284,13 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
                 ["/goal all tests pass", false],
               ]),
               Story.runs(thread, ["running", "queued", "queued"]),
+              stopsRequested(false),
             ]
           : [
               ...Story.turnInterrupts(thread),
               ...Story.turnStarts(thread, "/goal all tests pass"),
               queue([["queued", false]]),
+              stopsRequested(true, false),
               Story.emit(Provider.turnCompleted(thread)),
               ...Story.turnStarts(thread, "queued"),
             ]),
@@ -180,6 +305,7 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
       Story.turnInterrupts(thread),
       Story.turnStarts(thread, "/goal clear"),
       Story.runs(thread, ["interrupted", "running"]),
+      stopsRequested(true, false),
     ),
   );
 
@@ -198,6 +324,7 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
       Story.turnInterrupts(thread),
       Story.turnStarts(thread, "instead"),
       queue([["queued", false]]),
+      stopsRequested(true, false),
       Story.emit(Provider.turnCompleted(thread)),
       Story.turnStarts(thread, "queued"),
       Story.runs(thread, ["interrupted", "completed", "running"]),
@@ -221,6 +348,7 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
       Story.turnInterrupts(thread),
       Story.turnStarts(thread, "next"),
       queue([["queued", false]]),
+      stopsRequested(false, true, false),
       Story.emit(Provider.turnCompleted(thread)),
       Story.turnStarts(thread, "queued"),
     ),
@@ -248,7 +376,16 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
 
 describe("Spec: which notices join a running turn", () => {
   const codex = ProviderInstanceId.make("codex");
-  const picked = { instanceId: codex, model: "picked-model" };
+  const picked = {
+    instanceId: codex,
+    model: "picked-model",
+    options: [{ id: "effort", value: "xhigh" }],
+  };
+  const pick = [
+    Story.when(Thread.setModel(thread, picked)),
+    Story.call(Provider.applyModelSelection, { threadId: thread, model: picked.model }),
+    Story.succeed(Provider.applyModelSelection),
+  ];
   const pullRequest = {
     host: "github.com",
     repository: "pingdotgg/t3code",
@@ -260,8 +397,12 @@ describe("Spec: which notices join a running turn", () => {
       creationSource: "server",
       notification: { source, outcome: "updated", summary: text },
     });
-  const question = (text: string) =>
-    notice(text, { kind: "delegated_task", taskIds: [NodeId.make("task:question")] });
+  const asked = {
+    kind: "delegated_task",
+    taskIds: [NodeId.make("task:question")],
+    childThreadId: ThreadId.make("thread:question-child"),
+  } as const;
+  const question = (text: string) => notice(text, asked);
   const watched = [
     Story.when(Thread.watchPr(thread, 1)),
     Story.when({
@@ -304,6 +445,8 @@ describe("Spec: which notices join a running turn", () => {
   it.effect.each(rows)("$notice joins the turn: $joins (working toward a goal: $working)", (row) =>
     Story.make({ name: "notice-joins-turn" })(
       Story.runningTurn(thread, "first"),
+      // The model picked for later turns neither keeps a notice out nor is changed by it.
+      pick,
       ...(row.working ? [Story.emit(reportsGoal(thread, "active"))] : []),
       ...(row.notice === "a watched pull request"
         ? watched
@@ -316,27 +459,58 @@ describe("Spec: which notices join a running turn", () => {
           ]),
       ...(row.joins
         ? [
-            Story.call(Provider.steerTurn, { threadId: thread, text: new RegExp(`^${row.text}`) }),
+            Story.call(Provider.steerTurn, {
+              threadId: thread,
+              text:
+                row.notice === "a watched pull request"
+                  ? row.text
+                  : `${row.text}\nexit 0: built 12 files`,
+            }),
             Story.succeed(Provider.steerTurn),
             Story.runs(thread, ["running"]),
           ]
         : [Story.runs(thread, ["running", "queued"])]),
+      Story.projection(thread, ({ thread: kept, messages, runs }) => {
+        const message = messages.at(-1);
+        const watch = kept.pullRequests?.[0]?.watch;
+        const source =
+          row.notice === "a watched pull request"
+            ? {
+                kind: "monitor",
+                pullRequest: {
+                  ...pullRequest,
+                  watchStartedAt: watch?.startedAt,
+                  headSha: watch?.headSha,
+                },
+              }
+            : row.notice === "a finished command"
+              ? { kind: "command" }
+              : asked;
+        assert.deepEqual<unknown>(message?.notification, {
+          source,
+          outcome: "updated",
+          summary: row.text,
+        });
+        if (row.joins) assert.equal(message?.runId, runs[0]?.id);
+        assert.deepEqual(kept.modelSelection, picked);
+      }),
     ),
   );
 
   it.effect("a question that misses the turn starts the next one on the model picked since", () =>
     Story.make({ name: "question-misses-turn" })(
       Story.runningTurn(thread, "first"),
-      Story.when(Thread.setModel(thread, picked)),
-      Story.call(Provider.applyModelSelection, { threadId: thread, model: picked.model }),
-      Story.succeed(Provider.applyModelSelection),
+      pick,
       Story.when(question("Question")),
       Story.call(Provider.steerTurn, { threadId: thread }),
       Story.emit(Provider.turnCompleted(thread)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
       Story.turnStarts(thread, /^Question/, { model: picked.model }),
-      Story.projection(thread, ({ thread: row, turnItems }) => {
+      Story.projection(thread, ({ thread: row, runs, messages, turnItems }) => {
         assert.deepEqual(row.modelSelection, picked);
+        assert.deepEqual(runs[1]?.modelSelection, picked);
+        assert.lengthOf(messages, 2);
+        assert.equal(messages[1]?.runId, runs[1]?.id);
         assert.lengthOf(
           turnItems.filter((item) => item.type === "notification"),
           1,

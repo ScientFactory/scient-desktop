@@ -9,6 +9,7 @@ import {
   NodeId,
   ScheduledTaskId,
   type ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
   ChatAttachmentId,
@@ -16,9 +17,15 @@ import {
 } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import type * as PlatformError from "effect/PlatformError";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
@@ -27,11 +34,14 @@ import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
   ProviderAdapterInterruptTimeoutError,
   ProviderAdapterProtocolError,
+  type ProviderAdapterEvent,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { DispatchModeLimit } from "../src/orchestration-v2/DispatchModeLimit.ts";
 import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
+import type { CallView, ProviderOp } from "../testkit/story/ProviderOps.ts";
 import type { Step, Steps } from "../testkit/story/Step.ts";
 import {
+  adaptSession,
   altered,
   altersCommand,
   reportsGoal,
@@ -39,6 +49,42 @@ import {
 } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
+
+/** Accepts a turn or steer after checking what the provider was given. */
+const acceptsWith = <Name extends "startTurn" | "steerTurn">(
+  op: ProviderOp<Name>,
+  check: (call: CallView<Name>) => void,
+): Step => ({
+  _tag: "Answer",
+  op,
+  summary: "ok, with the input checked",
+  answer: (calls) =>
+    calls.answer(op, (call) => {
+      check(call);
+      return Exit.succeed(undefined);
+    }),
+});
+
+/** The interrupts providers were sent, in order: one sent too early would match its later step. */
+const interruptLog = (threadId: ThreadId) => {
+  let calls: Array<string> = [];
+  const record = adaptSession((session) => ({
+    ...session,
+    interruptTurn: (input) =>
+      Effect.suspend(() => {
+        calls.push(input.providerThread.providerInstanceId);
+        return session.interruptTurn(input);
+      }),
+  }));
+  return {
+    adapt: (adapter: Parameters<typeof record>[0]) => {
+      calls = [];
+      return record(adapter);
+    },
+    sent: (...instances: ReadonlyArray<string>) =>
+      Story.projection(threadId, () => NodeAssert.deepStrictEqual(calls, instances)),
+  };
+};
 
 /** The composer's mode switch: later sends run under it unless they name their own. */
 const setInteractionMode = (
@@ -469,6 +515,8 @@ describe("Spec: Stop while a provider is still launching", () => {
     instanceId: ProviderInstanceId.make("claude"),
     model: "claude-sonnet-4-6",
   };
+  const launching = Thread.ref("launching-confirmed");
+  const interrupts = interruptLog(launching);
   const story = Story.make({
     name: "stop-during-launch",
     defaultModel: claudeModel,
@@ -478,11 +526,14 @@ describe("Spec: Stop while a provider is still launching", () => {
         capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
         // Only the switch asks, while the earlier command still runs.
         hasPendingBackgroundWork: Effect.succeed(true),
+        adapt: interrupts.adapt,
       },
-      codex: { driver: "codex" },
+      codex: { driver: "codex", adapt: interrupts.adapt },
+      // Codex can decline a start that Stop overtook; this one has to be interrupted.
+      other: { driver: "claudeAgent", adapt: interrupts.adapt },
     },
   });
-  const { claude, codex } = story.providers;
+  const { claude, codex, other } = story.providers;
   const plain = Story.make({
     name: "stop-restarted-run",
     defaultModel: codexModel,
@@ -564,6 +615,30 @@ describe("Spec: Stop while a provider is still launching", () => {
       Story.runs(thread, ["completed", "interrupted"]),
     );
   });
+
+  it.effect("reaches the earlier provider while the new one is still launching", () =>
+    story(
+      ...startCommand(launching, claudeModel, claude),
+      Story.emit(Provider.turnCompleted(launching)),
+      Story.when(
+        Thread.send(launching, "second", {
+          modelSelection: { ...claudeModel, instanceId: ProviderInstanceId.make("other") },
+        }),
+      ),
+      Story.call(other.startTurn, { threadId: launching, text: /second/ }),
+      Story.when(Thread.stop(launching)),
+      Story.call(claude.interruptTurn, { threadId: launching }),
+      Story.succeed(claude.interruptTurn),
+      earlierCommand(launching, "interrupted"),
+      Story.runs(launching, ["completed", "running"]),
+      interrupts.sent("claude"),
+      Story.succeed(other.startTurn),
+      Story.emit(Provider.turnRunning(launching)),
+      Story.turnInterrupts(launching, { provider: other }),
+      interrupts.sent("claude", "other"),
+      Story.runs(launching, ["completed", "interrupted"]),
+    ),
+  );
 
   // regression: an earlier provider that hung while stopping held up the running one.
   it.effect("interrupts the new provider while an earlier one hangs", () => {
@@ -898,12 +973,22 @@ const turnEnded = (thread: ThreadId, status: "completed" | "interrupted" | "fail
 describe("Spec: a steer that does not join the turn is not lost", () => {
   const story = Story.make({ name: "steer-not-joined" });
   const thread = Thread.ref("steer-not-joined");
-  const steerModel = { instanceId: ProviderInstanceId.make("codex"), model: "steer-model" };
+  const steerModel = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "steer-model",
+    options: [{ id: "effort", value: "low" }],
+  };
   const steer = Thread.steer(thread, "steer", { modelSelection: steerModel });
   const call = Story.call(Provider.steerTurn, { threadId: thread, text: "steer" });
   const missed = Story.fail(Provider.steerTurn, Provider.steerError("turn already completed"));
   const declined = Story.fail(Provider.steerTurn, Provider.steerDeclined());
   const ended = Story.emit(Provider.turnCompleted(thread));
+  // Steers go out one at a time, so one behind a slow steer can outlive its turn unsent.
+  const slowSteer = [
+    Story.when(Thread.steer(thread, "slow")),
+    Story.call(Provider.steerTurn, { threadId: thread, text: "slow" }),
+  ];
+  const slowSteerAccepted = Story.succeed(Provider.steerTurn);
   const steerItem = (p: OrchestrationV2ThreadProjection) => {
     const message = p.messages.find((candidate) => candidate.text === "steer");
     return p.turnItems.find(
@@ -911,16 +996,29 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
     );
   };
 
-  it.effect.each(["declined", "missed the turn"] as const)(
+  const startsSteer = [
+    Story.call(Provider.startTurn, { threadId: thread, text: "steer" }),
+    acceptsWith(Provider.startTurn, ({ raw }) =>
+      NodeAssert.deepStrictEqual(raw.modelSelection, steerModel),
+    ),
+    Story.emit(Provider.turnRunning(thread)),
+  ];
+
+  it.effect.each(["declined", "late for the turn", "not sent before the turn ended"] as const)(
     "a steer that was $0 waits in its place, shown as undelivered, on its own model",
-    (outcome) =>
-      story(
+    (outcome) => {
+      const unsent = outcome === "not sent before the turn ended";
+      let waitingRun: string | undefined;
+      return story(
         Story.runningTurn(thread, "first"),
+        ...(unsent ? slowSteer : []),
         Story.when(Thread.queue(thread, "before")),
         Story.when(steer),
-        call,
+        ...(unsent ? [] : [call]),
         Story.when(Thread.queue(thread, "after")),
-        ...(outcome === "declined" ? [declined, ended] : [ended, missed]),
+        ...(outcome === "declined"
+          ? [declined, ended]
+          : [ended, unsent ? slowSteerAccepted : missed]),
         Story.turnStarts(thread, "before"),
         waiting(thread, [
           ["steer", false],
@@ -930,26 +1028,53 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
           const item = steerItem(p);
           NodeAssert.strictEqual(item?.status, "pending");
           NodeAssert.strictEqual(item.startedAt, null);
+          NodeAssert.strictEqual(item.completedAt, null);
           NodeAssert.ok(!p.visibleTurnItems.some((row) => row.item.id === item.id));
+          const run = p.runs.find((candidate) => candidate.id === item.runId);
+          NodeAssert.strictEqual(run?.status, "queued");
+          NodeAssert.deepStrictEqual(run.modelSelection, steerModel);
+          waitingRun = run.id;
         }),
         ended,
-        Story.turnStarts(thread, "steer", { model: steerModel.model }),
+        startsSteer,
         Story.projection(thread, (p) => {
-          NodeAssert.strictEqual(steerItem(p)?.status, "completed");
+          const item = steerItem(p)!;
+          NodeAssert.strictEqual(item.status, "completed");
+          NodeAssert.strictEqual(item.runId, waitingRun);
           NodeAssert.strictEqual(
-            steerItem(p)?.runId,
-            p.runs.find((run) => run.status === "running")?.id,
+            p.runs.find((candidate) => candidate.status === "running")?.id,
+            waitingRun,
           );
+          NodeAssert.deepStrictEqual(p.thread.modelSelection, steerModel);
+          // Delivered once: one message, shown once, after everything the earlier turns said.
+          NodeAssert.deepStrictEqual(
+            p.messages.filter(({ text }) => text === "steer").map(({ runId }) => runId),
+            [waitingRun],
+          );
+          const shown = [p.turnItems, p.visibleTurnItems.map((row) => row.item)];
+          for (const items of shown)
+            NodeAssert.strictEqual(
+              items.filter(
+                (row) =>
+                  row.type === "user_message" &&
+                  row.messageId === p.messages.find(({ text }) => text === "steer")?.id,
+              ).length,
+              1,
+            );
+          for (const row of p.turnItems)
+            if (row.runId === p.runs[0]?.id) NodeAssert.ok(row.ordinal < item.ordinal);
         }),
         ended,
         Story.turnStarts(thread, "after"),
-      ),
+      );
+    },
   );
 
   // Scient's Stop means stop: T3 drops or runs some of these.
   it.effect.each([
     { outcome: "missed the turn", alone: false },
     { outcome: "missed the turn", alone: true },
+    { outcome: "was not sent before the turn ended", alone: false },
     { outcome: "was declined after Stop", alone: false },
     { outcome: "was declined after Stop", alone: true },
     { outcome: "was declined before Stop", alone: false },
@@ -958,9 +1083,10 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
     ({ outcome, alone }) =>
       story(
         Story.runningTurn(thread, "first"),
+        ...(outcome === "was not sent before the turn ended" ? slowSteer : []),
         ...(alone ? [] : [Story.when(Thread.queue(thread, "before"))]),
         Story.when(steer),
-        call,
+        ...(outcome === "was not sent before the turn ended" ? [] : [call]),
         ...(alone ? [] : [Story.when(Thread.queue(thread, "after"))]),
         ...(outcome === "was declined before Stop" ? [declined] : []),
         Story.when(Thread.interrupt(thread, { holdQueue: true })),
@@ -969,7 +1095,9 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
         ...(outcome === "was declined after Stop" ? [declined] : []),
         ...(outcome === "missed the turn"
           ? [ended, missed]
-          : [Story.emit(Provider.turnInterrupted(thread))]),
+          : outcome === "was not sent before the turn ended"
+            ? [ended, slowSteerAccepted]
+            : [Story.emit(Provider.turnInterrupted(thread))]),
         Story.resumeQueuedRuns(),
         Story.projection(thread, ({ runs }) =>
           NodeAssert.deepStrictEqual(
@@ -990,21 +1118,29 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
       ),
   );
 
-  it.effect("two steers the provider declines run next in the order they were sent", () =>
+  it.effect("two steers the provider declines keep the places they were sent in", () =>
     story(
       Story.runningTurn(thread, "first"),
+      Story.when(Thread.queue(thread, "already queued")),
       Story.when(steer),
       call,
+      Story.when(Thread.queue(thread, "queued later")),
       Story.when(Thread.steer(thread, "second")),
+      Story.when(Thread.queue(thread, "queued last")),
       declined,
       Story.call(Provider.steerTurn, { threadId: thread, text: "second" }),
       declined,
       waiting(thread, [
+        ["already queued", false],
         ["steer", false],
+        ["queued later", false],
         ["second", false],
+        ["queued last", false],
       ]),
       ended,
-      Story.turnStarts(thread, "steer"),
+      Story.turnStarts(thread, "already queued"),
+      ended,
+      startsSteer,
     ),
   );
 
@@ -1016,13 +1152,23 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
       Story.succeed(Provider.steerTurn),
       Story.emit(turnEnded(thread, "failed")),
       Story.runs(thread, ["running"]),
-      Story.projection(thread, (p) => NodeAssert.strictEqual(steerItem(p)?.runId, p.runs[0]?.id)),
+      Story.projection(thread, (p) => {
+        NodeAssert.strictEqual(steerItem(p)?.runId, p.runs[0]?.id);
+        NodeAssert.deepStrictEqual(
+          p.messages.map(({ text, runId }) => [text, runId]),
+          [
+            ["first", p.runs[0]?.id],
+            ["steer", p.runs[0]?.id],
+          ],
+        );
+      }),
     ),
   );
 
   // regression: #32891 a restart that arrived after the turn ended was lost.
   it.effect.each([
     { sent: "steer", turn: "completed", runEnded: true },
+    { sent: "restart", turn: "completed", runEnded: true },
     { sent: "restart", turn: "completed", runEnded: false },
     { sent: "restart", turn: "interrupted", runEnded: true },
     { sent: "restart", turn: "interrupted", runEnded: false },
@@ -1045,6 +1191,29 @@ describe("Spec: a steer that does not join the turn is not lost", () => {
         Story.runs(thread, [turn, "running"]),
       );
     },
+  );
+
+  it.effect.each(["run.interrupt", "thread.stop"] as const)(
+    "a %s the provider's own completion overtakes still ends the run as the user stopped it",
+    (type) =>
+      story(
+        Story.runningTurn(thread, "first"),
+        Story.when(type === "thread.stop" ? Thread.stop(thread) : Thread.interrupt(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread }),
+        Story.emit(Provider.noWait(Provider.turnCompleted(thread))),
+        Story.succeed(Provider.interruptTurn),
+        Story.runs(thread, ["interrupted"]),
+        Story.projection(thread, ({ runs, checkpoints, turnItems }) => {
+          const checkpoint = checkpoints.find((row) => row.id === runs[0]?.checkpointId);
+          NodeAssert.strictEqual(checkpoint?.runId, runs[0]?.id);
+          NodeAssert.deepStrictEqual(
+            turnItems.flatMap((item) =>
+              item.type === "run_interrupt_result" ? [item.message] : [],
+            ),
+            ["Stopped by user"],
+          );
+        }),
+      ),
   );
 
   it.effect("Stop refuses a restart it reached; sent again afterwards, it starts a turn", () =>
@@ -1079,7 +1248,11 @@ describe("Spec: a steer sent before the turn can take it", () => {
   ] as const)(
     "waits for a $status turn, in order, unless edited into a command (restarts: $restarts)",
     ({ status, restarts }) => {
-      const compactModel = { instanceId: ProviderInstanceId.make("codex"), model: "compact-model" };
+      const codex = ProviderInstanceId.make("codex");
+      const firstModel = { instanceId: codex, model: "first-model" };
+      const waitsModel = { instanceId: codex, model: "waits-model" };
+      const compactModel = { instanceId: codex, model: "compact-model" };
+      let edited: OrchestrationV2ThreadProjection["runs"][number] | undefined;
       const opened = [
         Story.call(Provider.openSession, { threadId: thread }),
         Story.succeed(Provider.openSession),
@@ -1094,6 +1267,7 @@ describe("Spec: a steer sent before the turn can take it", () => {
             ];
       return Story.make({
         name: "steer-early",
+        defaultModel: firstModel,
         providers: {
           codex: { driver: "codex", scriptOpenSession: true, capabilities: capabilities(restarts) },
         },
@@ -1103,23 +1277,45 @@ describe("Spec: a steer sent before the turn can take it", () => {
         ...(status === "starting" ? opened.slice(0, 1) : [...opened, started[0]!]),
         Story.runs(thread, [status]),
         Story.when(
-          Thread.queue(thread, "waits its turn"),
+          Thread.queue(thread, "waits its turn", { modelSelection: waitsModel }),
           Thread.send(thread, "sent as a steer", { deliveryIntent: "steer" }),
           Thread.queue(thread, "promoted"),
           Thread.send(thread, "edited", { deliveryIntent: "steer" }),
         ),
+        Story.projection(thread, ({ runs }) => {
+          edited = runs[4];
+          NodeAssert.deepStrictEqual(
+            runs.map((run) => run.steerWhenReadyRunId),
+            [undefined, undefined, runs[0]?.id, undefined, runs[0]?.id],
+          );
+          // A later queued message follows the last pick; a steer stays on its turn's model.
+          NodeAssert.deepStrictEqual(
+            runs.map((run) => run.modelSelection),
+            [firstModel, waitsModel, firstModel, waitsModel, firstModel],
+          );
+        }),
         Story.when(Thread.promoteQueued(thread, 2)),
         Story.when(
           Thread.editQueued(thread, 3, { text: "/compact", modelSelection: compactModel }),
         ),
         Story.projection(thread, ({ runs }) => {
-          const edited = runs[4];
-          NodeAssert.strictEqual(edited?.steerWhenReadyRunId, undefined);
-          NodeAssert.deepStrictEqual(edited?.modelSelection, compactModel);
+          NodeAssert.strictEqual(runs[4]?.steerWhenReadyRunId, undefined);
+          NodeAssert.deepStrictEqual(runs[4]?.modelSelection, compactModel);
+          NodeAssert.strictEqual(runs[4].queuePosition, edited?.queuePosition);
         }),
         // A command never joins the turn; sent now, it only moves first.
         Story.when(Thread.queue(thread, "/logout")),
         Story.when(Thread.promoteQueued(thread, 4)),
+        Story.projection(thread, ({ runs }) => {
+          const [, ...queued] = runs;
+          NodeAssert.ok(queued.every((run) => run.status === "queued"));
+          NodeAssert.strictEqual(
+            Math.min(...queued.map((run) => run.queuePosition!)),
+            runs[5]?.queuePosition,
+          );
+          // The edit's model is the one later messages are sent with.
+          NodeAssert.deepStrictEqual(runs[5]?.modelSelection, compactModel);
+        }),
         ...(status === "starting"
           ? // The prompt has not gone out yet, so it takes them along.
             [opened[1]!, ...Story.turnStarts(thread, "first\n\nsent as a steer\n\npromoted")]
@@ -1158,19 +1354,13 @@ describe("Spec: what a steer may change", () => {
       Story.when(Thread.steer(thread, effort, { modelSelection: withEffort(effort) })),
       Story.call(Provider.steerTurn, { threadId: thread, text: effort }),
       // The adapter gets the selection, so it can change the live turn.
-      {
-        _tag: "Answer",
-        op: Provider.steerTurn,
-        summary: "ok, with the selection",
-        answer: (calls) =>
-          calls.answer(Provider.steerTurn, ({ raw }) => {
-            NodeAssert.deepStrictEqual(raw.modelSelection, withEffort(effort));
-            return Exit.succeed(undefined);
-          }),
-      } satisfies Step,
+      acceptsWith(Provider.steerTurn, ({ raw }) =>
+        NodeAssert.deepStrictEqual(raw.modelSelection, withEffort(effort)),
+      ),
       Story.projection(thread, (p) => {
         NodeAssert.strictEqual(p.attempts.length, 1);
-        NodeAssert.deepStrictEqual(p.runs[0]?.modelSelection, withEffort("high"));
+        NodeAssert.strictEqual(p.runs[0]?.status, "running");
+        NodeAssert.deepStrictEqual(p.runs[0].modelSelection, withEffort("high"));
         NodeAssert.deepStrictEqual(p.thread.modelSelection, withEffort(effort));
         NodeAssert.strictEqual(p.thread.providerInstanceId, codexModel.instanceId);
       }),
@@ -1189,8 +1379,33 @@ describe("Spec: what a steer may change", () => {
     })(Story.runningTurn(thread, "first"), ...steer("low"), ...steer("high"));
   });
 
-  it.effect("restarts the turn for an image a text-only steer would lose", () =>
-    Story.make({
+  it.effect("restarts the turn for an image a text-only steer would lose", () => {
+    let before: OrchestrationV2ThreadProjection | undefined;
+    /** A feedback card the run showed before the restart. */
+    const feedback = (feedbackStatus: "pending" | "sent"): CommandBuilder => ({
+      _tag: "CommandBuilder",
+      label: `feedback_request.record (${feedbackStatus})`,
+      threadId: thread,
+      build: (ctx, threadId) =>
+        Effect.map(projectionOf(ctx.orchestrator, threadId), ({ runs }) => ({
+          type: "feedback_request.record",
+          commandId: ctx.nextCommandId("feedback"),
+          threadId,
+          runId: runs[0]!.id,
+          nodeId: (before?.runs ?? runs)[0]!.rootNodeId!,
+          turnItemId: TurnItemId.make("turn-item:feedback-request:steer"),
+          feedbackStatus,
+          preview: {
+            kind: "bug",
+            subject: "general",
+            expected: "a",
+            actual: "b",
+            workaround: "",
+            trace: null,
+          },
+        })),
+    });
+    return Story.make({
       name: "steer-image",
       providers: {
         codex: {
@@ -1205,6 +1420,12 @@ describe("Spec: what a steer may change", () => {
       },
     })(
       Story.runningTurn(thread, "first"),
+      Story.when(feedback("pending")),
+      Story.projection(thread, (p) => {
+        before = p;
+        NodeAssert.ok(p.runs[0]?.startedAt);
+      }),
+      Story.advance("10 seconds"),
       Story.when(
         Thread.steer(thread, "look at this", {
           attachments: [
@@ -1227,14 +1448,36 @@ describe("Spec: what a steer may change", () => {
       Story.succeed(Provider.startTurn),
       Story.emit(Provider.turnRunning(thread)),
       Story.runs(thread, ["running"]),
-      Story.projection(thread, ({ attempts }) =>
+      Story.projection(thread, ({ runs, attempts, nodes }) => {
         NodeAssert.deepStrictEqual(
           attempts.map((attempt) => attempt.status),
           ["superseded", "running"],
-        ),
-      ),
-    ),
-  );
+        );
+        // The run keeps its start; the new attempt and its root start at the restart.
+        const [first] = before!.runs;
+        NodeAssert.deepStrictEqual(
+          [runs[0]?.id, runs[0]?.startedAt],
+          [first?.id, first?.startedAt],
+        );
+        NodeAssert.notStrictEqual(runs[0]?.rootNodeId, first?.rootNodeId);
+        const restartedAt = DateTime.add(first!.startedAt!, { seconds: 10 });
+        NodeAssert.deepStrictEqual(attempts[1]?.startedAt, restartedAt);
+        NodeAssert.deepStrictEqual(
+          nodes.find((node) => node.id === runs[0]?.rootNodeId)?.startedAt,
+          restartedAt,
+        );
+      }),
+      // The user's answer still closes the card of the root the restart replaced.
+      Story.when(feedback("sent")),
+      Story.projection(thread, ({ turnItems }) => {
+        const card = turnItems.find((item) => item.type === "feedback_request");
+        NodeAssert.deepStrictEqual(
+          [card?.status, card?.feedbackStatus, card?.nodeId],
+          ["completed", "sent", before?.runs[0]?.rootNodeId],
+        );
+      }),
+    );
+  });
 
   // regression: an agent relayed the user's answer as a steer and the turn stayed blocked.
   it.effect("an agent's steer waits for a live question; the user's own steer does not", () => {
@@ -1251,7 +1494,7 @@ describe("Spec: what a steer may change", () => {
       Story.runningTurn(thread, "first"),
       Story.emit(Provider.userInputRequest(thread, { id: "database" })),
       Story.when(relay),
-      Story.rejected("OrchestratorSteerBlockedByQuestionError", /t3_pending_request/),
+      Story.rejected("OrchestratorSteerBlockedByQuestionError", /t3_pending_request.*database/),
       Story.projection(thread, ({ messages }) => NodeAssert.strictEqual(messages.length, 1)),
       Story.when(Thread.steer(thread, "Use Postgres.")),
       ...delivered,
@@ -1316,7 +1559,10 @@ describe("Spec: what a steer may change", () => {
       Story.when(Thread.setRuntimeMode(thread, "approval-required")),
       as(supervised),
       answer,
-      Story.rejected("OrchestratorThreadAboveModeLimitError"),
+      Story.rejected(
+        "OrchestratorThreadAboveModeLimitError",
+        /now runs in full-access\/default mode/,
+      ),
       as(fullAccess),
       answer,
       Story.call(Provider.respondToRuntimeRequest, { threadId: thread, decision: "accept" }),
@@ -1381,6 +1627,7 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
   const thread = Thread.ref("earlier-work");
   const reviewer = Thread.ref("earlier-work-reviewer");
   const newerModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const interrupts = interruptLog(thread);
   const options = {
     name: "earlier-work",
     defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus" },
@@ -1390,8 +1637,9 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
         // A switch keeps a session that still reports work.
         hasPendingBackgroundWork: Effect.succeed(true),
+        adapt: interrupts.adapt,
       },
-      codex: { driver: "codex" },
+      codex: { driver: "codex", adapt: interrupts.adapt },
     },
   } as const;
   const story = Story.make(options);
@@ -1489,12 +1737,78 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
     Story.emit(Provider.turnCompleted(thread)),
   ];
 
-  it.effect.each(["thread.stop", "run.interrupt"] as const)(
+  it.effect.each(["thread.stop", "run.interrupt", "a plain run.interrupt"] as const)(
     "%s on a finished thread ends it all, down to nested subagents, and keeps the provider",
     (type) => {
       const tester = Thread.ref("earlier-work-tester");
       const member = Thread.ref("earlier-work-member");
-      return story(
+      let old: OrchestrationV2ThreadProjection["providerThreads"][number] | undefined;
+      let reports: Queue.Queue<ProviderAdapterEvent> | undefined;
+      let probe = Effect.succeed(false);
+      /** Claude's session also reports on its own, and is asked what still runs after a Stop. */
+      const reporting: typeof interrupts.adapt = (stub) => {
+        const adapter = interrupts.adapt(stub);
+        return {
+          ...adapter,
+          openSession: Effect.fn("Story.reportingSession")(function* (input) {
+            const session = yield* adapter.openSession(input);
+            const own = yield* Queue.unbounded<ProviderAdapterEvent>();
+            reports = own;
+            return {
+              ...session,
+              events: Stream.merge(session.events, Stream.fromQueue(own), {
+                haltStrategy: "left",
+              }),
+              hasPendingBackgroundWorkForThread: () => Effect.suspend(() => probe),
+            };
+          }),
+        };
+      };
+      const stopsEarlier = {
+        // The goal arrives while the cleanup waits to hear what still runs, after it read the row.
+        "thread.stop": [
+          Story.projection(thread, () => {
+            probe = Effect.flatMap(Quiescence, (quiescence) =>
+              quiescence.waiting(Effect.sleep("1 second")).pipe(Effect.as(false)),
+            );
+          }),
+          earlierStop(),
+          Story.emit(goal),
+          Story.advance("1 second"),
+        ],
+        // The earlier session clears its own list first, as Cursor and Claude do.
+        "run.interrupt": [
+          Story.projection(thread, (p) => void (old = p.providerThreads[0])),
+          {
+            _tag: "Answer",
+            op: earlier.interruptTurn,
+            summary: "first reports an empty task list",
+            answer: () =>
+              Effect.suspend(() =>
+                Queue.offer(reports!, {
+                  type: "provider_thread.updated",
+                  driver: old!.driver,
+                  sessionScoped: true,
+                  providerThread: { ...old!, status: "idle", pendingBackgroundTasks: [] },
+                }),
+              ),
+          } satisfies Step,
+          Story.projection(thread, (p) => {
+            NodeAssert.deepStrictEqual(p.providerThreads[0]?.pendingBackgroundTasks, []);
+            NodeAssert.strictEqual(statusOf(p, "dev"), "running");
+          }),
+          Story.emit(goal),
+          earlierStop(),
+        ],
+        "a plain run.interrupt": [Story.emit(goal), earlierStop()],
+      }[type];
+      return Story.make({
+        ...options,
+        providers: {
+          ...options.providers,
+          claude: { ...options.providers.claude, adapt: reporting },
+        },
+      })(
         Story.runningTurn(thread, "first"),
         Story.emit(Provider.commandItem(thread, { id: "dev", command: "vp dev" })),
         Story.emit(
@@ -1522,13 +1836,12 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         Story.when(
           type === "thread.stop"
             ? Thread.stop(thread)
-            : Thread.interrupt(thread, { holdQueue: true }),
+            : Thread.interrupt(thread, type === "run.interrupt" ? { holdQueue: true } : {}),
         ),
         Story.call(newer.interruptTurn, { threadId: thread }),
         Story.succeed(newer.interruptTurn),
         Story.call(earlier.interruptTurn, { threadId: thread }),
-        Story.emit(goal),
-        earlierStop(),
+        stopsEarlier,
         Story.runs(thread, [
           "completed",
           "completed",
@@ -1592,6 +1905,7 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         Story.when(Thread.queue(thread, "follow-up", { modelSelection: newerModel })),
         Story.when(stop === "Stop" ? Thread.stop(thread) : Thread.interrupt(thread)),
         ...(reached ? [Story.call(earlier.interruptTurn, { threadId: thread })] : []),
+        interrupts.sent(...(reached ? ["claude"] : [])),
 
         // Another Stop's late cleanup cannot end this work in this Stop's name.
         Story.projection(thread, (p) => void (before = p)),
@@ -1615,13 +1929,22 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         ...(reached ? [earlierStop(ended ? undefined : "refused")] : []),
         settled(ended ? "interrupted" : "running", ended ? 0 : 1),
         Story.runs(thread, ["completed", "completed", "running", "queued:held"]),
+        interrupts.sent(...(reached ? ["claude"] : [])),
 
         // The new provider confirms its turn; the same Stop then reaches it.
         Story.emit(Provider.turnRunning(thread)),
         Story.call(newer.interruptTurn, { threadId: thread }),
+        Story.emit(Provider.commandItem(thread, { id: "new", command: "vp build" })),
         Story.succeed(newer.interruptTurn),
         Story.emit(Provider.turnInterrupted(thread)),
+        interrupts.sent(...(reached ? ["claude"] : []), "codex"),
         Story.runs(thread, ["completed", "completed", "interrupted", "queued:held"]),
+        // Stop's own cleanup runs once it reads the confirmed turn. It ends that turn's work only.
+        Story.advance("1 second"),
+        ...(reached && !ended
+          ? [Story.call(earlier.interruptTurn, { threadId: thread }), earlierStop("refused")]
+          : []),
+        Story.projection(thread, (p) => NodeAssert.strictEqual(statusOf(p, "new"), "interrupted")),
         settled(ended ? "interrupted" : "running", ended ? 0 : 1),
       );
     },
@@ -1649,6 +1972,59 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         }),
       })),
   };
+
+  it.effect("Stop reaches two conversations of one session, each through its own turn", () => {
+    const single = Story.make({
+      name: "earlier-conversation",
+      providers: {
+        codex: {
+          driver: "codex",
+          hasPendingBackgroundWork: Effect.succeed(true),
+          adapt: interrupts.adapt,
+        },
+      },
+    });
+    const ended: Array<string> = [];
+    const interrupted = [
+      Story.call(Provider.interruptTurn, { threadId: thread }),
+      {
+        _tag: "Answer",
+        op: Provider.interruptTurn,
+        summary: "ok",
+        answer: (calls) =>
+          calls.answer(Provider.interruptTurn, (call) => {
+            ended.push(call.providerTurnId);
+            return Exit.succeed(undefined);
+          }),
+      } satisfies Step,
+    ];
+    return single(
+      Story.runningTurn(thread, "first"),
+      Story.emit(Provider.commandItem(thread, { id: "dev", command: "vp dev" })),
+      roster,
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "second", { freshContext: true })),
+      Story.turnStarts(thread, /second/),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.interrupt(thread)),
+      interrupted,
+      interrupted,
+      Story.runs(thread, ["completed", "completed"]),
+      Story.projection(thread, (p) => {
+        NodeAssert.strictEqual(p.providerThreads.length, 2);
+        NodeAssert.strictEqual(
+          new Set(p.providerThreads.map((row) => row.providerSessionId)).size,
+          1,
+        );
+        NodeAssert.deepStrictEqual(
+          ended.toSorted(),
+          p.providerTurns.map(({ id }) => id).toSorted(),
+        );
+        NodeAssert.strictEqual(statusOf(p, "dev"), "interrupted");
+        NodeAssert.deepStrictEqual(p.providerThreads[0]?.pendingBackgroundTasks, []);
+      }),
+    );
+  });
 
   it.effect("an unconfirmed Stop closes the turn's reply, command and open approval", () =>
     Story.make({ name: "stalled-run", responseStreamingMode: "paragraph" })(
@@ -1693,6 +2069,8 @@ describe("Spec: a turn owns only the changes made during it", () => {
     "a manual edit after a queued message was $0 is not the next turn's",
     (outcome) => {
       let cwd = "";
+      let ends: ReadonlyArray<OrchestrationV2ThreadProjection["checkpoints"][number]> = [];
+      let skippedOrdinal: number | undefined;
       const started = (text: string) => [
         Story.call(Provider.startTurn, { threadId: thread, text }),
         {
@@ -1707,17 +2085,42 @@ describe("Spec: a turn owns only the changes made during it", () => {
         } satisfies Step,
         Story.emit(Provider.turnRunning(thread)),
       ];
-      const edit = (file: string): Step => ({
+      const inWorkspace = (
+        summary: string,
+        run: Effect.Effect<void, PlatformError.PlatformError, NodeServices.NodeServices>,
+      ): Step => ({
         _tag: "Answer",
         op: Provider.startTurn,
-        summary: `someone edits ${file}`,
-        answer: () =>
+        summary,
+        answer: () => run.pipe(Effect.orDie, Effect.provide(NodeServices.layer)),
+      });
+      const edit = (file: string) =>
+        inWorkspace(
+          `someone edits ${file}`,
           FileSystem.FileSystem.pipe(
             Effect.flatMap((fs) => fs.writeFileString(`${cwd}/${file}`, "Edited.\n")),
-            Effect.orDie,
-            Effect.provide(NodeServices.layer),
           ),
-      });
+        );
+      const git = (...args: ReadonlyArray<string>) =>
+        ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+          spawner.string(ChildProcess.make("git", args, { cwd })),
+        );
+      // A restore reads these snapshots, so the edit has to be in the right one.
+      const snapshots = inWorkspace(
+        "the stored snapshots hold the edit where it was made",
+        Effect.gen(function* () {
+          const [first, next] = ends;
+          // The skipped message's place in the thread names the next turn's starting snapshot.
+          const baseline = `${next!.ref.slice(0, next!.ref.lastIndexOf("/"))}/${skippedOrdinal}`;
+          NodeAssert.doesNotMatch(yield* git("show", `${first!.ref}:README.md`), /Edited/);
+          NodeAssert.strictEqual(yield* git("show", `${baseline}:README.md`), "Edited.\n");
+          NodeAssert.strictEqual(yield* git("show", `${next!.ref}:README.md`), "Edited.\n");
+          NodeAssert.strictEqual(
+            yield* git("diff", "--name-only", baseline, next!.ref),
+            "agent.md\n",
+          );
+        }),
+      );
       const changed = (expected: ReadonlyArray<ReadonlyArray<string>>) =>
         Story.projection(thread, ({ checkpoints }) =>
           NodeAssert.deepStrictEqual(
@@ -1732,6 +2135,7 @@ describe("Spec: a turn owns only the changes made during it", () => {
         Story.when(Thread.send(thread, "first")),
         ...started("first"),
         Story.when(Thread.queue(thread, "queued")),
+        Story.projection(thread, ({ runs }) => void (skippedOrdinal = runs[1]?.ordinal)),
         ...(outcome === "removed from the queue"
           ? [Story.when(Thread.cancelQueued(thread))]
           : [
@@ -1747,6 +2151,10 @@ describe("Spec: a turn owns only the changes made during it", () => {
         edit("agent.md"),
         Story.emit(Provider.turnCompleted(thread)),
         changed([["ready"], ["ready", "agent.md"]]),
+        Story.projection(thread, ({ checkpoints }) => {
+          ends = checkpoints.filter((checkpoint) => checkpoint.runId !== null);
+        }),
+        snapshots,
       );
     },
   );
@@ -1824,22 +2232,30 @@ describe("Spec: Stop ends what the thread started", () => {
   // Scient: a launch that never reports its turn must not keep its children running.
   it.effect.each(["thread.stop", "run.interrupt"] as const)(
     "%s stops a delegated task while the parent's own turn is still unreported",
-    (type) =>
-      Story.make({ name: "stop-before-receipt" })(
+    (type) => {
+      const interrupts = interruptLog(parent);
+      return Story.make({
+        name: "stop-before-receipt",
+        providers: { codex: { driver: "codex", adapt: interrupts.adapt } },
+      })(
         Story.when(Thread.create(parent)),
         Story.when(Thread.send(parent, "first")),
         Story.call(Provider.startTurn, { threadId: parent }),
         Story.succeed(Provider.startTurn),
         delegates(parent, "child", child),
         Story.when(Thread.queue(child, "child follow-up")),
+        Story.when(Thread.queue(parent, "parent follow-up")),
         stopping(type),
         Story.turnInterrupts(child),
         Story.runs(child, ["interrupted", "queued:held"]),
-        Story.runs(parent, ["running"]),
+        Story.runs(parent, ["running", "queued:held"]),
+        interrupts.sent("codex"),
         Story.emit(Provider.turnRunning(parent)),
         Story.turnInterrupts(parent),
-        Story.runs(parent, ["interrupted"]),
-      ),
+        interrupts.sent("codex", "codex"),
+        Story.runs(parent, ["interrupted", "queued:held"]),
+      );
+    },
   );
 
   it.effect("a stopped task the user resumes reports to the parent again", () =>

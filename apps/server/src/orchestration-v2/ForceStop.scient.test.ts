@@ -259,24 +259,35 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("ends a running run whose provider turn completed and whose session is gone", () =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const { orchestrator, started, providerThreadId, now } = yield* runningRun("completed");
-    yield* apply({
-      type: "provider-thread.updated",
-      payload: {
-        ...started.providerThreads.find((thread) => thread.id === providerThreadId)!,
-        providerSessionId: ProviderSessionId.make("session:gone"),
-      },
-    });
-    yield* send("follow", "queue_after_active");
-    yield* threads.forceStopThread({ threadId });
-    const stopped = yield* orchestrator.getThreadProjection(threadId);
-    assert.equal(stopped.runs[0]?.status, "interrupted");
-    assert.deepInclude(stopped.attempts[0], { status: "completed", completedAt: now });
-    assert.equal(interruptResult(stopped)?.message, "Force stopped by user");
-  }).pipe(Effect.provide(layerTest)),
+it.effect.each(["Stop", "Force stop"] as const)(
+  "%s ends a running run whose provider turn completed and whose session is gone",
+  (action) =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const { orchestrator, started, providerThreadId, now } = yield* runningRun("completed");
+      yield* apply({
+        type: "provider-thread.updated",
+        payload: {
+          ...started.providerThreads.find((thread) => thread.id === providerThreadId)!,
+          providerSessionId: ProviderSessionId.make("session:gone"),
+        },
+      });
+      yield* send("follow", "queue_after_active");
+      yield* action === "Stop"
+        ? orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop"),
+            threadId,
+          })
+        : threads.forceStopThread({ threadId });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(stopped.runs[0]?.status, "interrupted");
+      assert.deepInclude(stopped.attempts[0], { status: "completed", completedAt: now });
+      assert.equal(
+        interruptResult(stopped)?.message,
+        action === "Stop" ? "Stopped by user" : "Force stopped by user",
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([
