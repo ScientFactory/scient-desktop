@@ -697,6 +697,52 @@ it.effect.each([
   );
 });
 
+it.effect("records an answered snapshot timeout through the broker without the host detail", () => {
+  const { analytics, recorded } = captureToolEvent();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const clientId = "private-snapshot-client";
+      const connected = yield* Deferred.make<void>();
+      const events = yield* broker.connect({ clientId, environmentId });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        return broker.respond({
+          clientId,
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: false,
+          error: {
+            _tag: "PreviewAutomationTimeoutError",
+            message: "private-message",
+            detail: { timeoutMs: 1250, pendingStages: ["page state"], reason: "private-reason" },
+          },
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId });
+      expect(snapshot.isError).toBe(true);
+      expect(snapshot.structuredContent).toMatchObject({
+        error: { _tag: "PreviewAutomationTimeoutError" },
+      });
+      const event = yield* Deferred.await(recorded);
+      expect(event).toMatchObject({
+        tool: "preview_snapshot",
+        outcome: "error",
+        failureClass: "page_not_ready",
+        failureOwner: "unknown",
+        browserOperation: "snapshot",
+        browserRoute: "client",
+        browserTimeoutMs: 1250,
+        browserStage: "host_response",
+        pendingStage: "page_state",
+      });
+      expect(JSON.stringify(event)).not.toContain("private");
+      expect(JSON.stringify(event)).not.toContain(alternateTabId);
+    }),
+  ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(analytics))));
+});
+
 it.effect("answers with the page's text and why when the requested picture failed", () => {
   const { analytics, recorded } = captureToolEvent();
   return Effect.scoped(

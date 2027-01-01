@@ -1092,7 +1092,7 @@ const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
     operation: "snapshot",
     errorTag,
     failureCount: failures.length,
-  }).pipe(Effect.as(result));
+  }).pipe(Effect.andThen(noteToolFailure(firstFailure)), Effect.as(result)); // SCIENT-FORK: keep the typed failure for analytics.
 });
 
 const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
