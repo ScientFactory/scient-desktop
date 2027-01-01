@@ -82,6 +82,7 @@ import {
   antigravityPromptFailure,
   diagnoseAntigravityExit,
 } from "../../provider/acp/AntigravityPromptFailure.ts";
+import { antigravityPromptRejection } from "../../scient/providerLifecycle/AntigravityHarnessFailure.ts"; // SCIENT-FORK
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 // SCIENT-FORK:START Scient ACP application bridge
 import { scientAntigravityBridge } from "./ScientAcpApplicationBridge.ts";
@@ -722,7 +723,9 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
-    promptFailure: antigravityPromptFailure,
+    // SCIENT-FORK:START — keep Antigravity's own diagnosis ahead of prompt rejections.
+    promptFailure: (cause) => antigravityPromptFailure(cause) ?? antigravityPromptRejection(cause),
+    // SCIENT-FORK:END
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",

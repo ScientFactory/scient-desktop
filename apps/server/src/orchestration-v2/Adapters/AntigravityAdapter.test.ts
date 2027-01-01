@@ -1979,6 +1979,53 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  // SCIENT-FORK:START — exercise the private agy runtime and profile through turn settlement.
+  it.effect.each([
+    { code: -32602, expected: "Antigravity rejected the prompt as invalid." },
+    { code: -32603, expected: "Antigravity reported an internal error" },
+    { code: -31987, expected: "Antigravity returned an error for this prompt." },
+    { code: -32000, expected: "The provider needs you to sign in." },
+  ])("reports a rejected Antigravity prompt ($code) without its payload", ({ code, expected }) =>
+    Effect.gen(function* () {
+      const rejection = EffectAcpErrors.AcpRequestError.fromProtocolError(
+        { code, message: "private-fixture", data: { details: "private-data" } },
+        { method: "session/prompt" },
+      );
+      const agy = yield* openAgyHarness({ runtime: { onPrompt: () => Effect.fail(rejection) } });
+      const turn = yield* agy.thread.startTurn("run fixture");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.include(terminal.failure?.message ?? "", expected);
+      assert.notInclude(encodeJson(terminal.failure), "private-");
+      assert.notInclude(encodeJson(terminal.failure), String(code));
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { suffix: "", expected: "No error details were available" },
+    { suffix: "\x12\x40private-fragment", expected: "could not read the error details" },
+  ])("reports a terminal Antigravity error $expected", ({ suffix, expected }) =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile();
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: {
+          onPrompt: () =>
+            profile
+              .appendStep(17, 3, "Agent execution terminated due to error." + suffix)
+              .pipe(Effect.as(END_TURN)),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("run fixture");
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.code, "harness_error");
+      assert.include(terminal.failure?.message ?? "", expected);
+      assert.notInclude(encodeJson(terminal.failure), "private-fragment");
+    }).pipe(Effect.provide(layerSession)),
+  );
+  // SCIENT-FORK:END
+
   it.effect("keeps the run open while a command the agent waits for still runs", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-deferred-usage-");

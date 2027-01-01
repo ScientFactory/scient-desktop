@@ -476,8 +476,10 @@ describe("watchAntigravityPromptOutcome", () => {
         ]),
         reusable({
           class: "provider_error",
-          message: "Antigravity stopped this turn because of an error.",
-          // SCIENT-FORK: a non-transport harness failure stays non-retryable.
+          // SCIENT-FORK:START — explain when no error detail was available.
+          message:
+            "Antigravity stopped this turn. No error details were available. Check for partial results before retrying.",
+          // SCIENT-FORK:END
           code: "harness_error",
           retryable: null,
         }),
