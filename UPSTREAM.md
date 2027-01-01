@@ -509,7 +509,7 @@ satisfies the server's `engines.node` (`BootServiceNodeUnavailableError` otherwi
 protect` writes only `90-scient-protect.conf` drop-ins and leaves T3's `90-t3code-protect.conf`
 alone. Alignments keep these identities and never touch `t3code` units, T3's drop-ins or `~/.t3`.
 Tests: the SCIENT-FORK cases in `cloud/bootService.test.ts` and `cloud/serviceProtection.test.ts`,
-`serviceLauncher.scient.test.ts` and `bin.test.ts`.
+`serviceLauncher.scient.test.ts` and `bin.scient.test.ts`.
 
 The D4 bootstrap integration base was
 `a2ca89aa10f13a2222e08afd98c66285121d5ba2`, selected from freshly fetched
