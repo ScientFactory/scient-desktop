@@ -543,3 +543,21 @@ it("joins literal paragraph edges without changing a distant formula or citation
   expect(f.view.history(false)).toBe(true);
   expect(f.doc.source()).toBe(original);
 });
+
+it("splits literal prose next to an opaque command and reopens at the same text", async () => {
+  using f = mounted("One \\unknowncmd{a} with ordinary text here.");
+  const before = f.doc.source();
+  const field = Array.from(activeParagraph(f.host).querySelectorAll("[data-ink-field]")).find(
+    (node) => node.textContent.includes("ordinary"),
+  )!;
+  document.getSelection()!.collapse(field.firstChild, field.textContent.indexOf("ordinary"));
+  await userEvent.keyboard("{Enter}Q");
+  const expected = before.replace("ordinary", "\n\nQordinary");
+  expect(f.doc.source()).toBe(expected);
+  const reopened = createScientexSession(expected);
+  expect(reopened.paper.length).toBe(2);
+  expect(reopened.paper.block(1).fields[0]?.text).toBe("Qordinary text here.");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(before);
+});

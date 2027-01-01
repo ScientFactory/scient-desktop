@@ -1355,8 +1355,24 @@ export function createClipboard(
         after: { point: from, items: [empty] },
       });
     }
+    // A source-backed prose run may share a raw block with an unknown
+    // command. Enter in its interior needs a paragraph splice. A literal
+    // newline would print as a space and leave the projection out of sync.
+    const rawBreak =
+      (text === "\n" || text === "\n\n") &&
+      left.block.node.type === "latexRawBlock" &&
+      left.view.richParagraph &&
+      !left.view.generatedInvocation &&
+      from.block === to.block &&
+      from.field === to.field &&
+      from.caret === to.caret &&
+      from.caret > 0 &&
+      from.caret < left.view.fields[from.field]!.text.length &&
+      !left.view.fields[from.field]!.math &&
+      unit === undefined;
     if (
       unit === undefined &&
+      !rawBreak &&
       (left.view.table || left.view.slide || left.block.node.type === "latexRawBlock")
     ) {
       const result = literalEdit(left, from, to, text);
@@ -1369,7 +1385,7 @@ export function createClipboard(
       from.block === to.block &&
       lines.length > 1 &&
       !unit &&
-      left.block.node.type === "paragraph" &&
+      (left.block.node.type === "paragraph" || rawBreak) &&
       !left.view.fields[from.field]?.math &&
       !left.view.fields[to.field]?.math &&
       (from.field === to.field || !left.hasProtectedChip)
