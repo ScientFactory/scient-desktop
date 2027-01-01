@@ -51,7 +51,10 @@ import { codexComputerUsePathArgs } from "../../scient/providerLifecycle/CodexCo
 // SCIENT-FORK: native delivery uses the same complete input composition as preflight.
 import { formatScientCurrentInput } from "../ScientCurrentInput.ts";
 // SCIENT-FORK:END Scient complete native input composition
-import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  makeProviderTextDeltaCoalescer,
+  type ProviderTextDeltaCoalescer,
+} from "./ProviderTextDeltaCoalescer.ts";
 import {
   canSuggestPrompt,
   offerablePromptSuggestion,
@@ -1747,6 +1750,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   // SCIENT-FORK:START
+  /** Tool results separate attempts that may have different evidence. */
+  draftGroups?: Map<string, number>;
   readonly citationSources: Map<string, RuntimeCitationSource>;
   // SCIENT-FORK:END
   closedCommandItemIds?: ReadonlySet<string>;
@@ -1754,7 +1759,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
-  /** The latest non-async reply to show text or complete; earlier unfinished ones are dropped. */
+  /** The latest non-async reply to show text or complete. */
   latestAgentMessageId?: string;
   latestProviderFailure?: {
     readonly needsQuotaCheck?: boolean;
@@ -1798,6 +1803,48 @@ interface ActiveCodexTurnContext extends CodexSteerState {
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
   >;
 }
+
+// SCIENT-FORK:START — keep a single interrupted answer after a failed stream retry.
+function failedCodexReply(
+  context: ActiveCodexTurnContext,
+  reported: ReadonlySet<string> | undefined,
+  deltas: Pick<ProviderTextDeltaCoalescer, "withSnapshot">,
+) {
+  const { latestAgentMessageId: latest, finalAnswerItemIds, messagePhases } = context;
+  if (latest === undefined || context.completedFinalAnswerTexts.size > 0)
+    return Effect.succeed(latest);
+  const phase = messagePhases.get(latest);
+  if (phase !== "commentary" && phase !== "final_answer") return Effect.succeed(latest);
+
+  // Silent retries can leave several drafts open. Commentary is a separate status
+  // message, never a replacement answer. Never splice drafts that might disagree.
+  return deltas.withSnapshot(context.nativeTurnId, ({ items }) => {
+    let best = latest;
+    let bestGroup = -1;
+    let longest = 0;
+    for (const { itemId, text } of items) {
+      if (
+        !finalAnswerItemIds.has(itemId) ||
+        context.asyncMessageIds.has(itemId) ||
+        messagePhases.get(itemId) !== "final_answer"
+      )
+        continue;
+      if (reported?.has(itemId)) return Effect.succeed(itemId);
+      const length = text.trim().length;
+      if (length === 0) continue;
+      // A tool result only supersedes older text when another answer follows it.
+      const group = context.draftGroups?.get(itemId) ?? Infinity;
+      // The buffer iterates in first-delta order. Prefer the latest attempt on ties.
+      if (group > bestGroup || (group === bestGroup && length >= longest)) {
+        best = itemId;
+        bestGroup = group;
+        longest = length;
+      }
+    }
+    return Effect.succeed(best);
+  });
+}
+// SCIENT-FORK:END
 
 function isDuplicateFinalAnswer(context: ActiveCodexTurnContext, itemId: string, text: string) {
   const completed = context.completedFinalAnswerTexts;
@@ -5996,6 +6043,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return id === context.latestAgentMessageId ? "interrupt" : "discard";
             });
             delete context.latestAgentMessageId;
+            // SCIENT-FORK: The next prompt starts a new set of answer attempts.
+            delete context.draftGroups;
             context.finalAnswerItemIds.clear();
             context.completedFinalAnswerTexts.clear();
           }
@@ -7831,6 +7880,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
+            // SCIENT-FORK:START — a tool result gives the next answer new evidence.
+            // Include collaboration tools whose completions return before context resolution.
+            if (
+              payload.item.type !== "agentMessage" &&
+              payload.item.type !== "reasoning" &&
+              payload.item.type !== "plan" &&
+              payload.item.type !== "userMessage" &&
+              payload.item.type !== "contextCompaction"
+            ) {
+              const active = (yield* Ref.get(activeTurns)).get(payload.turnId);
+              if (active && active.finalAnswerItemIds.size > 0) {
+                // Close the current group once. Later completions must not move older
+                // drafts into the same group as a correction written in between.
+                const groups = (active.draftGroups ??= new Map<string, number>());
+                const group = groups.size;
+                for (const id of active.finalAnswerItemIds) {
+                  if (!groups.has(id)) groups.set(id, group);
+                }
+              }
+            }
+            // SCIENT-FORK:END
             if (payload.item.type === "contextCompaction")
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
@@ -9406,10 +9476,25 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   return updated;
                 });
               }
-              // Replies still buffered at turn end never completed; one a later reply superseded
-              // (as after a silent stream retry) is dropped, while the latest and async ones stay.
-              const latestReply = input.context.latestAgentMessageId;
+              // SCIENT-FORK:START — only terminal failure can fall back to a longer draft.
+              const latestReply =
+                input.status === "failed" && !input.continueRun
+                  ? yield* failedCodexReply(
+                      input.context,
+                      input.reportedAgentItemIds,
+                      agentMessageDeltas,
+                    )
+                  : input.context.latestAgentMessageId;
+              const latestMessage = input.context.latestAgentMessageId;
+              const commentary =
+                latestMessage !== undefined &&
+                input.context.messagePhases.get(latestMessage) === "commentary"
+                  ? latestMessage
+                  : undefined;
+              // SCIENT-FORK:END
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId, (id) =>
+                // SCIENT-FORK: The latest commentary still closes as a separate item.
+                id !== commentary &&
                 !input.reportedAgentItemIds?.has(id) &&
                 latestReply !== undefined &&
                 id !== latestReply &&

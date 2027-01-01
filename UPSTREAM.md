@@ -394,6 +394,16 @@ The Scient-owned `useScientDownloadProgress` hook smooths only the displayed
 percentage and ring, bounded by confirmed progress. It must not drive updater
 actions, completion, or shared state; reduced motion uses direct readings.
 
+On a failed Codex turn, Scient keeps one interrupted answer even when the retry
+only produced commentary. Upstream discards abandoned drafts on reconnect to
+avoid duplicate answers. Preserve that behavior on success, Stop and continuation.
+On terminal failure, `CodexAdapter.failedCodexReply` groups explicit final drafts
+by intervening tool results. It keeps the longest trimmed draft in the latest
+group with answer text and prefers the later attempt on ties. Any tool completion,
+even a background command, can separate a correction from an older draft. A tool
+completion alone cannot erase an answer. Provider-reported items remain authoritative.
+Replay cases in `CodexAdapter.scient.test.ts` exercise the exception.
+
 Scient owns held-queue release in `orchestration-v2/scient-fork/QueuedRunSend.ts`. Upstream
 releases a held queue for any client send that starts or queues a run, except after worktree setup
 failed without a worktree. Scient releases it only for an ordinary direct send that starts its own
