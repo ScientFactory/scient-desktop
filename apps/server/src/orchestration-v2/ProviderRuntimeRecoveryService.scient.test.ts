@@ -266,9 +266,13 @@ it.effect("a restart retires every effect the lost process owned, and only those
       yield* outbox.listByCommandId(commandId),
       (effect) => effect.status,
     );
-    assert.sameMembers(
-      (byStatus.cancelled ?? []).map((effect) => effect.request.type),
-      lost.map((request) => request.type),
+    // Retired with the thread's recovery. The later sweep of every thread records another reason.
+    assert.sameDeepMembers(
+      (byStatus.cancelled ?? []).map((effect) => [effect.request.type, effect.lastError]),
+      lost.map((request) => [
+        request.type,
+        "Cancelled because the server restarted before the provider work completed.",
+      ]),
     );
     assert.sameMembers(
       (byStatus.pending ?? []).map((effect) => effect.request.type),
