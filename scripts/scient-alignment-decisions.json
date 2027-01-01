@@ -66,5 +66,9 @@
   "b6e1b2147d8fc495e64a": {
     "kind": "equivalent",
     "reason": "PreviewWidthHandle uses useResizeDrag. It rejects nonprimary buttons, checks isPressMove and releases pointer capture, retaining RTL direction."
+  },
+  "6a037c09da0ccf569a2b": {
+    "kind": "intentional",
+    "reason": "MermaidViewer uses Scient's diagram card for rendering, resource checks, recovery and exports. The outer surface handles Select All and retains Space and Shift+Space for paging. See MermaidViewer.scient.browser.test.tsx."
   }
 }
