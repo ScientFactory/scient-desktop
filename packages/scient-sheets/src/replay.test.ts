@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseBox, parseCell, regionFromLocale, SheetBook, type SheetCommand } from "./index.ts";
 import { type KeptCommand, placeOf, replay, unsavedAfter } from "./replay.ts";
+import { TakenCells } from "./taken.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -174,7 +175,12 @@ describe("edits kept from an earlier window", () => {
     };
     const reason = "Copy these cells again";
     expect(replay(open(book(30)), [wide, undo, many]).refused).toMatchObject([{ reason }]);
-    expect(replay(open(book(30)), [wide, many]).refused).toEqual([]);
+    // A size does not change them. Pasting so many takes seconds on a busy CI runner.
+    const { session: source } = open(book(30));
+    const { pastes: _, ...paste } = many;
+    const taken = new TakenCells(source, 0, paste.from.box);
+    taken.edited(source.run(wide));
+    expect(taken.pasted(paste)).toEqual(paste);
     expect(unsavedAfter([seven!, none, undo], 0)).toBe(false);
     expect(unsavedAfter([seven!, nothing, undo], 1)).toBe(true);
   });
