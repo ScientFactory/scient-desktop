@@ -477,53 +477,50 @@ NodeTest.test(
   },
 );
 
-NodeTest.test(
-  "real Git diff detects deleted or renamed runtime inputs for PRs, pushes and merge groups",
-  () => {
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "windows-ci-git-"));
-    const git = (...args) =>
-      NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-    try {
-      git("init", "--quiet");
-      git("config", "user.name", "Qualification fixture");
-      git("config", "user.email", "fixture@example.invalid");
-      NodeFS.mkdirSync(NodePath.join(root, "apps/server/src"), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(root, "apps/server/src/runtime.ts"), "runtime fixture");
-      git("add", ".");
-      git("commit", "--quiet", "-m", "fixture base");
-      const base = git("rev-parse", "HEAD");
-      NodeFS.mkdirSync(NodePath.join(root, "docs"));
-      git("mv", "apps/server/src/runtime.ts", "docs/removed-runtime.md");
-      git("commit", "--quiet", "-m", "move runtime input");
-      const head = git("rev-parse", "HEAD");
-      for (const [index, payload] of [
-        { pull_request: { base: { sha: base } } },
-        { before: base },
-      ].entries()) {
-        const event = NodePath.join(root, `event-${index}.json`);
-        const output = NodePath.join(root, `output-${index}`);
-        NodeFS.writeFileSync(event, JSON.stringify(payload));
-        const result = NodeChildProcess.spawnSync(process.execPath, [script, "detect"], {
-          cwd: root,
-          env: {
-            ...process.env,
-            GITHUB_EVENT_PATH: event,
-            GITHUB_OUTPUT: output,
-            GITHUB_SHA: head,
-          },
-          encoding: "utf8",
-        });
-        NodeAssert.equal(result.status, 0, result.stderr);
-        NodeAssert.equal(
-          NodeFS.readFileSync(output, "utf8"),
-          `changed=true\nremote_server_changed=true\nlinux_changed=false\ntier=${payload.before ? "full" : "pr"}\n`,
-        );
-      }
-    } finally {
-      NodeFS.rmSync(root, { recursive: true, force: true });
+NodeTest.test("real Git diff detects deleted or renamed runtime inputs", () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "windows-ci-git-"));
+  const git = (...args) =>
+    NodeChildProcess.execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    git("init", "--quiet");
+    git("config", "user.name", "Qualification fixture");
+    git("config", "user.email", "fixture@example.invalid");
+    NodeFS.mkdirSync(NodePath.join(root, "apps/server/src"), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(root, "apps/server/src/runtime.ts"), "runtime fixture");
+    git("add", ".");
+    git("commit", "--quiet", "-m", "fixture base");
+    const base = git("rev-parse", "HEAD");
+    NodeFS.mkdirSync(NodePath.join(root, "docs"));
+    git("mv", "apps/server/src/runtime.ts", "docs/removed-runtime.md");
+    git("commit", "--quiet", "-m", "move runtime input");
+    const head = git("rev-parse", "HEAD");
+    for (const [index, payload] of [
+      { pull_request: { base: { sha: base } } },
+      { before: base },
+    ].entries()) {
+      const event = NodePath.join(root, `event-${index}.json`);
+      const output = NodePath.join(root, `output-${index}`);
+      NodeFS.writeFileSync(event, JSON.stringify(payload));
+      const result = NodeChildProcess.spawnSync(process.execPath, [script, "detect"], {
+        cwd: root,
+        env: {
+          ...process.env,
+          GITHUB_EVENT_PATH: event,
+          GITHUB_OUTPUT: output,
+          GITHUB_SHA: head,
+        },
+        encoding: "utf8",
+      });
+      NodeAssert.equal(result.status, 0, result.stderr);
+      NodeAssert.equal(
+        NodeFS.readFileSync(output, "utf8"),
+        `changed=true\nremote_server_changed=true\nlinux_changed=false\ntier=${payload.before ? "full" : "pr"}\n`,
+      );
     }
-  },
-);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 NodeTest.test("remote qualification failure blocks otherwise green Windows packaging", () => {
   for (const remote of ["failure", "cancelled", "skipped", ""]) {

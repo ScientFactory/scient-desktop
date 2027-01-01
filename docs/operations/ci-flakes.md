@@ -57,7 +57,7 @@ commit whose run failed; an earlier commit that passed, and a Beta already accep
 one, stay eligible. The issue "CI on main needs attention" names the run, its failed jobs
 and every pull request landed since the last green commit. They are candidates, not proven
 causes. The issue updates itself, and closes when the newest main commit and the newest
-finished nightly run have passed.
+finished full run, nightly or manual, have passed.
 
 - **A listed flake.** If every failure matches a row below, rerun the failed jobs of that run.
   Nothing else clears that commit, not even another green run of it.
@@ -67,8 +67,8 @@ finished nightly run have passed.
   pull request and fix it without hurry. Say in the issue who is on it.
 - **A fix or revert** is a normal pull request. Its own run fails too if it does not
   repair main.
-- **The newest commit has no result.** Rerun the cancelled run. If there is no run at all,
-  start CI with `gh workflow run ci.yml --ref main`.
+- **The newest commit has no result.** Rerun a cancelled run. If only CI has no run, start it
+  with `gh workflow run ci.yml --ref main`. Otherwise land another commit.
 
 Outside an admin merge, only a quarantine row waives a failure.
 

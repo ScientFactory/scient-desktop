@@ -35,14 +35,23 @@ async function mainCommits({ github, repo }) {
   return commits;
 }
 
-/** The newest nightly run that finished, unless it passed. One that is being rerun has not passed. */
-async function unresolvedNightly({ github, repo }) {
-  const input = { workflow_id: "ci.yml", branch: "main", event: "schedule", per_page: 5 };
-  const { data } = await github.rest.actions.listWorkflowRuns({ ...repo, ...input });
-  const nightly = data.workflow_runs.find(
-    (run) => run.status === "completed" || run.run_attempt > 1,
-  );
-  return nightly?.conclusion === "success" ? undefined : nightly;
+/**
+ * The newest finished full run, nightly or manual, unless it passed. Only those cover the Intel Mac
+ * and the WSL installer, so a green push says nothing about them. One being rerun has not passed.
+ */
+async function unresolvedFullRun({ github, repo }) {
+  const runs = [];
+  for (const event of ["schedule", "workflow_dispatch"]) {
+    const input = { workflow_id: "ci.yml", branch: "main", event, per_page: 5 };
+    const { data } = await github.rest.actions.listWorkflowRuns({ ...repo, ...input });
+    if (data.workflow_runs.length < Math.min(data.total_count, input.per_page))
+      throw new Error(`GitHub listed ${data.workflow_runs.length} of its newest ${event} runs`);
+    runs.push(...data.workflow_runs);
+  }
+  const [newest] = runs
+    .filter((run) => run.status === "completed" || run.run_attempt > 1)
+    .toSorted((a, b) => b.id - a.id);
+  return newest?.conclusion === "success" ? undefined : newest;
 }
 
 const KIND = { push: "", schedule: " (nightly)", workflow_dispatch: " (manual)" };
@@ -88,7 +97,7 @@ async function report({ github, context, core, now = Date.now() }) {
   const { repo } = context;
   const commits = await mainCommits({ github, repo });
   const [head] = commits;
-  const nightly = await unresolvedNightly({ github, repo });
+  const fullRun = await unresolvedFullRun({ github, repo });
   const issues = await github.paginate(github.rest.issues.listForRepo, {
     ...repo,
     state: "open",
@@ -99,7 +108,7 @@ async function report({ github, context, core, now = Date.now() }) {
     (issue) => issue.user?.login === AUTHOR && issue.body?.startsWith(MARKER),
   );
   const issue = { ...repo, issue_number: open?.number };
-  if (head.verdict === "green" && !nightly) {
+  if (head.verdict === "green" && !fullRun) {
     if (open)
       await github.rest.issues.update({ ...issue, state: "closed", state_reason: "completed" });
     return core.info(`Main passes at ${head.sha}.`);
@@ -107,7 +116,7 @@ async function report({ github, context, core, now = Date.now() }) {
   const red = commits.find(({ verdict }) => verdict === "red");
   const untested =
     head.verdict === "none" && now - Date.parse(head.commit.committer.date) > RUNS_APPEAR_MS;
-  if (!red && !untested && !nightly) return core.info(`Nothing has decided ${head.sha} yet.`);
+  if (!red && !untested && !fullRun) return core.info(`Nothing has decided ${head.sha} yet.`);
   const lines = [MARKER];
   if (red) {
     const jobs = new Map();
@@ -134,17 +143,17 @@ async function report({ github, context, core, now = Date.now() }) {
       "",
       ...head.missing.map((reason) => `- ${reason}`),
       "",
-      "Rerun the cancelled run. If there is no run at all, start CI with `gh workflow run ci.yml --ref main`, or land another commit.",
+      "Rerun a cancelled run. If only CI has no run, start it with `gh workflow run ci.yml --ref main`. Otherwise land another commit.",
       "",
     );
-  if (nightly && !red?.failed.some((run) => run.id === nightly.id))
+  if (fullRun && !red?.failed.some((run) => run.id === fullRun.id))
     lines.push(
-      `[The newest nightly CI run](${nightly.html_url}), on ${nightly.head_sha}, has not passed. It also covers the Intel Mac and the WSL installer, which pushes leave out. Rerun its failed jobs, or fix the cause before the next night. Newer commits that passed can still be released.`,
+      `[The newest full CI run](${fullRun.html_url})${KIND[fullRun.event]}, on ${fullRun.head_sha}, has not passed. It also covers the Intel Mac and the WSL installer, which pushes leave out. Rerun its failed jobs, or fix the cause before the next night. Newer commits that passed can still be released.`,
       "",
     );
   lines.push(
     "No release can start from a commit that has not passed.",
-    "This issue updates itself, and closes when the newest main commit and the newest nightly run have passed.",
+    "This issue updates itself, and closes when the newest main commit and the newest full run have passed.",
   );
   const body = lines.join("\n");
   if (!open) await github.rest.issues.create({ ...repo, title: TITLE, body });

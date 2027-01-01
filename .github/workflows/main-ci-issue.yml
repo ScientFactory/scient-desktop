@@ -1,6 +1,6 @@
 name: Main CI issue
 
-# Keeps one open issue while main's newest commits or nightly run fail or are untested.
+# Keeps one open issue while main's newest commits or full run fail or are untested.
 on:
   workflow_run:
     # The required workflows, as main-ci.cjs lists them.

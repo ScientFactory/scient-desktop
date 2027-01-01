@@ -288,6 +288,7 @@ function main(commits) {
   const sha = (index) => index.toString(16).padStart(40, "0");
   const runs = [];
   const issues = [];
+  const hidden = new Set();
   const add = (index, fields, workflow = CI) => {
     runs.push(run(runs.length + 1, workflow, { head_sha: sha(index), ...fields }));
     return runs.at(-1);
@@ -310,7 +311,9 @@ function main(commits) {
               (!head_sha || entry.head_sha === head_sha) && (!event || entry.event === event),
           );
           // GitHub lists the newest first.
-          return { data: await pages(listed.toReversed())(workflow, page) };
+          const data = await pages(listed.toReversed())(workflow, page);
+          const workflow_runs = data.workflow_runs.filter((entry) => !hidden.has(entry));
+          return { data: { ...data, workflow_runs } };
         },
         listJobsForWorkflowRun: "jobs",
       },
@@ -360,6 +363,7 @@ function main(commits) {
     runs,
     issues,
     add,
+    hide: (entry) => hidden.add(entry),
     land,
     // `minutes` after the newest commit landed.
     report: (minutes = 60) =>
@@ -408,7 +412,7 @@ test("the issue stays open until the newest commit itself passes", async () => {
   assert.deepEqual(f.states(), ["closed"]);
 });
 
-test("the newest finished nightly keeps the issue open until it, or the next one, passes", async () => {
+test("the newest finished full run keeps the issue open until it, or the next one, passes", async () => {
   const f = main([{}]);
   const failed = f.add(0, { ...nightly, ...running });
   f.land({});
@@ -418,7 +422,7 @@ test("the newest finished nightly keeps the issue open until it, or the next one
   Object.assign(failed, { status: "completed" }, red);
   await f.report();
   assert.deepEqual(f.states(), ["open"]);
-  assert.match(f.issues[0].body, /newest nightly CI run\]\(\S+\), on 0+0, has not passed/);
+  assert.match(f.issues[0].body, /newest full CI run\]\(\S+\) \(nightly\), on 0+0, has not passed/);
   assert.doesNotMatch(f.issues[0].body, /has no result|failed:/);
   // Neither a newer push, nor the next nightly while it runs, nor its own rerun before it ends.
   f.land({});
@@ -438,6 +442,27 @@ test("the newest finished nightly keeps the issue open until it, or the next one
   Object.assign(cleared, rerun, { conclusion: "success" });
   await again.report();
   assert.deepEqual(again.states(), ["closed"]);
+
+  // A manual run counts as a nightly does, whichever came last.
+  const byHand = main([{}]);
+  byHand.add(0, nightly);
+  byHand.add(0, { ...manual, ...red });
+  byHand.land({});
+  await byHand.report();
+  assert.match(byHand.issues[0].body, /newest full CI run\]\(\S+\) \(manual\), on 0+0/);
+  byHand.add(1, nightly);
+  await byHand.report();
+  assert.deepEqual(byHand.states(), ["closed"]);
+});
+
+test("a full run GitHub counts but does not list closes nothing", async () => {
+  const f = main([{}]);
+  const failed = f.add(0, { ...nightly, ...red });
+  f.land({});
+  await f.report();
+  f.hide(failed);
+  await assert.rejects(f.report(), /listed 0 of its newest schedule runs/);
+  assert.deepEqual(f.states(), ["open"]);
 });
 
 test("it names each failed workflow, and says when the push's CI passed", async () => {
@@ -446,7 +471,7 @@ test("it names each failed workflow, and says when the push's CI passed", async 
   await f.report();
   assert.match(f.issues[0].body, /^- \[CI \(nightly\)\]/m);
   assert.match(f.issues[0].body, /CI passed for the push of this same commit/);
-  assert.doesNotMatch(f.issues[0].body, /newest nightly CI run/, "it is named once");
+  assert.doesNotMatch(f.issues[0].body, /newest full CI run/, "it is named once");
 
   const links = main([{}, {}]);
   links.runs.findLast((entry) => entry.path === DOCUMENTATION).conclusion = "failure";

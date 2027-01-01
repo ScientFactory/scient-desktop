@@ -235,10 +235,10 @@ The nightly run starts hours before the scheduled stable candidate, because a co
 [`main-ci-issue.yml`](../../.github/workflows/main-ci-issue.yml) keeps one issue open, **CI on main needs
 attention**, while main's newest tested commit failed or its newest commit has no result. It names the failed
 runs of all three workflows, their failed jobs and what landed since the last commit that passed, as
-candidates. It also stays open while the newest finished nightly run has not passed, whatever landed since:
-only the nightly covers the Intel Mac and the WSL installer. A rerun or the next nightly clears that, and
-newer commits that passed can be released meanwhile. It assigns nobody, and closes when the newest commit
-and that nightly have passed. It runs after each of those workflows and every hour, so it also notices a
+candidates. It also stays open while the newest finished full run, nightly or manual, has not passed, whatever
+landed since: only those cover the Intel Mac and the WSL installer. A rerun or the next full run clears that,
+and newer commits that passed can be released meanwhile. It assigns nobody, and closes when the newest commit
+and that full run have passed. It runs after each of those workflows and every hour, so it also notices a
 push whose runs never started. The
 [flake register](../operations/ci-flakes.md#when-main-is-red) says what to do.
 
