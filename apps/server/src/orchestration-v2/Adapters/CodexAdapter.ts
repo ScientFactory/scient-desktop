@@ -1750,8 +1750,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
   turnRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
   // SCIENT-FORK:START
-  /** Earlier drafts cannot supersede a correction written after a tool result. */
-  draftsBeforeTool?: ReadonlySet<string>;
+  /** Tool results separate attempts that may have different evidence. */
+  draftGroups?: Map<string, number>;
   readonly citationSources: Map<string, RuntimeCitationSource>;
   // SCIENT-FORK:END
   closedCommandItemIds?: ReadonlySet<string>;
@@ -1820,6 +1820,7 @@ function failedCodexReply(
   // message, never a replacement answer. Never splice drafts that might disagree.
   return deltas.withSnapshot(context.nativeTurnId, ({ items }) => {
     let best = latest;
+    let bestGroup = -1;
     let longest = 0;
     for (const { itemId, text } of items) {
       if (
@@ -1828,12 +1829,15 @@ function failedCodexReply(
         messagePhases.get(itemId) !== "final_answer"
       )
         continue;
-      if (context.draftsBeforeTool?.has(itemId)) continue;
       if (reported?.has(itemId)) return Effect.succeed(itemId);
       const length = text.trim().length;
+      if (length === 0) continue;
+      // A tool result only supersedes older text when another answer follows it.
+      const group = context.draftGroups?.get(itemId) ?? Infinity;
       // The buffer iterates in first-delta order. Prefer the latest attempt on ties.
-      if (length > 0 && length >= longest) {
+      if (group > bestGroup || (group === bestGroup && length >= longest)) {
         best = itemId;
+        bestGroup = group;
         longest = length;
       }
     }
@@ -6040,7 +6044,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             delete context.latestAgentMessageId;
             // SCIENT-FORK: The next prompt starts a new set of answer attempts.
-            delete context.draftsBeforeTool;
+            delete context.draftGroups;
             context.finalAnswerItemIds.clear();
             context.completedFinalAnswerTexts.clear();
           }
@@ -7887,7 +7891,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ) {
               const active = (yield* Ref.get(activeTurns)).get(payload.turnId);
               if (active && active.finalAnswerItemIds.size > 0) {
-                active.draftsBeforeTool = new Set(active.finalAnswerItemIds);
+                // Close the current group once. Later completions must not move older
+                // drafts into the same group as a correction written in between.
+                const groups = (active.draftGroups ??= new Map<string, number>());
+                const group = groups.size;
+                for (const id of active.finalAnswerItemIds) {
+                  if (!groups.has(id)) groups.set(id, group);
+                }
               }
             }
             // SCIENT-FORK:END
