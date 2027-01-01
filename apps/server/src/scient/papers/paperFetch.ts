@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
-import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { openAthensProxiedSite, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import type { AccountsService } from "../accounts/AccountsService.ts";
 import { isUniversityPage } from "../accounts/signInTabs.ts";
 import { guardedSignIn, type SignInCaller } from "../accounts/agent/guardedSignIn.ts";
@@ -32,6 +32,9 @@ const NAVIGATED_DOWNLOAD_WAIT_MS = 15_000;
 /** A bot check that passes by itself takes seconds; one still up after this wants a person. */
 const BOT_CHECK_WAIT_MS = 20_000;
 const SETTLE_MS = 2_000;
+
+/** The connection ended before the page did, which says nothing about the paper. */
+const UNREACHED = "The page could not be opened. Try again later.";
 
 const decodePage = Schema.decodeUnknownOption(PaperPage);
 /** The page checks that stop a paper, as browser analytics names them per site. */
@@ -285,7 +288,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
   });
   const tab = opened.tabId;
   if (!tab) return yield* new AccountsError({ reason: "unavailable", message: "No browser tab." });
-  const known = new Set((opened.downloads ?? []).map((item) => item.path));
+  const known = new Set<string>();
   tabNotes.note({ type: "opened-for", tabId: tab, feature: "papers" });
 
   const stopped = (
@@ -381,6 +384,12 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
     });
   };
   const run = Effect.gen(function* () {
+    // The tab is new, so a file it already has is what this address sent instead of a page.
+    if (opened.download?.state === "downloading" || opened.downloads?.length) {
+      const bytes = yield* arrived(DOWNLOAD_WAIT_MS);
+      if (bytes) return { status: "saved" as const, bytes };
+      if (preview) return stopped("no-access", "preview", "The publisher provided only a preview.");
+    }
     const tried = new Set<string>();
     let signedIn = false;
     for (let step = 0; step < MAX_STEPS; step += 1) {
@@ -406,6 +415,8 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
         return stopped(outcome, reason, message);
       };
       switch (state.state) {
+        case "unreachable":
+          return stop("no-access", "unavailable", UNREACHED);
         case "pdf": {
           const bytes = yield* copyInPage(page.url).pipe(Effect.orElseSucceed(() => undefined));
           if (bytes) return { status: "saved" as const, bytes };
@@ -450,7 +461,9 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
           if (signedIn) return stop("needs-sign-in", "sign-in", asks);
           const details = request.university && universityDetails(request.university.details);
           const expected =
-            details && isUniversityPage(details, page.url)
+            details &&
+            isUniversityPage(details, page.url) &&
+            !openAthensProxiedSite(new URL(page.url))
               ? request.university?.accountId
               : undefined;
           // Only another prompt at the university itself can hold the university.
@@ -471,6 +484,7 @@ export const fetchFromPage = Effect.fn("Papers.fetchFromPage")(function* (reques
               ...stop("needs-sign-in", "sign-in", asks),
               ...(expected ? { universityPrompt: expected } : {}),
             };
+          if (result.unreached) return stop("no-access", "unavailable", UNREACHED);
           // A sign-in waiting at a second factor keeps this tab, for the person to finish there.
           if (result.pending) kept = true;
           if (result.outcome !== "signed-in")

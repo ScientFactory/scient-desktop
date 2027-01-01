@@ -883,6 +883,8 @@ const runItem = Effect.fn("Papers.queue.item")(function* (queue: Queue, item: Pa
     yield* Effect.sleep(BROWSER_RETRY_GAP);
     return;
   }
+  // This attempt ends here, so a later Retry waits for the browser afresh.
+  queue.browserFailures.delete(item.itemId);
   // Another request may have asked meanwhile to file this paper.
   const { itemId, doi, url, source, library, libraryId } = queue.items.get(item.itemId) ?? item;
   const filer = queue.filers.get(itemId) ?? requester;

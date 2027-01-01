@@ -791,6 +791,8 @@ routes. **Add university** connects another one.
 agents queue any number. One queue runs every paper, one at a time per publisher, and pauses a
 publisher that refuses several in a row. If the article page has no usable link, Scient can try
 the PDF address the publisher registered with Crossref. A missing link affects only that article.
+If the connection to your university drops, Scient tries the paper again for a few minutes before
+it says the page couldn't be opened.
 If the university asks you to choose a login while you're signed in, Scient checks the session
 before asking you to sign in again. A sign-in or a publisher's check asks you once, then every
 paper waiting on it continues, even after a restart; so does connecting your university after an

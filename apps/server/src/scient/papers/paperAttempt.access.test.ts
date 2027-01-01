@@ -101,6 +101,19 @@ vi.mock("./paperFetch.ts", async (importOriginal) => {
       );
     opened.push({ url, profileId });
     onOpen.current?.(url);
+    // The university's address is lost on the way; the publisher's own page still answers.
+    if (url.includes("university-down") && url.includes("openathens.net/redirector/huji"))
+      return Effect.fail(
+        new AccountsError({ reason: "unavailable", message: "Page unavailable." }),
+      );
+    if (url.includes("university-down-refused"))
+      return succeed({
+        status: "blocked",
+        reason: "refused",
+        message: "Refused",
+        openUrl: url,
+        profileId,
+      });
     if (url.includes("verified-session") && profileId === "work")
       return succeed({ status: "saved", bytes: new Uint8Array([1]) });
     if (url.includes("registered-check.pdf"))
@@ -995,4 +1008,40 @@ it.effect(
         route: "publisher",
       });
     }),
+);
+
+it.effect("a paper whose university couldn't be reached waits for the connection", () =>
+  Effect.gen(function* () {
+    clearHolds();
+    // regression: the publisher's paywall made one reset on the only way in final.
+    const error = yield* fetchAs("10.1/university-down", () => false).pipe(Effect.flip);
+    expect(error).toMatchObject({ reason: "unavailable" });
+    // Another connected university answered about the article: that answer stands.
+    const answered = {
+      ...university,
+      accountId: AccountId.make("acc_answered"),
+      name: "Answered University",
+      details: {
+        kind: "website",
+        sites: ["paywalled.edu"],
+        profileId: "work",
+        institution: {
+          name: "Answered University",
+          entityId: "https://idp.openathens.net/paywalled",
+          domain: "paywalled.edu",
+        },
+      },
+    } as AccountSummary;
+    const both = yield* fetchAs("10.1/university-down-both", () => false, undefined, [
+      answered,
+      university,
+    ]);
+    expect(both.outcome).toMatchObject({
+      state: "no-access",
+      message: expect.stringContaining("Answered University"),
+    });
+    // A publisher that refused is never asked again by itself.
+    const refused = yield* fetchAs("10.1/university-down-refused", () => false);
+    expect(refused.outcome).toMatchObject({ state: "no-access" });
+  }),
 );

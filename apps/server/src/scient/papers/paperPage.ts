@@ -1,3 +1,4 @@
+import { openAthensProxiedSite } from "@t3tools/shared/scientPaperLinks";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import * as Schema from "effect/Schema";
 
@@ -63,6 +64,7 @@ export type PageState =
   | { readonly state: "institution"; readonly url: string }
   | { readonly state: "paywall" }
   | { readonly state: "refused" }
+  | { readonly state: "unreachable" }
   | { readonly state: "unclear" };
 
 const REFUSED = new Set([401, 403, 418, 429]);
@@ -73,6 +75,8 @@ const REFUSED = new Set([401, 403, 418, 429]);
  * password field or a known sign-in address rule a sign-in, since words vary with the language.
  */
 export function pageState(page: PaperPage): PageState {
+  // The browser's own page for a lost connection. One for an empty answer keeps its HTTP status.
+  if (page.status === 0 && page.url.startsWith("chrome-error:")) return { state: "unreachable" };
   if (page.terms) return { state: "terms" };
   if (page.pdf) return { state: "pdf" };
   if (page.challenge) return { state: "bot-check" };
@@ -97,7 +101,8 @@ export function pageState(page: PaperPage): PageState {
   }
   if (URL.canParse(page.url)) {
     const url = new URL(page.url);
-    if (isIdentityPage(url) || isLoginPlace(url)) return { state: "sign-in" };
+    if (isLoginPlace(url) || (isIdentityPage(url) && !openAthensProxiedSite(url)))
+      return { state: "sign-in" };
   }
   if (REFUSED.has(page.status)) return { state: "refused" };
   if (page.institutionUrl) return { state: "institution", url: page.institutionUrl };

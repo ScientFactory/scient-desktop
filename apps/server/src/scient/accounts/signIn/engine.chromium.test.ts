@@ -35,7 +35,13 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
-import { detectionScriptFor, hujiDetectionScript, hujiSignInStopScript } from "./detection.ts";
+import {
+  detectionScriptFor,
+  hujiDetectionScript,
+  hujiSignInStopScript,
+  signInDetectionScript,
+} from "./detection.ts";
+import { pageState, paperPageScript, type PaperPage } from "../../papers/paperPage.ts";
 import { TOTP } from "otpauth";
 
 const profileId = BrowserProfileId.make("default");
@@ -1020,3 +1026,38 @@ it.live("HUJI combines the private PIN with a fresh code only on the chosen sign
     yield* Effect.promise(() => page.close());
   }),
 );
+
+it("a sign-in form that posts into a lost connection reached no site, and one answered did", async () => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.route("https://www.example.edu/**", (route) =>
+      route.request().url().endsWith("/reset")
+        ? route.abort("connectionreset")
+        : route.request().url().endsWith("/down")
+          ? route.fulfill({ status: 503, contentType: "text/html", body: "<p>Down</p>" })
+          : route.fulfill({
+              contentType: "text/html",
+              body: '<form method="post" action="/reset"></form><script>document.forms[0].submit()</script>',
+            }),
+    );
+    await page.goto("https://www.example.edu/redirect").catch(() => undefined);
+    await page.waitForURL(/^chrome-error:/u);
+    expect(await page.evaluate(signInDetectionScript)).toMatchObject({
+      broken: true,
+      unreached: true,
+    });
+    expect(pageState(await page.evaluate<PaperPage>(paperPageScript))).toEqual({
+      state: "unreachable",
+    });
+    await page.goto("https://www.example.edu/down");
+    const down = await page.evaluate(signInDetectionScript);
+    expect(down).toMatchObject({ broken: true });
+    expect(down).not.toHaveProperty("unreached");
+    expect(pageState(await page.evaluate<PaperPage>(paperPageScript))).toEqual({
+      state: "unclear",
+    });
+  } finally {
+    await context.close();
+  }
+});

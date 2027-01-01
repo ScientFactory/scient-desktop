@@ -2807,7 +2807,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   Reaching a page
   follows the browser profile; signing in follows the account. Publishers go one at a time with a
   10-20 s pause, and back off only when they refuse. A missing PDF never suppresses the next
-  article's direct route. A university picker with an active or unknown session gets one
+  article's direct route. A connection lost on every route, or on every university's when the
+  publisher itself didn't refuse, is no answer about the article: the queue tries the paper again,
+  four times at most, a minute apart. A university picker with an active or unknown session gets one
   read-only verification before a hold. A confirmed session gets one passive retry. Crossref's
   registered PDF for the same DOI can supply another address after article routes miss.
   It uses the same browser permissions, pacing and PDF checks, with credential entry disabled.

@@ -750,6 +750,21 @@ const canTryRegistered = ({ missed, checked }: Tried) => {
   );
 };
 
+const connectionLost = ({ result }: Reached) => result.reason === "unavailable";
+
+/**
+ * The publisher answered, but the connection was lost on every way through a university, where the
+ * access is. A publisher that refused is not asked again.
+ */
+const universityUnreached = ({ missed }: Tried) => {
+  const through = missed.filter(({ account }) => account);
+  return (
+    through.length > 0 &&
+    through.every(connectionLost) &&
+    !missed.some(({ result }) => result.reason === "refused")
+  );
+};
+
 /** What the person is asked; it tells an agent the paper goes on by itself. */
 const waitsFor = (paper: Paper, needed: Needed, why: string) =>
   ({
@@ -983,21 +998,23 @@ export const fetchOnePaper = Effect.fn("Papers.fetchOne")(function* (
       message: `DOI ${paper.doi} is not registered. Check the DOI and try again.`,
       paper,
     } satisfies PaperOutcome;
+  if (!reached)
+    return {
+      state: "no-access" as const,
+      paper,
+      message: "No free copy, and this conversation may not use the browser.",
+    } satisfies PaperOutcome;
+  const next = nextMove(paper, reached.tried);
   // Preserve the queue's bounded browser recovery after trying the other routes and free copies.
+  // A paper that waits for the person for another reason goes on waiting for them.
+  const { missed } = reached.tried;
   if (
-    reached &&
-    reached.tried.missed.length > 0 &&
-    reached.tried.missed.every(({ result }) => result.reason === "unavailable")
+    (missed.length > 0 && missed.every(connectionLost)) ||
+    (next.state === "no-access" && universityUnreached(reached.tried))
   )
     return yield* new AccountsError({
       reason: "unavailable",
       message: "The page could not be opened. Try again later.",
     });
-  return reached
-    ? nextMove(paper, reached.tried)
-    : ({
-        state: "no-access" as const,
-        paper,
-        message: "No free copy, and this conversation may not use the browser.",
-      } satisfies PaperOutcome);
+  return next;
 });

@@ -29,9 +29,9 @@ const DOWNLOAD = "/downloads/paper.pdf";
 const scope = { threadId: ThreadId.make("thread-fixture"), projectId: undefined, unattended: true };
 
 /** A browser showing one page, whose in-page download lands as a file. */
-const browser = (page: Partial<PaperPage>) => {
+const browser = (page: Partial<PaperPage>, opensAsDownload = false) => {
   const operations: string[] = [];
-  let downloaded = false;
+  let downloaded = opensAsDownload;
   const shown: PaperPage = {
     url: "https://journal.example.org/article/1",
     title: "Article",
@@ -46,7 +46,8 @@ const browser = (page: Partial<PaperPage>) => {
     ...page,
   };
   const answer = (operation: string, input: { readonly expression?: string }) => {
-    if (operation === "open") return { tabId: "tab-1", downloads: [] };
+    if (operation === "open")
+      return { tabId: "tab-1", downloads: opensAsDownload ? [{ path: DOWNLOAD }] : [] };
     if (operation === "status")
       return { defaultProfileId: "main", downloads: downloaded ? [{ path: DOWNLOAD }] : [] };
     if (operation !== "evaluate") return undefined;
@@ -75,8 +76,9 @@ const fetchWith = (
   options: Partial<
     Pick<Parameters<typeof fetchFromPage>[0], "accept" | "university" | "admitSignIn" | "passive">
   > = {},
+  opensAsDownload = false,
 ) => {
-  const { broker, operations } = browser({ url, ...page });
+  const { broker, operations } = browser({ url, ...page }, opensAsDownload);
   const board = new BrowserTabNoteBoard();
   const notes: BrowserTabNote[] = [];
   board.listen((note) => notes.push(note));
@@ -261,4 +263,59 @@ it.effect(
       const publisher = yield* fetchWith({ login: true }, [university], undefined, passive);
       expect(publisher.result).not.toHaveProperty("universityPrompt");
     }),
+);
+
+it.effect("a connection lost after the page opened is no verdict on the paper", () =>
+  Effect.gen(function* () {
+    const errorPage = { url: "chrome-error://chromewebdata/", title: "idp.example.edu" };
+    // regression: a reset at the university's sign-in read as a paper without a PDF, for good.
+    const lost = yield* fetchWith({ ...errorPage, status: 0 });
+    expect(lost.result).toMatchObject({ status: "no-access", reason: "unavailable" });
+    expect(lost.operations.at(-1)).toBe("close");
+    expect(lost.notes).toEqual([{ type: "opened-for", tabId: "tab-1", feature: "papers" }]);
+    // The site answered: nothing to wait for.
+    const missing = yield* fetchWith({ ...errorPage, status: 404 });
+    expect(missing.result).toMatchObject({ status: "no-access", reason: "unclear" });
+  }),
+);
+
+it.effect("keeps the PDF an address sends as a file instead of a page", () =>
+  Effect.gen(function* () {
+    const blank = { url: "about:blank", title: "", status: 0 };
+    const address = "https://journal.example.org/files/1";
+    const open = (verdict: "the-paper" | "preview") =>
+      fetchWith(blank, [], address, { accept: () => Effect.succeed(verdict) }, true);
+    // regression: the finished file counted as one from before, so the blank tab decided.
+    expect((yield* open("the-paper")).result).toEqual({ status: "saved", bytes: PDF });
+    expect((yield* open("preview")).result).toMatchObject({ reason: "preview" });
+  }),
+);
+
+it.effect("a publisher's own login on OpenAthens' managed proxy doesn't hold the university", () =>
+  Effect.gen(function* () {
+    const university = {
+      accountId: AccountId.make("acc_openathens"),
+      details: {
+        kind: "website",
+        sites: ["example.edu"],
+        institution: {
+          name: "Example University",
+          entityId: "https://idp.example.edu/openathens",
+          domain: "example.edu",
+        },
+      },
+      secrets: {},
+      controls: defaultAccountControls("website"),
+      name: "Example University",
+      status: "ready",
+      createdAt: "2026-11-04T02:00:00.000Z",
+      updatedAt: "2026-11-04T02:00:00.000Z",
+    } satisfies AccountSummary;
+    const at = (url: string) => fetchWith({ login: true }, [university], url, { university });
+    const publisher = yield* at("https://www-journal-org.eu1.proxy.openathens.net/article/1");
+    expect(publisher.result).toMatchObject({ reason: "sign-in" });
+    expect(publisher.result).not.toHaveProperty("universityPrompt");
+    const own = yield* at("https://login.openathens.net/auth/example.edu");
+    expect(own.result).toMatchObject({ universityPrompt: university.accountId });
+  }),
 );
