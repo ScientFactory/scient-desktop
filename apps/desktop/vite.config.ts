@@ -9,6 +9,10 @@ import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
+// SCIENT-FORK:START — short test files that leave nothing behind share a process.
+import { withSharedProcess } from "../../packages/shared/src/testing/sharedProcessProjects.ts";
+import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
+// SCIENT-FORK:END
 
 const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts", "src/preview/BrowserQuotes.scient.test.ts"];
@@ -82,7 +86,9 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
   },
 });
 
-export default defineConfig({
+// SCIENT-FORK:START
+const config = defineConfig({
+  // SCIENT-FORK:END
   run: {
     tasks: {
       build: {
@@ -305,3 +311,7 @@ export default defineConfig({
     ],
   },
 });
+
+// SCIENT-FORK:START
+export default withSharedProcess(config, pureUnitFiles);
+// SCIENT-FORK:END

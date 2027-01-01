@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildPiRuntimeGuidance } from "../../provider/PiDriverComposition.ts";
-import { SCIENT_ORCHESTRATION_INSTRUCTIONS } from "../../provider/ScientProviderInstructions.ts";
+import { scientOrchestrationSections } from "../../provider/ScientProviderInstructions.ts";
 import {
   binary,
   json,
@@ -204,7 +204,8 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2", (it) => {
             const messages = decodeModelMessages(decodeRecord(modelRequests[0]!).messages);
             const system = messages.find((message) => message.role === "system")?.content;
             if (typeof system !== "string") return yield* Effect.die("Missing native system input");
-            assert.include(system, SCIENT_ORCHESTRATION_INSTRUCTIONS.trim());
+            // This profile has no subagent tool, so Pi gets the delegate-only text.
+            assert.include(system, scientOrchestrationSections(false).join("\n\n").trim());
             assert.include(system, buildPiRuntimeGuidance(capabilities));
             assert.deepEqual(messages.find((message) => message.role === "user")?.content, [
               { type: "text", text: "Exercise the synthetic Scient tool" },
@@ -465,19 +466,21 @@ it.layer(layer, { excludeTestServices: true })("real Pi native V2", (it) => {
             4,
           );
           const notice = c.events.findLast(
-            (event) => event.type === "turn_item.updated" && event.turnItem.title === "notify",
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
           );
-          if (notice?.type !== "turn_item.updated" || notice.turnItem.type !== "dynamic_tool")
+          if (notice?.type !== "turn_item.updated" || notice.turnItem.type !== "system_notice")
             return yield* Effect.die("Missing native notification");
-          assert.deepEqual(notice.turnItem.input, {
-            message: json({
+          assert.equal(
+            notice.turnItem.message,
+            json({
               choice: " Beta ",
               confirmed: true,
               input: "שלום π",
               editor: "Line one\nLine two",
             }),
-            notifyType: "info",
-          });
+          );
+          assert.equal(notice.turnItem.level, "info");
           yield* h.send(runtime, providerThread, 2, "/synthetic-question");
           const waiting = yield* c.take(
             (event) =>

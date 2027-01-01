@@ -37,7 +37,6 @@ export const makeSessionAuthority = <Entry extends AuthoritySessionEntry>(input:
       const entry = (yield* Ref.get(sessions)).get(key);
       if (
         entry === undefined ||
-        entry.exposedRuntime !== expectedRuntime ||
         !entry.attachedThreadIds.has(identity.threadId) ||
         entry.runtime.driver !== identity.driver ||
         entry.runtime.instanceId !== identity.providerInstanceId ||
@@ -52,7 +51,6 @@ export const makeSessionAuthority = <Entry extends AuthoritySessionEntry>(input:
             if (
               current?.runtime !== entry.runtime ||
               current.scope !== entry.scope ||
-              current.exposedRuntime !== expectedRuntime ||
               !current.attachedThreadIds.has(identity.threadId) ||
               releasingRuntimes.has(current.runtime)
             )

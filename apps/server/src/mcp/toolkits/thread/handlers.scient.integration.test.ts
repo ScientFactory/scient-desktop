@@ -5,7 +5,7 @@ import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/con
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../../../testkit/PlainWorkspace.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,7 +35,7 @@ it.live.each(["single", "repeated", "publication"] as const)(
   (scenario) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("pending-native-ask");
+        const cwd = yield* plainWorkspace("pending-native-ask");
         const instanceId = ProviderInstanceId.make("scient-pending-ask");
         const modelSelection = { instanceId, model: "fixture" };
         const threadId = ThreadId.make("pending-ask-thread");

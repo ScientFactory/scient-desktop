@@ -1781,7 +1781,9 @@ it.effect(
       expect(kit!.handoffs.size).toBe(1);
       // The person lets go: the code clears and the tab is released.
       trouble.clearFails = 0;
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("1999 millis");
+      expect(privateTab()).toBe(true);
+      yield* TestClock.adjust("1 millis");
       expect(privateTab()).toBe(false);
       expect(kit!.handoffs.size).toBe(0);
     }),

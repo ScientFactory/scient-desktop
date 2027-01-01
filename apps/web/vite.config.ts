@@ -537,7 +537,13 @@ export default defineConfig(({ command, mode }) => {
               "!**/node_modules/.vitest-cache/**",
             ],
             output: [],
-            untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+            untrackedEnv: [
+              "GITHUB_ACTIONS",
+              "GITHUB_STEP_SUMMARY",
+              // SCIENT-FORK: the task hides other variables, and CI turns on the browser records.
+              "SCIENT_BROWSER_LIFECYCLE_DIAGNOSTICS",
+              "SCIENT_BROWSER_LIFECYCLE_REPORT",
+            ],
           },
         },
       },

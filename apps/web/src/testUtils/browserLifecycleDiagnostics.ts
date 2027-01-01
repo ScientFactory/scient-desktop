@@ -11,6 +11,8 @@ import {
 } from "vite-plus/test/browser-playwright";
 import type { TestProject } from "vite-plus/test/node";
 
+import { watchForStall } from "./browserStallReport";
+
 const BROWSER_API_PATH = "/__vitest_browser_api__";
 const RING_EVENTS = 200;
 const TAIL_EVENTS = 100;
@@ -19,6 +21,7 @@ const MAX_REPORT_BYTES = 64 * 1024;
 type SocketRole = "tester" | "orchestrator" | "other";
 type NavigationCategory = "about-blank" | "same-document" | "same-origin" | "other-origin";
 type Disposition = "routine" | "expected" | "unexplained";
+type ReportReason = "first-unexplained" | "stalled" | "shutdown";
 
 /** Only fixed names, small ordinals and allowlisted error labels: nothing from a URL or payload. */
 export type LifecycleEvent =
@@ -145,7 +148,7 @@ class LifecycleRecorder {
     return true;
   }
 
-  snapshot(reason: "first-unexplained" | "shutdown"): string {
+  snapshot(reason: ReportReason): string {
     const report = {
       version: 1,
       reason,
@@ -192,7 +195,7 @@ const sessionOrdinal = (sessionId: string) => {
   return ordinal;
 };
 
-const writeReport = (reason: "first-unexplained" | "shutdown") => {
+const writeReport = (reason: ReportReason) => {
   const path = process.env.SCIENT_BROWSER_LIFECYCLE_REPORT;
   if (!path) return;
   try {
@@ -341,10 +344,26 @@ class DiagnosticProvider extends PlaywrightBrowserProvider {
         category = next;
         recorder.record({ kind: "navigation", session, category: next }, "routine");
       });
+    let watched = true;
+    let stopWatching = () => {};
+    const onStall = (message: string) => {
+      // On the log as well: a job cancelled at its limit may not keep the file.
+      console.error(message);
+      writeReport("stalled");
+    };
+    void watchForStall(page, session, onStall).then(
+      (stop) => {
+        stopWatching = stop;
+        if (!watched) stop();
+      },
+      () => undefined,
+    );
     page.on("close", onClose);
     page.on("crash", onCrash);
     page.on("framenavigated", onNavigated);
     this.#disposers.push(() => {
+      watched = false;
+      stopWatching();
       page.off("close", onClose);
       page.off("crash", onCrash);
       page.off("framenavigated", onNavigated);

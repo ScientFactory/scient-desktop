@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { buildWslRuntimeInstallScript } from "../apps/desktop/src/wsl/DesktopWslEnvironment.ts";
 import {
   bindWslInstallScript,
@@ -13,6 +13,9 @@ import {
   WSL_INSTALL_SCRIPT,
   WSL_QUALIFICATION_ARCHIVE,
 } from "./scient-wsl-qualification.mjs";
+
+// The desktop module imports Electron, whose package downloads its binary. Nothing here uses it.
+vi.mock("../apps/desktop/node_modules/electron/index.js", () => ({}));
 
 const archiveSha256 = "a".repeat(64);
 const otherSha256 = "b".repeat(64);

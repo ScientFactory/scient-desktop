@@ -21,7 +21,7 @@ import { EffectOutboxV2 } from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../testkit/PlainWorkspace.ts";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
@@ -35,7 +35,7 @@ it.live(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("inherited-partial-plan");
+        const cwd = yield* plainWorkspace("inherited-partial-plan");
         const recorded = yield* readProviderReplayTranscript(
           new URL("../../testkit/fixtures/proposed_plan/codex_transcript.ndjson", import.meta.url),
         );

@@ -21,7 +21,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CodexOrchestratorReplayHarness } from "./Adapters/CodexAdapter.testkit.ts";
@@ -36,7 +36,7 @@ import {
   makeReplayServerConfig,
 } from "../../testkit/ProviderReplayHarness.ts";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "../../testkit/PlainWorkspace.ts";
 import {
   materializeReplayTranscriptWorkspace,
   readProviderReplayTranscript,
@@ -141,7 +141,7 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         const clients = yield* loadClients;
-        const cwd = yield* checkpointWorkspace("citation-presentation");
+        const cwd = yield* plainWorkspace("citation-presentation");
         const config = yield* makeReplayServerConfig("citation-presentation");
         const recorded = yield* readProviderReplayTranscript(
           new URL("../../testkit/fixtures/web_search/codex_transcript.ndjson", import.meta.url),

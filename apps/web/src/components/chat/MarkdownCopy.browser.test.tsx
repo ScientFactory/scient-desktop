@@ -40,8 +40,12 @@ describe("markdown copy without the async clipboard", () => {
     );
     using clipboard = withoutAsyncClipboard();
 
-    await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
-    await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+    await Promise.all([
+      expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+      userEvent.click(screen.getByRole("button", { name: "Copy code" })),
+    ]);
+    // SCIENT-FORK:END
     expect(clipboard.execCommand).toHaveBeenCalledWith("copy");
   });
 });
@@ -99,8 +103,12 @@ describe("copying a table as HTML", () => {
 
     try {
       await userEvent.click(screen.getByRole("button", { name: "Copy table" }));
-      await userEvent.click(page.getByRole("menuitem", { name: "Copy as HTML" }));
-      await expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+      // SCIENT-FORK:START — a slow click can return after the label it set is gone.
+      await Promise.all([
+        expect.element(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+        userEvent.click(page.getByRole("menuitem", { name: "Copy as HTML" })),
+      ]);
+      // SCIENT-FORK:END
 
       const [item] = items;
       expect(item?.types).toEqual(["text/plain", "text/html"]);

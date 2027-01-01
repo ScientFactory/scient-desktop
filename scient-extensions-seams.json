@@ -22,6 +22,7 @@
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
     "apps/web/src/testUtils/pureUnitFiles.json",
+    "packages/contracts/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/extensions.ts",
     "packages/contracts/src/scient/extensionRpcs.ts",
@@ -527,11 +528,6 @@
       "path": "apps/server/testkit/ProviderSessionManagerTestHarness.ts",
       "anchor": "ConnectorRuntime",
       "purpose": "Provide connector runtime doubles to provider session manager tests."
-    },
-    {
-      "path": "apps/server/src/orchestration-v2/Adapters/PiNativeInitiatedWorkTestHarness.ts",
-      "anchor": "connectors: []",
-      "purpose": "Keep Pi native-work fixtures on the connector-aware MCP session config."
     },
     {
       "path": "packages/provider-opencode/src/server/v2/mcpRegistration.ts",

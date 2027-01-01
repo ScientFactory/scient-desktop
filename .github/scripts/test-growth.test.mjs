@@ -9,6 +9,7 @@ import {
   exception,
   judge,
   measuredSeconds,
+  shardDrift,
   timeFiles,
 } from "./test-growth.mjs";
 
@@ -169,4 +170,38 @@ test("an exception needs both the label and a written reason", () => {
   assert.equal(accepted([], body), false);
   for (const text of ["Fixes it.", "Test growth: ok", "Test growth: <why these tests>", null])
     assert.equal(accepted([LABEL], text), false, String(text));
+});
+
+test("the time limit never fails the job for cases, nor the case limit for time", () => {
+  const files = [{ path: "a.test.ts", net: LIMITS.freeCases + 1, seconds: LIMITS.seconds + 1 }];
+  const problems = (parts) => judge({ files, sourceLines: 0, parts }).problems;
+  assert.match(problems(["cases"]).join("\n"), /^It adds \d+ test cases[^\n]*$/);
+  assert.match(problems(["time"]).join("\n"), /^Its tests add \d+ s[^\n]*$/);
+  assert.deepEqual(problems(["cases", "time"]), [...problems(["cases"]), ...problems(["time"])]);
+});
+
+test("names a shard whose files outgrew their weights, not one on a slow runner", () => {
+  const shard = (number, factor, extra = []) => ({
+    suite: "web",
+    shard: number,
+    report: {
+      testResults: [
+        ...["steady", "heavy", "grew", "gone"].map((name) => [
+          name,
+          weights.get(web(name)) * factor,
+        ]),
+        ...extra,
+      ].map(([name, seconds]) => ({
+        name: `/runner/${web(name)}`,
+        startTime: 0,
+        endTime: seconds * 1_000,
+      })),
+    },
+  });
+  assert.deepEqual(shardDrift([shard(1, 1), shard(2, 1.9), shard(3, 1)], weights), []);
+  const drift = shardDrift([shard(1, 1), shard(2, 1), shard(3, 1, [["new", 60]])], weights);
+  assert.deepEqual(
+    drift.map(({ shard: number }) => number),
+    [3],
+  );
 });

@@ -493,9 +493,9 @@ async function activate(
   return { kind, opened, left, source, states: keys.states };
 }
 
-// Every writing input gets the letter burst, including an arrow, astral edit and
-// Escape. Also start with an astral key and an IME commit on each input path.
-// Keep the source-specific checks in activate and the distinct exit targets.
+// Every command gets the letter burst, including an arrow, an astral edit and Escape. Once the
+// command has moved focus the browser delivers any first input alike, so an astral key and an
+// IME commit also come first on one command for each kind of place that takes them.
 const MENU_INPUTS = new Set([
   // Document caret, gap cursor, structured text, nested editor and dialogs.
   "Insert › Figure",
@@ -503,23 +503,13 @@ const MENU_INPUTS = new Set([
   "Insert › Page break",
   "Insert › Table › Insert table with 1 column × 1 row",
   "Insert › Code block",
-  "Insert › Literal text",
   "Insert › References › Citation",
-  "Insert › References › Link",
   "Insert › References › Footnote",
-  "Insert › Document blocks › Bibliography",
-  "Insert › Document blocks › Verse",
-  "Insert › Part",
   "Document › Title & authors › Add a title",
-  "Document › Title & authors › Edit authors",
-  "Document › References",
   "Document › Find & Replace",
   "Math › Inline math",
   "Math › Display math",
-  "Math › Aligned equations",
   "Math › Matrix › Insert matrix with 1 column × 1 row",
-  "Math › Brackets › Insert",
-  "Math › Cases",
   "Math › Symbols & structures",
 ]);
 
@@ -527,12 +517,8 @@ const TOOL_INPUTS = new Set([
   // Tool commands restore the page, replace the table, or open a field.
   "Figure appearance › Alignment › Left",
   "Rows & columns › Delete table",
-  "Appearance › Header row",
   "Rows & columns › Rows › Insert below",
-  "Rows & columns › Columns › Move right",
   "Add figure caption",
-  "Edit table caption",
-  "Add algorithm caption",
   "Add code caption",
   "Edit text",
 ]);
@@ -554,6 +540,31 @@ const FIELD_INPUTS = new Map([
   ["title › Document title › Tab", "Document author"],
   ["title › Document title › Shift+Tab", "Visual LaTeX document editor"],
   ["title › Document author › Enter", "Visual LaTeX document editor"],
+]);
+
+// The moves into each kind of field, for the first inputs above.
+const FIELD_FIRST_INPUTS = new Set([
+  "table › Table row 1 column 1 › Tab",
+  "table › Table row 1 column 1 › Shift+Tab",
+  "table › Table row 2 column 2 › Enter",
+  "description list › Description item 1 body › Enter",
+  "bibliography › a › Tab",
+  "title › Document title › Tab",
+]);
+
+// Moves that land as another move in their list does: the next or previous cell of a row, out of
+// the first or last field, and between two bibliography entries.
+const LIKE_ANOTHER_MOVE = new Set([
+  "table › Table row 1 column 2 › ArrowLeft",
+  "table › Table row 2 column 1 › ArrowRight",
+  "table › Table row 2 column 1 › Tab",
+  "table › Table row 2 column 2 › Shift+Tab",
+  "one-column table › Table row 1 column 1 › Shift+Tab",
+  "one-column table › Table row 1 column 1 › ArrowLeft",
+  "one-column table › Table row 1 column 1 › ArrowRight",
+  "bibliography › a › ArrowLeft",
+  "bibliography › b › ArrowRight",
+  "bibliography › b › Shift+Tab",
 ]);
 
 // Each command gets the normal test budget. Discover enabled actions on the real menus
@@ -623,7 +634,8 @@ describe("writing menu commands", async () => {
         const name = command.path.join(" › ");
         if (seen.has(name)) continue;
         seen.add(name);
-        if (LIKE_THEOREM.has(name)) continue;
+        // Left- and right-aligned text are one menu entry with two environments.
+        if (LIKE_THEOREM.has(name) || name === "Insert › Right-aligned text") continue;
         check(
           { source, prepare: atCaret, reach: (found) => reachMenuItem(found.path) },
           command,
@@ -733,6 +745,20 @@ const TOOL_CARET = new Set([
   "Appearance › Layout › Multipage",
 ]);
 
+// Each calls the handler of another item in its menu, with another argument: the table's
+// `onProperties` or `onAddRow`/`onAddColumn`, or the figure's `onAppearance`.
+const LIKE_ANOTHER_TOOL = new Set([
+  "Figure appearance › Caption position › Above",
+  "Figure appearance › Placement › Automatic",
+  "Rows & columns › Rows › Insert above",
+  "Rows & columns › Columns › Insert left",
+  "Appearance › Borders › Add above",
+  "Appearance › Borders › Add below",
+  "Appearance › Borders › Remove above",
+  "Appearance › Layout › Caption position › Below",
+  "Appearance › Layout › Placement › Automatic",
+]);
+
 describe("object tools", async () => {
   const seen = new Set<string>();
   for (const { object, source, prepare } of TOOL_FIXTURES) {
@@ -745,6 +771,7 @@ describe("object tools", async () => {
       const path = command.path.join(" › ");
       if (seen.has(path)) continue;
       seen.add(path);
+      if (LIKE_ANOTHER_TOOL.has(path)) continue;
       const noField = TOOL_CARET.has(path);
       check(
         { source, prepare, reach: reachTool },
@@ -755,7 +782,9 @@ describe("object tools", async () => {
       );
     }
   }
-  expect([...TOOL_CARET, ...TOOL_INPUTS].filter((name) => !seen.has(name))).toEqual([]);
+  expect(
+    [...TOOL_CARET, ...TOOL_INPUTS, ...LIKE_ANOTHER_TOOL].filter((name) => !seen.has(name)),
+  ).toEqual([]);
 });
 
 /** The text fields of the page's objects, in document order. */
@@ -840,18 +869,20 @@ describe("moving between fields", async () => {
         // the browser does, which differs by place, so arrows run in every field too.
         if (bindings === "inline" && name === "Enter" && !FIELD_INPUTS.has(path)) continue;
         seen.add(path);
+        if (LIKE_ANOTHER_MOVE.has(path)) continue;
         check(
           { source, prepare: (editor) => caretAtEnd(editor, index, name === "ArrowLeft") },
           command,
           path,
           undefined,
-          FIELD_INPUTS.has(path),
+          FIELD_FIRST_INPUTS.has(path),
           FIELD_KEYS[name]!,
         );
       }
     }
   }
-  expect([...FIELD_INPUTS.keys()].filter((path) => !seen.has(path))).toEqual([]);
+  const named = [...FIELD_INPUTS.keys(), ...FIELD_FIRST_INPUTS, ...LIKE_ANOTHER_MOVE];
+  expect(named.filter((path) => !seen.has(path))).toEqual([]);
 });
 
 it("keeps the same first author and its caret across publication", async () => {

@@ -918,6 +918,46 @@ describe("locked overlays survive every edit", () => {
     }
   });
 
+  it("writes each wrapper in every place", () => {
+    // Around the wrapper as authors space it, beside an equal one, and alone in its paragraph.
+    const places: ((wrapper: string) => string)[] = [
+      (w) => `A  ${w}{AX}   tail`,
+      (w) => `A ${w}{AX}${w}{YB}  tail`,
+      (w) => `A ${w}{YB}${w}{AX}  tail`,
+      (w) => `First\n\n${w}{AX}\n\n\nLast`,
+    ];
+    for (const wrapper of ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"])
+      for (const place of places) {
+        const source = inFrame(place(wrapper));
+        const at = (nodes: JSONContent[]) => {
+          const paragraph = nodes.find((node) => node.content?.some(({ text }) => text === "AX"))!;
+          const index = paragraph.content!.findIndex(({ text }) => text === "AX");
+          return { content: paragraph.content!, index, marked: paragraph.content![index]! };
+        };
+        const retyped = (next: string) => (nodes: JSONContent[]) => {
+          at(nodes).marked.text = next;
+        };
+        expect(editSlide(source, retyped("Z")), source).toBe(source.replace("{AX}", "{Z}"));
+        expect(editSlide(source, retyped("A")), source).toBe(source.replace("{AX}", "{A}"));
+        const emptied = editSlide(source, (nodes) => {
+          const { content, index, marked } = at(nodes);
+          const [own, ...others] = marked.marks!;
+          content.splice(index, 1, latexEmptyWrapperNode(own!, others));
+        });
+        expect(emptied, source).toBe(source.replace("{AX}", "{}"));
+      }
+    // A letter typed over a selection across an edge replaces one letter on each side of it.
+    for (const wrapper of ["\\colorbox {red}  ", "\\textcolor{red}", "\\only<+->", "\\alert"]) {
+      const source = inFrame(`A  ${wrapper}{AX}   tail`);
+      const edge = (texts: readonly string[]) =>
+        editParagraph(source, (content) =>
+          content.map((node, index) => ({ ...node, text: texts[index]! })),
+        );
+      expect(edge(["AZ", "X", " tail"]), wrapper).toBe(inFrame(`AZ${wrapper}{X}   tail`));
+      expect(edge(["A ", "A", "Ztail"]), wrapper).toBe(inFrame(`A  ${wrapper}{A}Ztail`));
+    }
+  });
+
   // An emptied wrapper is its empty piece: it writes the empty command, and removing it
   // removes exactly that command.
   it("writes an emptied wrapper as its empty command and removes it narrowly", () => {

@@ -35,6 +35,7 @@ import {
 } from "../agent/browserOperations.ts";
 import { authorizePreviewTab } from "../agent/previewProfileAccess.ts";
 import { signIn } from "./engine.ts";
+import { PrivacyRetryMs } from "./keepPrivate.ts";
 import { detectionScriptFor, hujiDetectionScript, hujiSignInStopScript } from "./detection.ts";
 import { TOTP } from "otpauth";
 
@@ -70,7 +71,7 @@ afterAll(() => browser.close());
 const tabBroker = (
   page: Page,
   cdp: CDPSession,
-  { waitForRedraw = false, locatorClickAvailable = true } = {},
+  { waitForRedraw = false, locatorClickAvailable = true, typingMs = (): number => 10_000 } = {},
 ) => {
   const status = (): PreviewAutomationStatus => ({
     available: true,
@@ -94,7 +95,7 @@ const tabBroker = (
           page.evaluate((input as { expression: string }).expression)
         );
       case "accountType":
-        return typeAccountValue(page, cdp, input);
+        return typeAccountValue(page, cdp, input, undefined, undefined, undefined, typingMs());
       case "accountWaitForLoad":
         // Our local form exposes its exact redraw boundary. Keep the real navigation wait,
         // but don't spend the live site's settling delay on each read. A modal dialog
@@ -213,7 +214,10 @@ document.getElementById("verify").addEventListener("submit", (event) => {
             Effect.andThen(id.startsWith("held:") ? Queue.offer(released, undefined) : Effect.void),
           ),
     });
-    const { broker, status, operate } = tabBroker(page, cdp, { waitForRedraw: !dialogs });
+    const { broker, status, operate } = tabBroker(page, cdp, {
+      waitForRedraw: !dialogs,
+      ...(dialogs ? { typingMs: () => (dialogs.length ? 250 : 2_000) } : {}),
+    });
     const invocation = {
       ...scope,
       environmentId: EnvironmentId.make("env-fixture"),
@@ -240,6 +244,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       },
       offerKey: Effect.succeed(Redacted.make("JBSWY3DPEHPK3PXP")),
     }).pipe(
+      Effect.provideService(PrivacyRetryMs, 50),
       Effect.provideService(AccountsService, service),
       Effect.provideService(PreviewAutomationBroker, broker),
       Effect.provideService(AgentInvocationContext, invocation),
@@ -260,6 +265,7 @@ document.getElementById("verify").addEventListener("submit", (event) => {
       .invoke<PreviewAutomationStatus>({ scope: invocation, operation: "status", input: {} })
       .pipe(
         Effect.flatMap((status) => authorizePreviewTab(scope, status, "tab-fixture")),
+        Effect.provideService(PrivacyRetryMs, 50),
         Effect.provideService(AccountsService, service),
         Effect.provideService(PreviewAutomationBroker, broker),
         Effect.exit,

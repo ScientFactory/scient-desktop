@@ -307,15 +307,18 @@ const LAYOUTS = [
   (text: string) => `\\begin{itemize}\n\\item ${text} Zed.\n\\item Next Yon.\n\\end{itemize}`,
 ];
 /**
- * The carried bytes are opaque to the move: every surrounding runs with one piece, and each other
- * piece, which draws and reads as its own kind, runs beside words, alone on its line and before
- * a comment.
+ * The carried bytes and the block around them are opaque to the move: every surrounding runs with
+ * one piece in prose, each other piece, which draws and reads as its own kind, beside words, alone
+ * on its line and before a comment, and a list item holds the first piece in those.
  */
 const PIECE_CASES = [String.raw`\marginpar{A}`, String.raw`\todo{x}`, String.raw`\cite{a}`].flatMap(
   (piece, kind) =>
     (kind === 0 ? SURROUNDINGS : COMMON_SURROUNDINGS).flatMap(
       ([pre, post, left = `${pre}${post}`]) =>
-        LAYOUTS.map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
+        (kind === 0 && COMMON_SURROUNDINGS.some(([before]) => before === pre)
+          ? LAYOUTS
+          : LAYOUTS.slice(0, 1)
+        ).map((layout, at) => ({ piece, pre, post, left, layout, list: at === 1 })),
     ),
 );
 

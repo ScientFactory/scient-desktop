@@ -220,6 +220,33 @@ describe("durable generic file publication", () => {
     },
   );
 
+  it.each([1, 2])(
+    "reports no uncertain save when read %i of a refused save's missing file fails",
+    async (failing) => {
+      let reads = 0;
+      const onRecoveryFailure = vi.fn();
+      const owner = open({
+        persist: async () => refused(),
+        publicationOutcome: () => "unchanged",
+        readForRecovery: async () => {
+          reads += 1;
+          if (reads === failing) throw new Error("not text");
+          return { missing: true, revision: null };
+        },
+        onRecoveryFailure,
+      });
+      await owner.ready();
+      owner.change("B");
+      owner.noteMutationFailure(new Error("gone"), "prior");
+      onRecoveryFailure.mockClear();
+      await expect(owner.reviewUnchangedRefusal(null)).resolves.toBe(false);
+      expect(onRecoveryFailure).not.toHaveBeenCalled();
+      // The choice stays open for the next read.
+      await expect(owner.reviewUnchangedRefusal(null)).resolves.toBe(true);
+      expect(owner.currentMissing).toBe(true);
+    },
+  );
+
   it("keeps accepted physical absence across reconstruction and typing until explicit create-only recreation", async () => {
     let disk: { source: string; revision: string } | null = null;
     let retained = true;

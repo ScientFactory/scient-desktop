@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- synchronous digest checks inside node:sqlite callbacks.
 // SCIENT-FORK:START — identical history decoding on reader, writer and fallback connections.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
 import { HISTORY_FRAME_BYTES, installHistoryReader } from "./scientSqliteHistory.ts";
 // SCIENT-FORK:END
@@ -1661,14 +1662,42 @@ const supportsSnapshots = (db: NodeSqlite.DatabaseSync): db is SnapshotDatabase 
   "deserialize" in db &&
   typeof db.deserialize === "function";
 
+// SCIENT-FORK:START — one migrated database for a whole test run.
+function readSharedImage(path: string | undefined): Uint8Array | undefined {
+  if (path === undefined) return undefined;
+  try {
+    return NodeFS.readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+// Renamed into place whole, so no reader sees part of one. Any writer's image will do.
+function publishSharedImage(path: string | undefined, image: Uint8Array) {
+  if (path === undefined) return;
+  const staged = `${path}.${process.pid}-${NodeWorkerThreads.threadId}`;
+  try {
+    NodeFS.writeFileSync(staged, image);
+    NodeFS.renameSync(staged, path);
+  } catch {
+    NodeFS.rmSync(staged, { force: true });
+  }
+}
+// SCIENT-FORK:END
+
 /**
  * Each scope gets a private database. Setup runs on every connection, including
  * restored ones, so it must be safe to repeat. Only seed data common to all
  * scopes belongs in the snapshot. Apply per-test writes after setup.
  */
-export const layerMemory = <E, R>(setup: Layer.Layer<never, E, R>) => {
+export const layerMemory = <E, R>(
+  setup: Layer.Layer<never, E, R>,
+  // SCIENT-FORK: a file other processes share the snapshot through, for tests.
+  sharedImagePath?: () => string | undefined,
+) => {
   let image: Uint8Array | undefined;
   return Layer.suspend(() => {
+    image ??= readSharedImage(sharedImagePath?.());
     let fresh: SnapshotDatabase | undefined;
     const open = make({ filename: ":memory:" }, (db) => {
       if (!supportsSnapshots(db)) return;
@@ -1680,7 +1709,9 @@ export const layerMemory = <E, R>(setup: Layer.Layer<never, E, R>) => {
     return Layer.provideMerge(setup, client).pipe(
       Layer.tap(() =>
         Effect.sync(() => {
-          if (fresh) image ??= fresh.serialize();
+          if (!fresh || image) return;
+          image = fresh.serialize();
+          publishSharedImage(sharedImagePath?.(), image);
         }),
       ),
     );

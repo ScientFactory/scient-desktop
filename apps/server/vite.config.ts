@@ -14,6 +14,7 @@ import packageJson from "./package.json" with { type: "json" };
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
+import skippedOnLinux from "./src/testUtils/skippedOnLinux.json" with { type: "json" };
 
 // NSIS install time tracks file count, not bytes.
 import { cliAssets } from "../../scripts/lib/cli-assets.ts";
@@ -39,6 +40,14 @@ const readServerAssets = () =>
         NodeFS.readFileSync(NodePath.join(sourceDir, file), "utf8"),
       ]),
   );
+
+// SCIENT-FORK:START — other workflows run these files by name, where their cases run.
+const sharedWhenSkipped =
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite config, outside Effect.
+  process.platform === "linux" && process.argv.some((arg) => /^--shard(?:=|$)/.test(arg))
+    ? skippedOnLinux
+    : [];
+// SCIENT-FORK:END
 
 const repoEnv = loadRepoEnv();
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
@@ -296,9 +305,27 @@ export default mergeConfig(
           test: {
             name: "server-isolated",
             include: rootTestInclude ?? ["**/*.{test,spec,story}.?(c|m)[jt]s?(x)"],
-            exclude: pureUnitFiles,
+            exclude: [...pureUnitFiles, ...sharedWhenSkipped],
           },
         },
+        // SCIENT-FORK:START — see skippedOnLinux.setup.ts.
+        ...(sharedWhenSkipped.length > 0
+          ? [
+              {
+                extends: true as const,
+                test: {
+                  name: "skipped-on-linux",
+                  include: sharedWhenSkipped,
+                  isolate: false,
+                  setupFiles: [
+                    "./src/testUtils/sharedProcess.setup.ts",
+                    "./src/testUtils/skippedOnLinux.setup.ts",
+                  ],
+                },
+              },
+            ]
+          : []),
+        // SCIENT-FORK:END
         {
           extends: true,
           test: {
@@ -317,6 +344,7 @@ export default mergeConfig(
       ],
       // SCIENT-FORK:START — real measurements run in the maintained benchmark lane.
       benchmark: { include: ["src/**/*.bench.ts"] },
+      globalSetup: "./src/testUtils/databaseImage.globalSetup.ts",
       // SCIENT-FORK:END
       setupFiles: [
         "./src/testUtils/gitConfig.setup.ts",

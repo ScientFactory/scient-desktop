@@ -112,7 +112,7 @@ function shouldUseSidebarUpdateReleaseNotesPopover(
 }
 
 // SCIENT-FORK:START — expose the existing restart-icon policy to its restored regression guards.
-export function shouldShowSidebarUpdateRestartIcon(state: DesktopUpdateState | null): boolean {
+function shouldShowSidebarUpdateRestartIcon(state: DesktopUpdateState | null): boolean {
   return state?.status === "error" && state.errorContext === "install";
 }
 // SCIENT-FORK:END

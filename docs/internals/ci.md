@@ -41,14 +41,17 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   builds the desktop pipeline (`vp run build:desktop`) and verifies the preload bundle exists,
   imports only modules that Electron's sandbox can load, and still exports callable expected APIs.
   The verifier first parses imports, then executes the trusted artifact with controlled bridge stubs.
-- **Test**: `vp run --parallel --concurrency-limit 4 ... test` across workspace packages except the
-  server, web app, and monorepo root, dropping the dependency-ordering wait that only bought idle
-  runner time. Six runners share it: `Test` runs every package the others don't name, so a new
-  package always runs; `Test 3` runs client-runtime, scripts, provider-runtime and shared;
-  `Test 2` and `Test 4` run halves of mobile (`--shard 1/2`, `2/2`), and whichever half has the
-  React Compiler sweep, mobile's longest file, starts it first; `Test 5` runs the oxlint
-  plugin and SSH; and `Test 6` runs desktop with its Electron runtime, browser secret helper libraries and
-  export smokes. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
+- **Test**: `vp run --parallel --concurrency-limit 2 --no-bail ... test` across workspace packages
+  except the server, web app, and monorepo root, dropping the dependency-ordering wait that only
+  bought idle runner time. Two packages at once already fill a runner, as each starts a worker per
+  core, and a failing package does not stop the others. Three runners share it: `Test` runs every
+  package the others don't name, so a new package always runs; `Test 2` runs client-runtime, shared
+  and mobile, and the client wire benchmark; and `Test 3` runs desktop, scripts, provider-runtime and
+  the relay, with desktop's Electron runtime, browser secret helper libraries and export smokes.
+  Mobile's React Compiler check compiles every mobile source file. On pull requests and in the
+  queue it runs only when `.github/scripts/mobile-compiler-ci-gate.mjs` finds a change to those
+  files or the tools that compile them, or when that cannot be told. Nightly, manual and fresh main
+  runs always run it. The 20-minute job ceiling is wider than upstream's 10 because Scient's suite is
   roughly three times larger on a runner with half the vCPUs.
 - Locally, preview package selection and CI gates with `vp run test:affected --dry-run`.
   Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
@@ -59,7 +62,11 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   the large web suite from competing with other workspace packages. The last shard first builds
   and boots the production web client and runs the editor timing budgets, on the runner's clean
   start, then clears what they cached and runs its tests whatever they found, so a failure names
-  its own step and the shard's tests still report. The Test step sets
+  its own step and the shard's tests still report. Before the tests, each shard restores the browser
+  dependencies Vite bundles, which otherwise delays its first test. Main saves them: the first
+  web shard of a full run, or `Browser test dependencies` when a push changes their key. Vite
+  compares its record of the installed lockfile and its configuration, and bundles them again when
+  either differs. The Test step sets
   `SCIENT_BROWSER_LIFECYCLE_DIAGNOSTICS`, so the Playwright provider
   (`apps/web/src/testUtils/browserLifecycleDiagnostics.ts`) records page close/crash, navigation
   category, browser disconnect and browser-API socket open/close/error as fixed event names and
@@ -83,11 +90,24 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   while uploading native Vitest JSON results for 14 days. The reports expose exact discovered,
   passed, failed, and skipped tests for performance and failure investigations; report upload does
   not control the test command's result.
+- **Checkouts**: GitHub takes about 20 s to prepare the repository's files for a job that has none.
+  Lint, Build, Release notes, Release Smoke and the package, web and server tests therefore start
+  from a cached `.git` with main's files and fetch only what differs. `Main files for checkouts`
+  saves it on main pushes and nightly runs: at most every six hours, about 110 MB, the newest two
+  kept. Plain Git builds it, because `actions/checkout` leaves its credential settings behind. Each
+  job first reads the whole copy offline and accepts only the settings main writes; otherwise it
+  deletes the copy and checks out from nothing. It then requires the tested commit and unmodified
+  files. Server shards have no history; only a changed Compute recipe fetches it.
 - **Dependency caches**: `.github/actions/setup-ci-deps` restores the pnpm store and lockfile
   verification record. Merge-queue runs never save them: a `gh-readonly-queue/...` ref's caches
   serve only reruns of that entry, and their ~1 GB stores would evict main's within the 10 GB limit.
-  Lint writes the full Linux store on fresh CI runs. Build, Release Smoke, package, web and server
-  test jobs restore it. A reused main push saves main's store in `Main dependency store`, which first looks up the
+  Lint writes the full Linux store on fresh CI runs. Jobs that need the whole workspace restore it
+  (Build, Release notes and `Test`), as does packaging. Unpacking it takes about 45 s, so jobs whose tests
+  load only part of the workspace install that part from the registry instead
+  (`install-args` with `restore-pnpm-store: "false"`), and restore the store only when that install
+  fails, with a `pnpm store fallback` warning. A test that starts importing a package outside its
+  job's filter fails with `Cannot find package`; add the package to the filter.
+  Pull requests and queue runs never save the Windows Vite+ toolchain. A reused main push saves main's store in `Main dependency store`, which first looks up the
   exact store and verification record without downloading them and refreshes only when one is
   missing. The same job looks up the Windows resource monitor by Cargo inputs (including
   `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
@@ -96,7 +116,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   reinstalls its MSVC libraries, about three minutes), and restores no faster than a cold install.
   Only releases and T3's mobile and preview workflows still use it. Packaging's 700 MB speech probe
   cache is saved only from main for the same reason.
-  `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
+  `Test` and `Test 3` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split
   out of Check and Test so neither lane pays a ~7-9s Rust toolchain install for checks that take
@@ -144,8 +164,14 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   closure, and root manifest changes against the scripts that lane runs.
   Windows qualification has two tiers. Both build, verify and install the slim installer, launch
   the app and require its workspace to become usable.
-  The full tier also upgrades 0.6.21, installs into shared and linked folders and checks the
-  installer's times. Nightly runs, and main pushes that cannot reuse a queue result, always take it.
+  The full tier also upgrades 0.6.21 and installs into shared and linked folders, in a second job
+  that takes the first job's installer once it is built, by artifact ID, and checks it against
+  the SHA-512 in its update feed. Both jobs are required. The first job also checks the
+  installer's times, repeats on the unpacked app what the PR tier checks once, stops the app by
+  force while a window is open, and lets it look for updates. The PR tier stops the app by force
+  only after its windows are closed, and turns the update check off, because every run would
+  download the published installer.
+  Nightly runs, and main pushes that cannot reuse a queue result, always take the full tier.
   Pull requests and queue runs take it when a changed path can reach the installer, its folder
   protection or its update (`windowsPackagingTier`). Web, contract, client runtime, orchestration
   and extension source reaches it only as bundled code and keeps the PR tier, as does a shared
@@ -155,10 +181,10 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   The installer job reuses the update launcher that a main run built from the same sources and
   build script. Without one it installs the newest stable Rust and compiles it. Nightly and manual
   CI always compile it.
-  On pull requests and in the queue, a Linux job builds the installer's web client, as releases
-  do, and a Windows job checks that it builds there too. Both are required. The installer job
-  takes the Linux copy if it is ready in time and otherwise builds the client itself, as it does
-  on nightly and manual runs and on main pushes that cannot reuse a queue result.
+  On pull requests and in the queue, a Linux job builds the installer's web client, server and
+  desktop bundles, as releases do, and a Windows job checks that they build there too. Both are
+  required. The installer job waits up to 90 s for the Linux copy and otherwise builds the bundles
+  itself, as it does on nightly and manual runs and on main pushes that cannot reuse a queue result.
 - **Document Lab qualification** ([`.github/workflows/scient-document-lab-qualification.yml`](../../.github/workflows/scient-document-lab-qualification.yml)):
   runs a fast Linux `detect` job (`.github/scripts/document-lab-ci-gate.mjs`) before provisioning
   real LibreOffice on Linux, Windows, and Apple/Intel macOS. Provisioning takes the pinned archive
@@ -228,8 +254,9 @@ and `-f files="<paths>"` to run specific test files inside it. Once it is green,
 `ci.yml`.
 
 [`.github/workflows/scient-library-deep-tests.yml`](../../.github/workflows/scient-library-deep-tests.yml)
-runs the long forms of the Library's rule tests and the Sources eval's large import on main, on a
-schedule or by hand, never on a pull request, and is not a required check. The Sources guide's
+runs the long forms of the Library's rule tests, every seed of the Markdown editor's random edits
+(`SCIENT_RANDOM_SWEEPS=full`; pull requests run a few) and the Sources eval's large import on main, on
+a schedule or by hand, never on a pull request, and is not a required check. The Sources guide's
 [Rules the stores keep](scient-sources.md#rules-the-stores-keep) says what it runs on which
 computer and how a failure is reported.
 
@@ -272,22 +299,26 @@ timings of two later CI runs, 11 exceed the time limit in each, 10 of them in bo
 that one. Those runs time each test file as it is today, so the time figures are estimates. Two pull
 requests had made 44% of the growth.
 
-The job reads the web and server shards' reports, so it starts when they finish. To grant an
+Two jobs apply them: **Test growth (cases)** needs only Git and answers within a minute, and
+**Test growth** reads the web and server shards' reports when they finish. To grant an
 exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add
 the `test-growth-ok` label, and rerun the failed jobs; the tests themselves do not run again. The
 [testing rules](15_testing.md#scient-regression-coverage) say who may add the label. The merge queue
 does not check again. Limits and arithmetic are in `.github/scripts/test-growth.mjs`.
+The time job also warns, without failing, when a shard's files took at least 1.3 times what their
+[weights](#shard-weights) predict, compared with the rest of the suite.
 
 ## Shard weights
 
 Server and web shards use longest-file-first allocation with package-relative path tie breaking and
-the lowest shard index on equal load. New files receive the sequencer's fallback weight (server
-0.6 seconds; web 1 second). Server timings include orchestration stories (`.story.ts`).
+the lowest shard index on equal load. A file without a recorded weight is estimated from the cases
+it declares. Web shards balance browser tests: unit files run beside them and end about a minute
+earlier, so they count a quarter. Server timings include orchestration stories (`.story.ts`).
 Weights schedule tests; they never select or exclude them. They are the
 checked-in `apps/{server,web}/src/testUtils/shardWeights.json`, so every shard of a run derives the
 same split with no job before the shards. Refresh them from main's newest timings (successful
-reports only, medians over up to three runs per suite) after large test changes, or when one shard
-runs well behind the others:
+reports only, medians over up to three runs per suite) after large test changes, or when Test growth
+warns that they are out of date:
 
 ```sh
 out="$(mktemp -d)/weights"
@@ -299,23 +330,25 @@ node .github/scripts/verify-ci-shards.mjs
 
 A suite takes a main run only when the `ci.yml` that run ran, read at its commit, had today's
 shard count for the suite, and the run has a successful report from every shard, using each shard's
-latest attempt, and from no other shard. A run from before a shard-count change is therefore not
+latest attempt, and from no other shard. Reports that a reused run republished count once. A run from before a shard-count change is therefore not
 used, even when only its lower-numbered shards passed; otherwise its file is not written and its `cp` fails, so the checked-in weights stay. The verifier loads the actual Vitest configurations, discovers every test
 specification, and checks that the configured partitions cover each exactly once. Vitest's
 `list --filesOnly --shard` does not apply the sequencer.
 
 ## Files that share a test process
 
-Loading a test file's modules usually takes longer than its tests. Short web and server unit files
-that leave nothing behind therefore share a process (the `unit-pure` Vitest projects), listed in
-`apps/{server,web}/src/testUtils/pureUnitFiles.json`. `.github/scripts/shared-test-files.mjs` has
-the rule: no module mocks, global stubs, fake clocks or environment changes, no helper that
-registers hooks, and no real-system or long-running test.
+Loading a test file's modules usually takes longer than its tests. Short unit files of web, server,
+desktop, mobile, client-runtime, contracts and shared that leave nothing behind therefore share a
+process (the `unit-pure` Vitest projects), listed in each workspace's `pureUnitFiles.json`.
+`.github/scripts/shared-test-files.mjs` names the lists and has the rule: no module mocks, global
+stubs, fake clocks or environment changes, no helper that registers hooks, and no real-system or
+long-running test.
 
 A new file runs in its own process until the lists are rebuilt:
 
 ```sh
-node .github/scripts/shared-test-files.mjs --write
+node .github/scripts/shared-test-files.mjs --write # or only some: --write packages/shared
+node .github/scripts/verify-ci-shards.mjs
 ```
 
 A `.github/scripts` test fails when a listed file stops qualifying; remove it from the list. When a
@@ -328,6 +361,14 @@ global, or `Object`'s, `Array`'s, `String`'s or `Promise`'s prototype changed
 object, so the rule above still matters. A library's change, such
 as pdf.js filling in browser globals, is reported only for the first file in a process that loads
 it, so other files that load the library may need their own process too.
+
+Server files whose cases are all skipped on Linux also share processes in its Linux shards. They are
+listed in `apps/server/src/testUtils/skippedOnLinux.json`, and other workflows or a person run them
+by name. If a case starts running there it fails and says to take its file off the list.
+
+Server tests that open a database get a private copy of one migrated once per test run
+(`apps/server/src/testUtils/databaseImage.globalSetup.ts`). Editing a migration makes a new one.
+Tests of the migrations themselves use `layerMemoryMigratedHere`, which runs them for real.
 
 ## Native Compute suites
 

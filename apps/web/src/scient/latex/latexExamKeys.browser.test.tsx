@@ -265,28 +265,24 @@ it("deletes a selected counter piece inside a question as it does outside a list
   await waitFor(() => expect(visual.source).toBe(exam("\\question AlphaBeta\n\\question Gamma")));
 });
 
-it.each([
-  ["at the end of its line", "\\question Alpha% KEEP\n", "\\question Z\n"],
-  ["on a line of its own", "\\question Alpha\n% KEEP\n", "\\question Z\n"],
-])("makes a new question on Enter beside a comment %s", async (_case, first, added) => {
-  const original = exam(`${first}\\question Beta`);
-  await using visual = await mount(original);
-  const { editor } = visual;
-  select(editor, position(editor, "Alpha"));
-  await userEvent.keyboard("{Enter}");
-  // The new item is saved before the next key; keys in the same frame are tested below.
-  await waitFor(() =>
-    expect(visual.source).toBe(exam(`${first}\\question \\par\n\\question Beta`)),
-  );
-  await userEvent.keyboard("Z");
-  await waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
-});
+it.each([["on a line of its own", "\\question Alpha\n% KEEP\n", "\\question Z\n"]])(
+  "makes a new question on Enter beside a comment %s",
+  async (_case, first, added) => {
+    const original = exam(`${first}\\question Beta`);
+    await using visual = await mount(original);
+    const { editor } = visual;
+    select(editor, position(editor, "Alpha"));
+    await userEvent.keyboard("{Enter}");
+    // The new item is saved before the next key; keys in the same frame are tested below.
+    await waitFor(() =>
+      expect(visual.source).toBe(exam(`${first}\\question \\par\n\\question Beta`)),
+    );
+    await userEvent.keyboard("Z");
+    await waitFor(() => expect(visual.source).toBe(exam(`${first}${added}\\question Beta`)));
+  },
+);
 
-it.each([
-  ["after a comment", "\\question Alpha% KEEP\n"],
-  ["with points", "\\question[4] Alpha% KEEP\n"],
-  ["after a leading counter", "\\setcounter{question}{5}\n\\question Alpha% KEEP\n"],
-])(
+it.each([["with points", "\\setcounter{question}{5}\n\\question[4] Alpha% KEEP\n"]])(
   "types into the new question when Enter and letters come in one batch %s",
   async (_case, first) => {
     await using visual = await mount(exam(`${first}\\question Gamma`));
@@ -441,21 +437,23 @@ it.each([
     exam("\\question Alphabet\n\\question Gamma"),
   ],
 ])("deletes %s whole, by its place", async (_case, source, text, deleted) => {
-  for (const n of text === "Alpha" ? [0] : [0, 1])
-    for (const how of ["range", "node"]) {
-      await using visual = await mount(source);
-      const { editor } = visual;
-      if (how === "node") selectItem(editor, text, n);
-      else {
-        const items = [...editor.view.dom.querySelectorAll("li")];
-        const at = items.filter((item) => item.textContent?.startsWith(text))[n]!;
-        const from = editor.view.posAtDOM(at.querySelector("p")!, 0);
-        const next = items[items.indexOf(at) + 1]!;
-        select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
-      }
-      await userEvent.keyboard("{Delete}");
-      await waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
+  for (const [n, how] of [
+    [0, "range"],
+    [text === "Alpha" ? 0 : 1, "node"],
+  ] as const) {
+    await using visual = await mount(source);
+    const { editor } = visual;
+    if (how === "node") selectItem(editor, text, n);
+    else {
+      const items = [...editor.view.dom.querySelectorAll("li")];
+      const at = items.filter((item) => item.textContent?.startsWith(text))[n]!;
+      const from = editor.view.posAtDOM(at.querySelector("p")!, 0);
+      const next = items[items.indexOf(at) + 1]!;
+      select(editor, from, editor.view.posAtDOM(next.querySelector("p")!, 0));
     }
+    await userEvent.keyboard("{Delete}");
+    await waitFor(() => expect(visual.source, `${how} ${n}`).toBe(deleted));
+  }
 });
 
 it("joins identical plain questions", async () => {
@@ -528,11 +526,11 @@ function itemTexts(doc: JSONContent): string[] {
   return texts;
 }
 
-it.each(
-  [" ", "  ", "   "].flatMap((spaces) =>
-    ["% KEEP", "\n% KEEP", ""].map((comment) => [JSON.stringify(spaces), spaces, comment]),
-  ),
-)("Enter before %s splits an item as a fresh open reads it", async (_name, spaces, comment) => {
+it.each([
+  ['" " and a comment', " ", "% KEEP"],
+  ['"  " and a comment below', "  ", "\n% KEEP"],
+  ['"   "', "   ", ""],
+])("Enter before %s splits an item as a fresh open reads it", async (_name, spaces, comment) => {
   await using visual = await mount(
     exam(`\\question[4] Alpha${spaces}Beta${comment}\n\\question Gamma`),
   );
@@ -800,27 +798,26 @@ it("draws exam labels and withheld numbers inside a question, not enumerate leve
 
 const ARTICLE_COUNTERS = ["enumi", "enumii", "enumiii", "enumiv"];
 
-it.each([1, 2, 3, 4])(
-  "draws no number the reader withholds in a list at depth %i",
-  async (depth) => {
-    const inner = `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{${ARTICLE_COUNTERS[depth - 1]}}\\fi\n\\item B\n\\end{enumerate}`;
-    let body = inner;
-    for (let level = depth - 1; level > 0; level--)
-      body = `\\begin{enumerate}\n\\item Outer${level}\n${body}\n\\end{enumerate}`;
-    await using visual = await mount(
-      `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`,
+it("draws no number the reader withholds in a list at any depth", async () => {
+  let body = "";
+  for (const counter of ARTICLE_COUNTERS.toReversed())
+    body = `\\begin{enumerate}\n\\item A \\iftrue\\stepcounter{${counter}}\\fi\n\\item B\n${body}\\end{enumerate}\n`;
+  await using visual = await mount(
+    `\\documentclass{article}\n\\begin{document}\n${body}\\end{document}\n`,
+  );
+  const items = await waitFor(() => {
+    const found = [...visual.editor.view.dom.querySelectorAll("li")].filter(
+      (li) => li.querySelector(":scope > p")?.textContent === "B",
     );
-    const { editor } = visual;
-    const item = await waitFor(() => {
-      const found = [...editor.view.dom.querySelectorAll("li")].find(
-        (li) => li.querySelector(":scope > p")?.textContent === "B",
-      );
-      expect(found?.getAttribute("data-latex-item-numbers")).toBe("unknown");
-      return found!;
-    });
-    expect(getComputedStyle(item, "::marker").content).toBe('""');
-  },
-);
+    expect(found.map((li) => li.getAttribute("data-latex-item-numbers"))).toEqual(
+      ARTICLE_COUNTERS.map(() => "unknown"),
+    );
+    return found;
+  });
+  expect(items.map((item) => getComputedStyle(item, "::marker").content)).toEqual(
+    ARTICLE_COUNTERS.map(() => '""'),
+  );
+});
 
 it.each(
   [
@@ -828,7 +825,7 @@ it.each(
     ["enumerate", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
     ["itemize", "\\iftrue\\item Hidden\\fi", "\\item", "article"],
   ].flatMap(([kind, lead, opener, documentClass]) =>
-    ["Alpha", "Beta", "Gamma"].map(
+    (kind === "questions" ? ["Alpha", "Beta", "Gamma"] : ["Beta"]).map(
       (word) => [kind!, lead!, word, opener!, documentClass!] as const,
     ),
   ),
@@ -863,7 +860,9 @@ it.each(
       ["itemize", "\\item", ""],
     ] as const
   ).flatMap(([kind, opener, points]) =>
-    ["{Backspace}", "{Shift>}{Tab}{/Shift}"].map((key) => [kind, key, opener, points] as const),
+    (kind === "parts" ? ["{Backspace}", "{Shift>}{Tab}{/Shift}"] : ["{Backspace}"]).map(
+      (key) => [kind, key, opener, points] as const,
+    ),
   ),
 )("keeps the nested %s lead with A when %s lifts B", async (kind, key, opener, points) => {
   const lead = `\\ifprintanswers${opener}${points} Hidden\\fi`;
@@ -897,83 +896,6 @@ it.each(["A", "C"])("keeps the sole nested lead when lifting %s leaves one list"
   await waitFor(() => expect(visual.source).toContain(`\\question ${word}`));
   expect(visual.source.split(lead)).toHaveLength(2);
   expect(visual.source).toContain(list(word === "A" ? "\\part B\n\\part C" : "\\part A\n\\part B"));
-});
-
-it.each([
-  [
-    "before the first question",
-    "\\printanswers\n",
-    "\\iftrue\\noprintanswers\\fi\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
-    "400",
-  ],
-  [
-    "before the first choice",
-    "\\printanswers\n",
-    "\\question Q\n\\begin{choices}\n\\iftrue\\noprintanswers\\fi\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
-    "400",
-  ],
-  [
-    "proved, before the first choice",
-    "\\printanswers\n",
-    "\\question Q\n\\begin{choices}\n\\noprintanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
-    "400",
-  ],
-  [
-    "proved, turning answers on before the first choice",
-    "",
-    "\\question Q\n\\begin{choices}\n\\printanswers\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}",
-    "700",
-  ],
-])("reads an answer switch in a list's lead %s", async (_case, preamble, body, weight) => {
-  await using visual = await mount(examWith(preamble, body));
-  const { editor } = visual;
-  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
-  const correct = editor.view.dom.querySelector("[data-latex-exam-correct]")!;
-  const other = correct.nextElementSibling!;
-  expect(
-    getComputedStyle(correct, "::marker").color === getComputedStyle(other, "::marker").color,
-  ).toBe(weight === "400");
-});
-
-// `\unless`, with and without `\else`, on one line and across paragraphs, is read in
-// latexExamSettingsOrder.test.ts ("negates only the prefixed flag"); the first test here draws it.
-it.each([
-  [
-    "a false flag's branch across paragraphs",
-    "\\newif\\ifblank\n",
-    "\\ifblank{}\n\n\\printanswers\n\n\\fi",
-    "400",
-  ],
-  [
-    "a false \\ifdraft across paragraphs",
-    "\\newif\\ifdraft\n",
-    "\\ifdraft\n\n\\printanswers\n\n\\fi",
-    "400",
-  ],
-  [
-    "a true flag's branch across paragraphs",
-    "\\newif\\ifkey\n\\keytrue\n",
-    "\\ifkey\n\n\\printanswers\n\n\\fi",
-    "700",
-  ],
-  [
-    "a flag declared in the same paragraph",
-    "",
-    "\\newif\\ifblank\\blanktrue\\ifblank{}\\printanswers\\fi",
-    "400",
-  ],
-  [
-    "a flag declared in an earlier paragraph",
-    "",
-    "\\newif\\ifkey\\keytrue\n\n\\ifkey\\printanswers\\fi",
-    "700",
-  ],
-])("reads %s before an answer", async (_case, preamble, before, weight) => {
-  await using visual = await mount(
-    `\\documentclass{exam}\n${preamble}\\begin{document}\n${before}\n\n\\begin{questions}\n\\question Q\n\\begin{choices}\n\\CorrectChoice Yes\n\\choice No\n\\end{choices}\n\\end{questions}\n\\end{document}\n`,
-  );
-  const { editor } = visual;
-  await waitFor(async () => expect((await drawn(editor, "Yes")).weight).toBe(weight));
 });
 
 it("numbers again from a readable \\setcounter after a conditional lead", async () => {

@@ -1,4 +1,5 @@
 import * as ServerSettings from "../../serverSettings.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../../testUtils/migratedDatabaseFile.ts";
 import { migratedDatabase } from "../../testUtils/migratedSqliteTemplate.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -35,10 +36,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import packageJson from "../../../package.json" with { type: "json" };
 import * as ServerConfig from "../../config.ts";
-import {
-  layerFromPath as makeSqlitePersistenceLive,
-  layerMemory as sqliteLayerMemory,
-} from "../../persistence/Sqlite.ts";
+import { layerMemory as sqliteLayerMemory } from "../../persistence/Sqlite.ts";
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import * as CodexAdapter from "../Adapters/CodexAdapter.ts";

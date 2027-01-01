@@ -1,20 +1,16 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   openAppWindow,
   sharedLocalStorage,
   type SharedLocalStorage,
 } from "../../../test/scientAppWindows";
+import "../../../test/scientWindowPackages";
+// Loaded here so the first transform does not count toward a test's time.
+import "../../rightPanelStore";
 import type { ThreadRightPanelState } from "../../rightPanelStore";
-
-// Rebuilding the immutable preview schema for every window slows these tests.
-// Keep the mock local. Chromium users of the shared helper already loaded the module.
-const schemas = vi.hoisted(() => ({
-  preview: undefined as Promise<typeof import("@t3tools/contracts/preview")> | undefined,
-}));
-vi.mock(import("@t3tools/contracts/preview"), (load) => (schemas.preview ??= load()));
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const threadA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));

@@ -105,57 +105,33 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   `src/scient/markdownEditor/ui/ScientMarkdownControls.browser.test.tsx` started
   without reporting a result. Its last output named the narrow-panel link editor case.
   The logs do not establish where execution stopped. The other files continued for
-  nearly two minutes, followed by over ten minutes without test output.
+  nearly two minutes, followed by over ten minutes without test output. Nothing stopped the page, not
+  even the 30 s limit of its tests, which fits a page whose thread never returns. Browser records were
+  off at the time. Now a page that stays on one step for 90 s is named on the job's log, with its test,
+  and with the stack when the page no longer answers. Look for `Browser page`.
   The [queue retry](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164464879287)
   passed all 25 controls tests in 40 seconds on the same commit, `864e39e890e`.
   Editors and the web test harness team own identifying the last unfinished operation.
 
 - Test Web 5 › Test › `ScientLatexSurface.session.browser.test.tsx` › keeps native Undo for Source input before Visual takes over in chapter.
-  The [#1785 queue retry](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164464879287)
-  read the original draft immediately after typing `q` at the end of the first line.
-  The assertion failed before Undo. All 42 tests in the file passed on
-  [attempt 1](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164458767930)
-  on the same commit, `864e39e890e`, and locally on `19c1a691997` with
-  `SCIENT_TEST_CPU_THROTTLE=4`. The Split textbox can appear before the editor
-  attaches. The trace records the click and keystrokes but cannot establish whether
-  Source had attached or held focus. Editors owns checking input delivery and draft
-  publication in that interval.
-
-### December 31, 2026
-
-- Test Server 5 › Test › `TaskFolders.scient.test.ts` › keeps a thread's own files beside Windows links, and a forced removal spares the project.
-  The [PR job for #1735](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164005446343)
-  reported `GitCommandError` in `task-folders-test` while creating the temporary `shop/web` repository.
-  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164013661656)
-  passed on the same commit, `5106a9777c3`, as did six local runs of the file and the queue run.
-  Workspace owns identifying which Git setup command exited with a non-zero status.
-
-### December 30, 2026
-
-- Test Web 4 › Test › `MarkdownCopy.browser.test.tsx` › copies a code block through the execCommand fallback.
-  In the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481)
-  the button read `Copy code` when the test looked for `Copied`. The click took 1,711 ms. The feedback lasts
-  1,200 ms. The [PR job](https://github.com/ScientFactory/scient-desktop/actions/runs/52687122232/job/163055008011)
-  passed with identical web code, and both tests passed locally on queue commit `4d75c7c8cf8`.
-  In a local Chromium check, the copy succeeded and the label reverted before a delayed assertion at
-  1,711 ms. This could explain the failure. The queue trace does not show when the click took effect.
-  The web test harness team owns checking the feedback independently of the click round trip.
+  The draft lacked a `q` typed a moment earlier, in a [PR run on 2026-12-31](https://github.com/ScientFactory/scient-desktop/actions/runs/52915921450/job/163824405768)
+  and the [#1785 queue retry](https://github.com/ScientFactory/scient-desktop/actions/runs/53109039848/job/164464879287).
+  The textbox can appear before the editor attaches, once by 372 ms in 24 local runs, and a key pressed then is
+  probably lost. The test now waits for the attached editor and then for the letter. Not proven: in 48 throttled
+  runs the letter was never late. If it fails again, Source loses keys while it opens. Owner: Editors.
+- Test Server 3 › Test › `AntigravityAdapter.test.ts` › adopts a parked worker, retries a cancelled wake and clears Waiting on a quiet kill.
+  Exceeded 120 s in one [PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52747123562/job/163254738858) on 2026-12-30 and passed on rerun.
+  The test moves its clock without knowing that the adapter has finished reading files. Slower file calls hang it
+  at two different steps, and the log did not say which one was reached. A stopped test now prints how far it got.
+  Owner: providers.
 
 ### December 28, 2026
 
-- Test Web 7 and 5 › Test › `composerDraftSync.sessionPictures.test.ts` and `composerDraftSync.sessions.test.ts`.
-  Tests exceed 15 s. Seven PR runs since 2026-12-27, four of them on #1676. Three passed on the same commit:
-  [52063993365](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160983593757)
-  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52063993365/job/160987833731)),
-  [52147229036](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161249685968)
-  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568)) and
-  [52299775707](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161744250497)
-  ([rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52299775707/job/161750752498)). CI owns finding what is slow.
-- Lint › Test CI selection and workflow coverage.
-  The step hung until the 10-minute limit in PR runs
-  [51509562246](https://github.com/ScientFactory/scient-desktop/actions/runs/51509562246/job/159187463343) and
-  [52171143890](https://github.com/ScientFactory/scient-desktop/actions/runs/52171143890/job/161326306725).
-  Both jobs left an `unzip` process behind. CI owns finding why it does not end.
+- Test Web 5 › Test › `composerDraftSync.sessions.test.ts` › deletes a draft session hydration dropped unless another window edits it first.
+  Took 15.2 s of its 15 s in one [PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161249685968) and under 0.6 s
+  on the [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52147229036/job/161254778568). A long memory collection is likely, not
+  proven: each simulated window left about 10 MB and the file reached 2.2 GB. Windows now share most of their
+  modules. CI owns tracing collections if it returns.
 
 ### December 24, 2026
 
@@ -180,17 +156,6 @@ once ([above](#when-the-queue-drops-a-pull-request)).
   The rename of the staged uv payload failed with `EPERM` in [one PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/50332211821/job/155266233464).
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50332211821/job/155321326072) passed. Compute owns tracing open handles at publication.
 
-### December 17, 2026
-
-- Test Web 5 › Test › `fileOverwriteRecovery.scient.browser.test.tsx` › when the file is gone, then the file is not text.
-  The unreadable notice was absent at line 809 in two PR runs,
-  [50005281625](https://github.com/ScientFactory/scient-desktop/actions/runs/50005281625/job/154141271586) (cancelled later)
-  and [50006972674](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154147461181).
-  The latter [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/50006972674/job/154173050639).
-  It failed again in [52073103041](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161012409056) on 2026-12-27 and
-  [passed on rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161017880024).
-  Files owns tracing the refusal, the missing and binary reads and the notice shown.
-
 ### December 16, 2026
 
 - Test Server 12 › Test › `storageCleanup.test.ts` › removes a task folder's clean worktrees and keeps the one with uncommitted work.
@@ -203,6 +168,38 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### January 1, 2027
 
+- Test Web 3 and 5 › Test › `fileOverwriteRecovery.scient.browser.test.tsx` › when the file is gone, then the file is not text.
+  The unreadable notice was absent, last in [this PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52073103041/job/161012409056).
+  The fault was in the app. After a refused save, a failed read of the file was shown as “Not sure the save finished”,
+  which also blocked the choices. Reads delayed by 15 to 60 ms failed 16 of 24 times before and none after.
+- Test Web 5 › Test › `LatexVisualEditor.captionFinish.browser.test.tsx` › a second Enter in a caption is refused.
+  The notice was absent in one [PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52690916631/job/163067591212). The fault was
+  in the app: accepting the first Enter, 180 ms after it was typed, removed the notice about the second.
+- Test Web 5 › Test › `ChatView.browser.test.tsx` › a tool call's start and finish reach the timeline without rendering the chat screen.
+  Six PR runs since 2026-12-27. The fault was in the test: the screen also renders when the minute changes (two extra
+  renders) and when a shown “Loading messages...” ends (three). The test now holds both still.
+- Test Web 6 › Test › `mathFieldHistory.browser.test.tsx` › stays in the equation a step rebuilt.
+  The fault was in the test. It found the equation by text that the next drawing replaced. It now waits for the drawing
+  of the current TeX.
+- Test Web 4 › Test › `MarkdownCopy.browser.test.tsx`, both cases. The label reverts before a slow click returns
+  (1,711 ms in the [queue run for #1745](https://github.com/ScientFactory/scient-desktop/actions/runs/52688832046/job/163060653481)).
+  The test now watches for it during the click.
+- Test Server 5 › Test › `TaskFolders.scient.test.ts` › keeps a thread's own files beside Windows links.
+  [One PR run](https://github.com/ScientFactory/scient-desktop/actions/runs/52970518761/job/164005446343). The failing command was
+  `git worktree remove`, not the fixture's setup: the driver refreshes a new checkout's index about a second later, and
+  Git found its files in the folder it was deleting. The app stops that refresh first. The test now removes the
+  checkout the same way.
+- Test Web 2 › Test › `LatexSlideView.browser.test.tsx` › preserves the space after a boxed word. Two keys arrived more than
+  500 ms apart, which makes two Undo steps. The test now types them at one history time.
+- Test › `replay.test.ts` › are a step for an undo only if they were one then. One paste of 20,001 cells took 80% of the
+  test. It now asks directly whether such a copy can still be pasted.
+- Test 3 › `scient-wsl-qualification.test.mjs`. Importing Electron downloaded its binary. The test now replaces it.
+- Lint › Test CI selection and workflow coverage. Both hung jobs left an `unzip` behind. Node stops it with a signal that
+  `unzip` handles itself, and sends that signal once. It now uses one that `unzip` cannot handle. Inferred: the hang was
+  not reproduced with the real program. Reopen if an `unzip` is left behind again.
+- Test Web 7 and 2 › Test › `composerDraftSync.sessionPictures.test.ts` › restores the picture after the sender erases a follow-up.
+  #1676 fixed it on 2026-12-29. It was slow, not hung: it loaded several hundred files inside one test's 15 s and took
+  11 s or more also when it passed.
 - Test Web 6 and 7 › Test › `sheetAnalytics.scient.browser.test.tsx` › measures the real grid: ready with its first cells, and typing, pasting and undo in it.
   Edits made with the keyboard were reported as made with the toolbar. Two runs on 2026-12-31:
   [nightly](https://github.com/ScientFactory/scient-desktop/actions/runs/52942961297/job/163913585209) and
@@ -632,7 +629,7 @@ Julia run now prints a marker that the test waits for before interrupting. The t
 requires the run to end, cancelled, within 30 s of the interrupt, so a lost interrupt fails in
 seconds and names the interrupt's answer. The row was removed on 2026-11-20.
 
-The Google sign-in smoke (Test 6 › Explain Google's sign-in refusal in Electron's browser)
+The Google sign-in smoke (Test 3, formerly Test 6 › Explain Google's sign-in refusal in Electron's browser)
 failed three times on 2026-11-15 and 11-16 with `restartUrl: null`: queue runs
 [43723636804](https://github.com/ScientFactory/scient-desktop/actions/runs/43723636804) and
 [43732176668](https://github.com/ScientFactory/scient-desktop/actions/runs/43732176668), PR run

@@ -78,6 +78,9 @@ it("a second Enter in a caption is refused, and the text typed after it is kept"
   await expect
     .poll(() => visual.container.textContent)
     .toContain("This edit is unavailable in Visual");
+  // The first break is then published. The notice stays.
+  await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nnal"));
+  expect(visual.container.textContent).toContain("This edit is unavailable in Visual");
   await userEvent.keyboard("Z");
   await expect.poll(() => visual.source).toBe(source.replace("Signal", "Sig\nZnal"));
   expect(field.value).toBe("Sig\nZnal");

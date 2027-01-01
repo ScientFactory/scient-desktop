@@ -82,14 +82,10 @@ async function mountDocumentPane(
 async function applyAgentEdit(
   controller: ScientMarkdownEditorView,
   edit: (source: string) => string,
-  { whole = false } = {},
 ) {
   const local = controller.session.session.draftSource;
   const source = edit(local);
-  // `whole`: one patch over the whole document, as a writer that sends the full text does.
-  const merged = whole
-    ? { source, patches: [{ start: 0, end: local.length, replacement: source }] }
-    : reconcileMarkdown(local, local, source);
+  const merged = reconcileMarkdown(local, local, source);
   expect(merged).not.toBeNull();
   const update = {
     ...merged!,
@@ -312,6 +308,7 @@ describe("keyboard popups with the formatting row hidden", () => {
     }
   };
 
+  // Which edits lose the text is popupTarget.test.ts's table; this is what a lost one does.
   // Once an edit removes the text a tool works on, the tool closed under the typing, which went
   // into the document. It stays open, unable to act, until Escape or a click away.
   it("keeps the tools open but inert once an edit deletes their text", async () => {
@@ -351,18 +348,6 @@ describe("keyboard popups with the formatting row hidden", () => {
     expect(controller.session.session.draftSource).toContain("First line.");
   });
 
-  // An outside edit to another word of the line rewrites the line's block, which loses the
-  // tools' text: they keep the draft and focus but write nothing, and no keys reach the document.
-  it("keeps the draft and focus but writes nothing when an edit rewrites another word", async () => {
-    await inertOnChange({
-      source: targetDocument,
-      choose: (view) => select(view, targetAt(view), targetAt(view) + "TARGET".length),
-      change: (controller) =>
-        applyAgentEdit(controller, (local) => local.replace("here", "here today")),
-      expected: "First line.\n\nKeep TARGET here today.",
-    });
-  });
-
   // Enter in the maths palette after an edit above refused to insert: "The document or
   // selection changed". The palette inserts at its text where the edit moved it.
   it("inserts from the maths palette after an edit lands above its text", async () => {
@@ -389,80 +374,6 @@ describe("keyboard popups with the formatting row hidden", () => {
       );
       expect(source.startsWith("Added above.")).toBe(true);
     }
-  });
-
-  // An outside edit that replaced the chosen `dose` let both tools act on the other `dose`, and
-  // deleting `cat and ` let them write into `category`.
-  it("never moves the tools to another word when an outside edit replaces theirs", async () => {
-    const chooseFirstDose = (view: import("prosemirror-view").EditorView) =>
-      select(view, textAt(view, "dose"), textAt(view, "dose") + 4);
-    await inertOnChange({
-      source: "Old dose and new dose.",
-      choose: chooseFirstDose,
-      change: (controller) =>
-        applyAgentEdit(controller, (local) => local.replace("dose", "amount")),
-      expected: "Old amount and new dose.",
-    });
-    // One patch over the whole document, with the twin in an untouched paragraph.
-    await inertOnChange({
-      source: "Old dose.\n\nCurrent dose.\n\nEnd.",
-      choose: chooseFirstDose,
-      change: (controller) =>
-        applyAgentEdit(controller, () => "Old amount.\n\nCurrent dose.\n\nNew end.", {
-          whole: true,
-        }),
-      expected: "Old amount.\n\nCurrent dose.\n\nNew end.",
-    });
-    const chooseCat = (view: import("prosemirror-view").EditorView) =>
-      select(view, textAt(view, "cat"), textAt(view, "cat") + 3);
-    await inertOnChange({
-      source: "Check cat and category.",
-      choose: chooseCat,
-      change: (controller) => applyAgentEdit(controller, (local) => local.replace("cat ", "dog ")),
-      expected: "Check dog and category.",
-    });
-    await inertOnChange({
-      source: "Check cat and category.",
-      choose: chooseCat,
-      change: (controller) => applyAgentEdit(controller, (local) => local.replace("cat and ", "")),
-      expected: "Check category.",
-    });
-  });
-
-  // A caret's text on each side ended up in different places, and the tools wrote after `5`.
-  it("writes nothing when an outside edit inserts at the tools' caret", async () => {
-    await inertOnChange({
-      source: "Rates are 12%.",
-      choose: (view) => select(view, textAt(view, "%")),
-      change: (controller) =>
-        applyAgentEdit(controller, () => "Rates are 12 units. Other sample 5%."),
-      expected: "Rates are 12 units. Other sample 5%.",
-    });
-  });
-
-  // An undo that restored a deleted word at the caret, or inside the selection, let maths
-  // replace and Cmd+K link the restored text.
-  it("writes nothing when an undo restores text at the caret or inside the selection", async () => {
-    const deleteOne = async (view: import("prosemirror-view").EditorView) => {
-      const at = textAt(view, "one ");
-      await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
-      return at;
-    };
-    await inertOnChange({
-      source: "Take one tablet.",
-      choose: async (view) => select(view, await deleteOne(view)),
-      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
-      expected: "Take one tablet.",
-    });
-    await inertOnChange({
-      source: "Take one tablet.",
-      choose: async (view) => {
-        await deleteOne(view);
-        await select(view, textAt(view, "Take"), textAt(view, "."));
-      },
-      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
-      expected: "Take one tablet.",
-    });
   });
 
   // Widening the panel until Math joined the row, then narrowing it, revived a maths palette
@@ -493,10 +404,10 @@ describe("keyboard popups with the formatting row hidden", () => {
         expected: targetDocument.replace("TARGET", "OTHER"),
       },
     ];
-    for (const [{ source, choose, change, expected }, start] of cases.flatMap((item) => [
-      [item, 200] as const,
-      [item, 800] as const,
-    ])) {
+    for (const [{ source, choose, change, expected }, start] of [
+      [cases[0]!, 200],
+      [cases[1]!, 800],
+    ] as const) {
       await using resources = new AsyncDisposableStack();
       const { pane, controller, view } = await mountDocumentPane(
         resources,
@@ -613,64 +524,12 @@ describe("keyboard popups with the formatting row hidden", () => {
 
   // A link replaced at the caret's side got Cmd+K's destination: `See [new](https://mine.io)`.
   it("never applies Cmd+K to a link that replaced the one it opened on", async () => {
-    for (const side of [0, 3]) {
-      await linkInertOnChange({
-        source: "See [old](https://old.io) today.",
-        href: "https://old.io",
-        choose: (view) => select(view, textAt(view, "old") + side),
-        change: (controller) =>
-          applyAgentEdit(controller, () => "See [new](https://new.io) today."),
-        expected: "See [new](https://new.io) today.",
-      });
-    }
-  });
-
-  // With the caret inside a link that an outside edit then extended, Apply relinked and Remove
-  // unlinked all of `old and new`.
-  it("never applies Cmd+K to a link that grew around its caret", async () => {
     await linkInertOnChange({
       source: "See [old](https://old.io) today.",
       href: "https://old.io",
-      choose: (view) => select(view, textAt(view, "old") + 1),
-      change: (controller) =>
-        applyAgentEdit(controller, () => "See [old and new](https://old.io) today."),
-      expected: "See [old and new](https://old.io) today.",
-    });
-    // The same growth by an undo, beside the caret rather than over it.
-    await linkInertOnChange({
-      source: "See [old and new](https://old.io) today.",
-      href: "https://old.io",
-      choose: async (view) => {
-        const at = textAt(view, " and new");
-        await act(() => view.dispatch(view.state.tr.delete(at, at + 8)));
-        await select(view, textAt(view, "old") + 1);
-      },
-      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
-      expected: "See [old and new](https://old.io) today.",
-    });
-  });
-
-  // An undo that restored a link's old destination moves no text: Apply overwrote and Remove
-  // stripped the restored link.
-  it("never applies Cmd+K after an undo changes only its link's destination", async () => {
-    await linkInertOnChange({
-      source: "See [old](https://old.io) today.",
-      href: "https://new.io",
-      choose: async (view) => {
-        const at = textAt(view, "old");
-        await act(() =>
-          view.dispatch(
-            view.state.tr.addMark(
-              at,
-              at + 3,
-              view.state.schema.marks.link!.create({ href: "https://new.io" }),
-            ),
-          ),
-        );
-        await select(view, at, at + 3);
-      },
-      change: (_controller, view) => act(() => undo(view.state, view.dispatch)),
-      expected: "See [old](https://old.io) today.",
+      choose: (view) => select(view, textAt(view, "old") + 3),
+      change: (controller) => applyAgentEdit(controller, () => "See [new](https://new.io) today."),
+      expected: "See [new](https://new.io) today.",
     });
   });
 

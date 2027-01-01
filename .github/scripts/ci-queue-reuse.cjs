@@ -189,6 +189,7 @@ function readArchive(bytes, members, limit, env = process.env) {
       encoding: "utf8",
       maxBuffer: 64 * 1024,
       timeout: 30_000,
+      killSignal: "SIGKILL",
       stdio: ["ignore", "pipe", "pipe"],
     })
       .trim()
@@ -205,6 +206,7 @@ function readArchive(bytes, members, limit, env = process.env) {
         execFileSync("unzip", ["-p", archive, name], {
           maxBuffer: limit,
           timeout: 30_000,
+          killSignal: "SIGKILL",
           stdio: ["ignore", "pipe", "pipe"],
         }),
       ]),

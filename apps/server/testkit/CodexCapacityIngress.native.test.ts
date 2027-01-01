@@ -41,7 +41,7 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../src/config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../src/persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../src/testUtils/migratedDatabaseFile.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import { makeCodexAdapter } from "../src/orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CodexSampleUsage from "../src/usage/CodexSampleUsage.ts";

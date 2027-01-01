@@ -99,9 +99,30 @@ it("reuses the updater launcher only on an exact match and never on a WSL run", 
   expect(rust(release.build_desktop.steps)?.if).toContain("matrix.platform == 'win' ||");
 });
 
+it("upgrades with the installer this run built, and never without checking it", () => {
+  const { upgrade_windows: job, package_windows } = windows.jobs;
+  const steps: Step[] = job.steps;
+  // The waiting script finds the other job by its name and fails once it ended without success.
+  const wait = steps.findIndex((step) => step.run?.includes("wait-for-job.sh"));
+  expect(steps[wait]!.run).toContain(
+    `"${package_windows.name}" ${installer.find((step) => step.name === "Upload the installer")!.with!.name} --uploaded`,
+  );
+  const download = steps[wait + 1]!;
+  expect(download.with).toMatchObject({
+    "artifact-ids": `\${{ steps.${steps[wait]!.id}.outputs.artifact-id }}`,
+    "digest-mismatch": "error",
+  });
+  const names = steps.map((step) => step.name);
+  expect(names.indexOf("Require the installer the other job built")).toBe(wait + 2);
+  expect(names.indexOf("Upgrade 0.6.21 to the candidate")).toBeGreaterThan(wait + 2);
+  // Every tier but `pr`, including a caller that names none, and no failure may be ignored.
+  expect(job.if).toBe("${{ inputs.tier != 'pr' }}");
+  expect(JSON.stringify(job)).not.toContain("continue-on-error");
+});
+
 it("checks the upgraded Electron version and release hash separately from the launcher", () => {
-  const upgrade = installer.find(
-    (step) => step.name === "Install 0.6.21 and upgrade to the candidate",
+  const upgrade = (windows.jobs.upgrade_windows.steps as Step[]).find(
+    (step) => step.name === "Upgrade 0.6.21 to the candidate",
   )!.run!;
   expect(upgrade).toContain("$installDir/current.json");
   expect(upgrade).toContain('releases/app-$active/Scient.exe").VersionInfo.ProductVersion');
@@ -146,7 +167,7 @@ it("sets archive compression only for the PR slim installer command", () => {
     );
   for (const tier of ["pr", "full", ""])
     expect(
-      compressionAtBuild(slim.run!, { QUALIFICATION_TIER: tier, WEB_CLIENT_DOWNLOAD: "" }),
+      compressionAtBuild(slim.run!, { QUALIFICATION_TIER: tier, APP_BUNDLES_DOWNLOAD: "" }),
     ).toBe(tier === "pr" ? "1" : "unset");
   expect(
     compressionAtBuild(releaseBuild.run!, {
@@ -160,7 +181,7 @@ it("sets archive compression only for the PR slim installer command", () => {
 });
 
 // SCIENT-FORK:START
-it("packages without a web build only once the Linux-built client was downloaded", () => {
+it("packages without building only once the Linux-built bundles were downloaded", () => {
   const build = installer.find(
     (step) => step.name === "Build and validate the real NSIS installer",
   )!;
@@ -184,7 +205,7 @@ it("packages without a web build only once the Linux-built client was downloaded
           GITHUB_WORKSPACE: ".",
           RUNNER_TEMP: ".",
           QUALIFICATION_TIER: "pr",
-          WEB_CLIENT_DOWNLOAD: download,
+          APP_BUNDLES_DOWNLOAD: download,
         },
       },
     )
@@ -198,10 +219,7 @@ it("packages without a web build only once the Linux-built client was downloaded
     expect(commands[0]).not.toContain("--skip-build");
   }
   const commands = commandsWith("success");
-  expect(commands.slice(0, -1)).toEqual([
-    "tar -C apps/web -xf -",
-    "vp run build:desktop:with-web-client",
-  ]);
+  expect(commands.slice(0, -1)).toEqual(["tar -xf -"]);
   expect(commands.at(-1)).toMatch(/^vp run dist:desktop:artifact .* --skip-build$/);
 });
 // SCIENT-FORK:END

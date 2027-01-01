@@ -23,7 +23,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../src/config.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../src/persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../src/testUtils/migratedDatabaseFile.ts";
 import { ompTarget } from "../src/provider/omp/OmpTarget.ts";
 import { scriptedOmpRpc } from "../src/provider/testUtils/scriptedOmpRpc.ts";
 import { makeOmpAdapterV2 } from "../src/orchestration-v2/Adapters/OmpAdapterV2.ts";

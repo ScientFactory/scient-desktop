@@ -27,6 +27,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/server/src/testUtils/skippedOnLinux.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
     "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
@@ -124,7 +125,7 @@
     },
     {
       "path": "apps/server/src/testUtils/weightedShardSequencer.ts",
-      "anchor": "recordedSeconds[key] ?? UNRECORDED_FILE_SECONDS",
+      "anchor": "recordedSeconds[key] ?? estimatedSeconds(key, spec.moduleId)",
       "purpose": "Assign every discovered server test to one shard, including Scient tests absent from the retained official scheduling estimates. The timing table controls balance, not test inclusion or correctness evidence."
     },
     {

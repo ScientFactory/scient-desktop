@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   makePiRpcConnection,
@@ -34,7 +40,7 @@ import * as Duration from "effect/Duration";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 // Scient's PiAdapter cases, run through the Scient composition (makeScientPiAdapterV2).
 // Upstream behavior of the shared Pi adapter is tested in packages/provider-pi/src/server/adapter.test.ts.
@@ -258,6 +264,138 @@ describe("Pi captured work admission fences", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
+
+it.effect("commits only the exact native generation it holds, and stops after the commit", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakePi;
+    const offered = yield* Queue.unbounded<ProviderContinuationRequest>();
+    const { runtime } = yield* openRuntime(
+      fake,
+      "default",
+      THREAD_ID,
+      SESSION_ID,
+      undefined,
+      undefined,
+      { offer: (packet) => Queue.offer(offered, packet).pipe(Effect.asVoid) },
+    );
+    yield* runtime.ensureThread({
+      threadId: THREAD_ID,
+      modelSelection: modelSelection("default"),
+      runtimePolicy,
+    });
+    fake.queueState({ model: { provider: "fixture", id: "synthetic" } });
+    yield* fake.emit({ type: "agent_start" });
+    const packet = yield* Queue.take(offered);
+    const identity = {
+      threadId: packet.threadId,
+      providerThreadId: packet.providerThreadId,
+      driver: packet.driver,
+      ...packet.initiated!,
+    };
+    const refused = Effect.die("Refused native work was committed");
+    for (const other of [
+      { workId: "other-work" },
+      { threadId: ThreadId.make("other-thread") },
+      { providerThreadId: ProviderThreadId.make("other-native-thread") },
+      { driver: ProviderDriverKind.make("codex") },
+      { providerInstanceId: ProviderInstanceId.make("other-instance") },
+      { providerSessionId: ProviderSessionId.make("other-session") },
+      { modelSelection: { ...identity.modelSelection, model: "fixture/other" } },
+      { runtimePolicy: { ...identity.runtimePolicy, cwd: "/another-workspace" } },
+    ])
+      assert.isTrue(
+        Option.isNone(
+          yield* runtime.withInitiatedWorkAdmission!({ ...identity, ...other }, refused),
+        ),
+      );
+
+    const committing = yield* Deferred.make<void>();
+    const commit = yield* Deferred.make<void>();
+    const admitting = yield* runtime.withInitiatedWorkAdmission!(
+      identity,
+      Deferred.succeed(committing, undefined).pipe(
+        Effect.andThen(Deferred.await(commit)),
+        Effect.as("committed"),
+      ),
+    ).pipe(Effect.forkScoped);
+    yield* Deferred.await(committing);
+    const stopping = yield* runtime.invalidateInitiatedWork!().pipe(
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    assert.isUndefined(stopping.pollUnsafe());
+    assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+    yield* Deferred.succeed(commit, undefined);
+    assert.deepEqual(yield* Fiber.join(admitting), Option.some("committed"));
+    assert.isTrue(yield* Fiber.join(stopping));
+    assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+    assert.isTrue(Option.isNone(yield* runtime.withInitiatedWorkAdmission!(identity, refused)));
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect("cancelling a prompt that waits its turn leaves the one ahead of it running", () =>
+  Effect.gen(function* () {
+    const fake = yield* makeFakePi;
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    let selectionStarted = false;
+    let held = false;
+    const { runtime, observed, takeEvent } = yield* openRuntime(
+      fake,
+      "default",
+      THREAD_ID,
+      SESSION_ID,
+      undefined,
+      (input) =>
+        makePiRpcConnection(input).pipe(
+          Effect.map((connection) => ({
+            ...connection,
+            request: (record, timeout) =>
+              connection.request(record, timeout).pipe(
+                Effect.tap(() => {
+                  if (record.type === "set_model") selectionStarted = true;
+                  if (record.type !== "get_state" || !selectionStarted || held) return Effect.void;
+                  held = true;
+                  return Deferred.succeed(entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  );
+                }),
+              ),
+          })),
+        ),
+    );
+    const thread = yield* runtime.ensureThread({
+      threadId: THREAD_ID,
+      modelSelection: modelSelection("default"),
+      runtimePolicy,
+    });
+    const first = yield* startTurn(runtime, thread, "fixture/synthetic", [], "First").pipe(
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(entered);
+    const waiting = yield* startTurn(
+      runtime,
+      thread,
+      "fixture/synthetic",
+      [],
+      "Cancelled",
+      undefined,
+      2,
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Fiber.interrupt(waiting);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(first);
+    assert.include(String((yield* fake.takeRequest("prompt")).message), "First");
+    yield* fake.emit({ type: "agent_start" });
+    yield* fake.emit({ type: "agent_settled" });
+    const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+    assert.isTrue(terminal.type === "turn.terminal" && terminal.status === "completed");
+    assert.isFalse(
+      observed.some((e) => e.type === "provider_turn.updated" && e.providerTurn.ordinal === 2),
+    );
+    yield* startTurn(runtime, thread, "fixture/synthetic", [], "Next", undefined, 3);
+    assert.include(String((yield* fake.takeRequest("prompt")).message), "Next");
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
 
 it.effect("refuses an ordinary prompt when native work races its correlated preparation", () =>
   Effect.gen(function* () {
@@ -1740,7 +1878,8 @@ describe("PiAdapter Recovery", () => {
           event.turnItem.type === "system_notice" &&
           event.turnItem.message === "scient:context-recovery: compacting",
       );
-      yield* fake.emit({ type: "agent_settled" });
+      // Pi compacts by aborting the request it has not sent yet.
+      yield* fake.emit({ type: "agent_settled", aborted: true });
       yield* fake.takeRequest("get_state");
       yield* fake.emit({
         type: "extension_ui_request",

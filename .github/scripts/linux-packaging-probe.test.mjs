@@ -7,7 +7,6 @@ import * as NodeTest from "node:test";
 import * as NodeChildProcess from "node:child_process";
 import {
   inspectLinuxPayload,
-  compareLinuxPayloads,
   linuxProcessesHolding,
   listLinuxProcesses,
   verifyLinuxRuntimeLinkage,
@@ -137,20 +136,8 @@ NodeTest.test(
     try {
       const clean = await fixture(scratch, "clean");
       inspectLinuxPayload(clean.root);
-      const baseline = await fixture(scratch, "baseline", true);
-      NodeAssert.throws(() => inspectLinuxPayload(baseline.root), /Duplicate runtime staging/);
-      const result = compareLinuxPayloads(clean.root, baseline.root);
-      NodeAssert.ok(result.restoredBytes > 0);
-      NodeAssert.equal(result.externalBytesAndModesVerified, true);
-      NodeFS.writeFileSync(
-        NodePath.join(baseline.source, "app.js"),
-        "changed retained application",
-      );
-      await createPackage(baseline.source, baseline.archive);
-      NodeAssert.throws(
-        () => compareLinuxPayloads(clean.root, baseline.root),
-        /Retained ASAR bytes changed/,
-      );
+      const duplicated = await fixture(scratch, "duplicated", true);
+      NodeAssert.throws(() => inspectLinuxPayload(duplicated.root), /Duplicate runtime staging/);
     } finally {
       NodeFS.rmSync(scratch, { recursive: true, force: true });
     }
@@ -174,23 +161,13 @@ NodeTest.test("archive inspection rejects missing registration icon and debug ma
   }
 });
 
-NodeTest.test("external input mode and baseline resource drift cannot silently pass", async () => {
+NodeTest.test("an external helper that is not executable cannot silently pass", async () => {
   const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "linux-payload-test-"));
   try {
     const clean = await fixture(scratch, "clean");
-    const baseline = await fixture(scratch, "baseline", true);
     const executable = NodePath.join(clean.root, "resources/synctex-runtime/synctex");
     NodeFS.chmodSync(executable, 0o644);
     NodeAssert.throws(() => inspectLinuxPayload(clean.root), /not executable/);
-    NodeFS.chmodSync(executable, 0o755);
-    NodeFS.writeFileSync(
-      NodePath.join(baseline.root, "resources/synctex-runtime/library.so"),
-      "wrong library",
-    );
-    NodeAssert.throws(
-      () => compareLinuxPayloads(clean.root, baseline.root),
-      /External bytes changed/,
-    );
   } finally {
     NodeFS.rmSync(scratch, { recursive: true, force: true });
   }

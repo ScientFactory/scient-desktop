@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../../../persistence/Migrations.ts";
-import { layerMemory } from "../../../persistence/Sqlite.ts";
+import { layerMemoryMigratedHere } from "../../../persistence/Sqlite.ts";
 import * as EventStore from "../../EventStore.ts";
 import * as ProjectStore from "../../ProjectStore.ts";
 import * as ProjectionStore from "../../ProjectionStore.ts";
@@ -15,7 +15,7 @@ const outerRuntime = Layer.mergeAll(
   EventStore.layer,
   ProjectStore.layer,
   ProjectionStore.layer,
-).pipe(Layer.provideMerge(layerMemory));
+).pipe(Layer.provideMerge(layerMemoryMigratedHere));
 
 const seedProject = (sql: SqlClient.SqlClient, id: string) => sql`
   INSERT INTO projection_projects (

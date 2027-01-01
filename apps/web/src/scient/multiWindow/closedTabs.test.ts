@@ -2,6 +2,9 @@ import { it, expect } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { openAppWindow, sharedLocalStorage, stubGlobals } from "../../../test/scientAppWindows";
+import "../../../test/scientWindowPackages";
+// Loaded here so the first transform does not count toward a test's time.
+import "../../closedViewStore";
 
 it("orders asynchronous closes by intent and prevents a stale window resurrecting a restore", async () => {
   const storage = sharedLocalStorage();

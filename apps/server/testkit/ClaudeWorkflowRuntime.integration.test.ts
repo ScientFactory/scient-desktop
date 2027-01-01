@@ -23,7 +23,7 @@ import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as Registry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
-import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import { plainWorkspace } from "./PlainWorkspace.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 
 const settings = Schema.decodeSync(ClaudeSettings)({});
@@ -33,7 +33,7 @@ const sdkFrame = (frame: unknown): SDKMessage => frame as SDKMessage;
 it.live("ingests coordinator-owned workflow members after successful root settlement", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("claude-workflow-runtime");
+      const cwd = yield* plainWorkspace("claude-workflow-runtime");
       const fileSystem = yield* FileSystem.FileSystem;
       const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "scient-workflow-attachments-",

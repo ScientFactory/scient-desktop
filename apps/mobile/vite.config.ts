@@ -2,11 +2,12 @@ import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
-// SCIENT-FORK:START — the React Compiler sweep starts first in its CI shard.
-import { ReactCompilerFirstSequencer } from "./src/reactCompilerFirstSequencer";
-// SCIENT-FORK:END
 
 import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
+// SCIENT-FORK:START — short test files that leave nothing behind share a process.
+import { withSharedProcess } from "../../packages/shared/src/testing/sharedProcessProjects.ts";
+import pureUnitFiles from "./pureUnitFiles.json" with { type: "json" };
+// SCIENT-FORK:END
 
 const compilerCheck = "src/reactCompilerCoverage.test.ts";
 const unitSetup = [
@@ -104,14 +105,17 @@ const testCache = {
   untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
 };
 
-export default defineConfig({
+// SCIENT-FORK:START
+const config = defineConfig({
+  // SCIENT-FORK:END
   run: {
     tasks: {
       test: splitCompiler
         ? { command: [], dependsOn: ["test:compiler", "test:runtime"] }
         : { command: "vp test run", cache: testCache },
       "test:runtime": {
-        command: "vp test run --project unit --project react",
+        // SCIENT-FORK: every project but the one test:compiler runs, so none can go missing.
+        command: "vp test run --project '!compiler'",
         cache: testCache,
       },
       "test:compiler": {
@@ -128,9 +132,6 @@ export default defineConfig({
     ...testWorkerLimit(),
     hookTimeout: 60_000,
     testTimeout: 60_000,
-    // SCIENT-FORK:START — the React Compiler sweep starts first in its CI shard.
-    sequence: { sequencer: ReactCompilerFirstSequencer },
-    // SCIENT-FORK:END
     projects: [
       // CI can reuse the source compilation results independently of runtime imports.
       {
@@ -205,3 +206,7 @@ export default defineConfig({
     ],
   },
 });
+
+// SCIENT-FORK:START
+export default withSharedProcess(config, pureUnitFiles);
+// SCIENT-FORK:END

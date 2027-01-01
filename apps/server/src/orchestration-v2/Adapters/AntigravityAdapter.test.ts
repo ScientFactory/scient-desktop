@@ -44,6 +44,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause"; // SCIENT-FORK
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
@@ -557,6 +558,23 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
       : {}),
   });
   const thread = options.ensureThread === false ? undefined : yield* harness.ensureThread();
+  // SCIENT-FORK:START — a test stopped at its time limit says how far it got. Its waits share one
+  // message otherwise. Keep while "adopts a parked worker" is listed in ci-flakes.md.
+  yield* Effect.addFinalizer((exit) =>
+    Effect.sync(() => {
+      if (Exit.isSuccess(exit) || !Cause.hasInterrupts(exit.cause)) return;
+      const last = harness
+        .events()
+        .slice(-5)
+        .map((event) => event.type);
+      console.error(
+        `Antigravity test stopped after ${harness.events().length} events, last: ${last.join(", ")}. ` +
+          `Offers: ${offers.length}. Parked poller asleep: ${Latch.isOpen(parkedPollerAsleep)}. ` +
+          `Subagent: ${harness.subagents().at(-1)?.status ?? "none"}.`,
+      );
+    }),
+  );
+  // SCIENT-FORK:END
   const send = (update: EffectAcpSchema.SessionUpdate, target?: FakeAcpRuntimeController) =>
     (target ?? controllers.at(-1)!).emitSessionUpdate(
       normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,

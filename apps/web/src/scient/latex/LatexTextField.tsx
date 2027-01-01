@@ -166,9 +166,11 @@ export function LatexTextField({
     at: number;
   } | null>(null);
   const notice = useLatexActionNotice();
-  const refuseBlankLine = useStableCallback(() =>
-    notice(m(msg("This edit is unavailable in Visual. Edit this part in Source."))),
-  );
+  const refuseBlankLine = useStableCallback(() => {
+    // Accepting text clears the notice, so the text typed before this is published first.
+    publishPending();
+    notice(m(msg("This edit is unavailable in Visual. Edit this part in Source.")));
+  });
   const composing = useRef(false);
   // The text and selection a composition started from.
   const beforeComposition = useRef<{ text: string; start: number; end: number } | null>(null);

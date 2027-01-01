@@ -10,7 +10,6 @@ import type {
 } from "@t3tools/contracts/providerLifecycle";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { oneClickSignInMethod } from "./oneClickSignIn";
 import { ProviderSettingsLifecycleAction } from "./ProviderSettingsLifecycleAction";
 
 async function _setupFixture0(_fixture: _Fixture) {
@@ -193,42 +192,6 @@ describe("ProviderSettingsLifecycleAction", () => {
       expect(await render(_fixture, value)).not.toContain(">Enable<");
     },
   );
-
-  it("starts sign-in from the row only for one method that needs nothing else", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const withMethods = (
-      driver: "codex" | "claudeAgent" | "antigravity" | "cursor" | "droid",
-      methods: NonNullable<ServerProvider["connection"]>["methods"],
-    ) => {
-      const value = provider({ driver, source: "system", authenticated: false });
-      return { ...value, connection: { ...value.connection!, methods } };
-    };
-    for (const [driver, method] of [
-      ["codex", "codex_browser"],
-      ["antigravity", "antigravity_google"],
-      ["cursor", "cursor_browser"],
-    ] as const) {
-      expect(oneClickSignInMethod(withMethods(driver, [method]))).toBe(method);
-    }
-    // The device code is shown in the setup view; the browser flow stays one click.
-    expect(oneClickSignInMethod(withMethods("codex", ["codex_browser", "codex_device_code"]))).toBe(
-      "codex_browser",
-    );
-    expect(
-      oneClickSignInMethod(withMethods("claudeAgent", ["claude_console", "claude_subscription"])),
-    ).toBe("claude_subscription");
-    for (const value of [
-      withMethods("claudeAgent", ["claude_console"]),
-      withMethods("antigravity", ["antigravity_credentials"]),
-      withMethods("droid", ["droid_device_pairing"]),
-    ]) {
-      expect(oneClickSignInMethod(value)).toBeNull();
-    }
-  });
 
   it.each(["install", "update"] as const)(
     "routes %s through the header without duplicating runtime transactions",

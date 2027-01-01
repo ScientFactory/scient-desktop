@@ -1027,11 +1027,14 @@ async function restoreTarget(path: string): Promise<string> {
 // that is open but has not read yet does not count: under exclusive locking mode, which keeps
 // the lock with no gap, it waits on its busy timeout and continues on the restored file.
 // "busy": another process keeps the database open. undefined: SQLite cannot lock it at all.
-async function lockDatabase(dbPath: string): Promise<(() => void) | "busy" | undefined> {
+async function lockDatabase(
+  dbPath: string,
+  waitMs = DATABASE_LOCK_WAIT_MS,
+): Promise<(() => void) | "busy" | undefined> {
   if (!(await pathExists(dbPath))) return undefined;
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return undefined;
-  const deadline = performance.now() + DATABASE_LOCK_WAIT_MS;
+  const deadline = performance.now() + waitMs;
   for (;;) {
     let db: InstanceType<typeof NodeSqlite.DatabaseSync> | undefined;
     try {
@@ -1124,6 +1127,7 @@ async function assertRoomToRestore(
 async function restoreDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
+  lockWaitMs: number,
 ): Promise<void> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (!(await pathExists(backupDir))) return;
@@ -1150,7 +1154,8 @@ async function restoreDatabaseBackup(
 
   // Windows file locks are mandatory, and this lock is untested there: copy in place as before.
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  const lock = process.platform === "win32" ? undefined : await lockDatabase(mainTarget);
+  const onWindows = process.platform === "win32";
+  const lock = onWindows ? undefined : await lockDatabase(mainTarget, lockWaitMs);
   if (lock !== "busy") {
     const copyWal = async () => {
       if (!(await pathExists(walBackup))) return;
@@ -1546,6 +1551,8 @@ export class Launcher {
   readonly #serviceUnit: ServiceUnit | undefined;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #stateDirOwnerPollMs: number;
+  readonly #handoffDelayMs: number;
+  readonly #databaseLockWaitMs: number;
   #stateDirFreeProbes = 0;
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
@@ -1564,6 +1571,9 @@ export class Launcher {
       readonly serviceUnit?: ServiceUnit;
       readonly environment?: Readonly<NodeJS.ProcessEnv>;
       readonly stateDirOwnerPollMs?: number;
+      // SCIENT-FORK: tests shorten these two.
+      readonly handoffDelayMs?: number;
+      readonly databaseLockWaitMs?: number;
       /** Launcher and server output, for managers that cannot redirect it. */
       readonly output?: number;
       readonly writeLog?: (line: string) => void;
@@ -1577,6 +1587,8 @@ export class Launcher {
   ) {
     this.#baseDir = baseDir;
     this.#stateDirOwnerPollMs = options.stateDirOwnerPollMs ?? STATE_DIR_OWNER_POLL_MS;
+    this.#handoffDelayMs = options.handoffDelayMs ?? HANDOFF_DELAY_MS;
+    this.#databaseLockWaitMs = options.databaseLockWaitMs ?? DATABASE_LOCK_WAIT_MS;
     this.#backupSpaceProbe = options.backupSpaceProbe;
     this.#readStartFreeBytes = options.readStartFreeBytes;
     this.#serviceUnit = options.serviceUnit;
@@ -2065,7 +2077,10 @@ export class Launcher {
     await sendMessage(child.process, { type: "update-accepted", updateId: pending.id }).catch(
       () => undefined,
     );
-    this.#timer = setTimeout(() => this.#enqueue(() => this.#beginTrial(child)), HANDOFF_DELAY_MS);
+    this.#timer = setTimeout(
+      () => this.#enqueue(() => this.#beginTrial(child)),
+      this.#handoffDelayMs,
+    );
   }
 
   async #beginTrial(child: ManagedChild): Promise<void> {
@@ -2306,7 +2321,7 @@ export class Launcher {
     const retry = () => this.#returnToPrevious(pending, status, reason);
     if (await this.#deferForDiskSpace(retry)) return;
     try {
-      await restoreDatabaseBackup(this.#baseDir, pending);
+      await restoreDatabaseBackup(this.#baseDir, pending, this.#databaseLockWaitMs);
     } catch (error) {
       if (!isOutOfSpace(error)) throw error;
       this.#waitForDiskSpace(

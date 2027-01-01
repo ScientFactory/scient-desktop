@@ -1,5 +1,5 @@
 import * as React from "react";
-import { beforeAll, beforeEach, chai, expect, vi } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, chai, expect, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
 declare module "vite-plus/test/browser" {
@@ -35,6 +35,19 @@ Object.defineProperty(reactInternals, "recentlyCreatedOwnerStacks", {
 // file may land on a page the pool opened after the previous file finished.
 beforeAll(async () => {
   await commands.applyCpuThrottle();
+});
+
+// What this frame runs, for the stall report in src/testUtils/browserStallReport.ts.
+const testStep = globalThis as { __scientTestStep?: string };
+beforeAll(({}, file) => {
+  testStep.__scientTestStep = file.name;
+});
+beforeEach(({ task }) => {
+  testStep.__scientTestStep = task.fullName;
+});
+// The first hook registered is the last of its kind to run, so the file's own cleanup is covered.
+afterAll(({}, file) => {
+  testStep.__scientTestStep = `finished ${file.name}`;
 });
 
 // vi.waitFor gives up after 1 s unless a call says otherwise, and has no config option.

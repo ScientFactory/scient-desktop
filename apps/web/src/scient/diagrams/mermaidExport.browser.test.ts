@@ -41,7 +41,7 @@ describe("diagram PNG export", () => {
     ["an anchor href", '<a href="https://example.com/docs"><text>Docs</text></a>'],
     ["an in-document reference", '<defs><path id="m" d="M0 0"/></defs><use href="#m"/>'],
     ["a fragment paint server", '<rect width="4" height="4" fill="url(#gradient)"/>'],
-  ])("copies and downloads a diagram with %s", async (_label, body) => {
+  ])("draws a diagram with %s", async (_label, body) => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -51,9 +51,17 @@ describe("diagram PNG export", () => {
     expect([...new Uint8Array(await blob.arrayBuffer()).slice(0, 8)]).toEqual([
       137, 80, 78, 71, 13, 10, 26, 10,
     ]);
-    await copyMermaidPng(svg(body), "light");
+  });
+
+  it("copies and downloads a diagram", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const diagram = svg("<text>Docs</text>");
+    await copyMermaidPng(diagram, "light");
     expect(copyPngBlobToClipboard).toHaveBeenCalledOnce();
-    await downloadMermaidPng(svg(body), "Study flow", "dark");
+    await downloadMermaidPng(diagram, "Study flow", "dark");
     expect(downloadPresentationBlob).toHaveBeenCalledWith(expect.any(Blob), "Study-flow.png");
   });
 

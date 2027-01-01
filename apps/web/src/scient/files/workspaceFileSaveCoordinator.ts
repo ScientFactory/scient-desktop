@@ -819,7 +819,10 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
       try {
         if (!(await this.ready())) return false;
         await this.checkpoint();
-        const read = await this.options.readForRecovery!();
+        // The refusal already proved that nothing was written. A failed read does not change that;
+        // the file's own read shows why it cannot be read.
+        const read = await this.options.readForRecovery!().catch(() => null);
+        if (read === null) return false;
         if (read.publicationAttention != null) {
           this.observePublicationAttention(read.publicationAttention);
           this.options.onReviewRequiredChange?.(false);
@@ -827,7 +830,8 @@ export class WorkspaceFileSaveCoordinator<A = unknown, E = unknown> {
         }
         if (!this.matchesReview(read, currentRevision)) return false;
         if (currentRevision === null) {
-          const after = await this.options.readForRecovery!();
+          const after = await this.options.readForRecovery!().catch(() => null);
+          if (after === null) return false;
           if (!this.matchesReview(after, null) || after.publicationAttention != null) {
             this.observePublicationAttention(after.publicationAttention);
             return false;

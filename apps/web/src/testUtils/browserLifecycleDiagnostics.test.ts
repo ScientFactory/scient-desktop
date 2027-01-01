@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { errorLabel, navigationCategory, upgradeRole } from "./browserLifecycleDiagnostics";
+import { frameStep, sourcePlace } from "./browserStallReport";
 
 const secret = "token=s3cr3t-value";
 const opened = `http://localhost:63315/__vitest_test__/?sessionId=abc&${secret}`;
@@ -40,5 +41,14 @@ describe("browser lifecycle redaction", () => {
       sessionId: null,
     });
     expect(upgradeRole(`/?token=${secret}`)).toEqual({ role: "other", sessionId: null });
+  });
+
+  it("places a stuck page by file, line and step, without the server's address or query", () => {
+    expect(sourcePlace(`http://127.0.0.1:20562/src/a.tsx?${secret}`, 5)).toBe("/src/a.tsx:6");
+    expect(sourcePlace("", 0)).toBe("(no file):1");
+    const loading = `http://127.0.0.1:20562/?sessionId=s1&iframeId=%2Fsrc%2Fa.browser.test.tsx`;
+    expect(frameStep("", loading)).toBe("loading /src/a.browser.test.tsx");
+    expect(frameStep("a.browser.test.tsx > opens", loading)).toBe("a.browser.test.tsx > opens");
+    expect(frameStep("", opened)).toBe("");
   });
 });

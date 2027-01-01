@@ -38,7 +38,7 @@ import { attachmentStoragePaths } from "../attachmentPaths.ts";
 import { createAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
-import { layerFromPath as makeSqlitePersistenceLive } from "../persistence/Sqlite.ts";
+import { layerFromMigratedPath as makeSqlitePersistenceLive } from "../testUtils/migratedDatabaseFile.ts";
 import { dispatchCommand } from "./ThreadMessageIntake.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 import { reserveAttachment } from "./AttachmentFileUse.ts";
