@@ -110,17 +110,14 @@ const turnOff = Effect.flatMap(ServerSettings.ServerSettingsService, (settings) 
   settings.updateSettings({ scientificComputing: { agentShellPython: false } }),
 );
 
-/** A project folder, registered through a link where the host allows one, and where it really is. */
+/** A project folder registered through a link, and where it really is. Windows has no `/bin/sh`. */
 const project = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const real = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "agent-shell-" }));
+  if ((yield* HostProcess.Platform) === "win32")
+    return { real, registered: real, locate: Effect.succeed(`${real}\n`) };
   const link = `${real}-link`;
-  const linked = yield* fs.symlink(real, link).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
-  );
-  if (!linked) return { real, registered: real, locate: Effect.succeed(`${real}\n`) };
-  yield* Effect.addFinalizer(() => fs.remove(link).pipe(Effect.ignore));
+  yield* Effect.acquireRelease(fs.symlink(real, link), () => fs.remove(link).pipe(Effect.ignore));
   return { real, registered: link, locate: undefined };
 }).pipe(Effect.provide(NodeServices.layer));
 
