@@ -8,7 +8,13 @@ import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayou
 import { latexGraphicsPaths } from "../latexGraphics";
 import { latexPreambleEnd, latexSourceArgument } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
-import { citationTarget, inkContext, sameCitations, type InkBibliography } from "./inkProse";
+import {
+  citationTarget,
+  inkContext,
+  numbersDisplays,
+  sameCitations,
+  type InkBibliography,
+} from "./inkProse";
 import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
@@ -911,7 +917,12 @@ export function createInkSession(
       node.type === "latexRawBlock" ||
       node.type === "latexDisplayMath" ||
       node.type === "latexRichPreview" ||
-      /\\(?:begin\{(?:table|longtable)|footnote|clearpage|newpage)\b/u.test(source);
+      /\\(?:begin\{(?:table|longtable)|footnote|clearpage|newpage|(?:set|addto|step|refstep)counter)\b/u.test(
+        source,
+      ) ||
+      (node.type === "paragraph" &&
+        source.includes("\\") &&
+        numbersDisplays(source, context.displayShorthands));
     if (
       !bibliographyChanged &&
       !before.some(contributes) &&

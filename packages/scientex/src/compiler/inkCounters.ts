@@ -4,6 +4,7 @@ import {
   latexWithoutComments,
   maskLatexSource,
 } from "../latexSourceSyntax";
+import { latexPackageInventory } from "../latexPackages";
 import type { LatexVisualSetup } from "./model";
 
 const HEADINGS = ["chapter", "section", "subsection", "subsubsection"];
@@ -195,6 +196,12 @@ export class DocumentCounters {
         this.sharedStatements.get(shared!) ??
         (shared === "equation" && shared);
       if (counter) this.sharedStatements.set(name!, counter);
+    }
+    // jheppub.sty sets \numberwithin{equation}{section}. An explicit
+    // counter format in the paper takes precedence over this default.
+    if (source.includes("jheppub") && latexPackageInventory(preamble).loaded.has("jheppub")) {
+      this.parents.set("equation", "section");
+      this.formats.set("equation", "\\thesection.\\arabic{equation}");
     }
     for (const change of counterChanges(source)) if (!change.grouped) this.apply(change);
   }

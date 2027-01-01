@@ -714,7 +714,7 @@ function displayShorthands(preamble: string): DisplayShorthands {
 }
 
 /** Whether a source may hold a numbered display, in full or through the author's own commands. */
-function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
+export function numbersDisplays(source: string, { open, hidden }: DisplayShorthands): boolean {
   if (NUMBERED_DISPLAY.test(source)) return true;
   if (!open.size && !hidden.size) return false;
   return Array.from(source.matchAll(/\\(?:begin\s*\{([A-Za-z]+\*?)\}|([A-Za-z]+))/gu)).some(

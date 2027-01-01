@@ -219,6 +219,24 @@ describe("numbers LaTeX prints", () => {
 
   const shorthand = "\\newcommand{\\be}{\\begin{equation}}\n\\newcommand{\\ee}{\\end{equation}}";
 
+  it("uses the JHEP equation counter only when loaded, respecting a paper's override", () => {
+    const body = [
+      "\\section{One}",
+      "\\begin{equation}x\\label{x}\\end{equation}",
+      "\\section{Two}",
+      "\\begin{equation}y\\label{y}\\end{equation}",
+      "See \\eqref{x}, \\eqref{y}.",
+    ].join("\n\n");
+    const refs = (setup: string) => text(paper(setup, body)).last;
+    const load = "\\usepackage{jheppub}";
+    expect(refs(load)).toBe("See (1.1), (2.1).");
+    expect(refs("% " + load)).toBe("See (1), (2).");
+    expect(refs("\\newcommand{\\unused}{" + load + "}")).toBe("See (1), (2).");
+    expect(refs(load + "\n\\renewcommand{\\theequation}{\\Alph{section}.\\arabic{equation}}")).toBe(
+      "See (A.1), (B.1).",
+    );
+  });
+
   it("counts a display written with the author's own delimiters", () => {
     const { blocks } = open(
       paper(
