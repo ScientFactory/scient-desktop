@@ -91,3 +91,31 @@ it("keeps an acknowledgement across unrelated shared edits outside its context",
     }),
   ).toEqual([]);
 });
+
+it.each(["open", "tracked"])("reopens a fresh loss within a previously %s scope", (kind) => {
+  const up = "function make(){ quote(); write(x); }";
+  const local = up.replace("quote", "quoteOwned");
+  const [initial] = compareRetention(path, ["", "", up, local]);
+  const decisions = carryForward({ findings: [initial], decisions: {} });
+  Object.assign(decisions[initial.key], { kind, reason: "issue #42" });
+  const next = up.replace("write(x)", 'write(x,"command")');
+  const findings = compareRetention(path, [up, local, next, local], decisions);
+  expect(findings).toMatchObject([
+    { kind: "new", status: "changed", previousReason: "issue #42", shorterCall: "write" },
+  ]);
+  const exported = carryForward({ findings, decisions });
+  expect(exported[initial.key]).toMatchObject({
+    kind: "open",
+    id: findings[0].id,
+    previousReason: "issue #42",
+  });
+  expect(exported[initial.key]).not.toHaveProperty("reason");
+});
+it("retains an incomplete tracked decision as open", () => {
+  const local = before.replace("write", "writeOwned");
+  const [initial] = compareRetention(path, ["", "", after, local]);
+  const decisions = carryForward({ findings: [initial], decisions: {} });
+  decisions[initial.key].kind = "tracked";
+  const findings = compareRetention(path, [after, local, after, local], decisions);
+  expect(carryForward({ findings, decisions })[initial.key].kind).toBe("open");
+});

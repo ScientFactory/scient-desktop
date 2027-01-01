@@ -945,7 +945,14 @@ export function runAlignment(argv = process.argv.slice(2), options) {
     }
     const { findings } = report;
     if (args.pending) {
-      process.stdout.write(JSON.stringify(carryForward(report), null, 2) + "\n");
+      const pending = carryForward(report);
+      for (const [key, entry] of Object.entries(report.decisions)) {
+        if (!(key in pending))
+          process.stderr.write(
+            `Review resolved, moved or renamed scope before dropping ${key}: ${JSON.stringify(entry)}\n`,
+          );
+      }
+      process.stdout.write(JSON.stringify(pending, null, 2) + "\n");
       return { facts, findings };
     }
     const selected = args.full
@@ -956,13 +963,17 @@ export function runAlignment(argv = process.argv.slice(2), options) {
     );
     for (const f of selected) {
       const signal = f.shorterCall ? `fewer arguments to ${f.shorterCall}, ` : "";
+      const label = f.status === "changed" ? `changed, ${f.kind}` : (f.status ?? f.kind);
+      const reason = f.previousReason ? "prior review: " + f.previousReason : f.reason;
       process.stdout.write(
-        `- ${signal}${f.status ?? f.kind} ${f.path}:${f.line} ${f.scope} [${f.id}] ${f.sample}${f.reason ? " — " + f.reason.replaceAll(/\s+/gu, " ") : ""}\n`,
+        `- ${signal}${label} ${f.path}:${f.line} ${f.scope} [${f.id}] ${f.sample}${reason ? " — " + reason.replaceAll(/\s+/gu, " ") : ""}\n`,
       );
     }
-    const count = selected.filter((f) => !f.status && (f.kind === "new" || f.shorterCall)).length;
+    const count = selected.filter(
+      (f) => f.status === "changed" || (!f.status && (f.kind === "new" || f.shorterCall)),
+    ).length;
     process.stdout.write(
-      `${count} unclassified new losses or shorter calls. Use --pending to export outstanding scopes.\n`,
+      `${count} unclassified new losses, shorter calls or changed scopes. ${selected.filter((f) => f.status === "open").length} open. Use --pending to export outstanding scopes.\n`,
     );
     return { facts, findings };
   }

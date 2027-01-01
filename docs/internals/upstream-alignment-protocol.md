@@ -721,7 +721,7 @@ Always check behavior, including unsupported languages and client boundaries.
 For an equivalent or intentional difference that would recur, add its printed ID to
 `scripts/scient-alignment-decisions.json` as an object key with a value such as
 `{"kind":"intentional","reason":"Scient owns this action in the reading controller. See its browser test."}`.
-Commit the file and rerun. The ID covers the path, scope and both token streams.
+Commit the file and rerun. The ID covers the path, scope and differing token spans with up to three context tokens on each side.
 A changed implementation returns for review. A changed enclosing function can also
 reopen an earlier decision, so check it before reusing that reason.
 
@@ -730,9 +730,11 @@ equivalence or intentional difference by ID, or carry it forward. To export the 
 decisions plus outstanding scopes, run
 `node scripts/scient-alignment.mjs facts --merge <upstream-merge> --pending > /tmp/alignment-pending.json`
 using a fresh temporary path. Review that file before replacing the decisions file.
-Keep a pending entry's key, path and scope. Change its kind from `open` to `tracked`
+Keep a pending entry's key, ID, path and scope. Change its kind from `open` to `tracked`
 and add a reason with an issue or receipt link when appropriate. Commit, rerun facts
-and check for zero unclassified new omissions or shorter calls. Open and tracked scopes
+and check for zero unclassified differences. An open entry records work left to review.
+A changed difference needs a new review even in a tracked scope. Its previous reason
+is shown for context. Open and tracked scopes
 stay in the default report even on untouched paths, until the implementations agree or
 an exact decision resolves the difference. Export again to prune resolved work. Review
 renamed paths and scopes manually before removing their entries. Only committed

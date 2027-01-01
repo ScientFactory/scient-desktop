@@ -43,7 +43,7 @@ function scopes(path, text) {
     if (ts.isToken(node)) {
       if (
         node.kind === ts.SyntaxKind.CommaToken &&
-        /^[\s]*[})]/u.test(text.slice(node.end, node.end + 100))
+        ["}", ")", "]"].includes(text[ts.skipTrivia(text, node.end)])
       )
         return;
       if (node.kind === ts.SyntaxKind.SemicolonToken || node.kind === ts.SyntaxKind.EndOfFileToken)
@@ -112,8 +112,7 @@ export function compareRetention(path, [previous, base, target, head], decisions
       !unchanged(tokens, prior) || shortened.has(scope) || !unchanged(owned, priorOwned);
     const key = digest([path, scope]);
     const pending = decisions[key];
-    const unresolved =
-      pending?.kind === "open" || (pending?.kind === "tracked" && pending.reason?.trim());
+    const unresolved = pending?.kind === "open" || pending?.kind === "tracked";
     if (!lost.length && !changed && !unresolved) continue;
     // Bind acknowledgements to the actual difference and nearby context. An unrelated
     // edit outside this span on both sides need not reopen a large function.
@@ -128,17 +127,22 @@ export function compareRetention(path, [previous, base, target, head], decisions
     const decision = decisions[id];
     if (["equivalent", "intentional"].includes(decision?.kind) && decision.reason?.trim()) continue;
     const sample = fresh.length ? fresh : lost.length ? lost : missing(owned, tokens);
+    // A scope identifies where to look. Only this difference can be classified.
     const outstanding = unresolved ? pending : decision;
+    const changedPending = unresolved && pending.id !== id;
+    const reason = typeof outstanding?.reason === "string" ? outstanding.reason.trim() : "";
     findings.push({
       path,
       scope: scope.replaceAll(/\s+/gu, " "),
       key,
       id,
-      ...(outstanding?.kind === "tracked" && outstanding.reason?.trim()
-        ? { status: "tracked", reason: outstanding.reason }
-        : unresolved
-          ? { status: "open" }
-          : {}),
+      ...(changedPending
+        ? { status: "changed", previousReason: reason || pending.previousReason }
+        : outstanding?.kind === "tracked" && reason
+          ? { status: "tracked", reason }
+          : unresolved || outstanding?.kind === "tracked"
+            ? { status: "open", previousReason: outstanding.previousReason }
+            : {}),
       priority: sensitive(path),
       shorterCall: shortened.get(scope)?.join(", "),
       kind: fresh.length
@@ -246,7 +250,9 @@ export function carryForward({ findings, decisions }) {
   for (const f of findings) {
     if (f.status || f.kind === "new" || f.shorterCall)
       result[f.key] = {
-        kind: f.status ?? "open",
+        kind: f.status === "tracked" ? "tracked" : "open",
+        id: f.id,
+        ...(f.previousReason ? { previousReason: f.previousReason } : {}),
         path: f.path,
         scope: f.scope,
         ...(f.reason ? { reason: f.reason } : {}),
