@@ -1853,13 +1853,14 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (key.startsWith("arrow") || key === "home" || key === "end" || key === "tab")
       enteredContent = true;
     if (prose.active && !e.metaKey && !e.altKey && !e.ctrlKey) {
-      if (
-        e.shiftKey &&
-        key.startsWith("arrow") &&
-        input.selectionStart > 0 &&
-        input.selectionEnd < input.value.length
-      )
-        return;
+      if (e.shiftKey && key.startsWith("arrow")) {
+        const head =
+          input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+        const backwards =
+          key === "arrowup" ||
+          (key !== "arrowdown" && (key === "arrowleft") !== input.matches(":dir(rtl)"));
+        if (backwards ? head > 0 : head < input.value.length) return;
+      }
       if (
         !e.shiftKey &&
         input.selectionStart === input.selectionEnd &&
@@ -2167,9 +2168,13 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     | undefined;
   function commit(event?: Event) {
     if (isReadOnly || detached || !active || composing) {
-      if (isReadOnly && active && !pending.isConnected) {
+      if (composing && prose.active) prose.fitComposition();
+      if (!composing && isReadOnly && active && !pending.isConnected) {
         const orig = paper.block(active.block).fields[active.field]?.text ?? "";
-        if (input.value !== orig) input.value = orig;
+        if (input.value !== orig && controls.browserProse) {
+          refused = true;
+          showRecovery();
+        } else if (input.value !== orig) input.value = orig;
       }
       return;
     }
@@ -2233,7 +2238,9 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       }
       const caret = input.selectionEnd;
       if (
-        prose.active &&
+        controls.browserProse &&
+        !field.math &&
+        !field.cell &&
         event instanceof InputEvent &&
         event.inputType === "insertText" &&
         event.data &&
@@ -2321,6 +2328,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
   });
   input.addEventListener("compositionend", () => {
     composing = false;
+    if (prose.active) syncProse();
     commit();
     tools();
   });

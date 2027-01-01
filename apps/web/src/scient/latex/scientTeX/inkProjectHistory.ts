@@ -3,7 +3,14 @@ import { mapVisualProjectRange, type VisualProjectSource } from "../latexProject
 import { latexOwnedSourcePatch } from "../latexSourceEditPlan";
 import type { SourceOwner, SourceSessionHistory } from "../sourceSessionHistory";
 import type { createInkSession } from "./inkDocument";
-import { cacheHistory, maxChars, maxSource, maxSteps, validSteps } from "./inkSavedHistory";
+import {
+  mergeInkTyping,
+  cacheHistory,
+  maxChars,
+  maxSource,
+  maxSteps,
+  validSteps,
+} from "./inkSavedHistory";
 
 type Session = ReturnType<typeof createInkSession>;
 type Change = { path: string; start: number; removed: string; inserted: string };
@@ -91,20 +98,34 @@ function changesBetween(before: VisualProjectSource, after: VisualProjectSource,
   return changes;
 }
 
-function advance(steps: Steps, action: "edit" | "undo" | "redo", changes: Change[]) {
+export function advanceProjectHistory(
+  steps: Steps,
+  action: "edit" | "undo" | "redo",
+  changes: Change[],
+  prefix?: string,
+) {
   const target = action === "undo" ? steps.redo : steps.undo;
   if (action === "edit") steps.redo.length = 0;
   else steps[action].pop();
-  target.push(
-    action === "undo"
-      ? changes.map(({ path, start, inserted, removed }) => ({
-          path,
-          start,
-          removed: inserted,
-          inserted: removed,
-        }))
-      : changes,
-  );
+  const prior = target.at(-1);
+  const combined =
+    action === "edit" &&
+    prior?.length === 1 &&
+    changes.length === 1 &&
+    prior[0]!.path === changes[0]!.path &&
+    mergeInkTyping(prior[0], changes[0]!, prefix);
+  if (combined) target[target.length - 1] = [combined];
+  else
+    target.push(
+      action === "undo"
+        ? changes.map(({ path, start, inserted, removed }) => ({
+            path,
+            start,
+            removed: inserted,
+            inserted: removed,
+          }))
+        : changes,
+    );
   if (target.length > maxSteps) target.shift();
   if (cost(target) > maxChars) {
     let size = 0;
@@ -258,7 +279,12 @@ export function trackProjectHistory(
       record.steps = { undo: [], redo: [] };
       return;
     }
-    advance(record.steps, session.historyChange(), changes);
+    advanceProjectHistory(
+      record.steps,
+      session.historyChange(),
+      changes,
+      session.mergedTypingPrefix(),
+    );
     dirty = true;
     save();
   });

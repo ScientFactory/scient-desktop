@@ -82,3 +82,44 @@ it("leaves an unknown expression unresolved and clones cached MathML per field",
   formula.dataset.inkField = "2";
   expect(render("x+1")!.dataset.inkField).toBeUndefined();
 });
+
+it("extends by one wrapped line rather than selecting the rest of the paragraph", async () => {
+  using f = mounted("Some long sentence with several words. ".repeat(15) + "\n\nNext.");
+  await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+  expect(f.input.selectionEnd).toBeGreaterThan(0);
+  expect(f.input.selectionEnd).toBeLessThan(200);
+});
+
+it("retains vertical movement and the focused field in mixed paragraphs", async () => {
+  const text = "Multiple lines of scientific text. ".repeat(15) + "with $x$ here.";
+  using f = mounted(text);
+  f.input.setSelectionRange(150, 150);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(f.input.selectionStart).toBeGreaterThan(150);
+  expect(f.input.selectionStart).toBeLessThan(310);
+  const caret = f.input.selectionStart;
+  f.view.replaceDocument(documentFor("New.\n\n" + text).paper);
+  expect(document.activeElement).toBe(f.input);
+  expect(f.input.selectionStart).toBe(caret);
+});
+
+it("shows wrapped composition without prematurely changing source", () => {
+  using f = mounted("Text.");
+  const start = f.doc.source();
+  f.input.dispatchEvent(new CompositionEvent("compositionstart"));
+  f.input.value = "汉字测试".repeat(50);
+  f.input.dispatchEvent(new InputEvent("input", { isComposing: true }));
+  expect(f.doc.source()).toBe(start);
+  expect(f.input.clientHeight).toBeGreaterThanOrEqual(f.input.scrollHeight - 1);
+  f.input.dispatchEvent(new CompositionEvent("compositionend"));
+  expect(f.doc.source()).toContain("汉字测试");
+});
+
+it("undoes a burst next to a formula as one edit", async () => {
+  using f = mounted("First $x$ last.");
+  const original = f.doc.source();
+  await userEvent.keyboard("abc");
+  expect(f.doc.source()).toContain("abcFirst");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});

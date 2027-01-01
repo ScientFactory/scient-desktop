@@ -86,7 +86,31 @@ export function cacheHistory(key: string, value?: Saved | { savedAt: number; pro
   });
 }
 
-export function advanceInkHistory(steps: Steps, change: "undo" | "redo" | "edit", applied: Delta) {
+// A saved window may start inside a burst. Never consume an unrelated
+// predecessor, or carry a merge across a change in physical ownership.
+export function mergeInkTyping<T extends Delta>(
+  previous: T | undefined,
+  next: T,
+  prefix: string | undefined,
+) {
+  if (
+    !prefix ||
+    !previous ||
+    previous.removed ||
+    next.removed ||
+    previous.inserted !== prefix ||
+    previous.start + prefix.length !== next.start
+  )
+    return null;
+  return { ...previous, inserted: prefix + next.inserted };
+}
+
+export function advanceInkHistory(
+  steps: Steps,
+  change: "undo" | "redo" | "edit",
+  applied: Delta,
+  prefix?: string,
+) {
   const undoing = change === "undo";
   const delta = undoing
     ? { start: applied.start, removed: applied.inserted, inserted: applied.removed }
@@ -105,7 +129,9 @@ export function advanceInkHistory(steps: Steps, change: "undo" | "redo" | "edit"
       stack.length = 0;
   }
   const target = undoing ? steps.redo : steps.undo;
-  target.push(delta);
+  const combined = change === "edit" && mergeInkTyping(target.at(-1), delta, prefix);
+  if (combined) target[target.length - 1] = combined;
+  else target.push(delta);
   let size = target.reduce((total, item) => total + cost(item), 0);
   while (target.length > maxSteps || size > maxChars) size -= cost(target.shift()!);
 }
@@ -224,7 +250,7 @@ export function trackInkHistory(
         inserted: patch.replacement,
       };
     }
-    advanceInkHistory(record.steps, session.historyChange(), applied);
+    advanceInkHistory(record.steps, session.historyChange(), applied, session.mergedTypingPrefix());
     dirty = true;
     save();
   });

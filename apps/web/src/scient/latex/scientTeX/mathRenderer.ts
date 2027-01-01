@@ -7,7 +7,8 @@ const namespace = "http://www.w3.org/1998/Math/MathML";
 // The field index and selection state belong to the mounted copy.
 export function createMathRenderer() {
   const templates = new Map<string, MathMLElement | null>();
-  return (expression: string) => {
+  return (text: string, upright = false) => {
+    const expression = upright ? "\\mathrm{" + text + "}" : text;
     let template = templates.get(expression);
     if (template === undefined) {
       template = mathTemplate(expression);

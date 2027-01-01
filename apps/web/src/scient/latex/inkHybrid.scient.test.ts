@@ -1,3 +1,5 @@
+import { advanceInkHistory } from "./scientTeX/inkSavedHistory";
+import { advanceProjectHistory } from "./scientTeX/inkProjectHistory";
 import { expect, it } from "vite-plus/test";
 import { createScientexSession } from "@scientfactory/scientex";
 import { compileScientex, openTitleField } from "./latexVisualDocument";
@@ -34,7 +36,7 @@ it("separates the local splice from the distant reference", () => {
       "Alpha beta.",
       ...Array<string>(100).fill("Paragraph."),
       "\\section{Methods}\\label{m}",
-      "See \\ref{m}.",
+      ...Array<string>(70).fill("See \\ref{m}."),
     ].join("\n\n"),
   );
   const p = session.paper;
@@ -43,7 +45,11 @@ it("separates the local splice from the distant reference", () => {
     observed = { at, count, dirty };
   });
   expect(p.transform!(0, { block: 0, field: 0, caret: 5 }, 5, "split")).toBe(true);
-  expect(observed).toEqual({ at: 0, count: 2, dirty: [103] });
+  expect(observed).toEqual({
+    at: 0,
+    count: 2,
+    dirty: Array.from({ length: 70 }, (_, i) => 103 + i),
+  });
 });
 it("groups contiguous insertions but preserves the next independent edit", () => {
   const session = open("Text.");
@@ -78,4 +84,39 @@ it("keeps complex declarations intact and escapes literal edits without losing p
   expect(source.slice(0, patch.start) + patch.replacement + source.slice(patch.end)).toBe(
     source.replace("Research", "R\\&D at 95\\%"),
   );
+});
+
+it("keeps older edits in both saved histories when a typing burst is undone", () => {
+  using f = multiOwnerFixture(undefined, "Alpha.");
+  const old = f.read().editorSnapshot;
+  const session = createInkSession(compileScientex(old.source, 0, old.setupSource), old, {
+    read: f.read,
+    write: f.write,
+    reveal: () => {},
+  });
+  const p = session.paper;
+  const one = { undo: [], redo: [] },
+    project = { undo: [], redo: [] };
+  p.subscribe(() => {
+    const delta = session.historyDelta()!;
+    const prefix = session.mergedTypingPrefix();
+    advanceInkHistory(one, session.historyChange(), delta, prefix);
+    advanceProjectHistory(
+      project,
+      session.historyChange(),
+      [{ ...delta, path: "chapter.tex" }],
+      prefix,
+    );
+  });
+  const group = {};
+  for (const [i, text] of ["O", "Ol", "Old", "Old!"].entries()) {
+    expect(
+      p.replace(p.revision, { block: 1, field: 0, caret: i + 1 }, text + "Alpha.", i ? group : {}),
+    ).toBe(true);
+  }
+  expect(p.history(false)).toBe(true);
+  expect(one).toMatchObject({ undo: [{ inserted: "O" }], redo: [{ inserted: "ld!" }] });
+  expect(project).toMatchObject({ undo: [[{ inserted: "O" }]], redo: [[{ inserted: "ld!" }]] });
+  expect(p.history(true)).toBe(true);
+  expect(f.chapter.getSnapshot().draftSource).toBe("Old!Alpha.");
 });

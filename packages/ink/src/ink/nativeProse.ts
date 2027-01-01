@@ -63,7 +63,13 @@ export function nativeProse(input: HTMLTextAreaElement, parked: string) {
     input.style.left = row.style.left;
     input.style.height = row.offsetHeight + "px";
   }
+  function fitComposition() {
+    if (!current) return;
+    input.style.height = Math.max(current.offsetHeight, input.scrollHeight) + "px";
+    input.scrollTop = 0;
+  }
   return {
+    fitComposition,
     place,
     reset,
     get active() {
@@ -72,18 +78,17 @@ export function nativeProse(input: HTMLTextAreaElement, parked: string) {
   };
 }
 
-// A replacement has no transaction map. Only resume at a uniquely surviving
-// literal paragraph. An identical second occurrence makes that guess unsafe.
+// A replacement has no transaction map. Match the complete owned block,
+// including markup, then verify the selected field. Repeats are ambiguous.
 export function survivingParagraph(before: InkDocument, after: InkDocument, point: InkPoint) {
-  const original = before.block(point.block);
-  if (!literalParagraph(original)) return;
-  const text = original.fields[0]!.text;
-  if (!text) return;
+  const key = before.blockIdentity?.(point.block);
+  const old = before.block(point.block).fields[point.field];
+  if (!old || !key) return;
   function unique(doc: InkDocument) {
     let hit: number | undefined;
+    if (!doc.blockIdentity) return;
     for (let i = 0; i < doc.length; i++) {
-      const block = doc.block(i);
-      if (!literalParagraph(block) || block.fields[0]!.text !== text) continue;
+      if (doc.blockIdentity(i) !== key) continue;
       if (hit !== undefined) return;
       hit = i;
     }
@@ -91,5 +96,8 @@ export function survivingParagraph(before: InkDocument, after: InkDocument, poin
   }
   if (unique(before) !== point.block) return;
   const block = unique(after);
-  if (block !== undefined) return { ...point, block };
+  if (block === undefined) return;
+  const field = after.block(block).fields[point.field];
+  if (field && field.text === old.text && field.math === old.math && field.from === old.from)
+    return { ...point, block };
 }

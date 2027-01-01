@@ -43,7 +43,7 @@ function renderCitation(citation: InkCitation) {
 }
 
 /** Optional renderer. Only exact text matches may become editable fields. */
-export type MathRenderer = (expression: string) => MathMLElement | null;
+export type MathRenderer = (expression: string, upright?: boolean) => MathMLElement | null;
 export type DrawNode = (node: InkNode, inMath?: boolean) => Element;
 const math = (tag: string) => document.createElementNS("http://www.w3.org/1998/Math/MathML", tag);
 
@@ -502,7 +502,7 @@ export function createNodeRenderer(
       return gap;
     }
     if (n.kind === "symbol" && n.uprightOperator) {
-      const rendered = renderMath?.("\\mathrm{" + n.text + "}");
+      const rendered = renderMath?.(n.text, true);
       if (rendered && rendered.textContent === n.text) return rendered;
       const upright = math("mi");
       upright.setAttribute("mathvariant", "normal");

@@ -575,6 +575,8 @@ export interface InkDocument {
   readonly revision: number;
   readonly canUndo?: boolean;
   readonly canRedo?: boolean;
+  /** Opaque equality key across fresh projections. May have duplicates. */
+  blockIdentity?(index: number): string;
   block(index: number): InkBlock;
   /** A pending input is displayed at the caret until the compiler can commit it. */
   typeText?(

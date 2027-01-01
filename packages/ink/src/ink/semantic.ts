@@ -1,3 +1,4 @@
+import { literalParagraph } from "./nativeProse";
 import type { InkBlock, InkCodeTheme, InkEmbeddedBlock } from "@scientfactory/scientex/display";
 import { createNodeRenderer, type MathRenderer, formulaElement } from "./nodes";
 import { renderBody } from "./blocks";
@@ -6,7 +7,7 @@ import { renderSlideOutline, renderSlideTitle } from "./slides";
 // Let the browser shape bidirectional runs and compute table spans. A field
 // index addresses a display run even inside a fraction in a merged cell.
 export function nativeLayout(b: InkBlock, browserProse = false) {
-  if (browserProse && b.paragraph) return true;
+  if (browserProse && literalParagraph(b)) return true;
   return (
     !!b.statement ||
     !!b.spacing ||

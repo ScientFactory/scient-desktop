@@ -249,7 +249,11 @@ export function createInkSession(
   // Group only contiguous literal insertions, after each individual write
   // has been accepted. Recovery still sees each change in lastDelta.
   let burst: { group: object; step: Step } | undefined;
+  // Persist the same grouping decision as the live stack. The per-write
+  // delta stays independent for physical-file range binding.
+  let merged: { delta: Delta; prefix: string } | undefined;
   function record(step: Step, group?: object) {
+    merged = undefined;
     const previous = burst?.step;
     if (
       group &&
@@ -258,6 +262,7 @@ export function createInkSession(
       undo.at(-1) === previous &&
       previous.at === step.at &&
       previous.after.items[0] === step.before.items[0] &&
+      previous.after.point.field === step.before.point.field &&
       previous.after.point.caret === step.before.point.caret &&
       lastDelta &&
       !lastDelta.removed
@@ -268,8 +273,15 @@ export function createInkSession(
         !inverse.inserted &&
         inverse.start + inverse.removed.length === lastDelta.start
       ) {
-        const combined = { at: step.at, before: previous.before, after: step.after };
+        const combined: Step = { at: step.at, before: previous.before, after: step.after };
+        if (
+          previous.fieldRange &&
+          step.fieldRange &&
+          previous.fieldRange.from === step.fieldRange.from
+        )
+          combined.fieldRange = { ...previous.fieldRange, afterEnd: step.fieldRange.afterEnd };
         inverseDeltas.set(combined, { ...inverse, removed: inverse.removed + lastDelta.inserted });
+        merged = { delta: lastDelta, prefix: inverse.removed };
         undo[undo.length - 1] = combined;
         burst = { group, step: combined };
         redo.length = 0;
@@ -548,7 +560,7 @@ export function createInkSession(
     }
     // Indices in derived already refer to the spliced document. Report
     // them separately so a distant reference cannot invalidate every row.
-    if (before.length !== after.length && derived.length + after.length <= 64)
+    if (before.length !== after.length && after.length <= 64)
       return publish(point, at, after.length, derived);
     return publish(point, 0, blocks.length);
   }
@@ -1296,6 +1308,9 @@ export function createInkSession(
     get canRedo() {
       return redo.length > 0;
     },
+    blockIdentity(i) {
+      return blocks[i]!.source;
+    },
     block(i) {
       return blocks[i]!.view;
     },
@@ -1613,7 +1628,9 @@ export function createInkSession(
           after: { point: { ...point }, items: [next] },
         },
         { from, to, text: changed.replacement },
-        plain(current) && plain(next) ? group : undefined,
+        current.block.node.type === "paragraph" && !field.math && !field.cell && !current.owners[k]
+          ? group
+          : undefined,
       );
     },
     history(forward) {
@@ -1654,6 +1671,8 @@ export function createInkSession(
     projection: () => doc,
     historyChange: () => lastChange,
     historyDelta: () => lastDelta,
+    mergedTypingPrefix: () =>
+      merged && lastChange === "edit" && merged.delta === lastDelta ? merged.prefix : undefined,
     restoreProjectHistory(
       identity: SourceOwner,
       back: readonly (readonly FileDelta[])[],
