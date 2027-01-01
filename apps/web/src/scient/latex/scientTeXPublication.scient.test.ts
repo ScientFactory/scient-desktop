@@ -281,6 +281,7 @@ it.each([
 });
 
 it.each([
+  ["an unresolved include spanning paragraphs", "\\input{one\n\nt|wo}"],
   ["a command name", "We \\LaTe|X."],
   ["a command's plain argument", "\\input chap|ter now."],
   ["text directly after a command", "We \\ldots| wait."],

@@ -122,6 +122,9 @@ export function publishParagraph(
     document.incomplete ||
     document.changesIncludes ||
     document.missing.length ||
+    // An unresolved include can span a blank line. Its watched path must
+    // be recomputed even if the edited line looks like ordinary prose.
+    document.absent.length ||
     document.errors.length ||
     context.uncertain ||
     context.changesIncludes ||
