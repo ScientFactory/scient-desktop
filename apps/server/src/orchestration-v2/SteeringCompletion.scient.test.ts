@@ -572,6 +572,47 @@ it.effect("sending a steer again after it was read reports the same delivery", (
   ),
 );
 
+it.effect.each(["queue", "steer"] as const)(
+  "a web %s whose reply was lost after it was stored is admitted once",
+  (mode) =>
+    withRunningTurn(
+      "takes",
+      Effect.fn("lostReply")(function* (thread) {
+        const { orchestrator, threadId, worker } = thread;
+        const command = {
+          type: "message.dispatch",
+          commandId: CommandId.make("composer-submission:qitem_retry"),
+          messageId: MessageId.make("qitem_retry"),
+          threadId,
+          text: "Check the sample size",
+          attachments: [],
+          modelSelection,
+          ...(mode === "queue"
+            ? ({ dispatchMode: { type: "queue_after_active" } } as const)
+            : ({ dispatchMode: { type: "start_immediately" }, deliveryIntent: "steer" } as const)),
+          createdBy: "user",
+          creationSource: "web",
+        } as const;
+        yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        const replay = yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        assert.isTrue(replay.replayed);
+        const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(
+          messages.filter((message) => message.id === command.messageId),
+          1,
+        );
+        assert.lengthOf(
+          runs.filter((run) => run.userMessageId === command.messageId && run.status === "queued"),
+          mode === "queue" ? 1 : 0,
+        );
+        assert.deepEqual(thread.steered, mode === "steer" ? [command.text] : []);
+        assert.lengthOf(thread.turns, 1);
+      }),
+    ),
+);
+
 it.effect("waiting on a queued send promoted into a turn follows that turn", () =>
   withRunningTurn(
     "takes",
