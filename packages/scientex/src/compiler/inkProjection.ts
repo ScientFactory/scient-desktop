@@ -33,6 +33,7 @@ import {
   makeDisplaySymbol,
   unwrapEnvironment,
   readListItems,
+  withTypedSpaces,
 } from "./inkFields";
 import {
   readRawTikzFigure,
@@ -937,6 +938,8 @@ function readFigure(state: BlockState, attrs = state.node.attrs): InkNode | null
   }
 }
 
+const foldSpaces = (text: string) => text.replace(/[\t\n\v\f\r ]+/gu, " ");
+
 function readTable(state: BlockState): InkNode | null {
   const attrs = state.node.attrs;
   if (attrs?.kind !== "table") return null;
@@ -974,7 +977,10 @@ function readTable(state: BlockState): InkNode | null {
     }
     const from = range.from + shift,
       to = range.to + shift;
-    return state.source.slice(from, to) === range.original ? { from, to } : null;
+    // The model folds each run of spaces or line breaks into one space.
+    return foldSpaces(state.source.slice(from, to)) === foldSpaces(range.original)
+      ? withTypedSpaces(state, { from, to })
+      : null;
   }
   const captionRange = address(meta?.captionRange ?? null);
   if (attrs.caption && !captionRange) {

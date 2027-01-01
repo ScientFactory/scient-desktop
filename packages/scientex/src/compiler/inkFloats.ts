@@ -8,7 +8,7 @@ import { latexVisualTablePresentation, tableRowRules } from "./tables";
 import { longTableSections, longTableVisibleBody } from "../latexLongTable";
 import { latexSourceArgument, maskLatexSource } from "../latexSourceSyntax";
 import { type InkBlock, type InkCell, type InkFigurePanel, type InkNode } from "../display";
-import { BlockState, cell } from "./inkFields";
+import { BlockState, cell, withTypedSpaces } from "./inkFields";
 
 export function readRawTikzFigure(state: BlockState): InkNode | null {
   const trimmed = state.source.trim();
@@ -433,6 +433,9 @@ export function readRawTabular(
       state.invalid = false;
       let content: InkNode | null = null;
       if (cf <= ct) {
+        const typed = withTypedSpaces(state, { from: base + cf, to: base + ct });
+        cf = typed.from - base;
+        ct = typed.to - base;
         content = cell(state, src.slice(cf, ct), base + cf, true, false, true, true);
         if (state.invalid) {
           content = null;

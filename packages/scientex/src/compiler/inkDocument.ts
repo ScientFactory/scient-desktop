@@ -23,7 +23,7 @@ import {
   type LatexVisualDocument,
 } from "../latexVisualDocument";
 import { mathSymbol, symbolChoices } from "./inkParse";
-import { unsafe } from "./inkFields";
+import { rememberTyped, typedRangesAfter, unsafe, type SourceRange } from "./inkFields";
 import { type Entry, protectedBlockLabel, describe } from "./inkProjection";
 import {
   restoredSteps,
@@ -808,13 +808,26 @@ export function createInkSession(
     literal = false,
     gap = current.gap,
     allowTypeChange = false,
+    typed?: readonly SourceRange[],
   ) {
     if (
       value.length > editLimit(current) &&
       (!current.view.table || value.length > current.source.length + editableFragmentLimit)
     )
       return null;
-    if (literal) return describe({ ...current.block, source: value }, gap, context);
+    if ((current.view.table || current.view.slide) && !typed) {
+      const patch = latexOwnedSourcePatch(current.source, 0, current.source.length, value);
+      typed = typedRangesAfter(current.block, {
+        from: patch?.start ?? 0,
+        to: patch?.end ?? 0,
+        length: patch?.replacement.length ?? 0,
+      });
+    }
+    if (literal) {
+      const block = { ...current.block, source: value };
+      if (typed) rememberTyped(block, typed);
+      return describe(block, gap, context);
+    }
     const fragment = compileScientex(value, 0, doc.setup ?? value);
     const [block, extra] = fragment.blocks;
     if (
@@ -825,7 +838,9 @@ export function createInkSession(
         (block.node.type !== "paragraph" || block.source.trim() !== value.trim()))
     )
       return null;
-    const next = describe({ ...block, id: current.block.id, source: value }, gap, context);
+    const updated = { ...block, id: current.block.id, source: value };
+    if (typed) rememberTyped(updated, typed);
+    const next = describe(updated, gap, context);
     return next.view.tree || next.view.pageBreak ? next : null;
   }
   function compileFresh(value: string, gap: string, idSuffix: string) {
@@ -1056,7 +1071,21 @@ export function createInkSession(
       )
     )
       return null;
-    const next = compile(current, value, plain(current) || needsWrapper(current));
+    const typed =
+      current.view.table || current.view.slide
+        ? typedRangesAfter(current.block, { from, to, length: replacement.length })
+        : undefined;
+    // Cutting the first or last word of a cell leaves padding, handled below.
+    if (typed && mode === "typing" && text !== text.trim())
+      typed.push({ from, to: from + replacement.length });
+    const next = compile(
+      current,
+      value,
+      plain(current) || needsWrapper(current),
+      current.gap,
+      false,
+      typed,
+    );
     if (!next) return null;
     const dest = next.view.fields[k];
     const exit = next.view.fields[k + 1];

@@ -34,6 +34,46 @@ export function listingTheme(
   };
 }
 
+export interface SourceRange {
+  readonly from: number;
+  readonly to: number;
+}
+// TeX ignores spaces around a table cell or caption, so their readers leave that
+// padding out. A space just typed there is the start of the next word. Remember
+// the edited field's own bytes, so the reader can tell it from the padding.
+const typedRanges = new WeakMap<LatexVisualSourceBlock, readonly SourceRange[]>();
+export function rememberTyped(block: LatexVisualSourceBlock, ranges: readonly SourceRange[]) {
+  if (ranges.length) typedRanges.set(block, ranges);
+}
+// Keep remembered fields at the same bytes when `change` replaces another part of the block.
+export function typedRangesAfter(
+  block: LatexVisualSourceBlock,
+  change: SourceRange & { readonly length: number },
+) {
+  const shift = change.length - (change.to - change.from);
+  return (typedRanges.get(block) ?? []).flatMap((range) => {
+    if (range.to <= change.from) return [range];
+    return range.from >= change.to ? [{ from: range.from + shift, to: range.to + shift }] : [];
+  });
+}
+// Extend a trimmed range over the spaces typed at its edges, and over nothing else.
+export function withTypedSpaces(state: BlockState, range: SourceRange): SourceRange {
+  const blank = (from: number, to: number) => !state.source.slice(from, to).trim();
+  for (const typed of typedRanges.get(state.block) ?? []) {
+    // An empty range can lie anywhere in the padding, also on another line.
+    if (range.from === range.to) {
+      if (blank(Math.min(range.from, typed.from), Math.max(range.to, typed.to))) range = typed;
+    } else if (
+      typed.from <= range.to &&
+      range.from <= typed.to &&
+      blank(typed.from, range.from) &&
+      blank(range.to, typed.to)
+    )
+      range = { from: Math.min(range.from, typed.from), to: Math.max(range.to, typed.to) };
+  }
+  return range;
+}
+
 // Each projection owns its offsets and source ranges, including those of nested blocks.
 export class BlockState {
   readonly node: LatexVisualSourceBlock["node"];
