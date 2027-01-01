@@ -234,6 +234,29 @@ Second $\frac{1}{2}$.`,
   expect(readStoredRecovery(draftKey)).toBeNull();
 });
 
+it("types after a formula left just before it repeats its sink focus", async () => {
+  await using f = _createFixture();
+  f.cleanup.defer(() => _cleanupFixture0(f));
+  await mount(f, "Before $x$ after.");
+  const original = f.source;
+  selectFormula(f, 0);
+  const field = await vi.waitFor(async () => {
+    await advanceAdmissionClock(16);
+    const math = f.host.querySelector<MathfieldElement>("math-field");
+    expect(math?.hasFocus()).toBe(true);
+    return math!;
+  });
+  const sink = field.shadowRoot!.querySelector<HTMLElement>(".ML__keyboard-sink")!;
+  await batch(press("Escape", "Escape", 27));
+  expect(document.activeElement).toBe(editor(f).view.dom);
+  // The sink callback and the next key in one task, before the editor's own 20 ms repair.
+  sink.focus();
+  expect(document.activeElement).toBe(editor(f).view.dom);
+  document.execCommand("insertText", false, "Z");
+  await advanceAdmissionClock(600);
+  await vi.waitFor(() => expect(f.source).toBe(original.replace("$x$ after", "$x$Z after")));
+});
+
 /** The layout is settled and the browser has drawn every paragraph, so a click hits its text. */
 async function rendered(f: _Fixture) {
   await vi.waitFor(async () => {
