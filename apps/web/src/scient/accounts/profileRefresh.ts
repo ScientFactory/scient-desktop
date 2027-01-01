@@ -8,7 +8,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { previewBridge } from "~/components/preview/previewBridge";
-import { importBrowserCookiesIntoTarget } from "~/components/settings/IntegrationsSettings";
 import { loadSourceProfiles, sitesToKeep } from "./accountsView";
 import { recordImportedSessions } from "./importedSessions";
 import { sendMainRefresh } from "./mainFill";
@@ -50,6 +49,8 @@ export async function refreshFromLink(input: {
   let imported = 0;
   let passwords: number | undefined;
   if (operation.cookies) {
+    const { importBrowserCookiesIntoTarget } =
+      await import("~/components/settings/IntegrationsSettings");
     const result = await importBrowserCookiesIntoTarget(previewBridge, source, environmentId, {
       sourceProfileDirectory: profile.directory,
       target: { kind: "existing", profileId: operation.profileId, name: link.profileName },

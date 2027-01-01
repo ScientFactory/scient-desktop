@@ -2,12 +2,10 @@ import { AuthTerminalOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
 import { memo, Suspense, useEffect } from "react";
-import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { lazyPanel } from "../lib/lazyPanel";
 import type { TerminalContextSelection } from "../lib/terminalContext";
@@ -18,11 +16,13 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
-import { useProject, useThread, useThreadWorkspace } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
+import {
+  useTerminalWorkspace,
+  useThreadTerminalActions,
+} from "./terminal/useThreadTerminalActions";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
 
 const ThreadTerminalDrawer = lazyPanel(() => import("./ThreadTerminalDrawer"));
@@ -73,25 +73,10 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
 }: PersistentThreadTerminalDrawerProps) {
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
-  // SCIENT-FORK:START — the active drawer also reads the thread detail, which covers archived
-  // threads (no shell).
+  // SCIENT-FORK:START
   const terminalActions = useThreadTerminalActions(threadRef, { includeDetail: active });
-  const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  // Hidden drawers stay mounted (see MAX_HIDDEN_MOUNTED_TERMINAL_THREADS), so they read only
-  // the shell's workspace: a detail subscription would keep each hidden thread's history in memory.
-  const activeServerThread = useThread(active ? threadRef : null, {
-    waitForShell: draftThread !== null,
-  });
-  const serverWorkspace = useThreadWorkspace(threadRef);
-  const serverThreadProjectId =
-    activeServerThread?.projection.thread.projectId ?? serverWorkspace?.projectId ?? null;
-  const projectRef = serverThreadProjectId
-    ? scopeProjectRef(threadRef.environmentId, serverThreadProjectId)
-    : draftThread?.projectId
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
+  const { project, threadWorktreePath: worktreePath } = terminalActions;
   // SCIENT-FORK:END
-  const project = useProject(projectRef);
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
@@ -152,13 +137,6 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (snapshotId === undefined) return;
     reconcileTerminalIds(threadRef, serverOrderedTerminalIds, snapshotId);
   }, [reconcileTerminalIds, serverOrderedTerminalIds, snapshotId, threadRef]);
-  // SCIENT-FORK:START
-  const worktreePath =
-    activeServerThread?.projection.thread.worktreePath ??
-    serverWorkspace?.worktreePath ??
-    draftThread?.worktreePath ??
-    null;
-  // SCIENT-FORK:END
   const effectiveWorktreePath = launchContext !== null ? launchContext.worktreePath : worktreePath;
   const cwd =
     launchContext?.cwd ??
@@ -310,25 +288,11 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   closeShortcutLabel,
 }: PersistentThreadTerminalPanelProps) {
   const messages = useMessages();
-  // SCIENT-FORK:START — the panel shows the active thread, so it reads its detail, which covers
-  // archived threads (no shell).
-  const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const serverThread = useThread(threadRef, { waitForShell: draftThread !== null });
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projection.thread.projectId)
-    : draftThread?.projectId
-      ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
-      : null;
-  // SCIENT-FORK:END
-  const project = useProject(projectRef);
+  const { project, threadWorktreePath } = useTerminalWorkspace(threadRef, true);
   const knownTerminalSessions = useKnownTerminalSessions({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
   });
-  // SCIENT-FORK:START
-  const threadWorktreePath =
-    serverThread?.projection.thread.worktreePath ?? draftThread?.worktreePath ?? null;
-  // SCIENT-FORK:END
   const activeSummary =
     knownTerminalSessions?.find((session) => session.target.terminalId === surface.activeTerminalId)
       ?.state.summary ?? null;

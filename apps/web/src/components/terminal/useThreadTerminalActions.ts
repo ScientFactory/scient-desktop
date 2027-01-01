@@ -23,26 +23,15 @@ export interface TerminalLaunchLocation {
   readonly worktreePath: string | null;
 }
 
-/** Allocate terminal ids and launch locations centrally so all surfaces share one view of sessions. */
-export function useThreadTerminalActions(
-  threadRef: ScopedThreadRef | null,
-  // SCIENT-FORK:START — the active thread also reads its detail, which covers archived threads
-  // (no shell). Hidden drawers read only the shell, so their history is not kept in memory.
-  options?: { readonly includeDetail?: boolean },
-  // SCIENT-FORK:END
-) {
-  const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
-  const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
-  const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
+// SCIENT-FORK:START — archived threads have no shell. Subscribe to their outline only when
+// visible. A draft has no server detail yet, and hidden drawers must not retain history.
+export function useTerminalWorkspace(threadRef: ScopedThreadRef | null, includeDetail: boolean) {
   const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) =>
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
-  // SCIENT-FORK:START
   const detailThread = useThreadOutline(
-    options?.includeDetail === true && (draftThread === null || serverWorkspace !== null)
-      ? threadRef
-      : null,
+    includeDetail && serverWorkspace === null && draftThread === null ? threadRef : null,
   );
   const serverProjectId = detailThread?.projection.thread.projectId ?? serverWorkspace?.projectId;
   const projectRef =
@@ -57,7 +46,24 @@ export function useThreadTerminalActions(
     serverWorkspace?.worktreePath ??
     draftThread?.worktreePath ??
     null;
+  return { project, threadWorktreePath };
+}
+// SCIENT-FORK:END
+
+/** Allocate terminal ids and launch locations centrally so all surfaces share one view of sessions. */
+export function useThreadTerminalActions(
+  threadRef: ScopedThreadRef | null,
+  // SCIENT-FORK:START — only visible terminals need the archived-thread fallback.
+  options?: { readonly includeDetail?: boolean },
   // SCIENT-FORK:END
+) {
+  const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
+  const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
+  const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
+  const { project, threadWorktreePath } = useTerminalWorkspace(
+    threadRef,
+    options?.includeDetail === true,
+  );
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,
     threadId: threadRef?.threadId ?? null,
@@ -181,6 +187,8 @@ export function useThreadTerminalActions(
   };
 
   return {
+    project,
+    threadWorktreePath,
     canWrite: useStableCallback(canWrite),
     allocateTerminalId: useStableCallback(allocateTerminalId),
     launchTerminal: useStableCallback(launchTerminal),
