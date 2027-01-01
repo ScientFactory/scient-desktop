@@ -345,14 +345,20 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     for (const listener of listeners) listener();
   }
 
+  function unavailable(): false {
+    status.textContent = controls.labels?.failed ?? controls.refused;
+    controls.onUnavailable?.();
+    return false;
+  }
+
   function apply(action: InkAction): boolean {
     if (isReadOnly || !active || detached || refused || composing) return false;
     rich.read();
-    if (selection) return false;
+    if (selection) return unavailable();
     const point = { ...active, caret: input.selectionStart };
     focusInput();
     const ok = Boolean(paper.transform?.(version, point, input.selectionEnd, action));
-    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    if (!ok) unavailable();
     emitState();
     return ok;
   }
@@ -362,11 +368,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (!active) move(1);
     if (!active) return false;
     rich.read();
-    if (selection) return false;
+    if (selection) return unavailable();
     const point = { ...active, caret: input.selectionStart };
     focusInput();
     const ok = Boolean(paper.command?.(version, point, input.selectionEnd, cmd));
-    if (!ok) status.textContent = controls.labels?.failed ?? "";
+    if (!ok) unavailable();
     emitState();
     return ok;
   }
@@ -2160,15 +2166,17 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     if (selection) {
       if (rich.active && !isReadOnly && key === "enter" && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
-        paper.replaceSelection?.(version, selection.from, selection.to, "\n\n");
+        if (!paper.replaceSelection?.(version, selection.from, selection.to, "\n\n")) unavailable();
         return;
       }
       if (!isReadOnly && (key === "backspace" || key === "delete")) {
         // A refused deletion has no draft to recover. Keep the selection and
         // the native input intact when the document declines the splice.
         e.preventDefault();
-        if (selection.cells) paper.replaceCells?.(version, selection.from, selection.to, "");
-        else paper.replaceSelection?.(version, selection.from, selection.to, "", selection.unit);
+        const deleted = selection.cells
+          ? paper.replaceCells?.(version, selection.from, selection.to, "")
+          : paper.replaceSelection?.(version, selection.from, selection.to, "", selection.unit);
+        if (!deleted) unavailable();
         return;
       }
       if (
@@ -2260,10 +2268,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       e.preventDefault();
       const from = { ...active, caret: input.selectionStart };
       const to = { ...active, caret: input.selectionEnd };
-      if (!paper.replaceSelection?.(version, from, to, "\n\n")) {
-        status.textContent = controls.labels?.failed ?? controls.refused;
-        controls.onUnavailable?.();
-      }
+      if (!paper.replaceSelection?.(version, from, to, "\n\n")) unavailable();
       return;
     }
     if (!isReadOnly && (e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {

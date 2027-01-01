@@ -4,7 +4,7 @@ import { createScientexSession } from "@scientfactory/scientex";
 import { mountInk } from "@scientfactory/ink";
 import "./scient-latex.css";
 
-function author(body: string, declarations = "") {
+function author(body: string, declarations = "", onUnavailable?: () => void) {
   const source =
     "\\documentclass{article}\n" +
     declarations +
@@ -16,6 +16,7 @@ function author(body: string, declarations = "") {
   host.style.cssText = "height:540px;width:720px";
   document.body.append(host);
   const view = mountInk(host, session.paper, {
+    ...(onUnavailable ? { onUnavailable } : {}),
     writing: "Text",
     formula: "Formula",
     protectedContent: "Protected",
@@ -411,4 +412,22 @@ it("retains custom math in a complete imported paragraph without allowing a part
   expect(g.paper.block(0).fields).toEqual(createScientexSession(g.source()).paper.block(0).fields);
   expect(g.paper.history(false)).toBe(true);
   expect(g.source()).toBe(g.initial);
+});
+
+it("reports a refused deletion and retains the selection across protected content", async () => {
+  let refusals = 0;
+  using f = author(
+    "Before.\n\n\\begin{unrecognized}Opaque\\end{unrecognized}\n\nAfter.",
+    "",
+    () => refusals++,
+  );
+  await userEvent.keyboard(expand);
+  const selection = f.view.readSelection().selectionRange;
+  expect(selection?.to.block).toBe(2);
+  await userEvent.keyboard("{Backspace}");
+  expect(refusals).toBe(1);
+  expect(f.source()).toBe(f.initial);
+  expect(f.view.readSelection().selectionRange).toEqual(selection);
+  expect(f.view.apply("bold")).toBe(false);
+  expect(refusals).toBe(2);
 });
