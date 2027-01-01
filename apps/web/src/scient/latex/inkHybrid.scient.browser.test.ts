@@ -283,3 +283,25 @@ it("keeps inline markup intact when a paragraph paste cannot safely split a grou
   f.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   expect(activeRun(f.host).textContent).toBe("First");
 });
+
+it("maps a click in the first-line indent to the first run, even above a closer second line", async () => {
+  using f = mounted("First line \\emph{second} $x$.");
+  const run = activeRun(f.host);
+  const row = run.closest<HTMLElement>("[data-block]")!;
+  row.style.textIndent = "4em";
+  const second = row.querySelector<HTMLElement>('[data-ink-field="1"]')!;
+  second.style.display = "block";
+  second.style.textIndent = "0";
+  const first = run.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  expect(first.left - box.left).toBeGreaterThan(second.getBoundingClientRect().top - first.top);
+  row.dispatchEvent(
+    new PointerEvent("pointerdown", {
+      bubbles: true,
+      clientX: box.left + 2,
+      clientY: first.top + first.height / 2,
+    }),
+  );
+  await userEvent.keyboard("Z");
+  expect(f.doc.source()).toContain("ZFirst line");
+});

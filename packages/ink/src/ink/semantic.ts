@@ -670,6 +670,9 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
   const fields = target.hasAttribute("data-ink-field")
     ? [target]
     : target.querySelectorAll("[data-ink-field]");
+  // In a paragraph indent the next line can be closer in Euclidean
+  // distance than the first letter. Prefer a run on the clicked line.
+  let onLine = false;
   let best: Element | undefined,
     distance = Infinity;
   for (const f of fields)
@@ -677,7 +680,9 @@ export function nativeHit(el: HTMLElement, x: number, y: number) {
       const dx = Math.max(0, rect.left - x, x - rect.right),
         dy = Math.max(0, rect.top - y, y - rect.bottom);
       const d = dx * dx + dy * dy;
-      if (d < distance) {
+      const sameLine = hit === el && dy === 0 && f instanceof HTMLSpanElement;
+      if (sameLine === onLine ? d < distance : sameLine) {
+        onLine = sameLine;
         best = f;
         distance = d;
       }
