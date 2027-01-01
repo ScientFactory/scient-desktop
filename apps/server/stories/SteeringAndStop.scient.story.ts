@@ -29,8 +29,14 @@ import {
   ProviderAdapterProtocolError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { DispatchModeLimit } from "../src/orchestration-v2/DispatchModeLimit.ts";
-import type { BuiltProviderEvents, ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
+import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
 import type { Step, Steps } from "../testkit/story/Step.ts";
+import {
+  altered,
+  altersCommand,
+  reportsGoal,
+  waitingMessages as waiting,
+} from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 
@@ -649,18 +655,13 @@ describe("Spec: Stop while a provider is still launching", () => {
       Story.call(stopChild, { threadId: child }),
       Story.emit(Provider.turnRunning(thread)),
       // An item can name only its turn.
-      Story.emit({
-        ...command,
-        build: (turn, ctx) =>
-          Effect.map(command.build(turn, ctx), (built): BuiltProviderEvents => ({
-            ...built,
-            events: built.events.map((event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
-                ? { ...event, turnItem: { ...event.turnItem, providerThreadId: null } }
-                : event,
-            ),
-          })),
-      }),
+      Story.emit(
+        altered(command, (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+            ? { ...event, turnItem: { ...event.turnItem, providerThreadId: null } }
+            : event,
+        ),
+      ),
       Story.succeed(stopParent),
       statuses({ earlier: "interrupted", current: "running", delegated: "running" }),
       Story.succeed(stopChild),
@@ -835,16 +836,11 @@ describe("Spec: interruption before the first turn receipt", () => {
   );
 
   // Force stop dispatches run.interrupt with allowAlreadySettled when the turn has no receipt.
-  const interrupt = Thread.interrupt(parent);
-  if (interrupt.peerId !== undefined) throw new Error("Unexpected interrupt peer");
-  const force: CommandBuilder = {
-    ...interrupt,
-    build: (ctx, tid) =>
-      Effect.map(interrupt.build(ctx, tid), (command) => ({
-        ...command,
-        allowAlreadySettled: true,
-      })),
-  };
+  const force = altersCommand(Thread.interrupt(parent), (command) =>
+    Effect.succeed(
+      command.type === "run.interrupt" ? { ...command, allowAlreadySettled: true } : command,
+    ),
+  );
   for (const state of ["accepted", "accepted on retry", "declined"] as const) {
     it.effect.each(["plain", "hard", "force"] as const)(
       `%s interrupt when the start is ${state} respects the earlier delegated task's scope`,
@@ -888,45 +884,16 @@ describe("Spec: interruption before the first turn receipt", () => {
   }
 });
 
-/** The waiting messages in delivery order, with whether each one is held. */
-const waiting = (
-  thread: ThreadId,
-  expected: ReadonlyArray<readonly [text: string, held: boolean]>,
-) =>
-  Story.projection(thread, ({ runs, messages }) => {
-    NodeAssert.deepStrictEqual(
-      runs
-        .filter((run) => run.status === "queued")
-        .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0))
-        .map((run) => [
-          messages.find((message) => message.id === run.userMessageId)?.text,
-          run.queueHeld === true,
-        ]),
-      expected,
-    );
-  });
-
 /** The provider ends its turn before the run settles. */
-const turnEnded = (
-  thread: ThreadId,
-  status: "completed" | "interrupted" | "failed",
-): ProviderEventBuilder => {
-  const snapshot = Provider.turnCompletedSnapshot(thread);
-  return {
-    ...snapshot,
-    label: `turn ${status} snapshot`,
-    build: (turn, ctx) =>
-      Effect.map(snapshot.build(turn, ctx), (built) => ({
-        events: built.events.map((event) =>
-          event.type === "provider_turn.updated"
-            ? { ...event, providerTurn: { ...event.providerTurn, status } }
-            : event,
-        ),
-        ingested: (event) =>
-          event.type === "provider-turn.updated" && event.payload.status === status,
-      })),
-  };
-};
+const turnEnded = (thread: ThreadId, status: "completed" | "interrupted" | "failed") =>
+  altered(
+    { ...Provider.turnCompletedSnapshot(thread), label: `turn ${status} snapshot` },
+    (event) =>
+      event.type === "provider_turn.updated"
+        ? { ...event, providerTurn: { ...event.providerTurn, status } }
+        : event,
+    (event) => event.type === "provider-turn.updated" && event.payload.status === status,
+  );
 
 describe("Spec: a steer that does not join the turn is not lost", () => {
   const story = Story.make({ name: "steer-not-joined" });
@@ -1487,28 +1454,7 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
   const statusOf = (p: OrchestrationV2ThreadProjection, id: string) =>
     p.turnItems.find((item) => item.id === id)?.status;
   /** The selected provider's session reports its goal after its turn ended. */
-  const reportsGoal: ProviderEventBuilder = {
-    _tag: "ProviderEventBuilder",
-    label: "goal",
-    threadId: thread,
-    build: Effect.fn("Story.reportsGoal")(function* (turn, ctx) {
-      const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-      const owner = providerThreads.find((candidate) => candidate.id === turn.providerThreadId)!;
-      const goal = { objective: "Review the change", status: "paused" } as const;
-      return {
-        events: [
-          {
-            type: "provider_thread.updated",
-            driver: turn.driver,
-            sessionScoped: true,
-            providerThread: { ...owner, goal },
-          },
-        ],
-        ingested: (event) =>
-          event.type === "provider-thread.updated" && event.payload.goal !== undefined,
-      };
-    }),
-  };
+  const goal = reportsGoal(thread, "paused", { sessionScoped: true });
   const roster = Story.emit(
     Provider.backgroundTasks(thread, [{ taskId: "dev", kind: "command", description: "vp dev" }]),
   );
@@ -1581,7 +1527,7 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
         Story.call(newer.interruptTurn, { threadId: thread }),
         Story.succeed(newer.interruptTurn),
         Story.call(earlier.interruptTurn, { threadId: thread }),
-        Story.emit(reportsGoal),
+        Story.emit(goal),
         earlierStop(),
         Story.runs(thread, [
           "completed",
@@ -1597,7 +1543,7 @@ describe("Spec: Stop reaches the work earlier turns left running", () => {
           const [old, current] = p.providerThreads;
           NodeAssert.strictEqual(p.thread.activeProviderThreadId, current?.id);
           NodeAssert.strictEqual(current?.driver, "codex");
-          NodeAssert.strictEqual(current.goal?.objective, "Review the change");
+          NodeAssert.strictEqual(current.goal?.objective, "all tests pass");
           NodeAssert.deepStrictEqual(old?.pendingBackgroundTasks, []);
         }),
         Story.projection(reviewer, (p) => {

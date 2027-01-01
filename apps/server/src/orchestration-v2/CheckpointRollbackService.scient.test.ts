@@ -4,7 +4,6 @@ import { assert, it } from "@effect/vitest";
 import {
   type CheckpointId,
   CheckpointScopeId,
-  EventId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
@@ -13,7 +12,6 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
@@ -27,6 +25,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { makeCheckpoint, makeCheckpointScope } from "../../testkit/CheckpointFixtures.ts";
+import { type EventRow, eventsFor } from "../../testkit/EventRows.ts";
 import {
   makeNode,
   makeProviderThread,
@@ -77,24 +76,9 @@ const runId = (ordinal: number) => RunId.make(`run:${ordinal}`);
 const nodeId = (ordinal: number) => NodeId.make(`node:${ordinal}`);
 const checkpointId = (ordinal: number) => makeCheckpoint(threadId, scopeId, ordinal, at).id;
 
-type Row = OrchestrationV2DomainEvent extends infer Event
-  ? Event extends OrchestrationV2DomainEvent
-    ? Pick<Event, "type" | "payload">
-    : never
-  : never;
-
-let sequence = 0;
-const seed = Effect.fn("seed")(function* (rows: ReadonlyArray<Row>, id = threadId) {
+const seed = Effect.fn("seed")(function* (rows: ReadonlyArray<EventRow>, id = threadId) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  for (const row of rows) {
-    yield* projections.apply({
-      ...row,
-      id: EventId.make(`event:seed:${++sequence}`),
-      threadId: id,
-      occurredAt: at,
-      ...(row.type === "run-attempt.created" ? { runId: row.payload.runId } : {}),
-    } as OrchestrationV2DomainEvent);
-  }
+  for (const event of eventsFor(rows, at, id)) yield* projections.apply(event);
 });
 
 const turnRows = (ordinal: number, status: "completed" | "interrupted" | "failed") => {
@@ -152,7 +136,7 @@ const turnRows = (ordinal: number, status: "completed" | "interrupted" | "failed
         completedAt: at,
       },
     },
-  ] satisfies ReadonlyArray<Row>;
+  ] satisfies ReadonlyArray<EventRow>;
 };
 
 /** Four turns with a snapshot before the first and after each. Turns 2 and 4 changed a repository. */

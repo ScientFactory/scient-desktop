@@ -1,7 +1,9 @@
 /** What Scient stories share on top of T3's story kit. */
+import * as NodeAssert from "node:assert/strict";
 import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -138,6 +140,51 @@ export const altersCommand = (
             change(built, (id) => projectionOf(ctx.orchestrator, id), peer),
           ),
       };
+
+/** The waiting messages in delivery order, with whether each one is held. */
+export const waitingMessages = (
+  threadId: ThreadId,
+  expected: ReadonlyArray<readonly [text: string, held: boolean]>,
+) =>
+  Story.projection(threadId, ({ runs, messages }) => {
+    NodeAssert.deepStrictEqual(
+      runs
+        .filter((run) => run.status === "queued")
+        .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0))
+        .map((run) => [
+          messages.find((message) => message.id === run.userMessageId)?.text,
+          run.queueHeld === true,
+        ]),
+      expected,
+    );
+  });
+
+/** The agent reports its goal, from its turn or from its session after the turn ended. */
+export const reportsGoal = (
+  threadId: ThreadId,
+  status: NonNullable<OrchestrationV2ProviderThread["goal"]>["status"],
+  options: { readonly sessionScoped?: true } = {},
+): ProviderEventBuilder => ({
+  _tag: "ProviderEventBuilder",
+  label: `goal ${status}`,
+  threadId,
+  build: Effect.fn("Story.reportsGoal")(function* (turn, ctx) {
+    const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+    const owner = providerThreads.find((candidate) => candidate.id === turn.providerThreadId)!;
+    return {
+      events: [
+        {
+          type: "provider_thread.updated",
+          driver: turn.driver,
+          ...options,
+          providerThread: { ...owner, goal: { objective: "all tests pass", status } },
+        },
+      ],
+      ingested: (event) =>
+        event.type === "provider-thread.updated" && event.payload.goal?.status === status,
+    };
+  }),
+});
 
 /** Lets a story store records an older version left, which no current command writes. */
 export const makeLegacyRecords = () => {

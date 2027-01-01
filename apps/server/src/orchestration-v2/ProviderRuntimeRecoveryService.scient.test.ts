@@ -3,7 +3,6 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
   CommandId,
-  EventId,
   MessageId,
   NodeId,
   PlanId,
@@ -30,6 +29,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
+import { type EventRow, eventsFor } from "../../testkit/EventRows.ts";
 import {
   makeDynamicToolItem,
   makeMessage,
@@ -78,12 +78,6 @@ const providerThreadId = ProviderThreadId.make("provider-thread:recovery");
 const providerSessionId = ProviderSessionId.make("provider-session:recovery");
 const providerTurnId = ProviderTurnId.make("provider-turn:recovery");
 const userMessageId = MessageId.make("message:recovery");
-
-type Row = OrchestrationV2DomainEvent extends infer Event
-  ? Event extends OrchestrationV2DomainEvent
-    ? Pick<Event, "type" | "payload">
-    : never
-  : never;
 
 const attempt = (
   overrides: Partial<OrchestrationV2RunAttempt> = {},
@@ -143,7 +137,7 @@ const subagent = (
   ...overrides,
 });
 
-const subagentRows = (task: OrchestrationV2Subagent): ReadonlyArray<Row> => [
+const subagentRows = (task: OrchestrationV2Subagent): ReadonlyArray<EventRow> => [
   { type: "subagent.updated", payload: task },
   {
     type: "node.updated",
@@ -174,7 +168,7 @@ const subagentRows = (task: OrchestrationV2Subagent): ReadonlyArray<Row> => [
 ];
 
 /** A run its provider accepted, still going when the server died. */
-const acceptedRun: ReadonlyArray<Row> = [
+const acceptedRun: ReadonlyArray<EventRow> = [
   { type: "provider-thread.updated", payload: makeProviderThread(threadId, providerThreadId, at) },
   {
     type: "run.created",
@@ -194,23 +188,12 @@ const acceptedRun: ReadonlyArray<Row> = [
   { type: "provider-turn.updated", payload: providerTurn() },
 ];
 
-let sequence = 0;
-const seed = Effect.fn("seed")(function* (rows: ReadonlyArray<Row>, id = threadId) {
+const seed = Effect.fn("seed")(function* (rows: ReadonlyArray<EventRow>, id = threadId) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  for (const row of rows) {
-    const payload = row.payload as { readonly id?: string; readonly runId?: RunId | null };
-    const rowRunId = row.type === "run.created" ? payload.id : payload.runId;
-    yield* projections.apply({
-      ...row,
-      id: EventId.make(`event:seed:${++sequence}`),
-      threadId: id,
-      occurredAt: at,
-      ...(rowRunId == null ? {} : { runId: RunId.make(rowRunId) }),
-    } as OrchestrationV2DomainEvent);
-  }
+  for (const event of eventsFor(rows, at, id)) yield* projections.apply(event);
 });
 
-const thread: Row = { type: "thread.created", payload: makeThread(threadId, at) };
+const thread: EventRow = { type: "thread.created", payload: makeThread(threadId, at) };
 
 const restart = Effect.gen(function* () {
   const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
@@ -728,13 +711,13 @@ interface UnstartedCase {
   readonly message?: Partial<Parameters<typeof makeMessage>[3]>;
   readonly run?: Partial<Parameters<typeof makeRun>[3]>;
   readonly thread?: Partial<Parameters<typeof makeThread>[2]>;
-  readonly rows?: ReadonlyArray<Row>;
+  readonly rows?: ReadonlyArray<EventRow>;
   readonly earlierResends?: number;
 }
 
 const delegatedMessage = { createdBy: "agent", creationSource: "mcp" } as const;
 const limitedRunId = RunId.make("run:limited");
-const pendingQuestion = (nodeId: NodeId, questionRunId: RunId): ReadonlyArray<Row> => [
+const pendingQuestion = (nodeId: NodeId, questionRunId: RunId): ReadonlyArray<EventRow> => [
   {
     type: "runtime-request.updated",
     payload: {

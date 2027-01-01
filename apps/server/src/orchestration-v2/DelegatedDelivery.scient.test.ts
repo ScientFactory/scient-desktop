@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 
+import { type EventRow, eventsFor } from "../../testkit/EventRows.ts";
 import { makeScriptedProviderAdapter } from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -51,21 +52,11 @@ const layerTest = ProviderReplayHarness.layerWithRegistry(
 const read = (threadId: ThreadId) =>
   Orchestrator.OrchestratorV2.use((orchestrator) => orchestrator.getThreadProjection(threadId));
 
-const write = (events: ReadonlyArray<Pick<OrchestrationV2DomainEvent, "type" | "payload">>) =>
+const write = (rows: ReadonlyArray<EventRow>) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
-    const sequence = yield* sink.latestSequence();
-    const occurredAt = yield* DateTime.now;
     yield* sink.write({
-      events: events.map(
-        (event, index) =>
-          ({
-            ...event,
-            id: EventId.make(`fixture:${sequence}:${index}`),
-            threadId: "threadId" in event.payload ? event.payload.threadId : undefined,
-            occurredAt,
-          }) as OrchestrationV2DomainEvent,
-      ),
+      events: eventsFor(rows, yield* DateTime.now),
     });
   });
 

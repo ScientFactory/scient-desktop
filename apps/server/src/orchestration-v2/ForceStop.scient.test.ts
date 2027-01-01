@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EventId,
   MessageId,
   ProjectId,
   ProviderSessionId,
@@ -31,6 +30,7 @@ import {
   makeScriptedProviderAdapter,
   type ScriptedStartedTurn,
 } from "../../testkit/McpToolkitSupport.ts";
+import { type EventRow, eventsFor } from "../../testkit/EventRows.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -117,15 +117,12 @@ const send = (
     }),
   );
 
-const apply = (event: Omit<OrchestrationV2DomainEvent, "id" | "threadId" | "occurredAt">) =>
+const apply = (row: EventRow) =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* projections.apply({
-      ...event,
-      id: EventId.make(`event:force-stop:${event.type}`),
-      threadId,
-      occurredAt: yield* DateTime.now,
-    } as OrchestrationV2DomainEvent);
+    for (const event of eventsFor([row], yield* DateTime.now, threadId)) {
+      yield* projections.apply(event);
+    }
   });
 
 /** A run the provider reports as running, whose turn is in `turnStatus`. */
@@ -192,12 +189,8 @@ it.effect("succeeds when its target finishes before the interrupt", () =>
         .forceStopThread({ threadId, runId: run.id })
         .pipe(Effect.forkChild);
       yield* Deferred.await(preflightFinished);
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* projections.apply({
-        id: EventId.make("event:force-stop:finished"),
+      yield* apply({
         type: "run.updated",
-        threadId,
-        occurredAt: now,
         payload: { ...run, status: "completed", startedAt: now, completedAt: now },
       });
       yield* Deferred.succeed(resumeForceStop, undefined);

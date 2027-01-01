@@ -1,58 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-import { NodeId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2Notification,
-  OrchestrationV2ProviderThread,
-} from "@t3tools/contracts/orchestrationV2";
+import { NodeId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
-import type { ProviderEventBuilder } from "../testkit/story/ProviderEvents.ts";
+import { reportsGoal, waitingMessages } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 const thread = Thread.ref("queue");
 const agent = { createdBy: "agent", creationSource: "mcp" } as const;
 
-/** The waiting messages in delivery order, with whether each one is held. */
-const queue = (expected: ReadonlyArray<readonly [text: string, held: boolean]>) =>
-  Story.projection(thread, ({ runs, messages }) => {
-    assert.deepEqual<unknown>(
-      runs
-        .filter((run) => run.status === "queued")
-        .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0))
-        .map((run) => [
-          messages.find((message) => message.id === run.userMessageId)?.text,
-          run.queueHeld === true,
-        ]),
-      expected,
-    );
-  });
-
-/** The agent reports the goal it is working on. */
-const goal = (
-  threadId: ThreadId,
-  status: NonNullable<OrchestrationV2ProviderThread["goal"]>["status"],
-): ProviderEventBuilder => ({
-  _tag: "ProviderEventBuilder",
-  label: `goal ${status}`,
-  threadId,
-  build: Effect.fn("Story.goal")(function* (turn, ctx) {
-    const { providerThreads } = yield* projectionOf(ctx.orchestrator, turn.threadId);
-    const owner = providerThreads.find((candidate) => candidate.id === turn.providerThreadId)!;
-    return {
-      events: [
-        {
-          type: "provider_thread.updated",
-          driver: turn.driver,
-          providerThread: { ...owner, goal: { objective: "all tests pass", status } },
-        },
-      ],
-      ingested: (event) =>
-        event.type === "provider-thread.updated" && event.payload.goal?.status === status,
-    };
-  }),
-});
+const queue = (expected: Parameters<typeof waitingMessages>[1]) =>
+  waitingMessages(thread, expected);
 
 describe("Spec: what Stop holds and who releases it", () => {
   const story = Story.make({ name: "stop-holds-sends" });
@@ -215,7 +175,7 @@ describe("Spec: a turn stopped to run a command leaves the rest of the queue goi
   it.effect("/goal clear stops the turn its goal is driving", () =>
     goals(undefined)(
       Story.runningTurn(thread, "first"),
-      Story.emit(goal(thread, "active")),
+      Story.emit(reportsGoal(thread, "active")),
       Story.when(Thread.send(thread, "/goal clear", { deliveryIntent: "auto" })),
       Story.turnInterrupts(thread),
       Story.turnStarts(thread, "/goal clear"),
@@ -344,7 +304,7 @@ describe("Spec: which notices join a running turn", () => {
   it.effect.each(rows)("$notice joins the turn: $joins (working toward a goal: $working)", (row) =>
     Story.make({ name: "notice-joins-turn" })(
       Story.runningTurn(thread, "first"),
-      ...(row.working ? [Story.emit(goal(thread, "active"))] : []),
+      ...(row.working ? [Story.emit(reportsGoal(thread, "active"))] : []),
       ...(row.notice === "a watched pull request"
         ? watched
         : [

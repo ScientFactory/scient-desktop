@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import type { Step } from "../testkit/story/Step.ts";
+import { altered } from "../testkit/story/ScientStory.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 
@@ -145,7 +146,6 @@ describe("Spec: a delegated result reaches the parent once", () => {
 
   /** The connection closes after the provider queued these steers and before it read them. */
   const dropped = (count: number): ReadonlyArray<Step> => {
-    const interrupted = Provider.turnInterrupted(parent);
     return [
       ...Array.from({ length: count }, (_, index): Step => {
         const cancelled = Provider.steerUpdated(parent, { status: "cancelled" });
@@ -168,19 +168,11 @@ describe("Spec: a delegated result reaches the parent once", () => {
           }),
         );
       }),
-      Story.emit({
-        ...interrupted,
-        label: "connection closed",
-        build: (turn, ctx) =>
-          Effect.map(interrupted.build(turn, ctx), (built) => ({
-            ...built,
-            events: built.events.map((event) =>
-              event.type === "turn.terminal"
-                ? { ...event, threadDisposition: "broken" as const }
-                : event,
-            ),
-          })),
-      }),
+      Story.emit(
+        altered({ ...Provider.turnInterrupted(parent), label: "connection closed" }, (event) =>
+          event.type === "turn.terminal" ? { ...event, threadDisposition: "broken" } : event,
+        ),
+      ),
     ];
   };
 

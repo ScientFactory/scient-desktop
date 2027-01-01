@@ -32,6 +32,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { type EventRow, eventsFor } from "../../testkit/EventRows.ts";
 import {
   makeScriptedProviderAdapter,
   type ScriptedStartedTurn,
@@ -45,10 +46,6 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 type Node = OrchestrationV2ThreadProjection["nodes"][number];
-type Payload<Type extends OrchestrationV2DomainEvent["type"]> = Extract<
-  OrchestrationV2DomainEvent,
-  { readonly type: Type }
->["payload"];
 type StopSubagent = NonNullable<ProviderAdapterSessionRuntime["stopSubagent"]>;
 
 const threadId = ThreadId.make("thread:native-stop");
@@ -158,27 +155,11 @@ const seedNativeTree = Effect.fn("seedNativeTree")(function* (
   const owner = before.providerThreads.find((thread) => thread.id === run.providerThreadId)!;
   const turn = before.providerTurns[0]!;
 
-  let sequence = 0;
-  const write = (events: ReadonlyArray<Pick<OrchestrationV2DomainEvent, "type" | "payload">>) =>
-    sink.write({
-      events: events.map(
-        (event) =>
-          ({
-            ...event,
-            id: EventId.make(`fixture:${sequence++}`),
-            threadId:
-              "threadId" in event.payload
-                ? event.payload.threadId
-                : event.type === "thread.created"
-                  ? (event.payload as Payload<"thread.created">).id
-                  : threadId,
-            occurredAt: now,
-          }) as OrchestrationV2DomainEvent,
-      ),
-    });
+  const write = (rows: ReadonlyArray<EventRow>) =>
+    sink.write({ events: eventsFor(rows, now, threadId) });
 
   const strong = (nativeId: string) => ({ driver, nativeId, strength: "strong" as const });
-  const events: Array<Pick<OrchestrationV2DomainEvent, "type" | "payload">> = [];
+  const events: Array<EventRow> = [];
   /** A subagent as the adapters report it: its row, node and item, and its own thread with a tool. */
   const addNative = (
     name: string,
