@@ -58,7 +58,7 @@ export function richProse(
     if (!live) return;
     const { row, fields, unlock } = live;
     const field = fields.get(index);
-    const original = rendered?.fields[index]?.text;
+    const original = rendered?.fields[index]?.text || "\u200b";
     if (composing) live.isolate();
     lifetime?.abort();
     live = undefined;
@@ -77,8 +77,7 @@ export function richProse(
       row.removeAttribute(attr);
     row.style.outline = "";
     row.style.userSelect = "";
-    if (field && original !== undefined && field.textContent !== original)
-      field.textContent = original;
+    if (field && field.textContent !== original) field.textContent = original;
   }
   function replace(text: string, e: Event) {
     input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
@@ -183,12 +182,15 @@ export function richProse(
         // over protected markup would let the browser delete those objects
         // before Scientex can validate the replacement.
         const sel = doc.getSelection();
-        if (across && sel) {
+        if (sel && (across || !sel.isCollapsed || !rendered?.fields[index]?.text)) {
           const anchor = range.point(sel.anchorNode, sel.anchorOffset);
           const head = range.point(sel.focusNode, sel.focusOffset);
           if (!anchor || !head) return;
           compositionRange = { anchor, head };
-          const start = anchor.field < head.field ? anchor : head;
+          const start =
+            anchor.field < head.field || (anchor.field === head.field && anchor.caret < head.caret)
+              ? anchor
+              : head;
           index = start.field;
           range.show(start, start);
           input.value = "";
@@ -209,14 +211,23 @@ export function richProse(
           const { anchor, head } = compositionRange;
           compositionRange = undefined;
           const field = range.fields.get(index)!;
-          field.textContent = rendered!.fields[index]!.text;
+          field.textContent = rendered!.fields[index]!.text || "\u200b";
+          input.value = "";
           if (!e.data) {
             range.show(anchor, head);
             events.end(true);
             read();
             return;
           }
-          input.value = e.data;
+          if (anchor.field === head.field) {
+            input.value = rendered!.fields[index]!.text;
+            input.setRangeText(
+              e.data,
+              Math.min(anchor.caret, head.caret),
+              Math.max(anchor.caret, head.caret),
+              "end",
+            );
+          } else input.value = e.data;
         } else draft();
         events.end();
       },
@@ -288,7 +299,7 @@ export function richProse(
     if (
       !(node instanceof Text) ||
       node.nextSibling ||
-      !prior ||
+      !prior?.text ||
       !field ||
       !field.text ||
       !sameProseLayout(rendered, block, prior.from, prior.text, field.text)
@@ -309,6 +320,9 @@ export function richProse(
       across = a.field !== b.field;
       index = b.field;
       return true;
+    },
+    get rtl() {
+      return live?.row.matches(":dir(rtl)") ?? false;
     },
     get active() {
       return !!live;

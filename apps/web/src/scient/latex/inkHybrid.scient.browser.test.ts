@@ -461,3 +461,71 @@ it("keeps the focused run through sparse citation refreshes and remeasures its h
   await userEvent.keyboard("Z");
   expect(f.doc.source()).toContain(prefix + "ZResults \\cite{key} here.");
 });
+
+it("edits both edges of a paragraph without absorbing inline objects", async () => {
+  for (const [body, key, expected] of [
+    ["$x$ here.", "Home", "Q$x$ here."],
+    ["\\cite{k} here.", "Home", "Q\\cite{k} here."],
+    ["We write $x$", "End", "We write $x$Q"],
+    ["As shown.\\footnote{A note.}", "End", "As shown.\\footnote{A note.}Q"],
+  ] as const) {
+    using f = mounted(body);
+    const original = f.doc.source();
+    await userEvent.keyboard("{" + key + "}Q");
+    expect(f.doc.source()).toBe(original.replace(body, expected));
+    expect(f.view.history(false)).toBe(true);
+    expect(f.doc.source()).toBe(original);
+  }
+});
+
+it("keeps the Hebrew visual direction when moving past inline math", async () => {
+  using f = mounted("שלום $x$ עולם טוב");
+  const row = activeParagraph(f.host);
+  const after = row.querySelector('[data-ink-field="2"]')!;
+  document.getSelection()!.collapse(after.firstChild, 0);
+  await userEvent.keyboard("{ArrowLeft}Q");
+  expect(f.doc.source()).toContain("שלום $x$ Qעולם טוב");
+});
+
+it("restores a cancelled cross-formula selection, even when retyping its first letter", async () => {
+  using f = mounted("Read $x$ before $y$ end.");
+  const original = f.doc.source();
+  const row = activeParagraph(f.host);
+  const first = activeRun(f.host);
+  const end = row.querySelector('[data-ink-field="2"]')!;
+  document.getSelection()!.setBaseAndExtent(first.firstChild!, 2, end.firstChild!, 4);
+  row.dispatchEvent(new CompositionEvent("compositionstart"));
+  first.firstChild!.textContent = "Reniad ";
+  row.dispatchEvent(new InputEvent("input", { isComposing: true, data: "ni" }));
+  row.dispatchEvent(new CompositionEvent("compositionend"));
+  expect(f.doc.source()).toBe(original);
+  await userEvent.keyboard("abc");
+  expect(f.doc.source()).toContain("Reabcore $y$ end.");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});
+
+it("splits at a selected formula and restores the exact delimiters with Undo", async () => {
+  using f = mounted("Read $x$ before $y$ end.");
+  const original = f.doc.source();
+  const row = activeParagraph(f.host);
+  const end = row.querySelector('[data-ink-field="2"]')!;
+  document.getSelection()!.setBaseAndExtent(activeRun(f.host).firstChild!, 2, end.firstChild!, 4);
+  await userEvent.keyboard("{Enter}");
+  expect(f.doc.source()).toContain("Re\n\nore $y$ end.");
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(original);
+});
+
+it("quotes plain clipboard punctuation while preserving the surrounding math", () => {
+  using f = mounted("First $x$ last.");
+  const before = f.doc.source();
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "R&D at 50% ");
+  activeParagraph(f.host).dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+  );
+  expect(f.doc.source()).toBe(before.replace("First", "R\\&D at 50\\% First"));
+  expect(f.view.history(false)).toBe(true);
+  expect(f.doc.source()).toBe(before);
+});

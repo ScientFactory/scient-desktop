@@ -354,6 +354,19 @@ export function registerCell(
       );
     }
   }
+  // Give the browser a source position on both sides of a paragraph
+  // object. An empty run consumes no bytes, even at a citation boundary.
+  if (state.node.type === "paragraph" && tree.kind === "row" && !base && value === state.source) {
+    const first = tree.items[0];
+    const last = tree.items.at(-1);
+    if (
+      (first?.kind === "symbol" && first.reference) ||
+      (/^(?:\$(?!\$)|\\\()/u.test(value) && tree.items.length > 1)
+    )
+      tree.items.unshift({ kind: "run", math: false, text: "", from: 0, to: 0 });
+    if (last?.kind === "row" && last.presentation === "footnote")
+      tree.items.push({ kind: "run", math: false, text: "", from: value.length, to: value.length });
+  }
   // ArrowRight exits inline math into prose. In a table the empty
   // exit is a caret stop, not an extra cell for Tab to visit.
   const last = tree.kind === "row" ? tree.items.at(-1) : undefined;

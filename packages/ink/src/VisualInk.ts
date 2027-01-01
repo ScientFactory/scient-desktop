@@ -259,6 +259,8 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       if (
         selection &&
         input.value &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === input.value.length &&
         selection.anchor.field === a.field &&
         selection.anchor.caret === a.caret &&
         selection.head.field === b.field &&
@@ -719,6 +721,14 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
     prose.place(row.element);
     return true;
   }
+  function revealRichCaret() {
+    const edge = rich.caret();
+    if (!edge) return;
+    const box = scroll.getBoundingClientRect();
+    if (edge.top < box.top) scroll.scrollTop += edge.top - box.top;
+    else if (edge.bottom > box.bottom) scroll.scrollTop += edge.bottom - box.bottom;
+  }
+
   function position(reveal: boolean) {
     lastStart = input.selectionStart;
     lastEnd = input.selectionEnd;
@@ -741,12 +751,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       prose.reset();
       if (rich.place(row.element, paper.block(i), k)) {
         if (reveal && (tops[i]! < viewport.top || tops[i]! + heights[i]! > viewport.bottom)) {
-          const edge = rich.caret();
-          if (edge) {
-            const box = scroll.getBoundingClientRect();
-            if (edge.top < box.top) scroll.scrollTop += edge.top - box.top;
-            else if (edge.bottom > box.bottom) scroll.scrollTop += edge.bottom - box.bottom;
-          }
+          revealRichCaret();
         }
         return;
       }
@@ -1953,13 +1958,15 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       if (key === "home" || key === "end") return;
       if (key.startsWith("arrow") && !e.altKey && !e.metaKey && !e.ctrlKey) {
         const sel = document.getSelection();
-        const backward = key === "arrowleft" || key === "arrowup";
+        const backward =
+          key === "arrowup" || (key !== "arrowdown" && (key === "arrowleft") !== rich.rtl);
         const direction = backward ? "backward" : "forward";
         const vertical = key === "arrowdown" || key === "arrowup";
         const field = paper.block(active.block).fields[active.field]!;
-        const atEdge = backward
-          ? input.selectionStart === 0
-          : input.selectionEnd === field.text.length;
+        const head =
+          selection?.head.caret ??
+          (input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd);
+        const atEdge = backward ? head === 0 : head === field.text.length;
         const neighbor = atEdge && adjacent(active, backward ? -1 : 1);
         if (
           !vertical &&
@@ -1974,7 +1981,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           e.preventDefault();
           return;
         }
-        if (!vertical) return;
+        if (!vertical) {
+          if (!e.shiftKey || !neighbor || neighbor.block === active.block) return;
+          if (select(anchor(), neighbor)) e.preventDefault();
+          return;
+        }
         if (sel?.modify) {
           const node = sel.focusNode,
             offset = sel.focusOffset;
@@ -1982,6 +1993,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           if (sel.focusNode !== node || sel.focusOffset !== offset) {
             e.preventDefault();
             rich.read();
+            revealRichCaret();
             return;
           }
         }
@@ -2104,6 +2116,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       return;
     }
     if (selection) {
+      if (rich.active && !isReadOnly && key === "enter" && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        paper.replaceSelection?.(version, selection.from, selection.to, "\n\n");
+        return;
+      }
       if (!isReadOnly && (key === "backspace" || key === "delete")) {
         // A refused deletion has no draft to recover. Keep the selection and
         // the native input intact when the document declines the splice.
@@ -2350,6 +2367,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       return;
     }
     if (selection) {
+      const deleting = event instanceof InputEvent && event.inputType.startsWith("delete");
       const group =
         event instanceof InputEvent &&
         event.inputType === "insertText" &&
@@ -2376,6 +2394,11 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
             block: active.block,
             caret: input.selectionEnd,
           };
+        return;
+      }
+      if (deleting) {
+        input.value = paper.selection?.(version, selection.from, selection.to) ?? "";
+        input.setSelectionRange(0, input.value.length);
         return;
       }
       selection = undefined;

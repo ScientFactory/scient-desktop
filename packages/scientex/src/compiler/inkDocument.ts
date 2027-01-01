@@ -272,7 +272,6 @@ export function createInkSession(
         inverse &&
         // A burst can begin by replacing a range. Its original bytes stay
         // in the inverse while subsequent insertions extend the new text.
-        inverse.removed &&
         inverse.start + inverse.removed.length === lastDelta.start
       ) {
         const combined: Step = { at: step.at, before: previous.before, after: step.after };

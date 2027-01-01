@@ -1292,6 +1292,20 @@ export function createClipboard(
     typingGroup?: object,
   ) {
     if (text.length > 1000000 || !validRange(version, from, to, "replace", unit)) return false;
+    // Plain clipboard text and replacement typing are literal prose.
+    // Give TeX punctuation the same quoting as a single typed character.
+    // Structural input, math and rich clipboard payloads have their own paths.
+    if (unit === undefined && from.block === to.block && /[%&_#$]/u.test(text)) {
+      const block = blocks[from.block]!;
+      const markup = text.replace(/[%&_#$]/gu, "\\$&");
+      if (
+        block.block.node.type === "paragraph" &&
+        !block.view.fields[from.field]?.math &&
+        !block.view.fields[to.field]?.math &&
+        !unsafe.test(text.replace(/[%&_#$]/gu, ""))
+      )
+        return paste(version, from, to, { plain: text, markup });
+    }
     const lines = text.split(/\r\n|\r|\n/u);
     if (lines.length > 4096 || lines.some((line) => unsafe.test(line))) return false;
     const left = blocks[from.block]!,
@@ -1356,8 +1370,9 @@ export function createClipboard(
       lines.length > 1 &&
       !unit &&
       left.block.node.type === "paragraph" &&
-      from.field === to.field &&
-      !left.view.fields[from.field]?.math
+      !left.view.fields[from.field]?.math &&
+      !left.view.fields[to.field]?.math &&
+      (from.field === to.field || !left.hasProtectedChip)
     ) {
       const a = pointByteOffset(left, from.field, from.caret);
       const z = pointByteOffset(left, to.field, to.caret);

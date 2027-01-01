@@ -226,7 +226,16 @@ export function bindClipboard(
       );
       return;
     }
-    if (!markup && !cached) return;
+    if (!markup && !cached) {
+      // Ordinary paste can use the native input. Punctuation that needs
+      // quoting must be handled before the input loses the source range.
+      if (/[%&_#$]/u.test(plain)) {
+        const range = currentClipboardRange(state);
+        if (range && paper.paste(version, range.from, range.to, { plain }, state.selection?.unit))
+          e.preventDefault();
+      }
+      return;
+    }
     const range = currentClipboardRange(state);
     if (!range) return;
     // A failed structured paste must not silently insert flattened cells

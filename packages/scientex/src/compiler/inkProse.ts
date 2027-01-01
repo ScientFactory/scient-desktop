@@ -753,6 +753,11 @@ export function inkProse(
       footnote?: boolean;
     },
   ) => {
+    // A tie followed by a citation is two separately selectable objects.
+    // Deleting one must not consume the other.
+    const previous = items.at(-1);
+    if (opts?.reference && previous?.kind === "symbol" && previous.text === "\u00a0")
+      items.push({ kind: "run", math: false, text: "", from: at, to: at });
     items.push({
       kind: "symbol",
       text: value,

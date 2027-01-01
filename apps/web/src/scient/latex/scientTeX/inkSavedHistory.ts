@@ -94,7 +94,7 @@ export function mergeInkTyping<T extends Delta>(
   prefix: string | undefined,
 ) {
   if (
-    !prefix ||
+    prefix === undefined ||
     !previous ||
     next.removed ||
     previous.inserted !== prefix ||

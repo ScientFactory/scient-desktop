@@ -7,6 +7,7 @@ import { proseField } from "./nativeProse";
 export function paragraphRange(row: HTMLElement, block: InkBlock) {
   const doc = row.ownerDocument;
   const fields = new Map<number, HTMLSpanElement>();
+  const empty = new Set<number>();
   const parents = new Set<Element>();
   const locks: HTMLElement[] = [];
   const wrappers: HTMLSpanElement[] = [];
@@ -18,9 +19,10 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
       el.closest("math,a,button,[data-ink-destination],[data-ink-notes]") ||
       !(text instanceof Text) ||
       text.nextSibling ||
-      text.data !== block.fields[index]!.text
+      text.data !== (block.fields[index]!.text || "\u200b")
     )
       continue;
+    if (!block.fields[index]!.text) empty.add(index);
     fields.set(index, el);
     for (let node = el.parentElement; node && !parents.has(node); node = node.parentElement) {
       parents.add(node);
@@ -69,7 +71,11 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
     if (el instanceof HTMLSpanElement) {
       const field = Number(el.dataset.inkField);
       if (fields.get(field) === el)
-        return { block, field, caret: node === el && offset ? el.textContent.length : offset };
+        return {
+          block,
+          field,
+          caret: empty.has(field) ? 0 : node === el && offset ? el.textContent.length : offset,
+        };
     }
     // Chromium sometimes places a caret in the wrapper, e.g. after moving
     // past a non-editable citation. Resolve only the adjacent text boundary.
@@ -80,7 +86,7 @@ export function paragraphRange(row: HTMLElement, block: InkBlock) {
       if (!(child instanceof HTMLSpanElement)) return;
       const field = Number(child.dataset.inkField);
       if (fields.get(field) === child)
-        return { block, field, caret: end ? child.textContent.length : 0 };
+        return { block, field, caret: end && !empty.has(field) ? child.textContent.length : 0 };
     }
     return edge(node.childNodes[offset], false) ?? edge(node.childNodes[offset - 1], true);
   }

@@ -28,7 +28,8 @@ export function proseField(block: InkBlock, index: number) {
   return !!(
     (block.paragraph || block.richParagraph) &&
     !block.generatedInvocation &&
-    field?.text &&
+    field &&
+    !block.placeholder &&
     !field.math &&
     !field.cell
   );
