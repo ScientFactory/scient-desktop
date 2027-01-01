@@ -695,7 +695,7 @@ const LINUX_PROCESS_SCAN_PASSES = 5;
  */
 const scanLinuxProcesses = Effect.fn("cloud.pinned_runtime.scan_linux_processes")(function* (
   fs: FileSystem.FileSystem,
-  path: Path.Path,
+  path: Path.Path | undefined,
   executables: Set<string>,
   known: Set<string>,
 ) {
@@ -709,6 +709,10 @@ const scanLinuxProcesses = Effect.fn("cloud.pinned_runtime.scan_linux_processes"
     const executable = yield* fs.readLink(`/proc/${pid}/exe`).pipe(Effect.option);
     if (Option.isNone(executable)) {
       if (known.has(pid)) unreadable.push(pid);
+      continue;
+    }
+    if (path === undefined) {
+      executables.add(executable.value);
       continue;
     }
     known.add(pid);
@@ -728,61 +732,62 @@ const scanLinuxProcesses = Effect.fn("cloud.pinned_runtime.scan_linux_processes"
 });
 // SCIENT-FORK:END
 
-export const runningExecutables = Effect.fn("cloud.pinned_runtime.running_executables")(
-  function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const runner = yield* ProcessRunner.ProcessRunner;
-    const path = yield* Path.Path;
-    const platform = yield* HostProcess.Platform;
-    if (platform === "linux") {
-      // SCIENT-FORK:START — a process that exits mid-scan does not leave the list unknown.
-      // A pass that met a process it could not read is retried: one that exited is gone from
-      // the next pass. What any pass found stays in use. A process unreadable in two passes
-      // leaves the list unknown.
-      const executables = new Set<string>();
-      const known = new Set<string>();
-      const unreadable = new Set<string>();
-      for (let pass = 0; pass < LINUX_PROCESS_SCAN_PASSES; pass += 1) {
-        const failed = yield* scanLinuxProcesses(fs, path, executables, known);
-        if (failed === undefined) return Option.none<string>();
-        if (failed.length === 0) {
-          return executables.size === 0
-            ? Option.none<string>()
-            : Option.some([...executables].join("\n"));
-        }
-        if (failed.some((pid) => unreadable.has(pid))) return Option.none<string>();
-        for (const pid of failed) unreadable.add(pid);
+// SCIENT-FORK: Native agents need the executable itself. Only Scient's server runs a Node script.
+export const runningExecutables = Effect.fn("cloud.pinned_runtime.executables")(function* ({
+  includeNodeScripts = false,
+}: { readonly includeNodeScripts?: boolean } = {}) {
+  const fs = yield* FileSystem.FileSystem;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const platform = yield* HostProcess.Platform;
+  if (platform === "linux") {
+    // SCIENT-FORK:START — a process that exits mid-scan does not leave the list unknown.
+    // A pass that met a process it could not read is retried: one that exited is gone from
+    // the next pass. What any pass found stays in use. A process unreadable in two passes
+    // leaves the list unknown.
+    const path = includeNodeScripts ? yield* Path.Path : undefined;
+    const executables = new Set<string>();
+    const known = new Set<string>();
+    const unreadable = new Set<string>();
+    for (let pass = 0; pass < LINUX_PROCESS_SCAN_PASSES; pass += 1) {
+      const failed = yield* scanLinuxProcesses(fs, path, executables, known);
+      if (failed === undefined) return Option.none<string>();
+      if (failed.length === 0) {
+        return executables.size === 0
+          ? Option.none<string>()
+          : Option.some([...executables].join("\n"));
       }
-      return Option.none<string>();
-      // SCIENT-FORK:END
+      if (failed.some((pid) => unreadable.has(pid))) return Option.none<string>();
+      for (const pid of failed) unreadable.add(pid);
     }
-    const result = yield* runner
-      .run({
-        ...(platform === "win32"
-          ? {
-              command: windowsPowerShellPath(yield* HostProcess.Environment),
-              args: [
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine; $_.ExecutablePath }",
-              ],
-            }
-          : // SCIENT-FORK:START — macOS Node scripts are arguments, not lsof text mappings.
-            { command: "ps", args: ["-ax", "-o", "command="] }),
-        // SCIENT-FORK:END
-        timeout: Duration.seconds(10),
-        maxOutputBytes: 16 * 1024 * 1024,
-      })
-      .pipe(Effect.option);
-    return Option.isSome(result) &&
-      result.value.code === 0 &&
-      result.value.stdout.length > 0 &&
-      !hasRelativeNodeScript(result.value.stdout)
-      ? Option.some(result.value.stdout)
-      : Option.none<string>();
-  },
-);
+    return Option.none<string>();
+    // SCIENT-FORK:END
+  }
+  const result = yield* runner
+    .run({
+      ...(platform === "win32"
+        ? {
+            command: windowsPowerShellPath(yield* HostProcess.Environment),
+            args: [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine; $_.ExecutablePath }",
+            ],
+          }
+        : includeNodeScripts
+          ? { command: "ps", args: ["-ax", "-o", "command="] }
+          : { command: "lsof", args: ["-nP", "-w", "-d", "txt", "-F", "n"] }),
+      timeout: Duration.seconds(10),
+      maxOutputBytes: 16 * 1024 * 1024,
+    })
+    .pipe(Effect.option);
+  return Option.isSome(result) &&
+    result.value.code === 0 &&
+    result.value.stdout.length > 0 &&
+    (!includeNodeScripts || !hasRelativeNodeScript(result.value.stdout))
+    ? Option.some(result.value.stdout)
+    : Option.none<string>();
+});
 
 const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(function* (input: {
   readonly baseDir: string;
@@ -866,7 +871,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
       keep.add(state.update.targetVersion);
     }
   }
-  const executables = yield* runningExecutables();
+  const executables = yield* runningExecutables({ includeNodeScripts: true });
   // Without a process list, a runtime in use would look unused.
   if (Option.isNone(executables)) return pruned;
   const platform = yield* HostProcess.Platform;
