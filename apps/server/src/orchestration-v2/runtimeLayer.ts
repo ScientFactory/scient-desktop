@@ -527,9 +527,6 @@ const layerLeaves = Layer.mergeAll(
   layerThreadWorktreeRestore,
 );
 
-// SCIENT-FORK: recovery tests consume the continuation queue themselves to control delivery order.
-export const layerForManualContinuations = layerServices.pipe(Layer.provideMerge(layerLeaves));
-
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
