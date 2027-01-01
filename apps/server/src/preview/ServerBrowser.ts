@@ -164,7 +164,7 @@ import {
   presentAsChrome,
   ServerBrowserContexts,
 } from "./ServerBrowserContexts.ts";
-import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
+import { BrowserControlInterrupted, SessionControl, startDeadline } from "./SessionControl.ts";
 // SCIENT-FORK:START — Temporary human intervention on built-in tabs.
 import { BrowserActivity, PERSON_SESSION_METHOD } from "../scient/browser/BrowserActivity.ts";
 import { publicProxy } from "../htmlRender/publicProxy.ts";
@@ -4149,8 +4149,11 @@ const make = Effect.gen(function* () {
           temporary.landing === 0 &&
           temporary.pressedButtons.size === 0 &&
           temporary.pressedKeys.size === 0
-        )
-          await temporary.returnControl();
+        ) {
+          // The handback drains the work ahead, which can outlast this request. It goes on then.
+          const deadline = startDeadline(deadlineMs);
+          await Promise.race([temporary.returnControl(), deadline.passed]).finally(deadline.clear);
+        }
       });
     }
     // The person left a page dialog open and paused: an answer is the agent's to give. Control

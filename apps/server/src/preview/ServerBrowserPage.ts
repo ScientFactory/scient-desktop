@@ -87,15 +87,18 @@ export const toOperationError = (
   const message = cause instanceof Error ? cause.message : String(cause);
   const firstLine = message.split("\n")[0] ?? message;
   if (cause instanceof Error && cause.name === "TimeoutError") {
-    // SCIENT-FORK:START — Report where the action waited, not only its last line.
+    // SCIENT-FORK:START — Report where the action waited, not only its last line. Scient's own
+    // (Playwright's are no DOMException) says the work never started, so a retry repeats nothing.
     const steps = timeoutSteps(cause);
+    const notStarted = cause instanceof DOMException;
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationTimeoutError",
       message: withActionabilityReason(firstLine, cause),
       detail:
-        timeoutMs === undefined && steps.length === 0
+        timeoutMs === undefined && steps.length === 0 && !notStarted
           ? undefined
           : {
+              ...(notStarted ? { reason: firstLine } : {}),
               ...(timeoutMs === undefined ? {} : { timeoutMs }),
               ...(steps.length === 0 ? {} : { steps }),
             },

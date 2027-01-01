@@ -770,25 +770,16 @@ export class ChromeTabs {
     requireNoDialog(loan);
     loan.idle.refresh();
 
-    // Only an action which has started can wedge the browser. A queued timeout
-    // must never disconnect a different operation or dispatch the expired input.
-    let queued = true;
-    let expire: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      expire = setTimeout(() => {
-        if (queued) reject(new DOMException("Chrome action expired in the queue.", "TimeoutError"));
-      }, timeout);
-    });
     // Return the prompt to a sequential caller while the original action still
     // owns the queue. Later page input must wait for it to finish.
     const paused = Promise.withResolvers<Status>();
     const work = loan.control.agent(
       owner,
       async () => {
-        queued = false;
-        clearTimeout(expire);
         signal.throwIfAborted();
         check?.();
+        // Only an action which has started can wedge the browser. One that expires queued
+        // must never disconnect a different operation.
         const cancel = () => loan.lifetime.abort();
         let wedged = setTimeout(cancel, remaining(deadline) + 5000);
         const resume = () => {
@@ -823,10 +814,6 @@ export class ChromeTabs {
       },
       deadline,
     );
-    try {
-      return await Promise.race([work, expired, paused.promise]);
-    } finally {
-      clearTimeout(expire);
-    }
+    return Promise.race([work, paused.promise]);
   }
 }
