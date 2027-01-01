@@ -12,6 +12,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+// SCIENT-FORK:START — actionable input limits.
+import { antigravityInputLimit, inputLimitAdvice } from "./AntigravityInputLimit.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — Scient classifies harness errors that are not Google API errors.
 import {
   antigravityHarnessFailure,
@@ -460,6 +463,10 @@ function turnFailure(
     httpStatus: Number(httpStatus),
     // SCIENT-FORK:END
   });
+  // SCIENT-FORK:START — leave the session available for manual compaction and pending work.
+  if (antigravityInputLimit(failure))
+    return reusable({ ...failure, message: failure.message + inputLimitAdvice });
+  // SCIENT-FORK:END
   return transientNotFound
     ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
     : reusable(failure);

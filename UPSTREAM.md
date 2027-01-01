@@ -2319,6 +2319,11 @@ behavior and resource contract is maintained in
 [context handoffs](docs/internals/scient-context-handoffs.md), with actual default-composition,
 legacy/rebuild, receiving-model and reservation-recovery witnesses beside the production owners.
 
+For Antigravity, preserve the narrow input-limit check in `AntigravityTurnOutcome`
+and the follow-up guard in `AntigravityContextRecovery`. A delivered rejection
+with a measured full session can use the existing bounded recovery on a new
+user message. Keep the pending-work guard and never replay the failed turn.
+
 Scient layers two sidebar divergences beside T3's thread list: user-defined
 sections with a Sections view, and a labelled New thread row below search that
 replaces the header's New thread icon. Section membership is an optional

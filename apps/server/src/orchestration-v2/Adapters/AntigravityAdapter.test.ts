@@ -1,4 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests run the native status fixture on a loopback HTTP server and sqlite step logs.
+// SCIENT-FORK:START — check the failure as consumed by turn start.
+import { antigravityInputLimit } from "../../provider/acp/AntigravityInputLimit.ts";
+// SCIENT-FORK:END
 import * as NodeHttp from "node:http";
 import * as NodeSqlite from "node:sqlite";
 
@@ -1927,6 +1930,64 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       assert.equal(reused?.status, "completed");
       assert.notEqual(reused?.id, daemon?.id);
     }).pipe(Effect.provide(layerSession)),
+  );
+  // SCIENT-FORK:END
+
+  // SCIENT-FORK:START — exercise the actual ACP usage and terminal events with the private agy harness.
+  it.effect.each([1_048_576, 0])(
+    "reports the saved window and an explicit input rejection (size %i)",
+    (size) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-overflow-");
+        const message =
+          "The input token count (1048600) exceeds the maximum number of tokens allowed (1048576).";
+        let prompts = 0;
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          agentVersion: "1.6.1",
+          runtime: {
+            onPrompt: Effect.fnUntraced(function* (_payload, _options, ctrl) {
+              if (++prompts === 1) {
+                yield* ctrl.emitSessionUpdate(u.msg("Completed."));
+                yield* ctrl.emitSessionUpdate({
+                  sessionUpdate: "usage_update",
+                  used: 1_048_000,
+                  size,
+                });
+              } else {
+                yield* profile.appendStep(
+                  17,
+                  3,
+                  size
+                    ? "INVALID_ARGUMENT (code 400): " + message
+                    : "Error 400, Message: " + message + ", Status: INVALID_ARGUMENT, Details: []",
+                );
+              }
+              return END_TURN;
+            }),
+          },
+        });
+        assert.equal(
+          (yield* (yield* agy.thread.startTurn("First")).awaitTerminal()).status,
+          "completed",
+        );
+        const failed = yield* (yield* agy.thread.startTurn("Next")).awaitTerminal();
+        assert.equal(failed.status, "failed");
+        assert.equal(failed.failure?.code, "INVALID_ARGUMENT");
+        assert.equal(failed.failure?.httpStatus, 400);
+        assert.equal(failed.failure?.class, "provider_error");
+        assert.equal(failed.failure?.retryable, false);
+        assert.include(failed.failure?.message, "Check what already ran");
+        assert.deepEqual(antigravityInputLimit(failed.failure!), {
+          count: 1_048_600,
+          limit: 1_048_576,
+        });
+        const usage = agy.harness.eventsOf("provider_thread.updated").at(-1)
+          ?.providerThread.contextUsage;
+        assert.equal(usage?.usedTokens, 1_048_000);
+        assert.equal(usage?.maxTokens, size || undefined);
+        assert.equal(prompts, 2);
+      }).pipe(Effect.provide(layerSession)),
   );
   // SCIENT-FORK:END
 

@@ -236,8 +236,15 @@ Antigravity does not support conversation rewind. Reverting a thread or editing
 and resubmitting an earlier turn is therefore unavailable; send a follow-up or
 start a new thread instead.
 
-Manual context compaction is unavailable through Antigravity's ACP runtime, even
-though its CLI has `/compact`. Send `/clear` when you need a fresh context.
+If Antigravity reports that the input exceeds its token limit, check which
+actions already finished before continuing. Shorten a large message or file.
+When Antigravity also reports that the existing conversation is nearly full,
+your next message can start a fresh session in this thread with selected
+history. Scient shows the handoff and does not resend the failed request.
+
+If the limit persists, use `/compact` when your Antigravity version offers it.
+Use [`/clear`](./composer.md) to start a fresh session without carrying over
+history. Earlier messages stay visible in the thread.
 
 ## Skills and subagents
 
