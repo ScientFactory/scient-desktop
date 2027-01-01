@@ -218,9 +218,12 @@ Both execution tools are exposed before discovery on providers that defer tools.
 For shell Python, follow the user's choice or a documented project command such as `uv run`.
 Otherwise `scient_compute_inventory` with `pythonOnly: true` reads Python discovery files again
 for the thread's verified checkout. It starts no interpreter and preserves cached interpreter
-checks. Use the returned executable only in `shell.cwd`. Check `shell.environment` before relying
+checks and Windows registry entries. A full refresh also rereads the registry.
+Use the returned executable only in `shell.cwd`. Check `shell.environment` before relying
 on packages. A machine fallback can run a plain script without having the project's dependencies.
-A broken project choice returns no default and explains the problem. Restore dependencies with
+Selecting the checkout's own environment keeps its package advice. A broken project choice
+returns no default and explains the problem. Check the checkout before diagnosing a missing
+package from a PATH interpreter. Restore dependencies with
 the project's own tools and check the original import again. Packages added only to Compute
 are unavailable to ordinary shell commands. This guidance changes neither PATH nor shell startup.
 
