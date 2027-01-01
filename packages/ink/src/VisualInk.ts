@@ -2533,7 +2533,7 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
       // Canvas edits can calculate exact geometry from font metrics. A DOM
       // visibility read here forces synchronous layout on every typed key.
       const plan = !structureChanged && !dirty?.length ? planFor(i) : null;
-      if (structureChanged || dirty?.length || plan) rich.release();
+      if (plan || (structureChanged && (!dirty?.length || deltaLength))) rich.release();
       if (!plan && embedded && !layer.getClientRects().length) {
         rich.release();
         // Source mode can publish changes while the Visual tab has no layout.
@@ -2553,9 +2553,23 @@ export function mountInk(host: HTMLElement, initialPaper: InkDocument, controls:
           affected.add(index);
           if (index + 1 < paper.length) affected.add(index + 1);
         }
+        // A citation refresh can invalidate distant rows on each key. Keep
+        // the actual host if only its literal changed and the preceding
+        // block (which determines its indentation) did not change. Measure
+        // the entire affected range as usual, including this row.
+        const current = active && painted.get(active.block);
+        const retained =
+          active &&
+          current &&
+          !dirty.includes(active.block - 1) &&
+          rich.retain(current.element, paper.block(active.block))
+            ? active.block
+            : undefined;
+        if (retained === undefined) rich.release();
         const rows = [...affected].sort((a, b) => a - b);
         for (const index of rows) {
           recent.delete(index);
+          if (index === retained) continue;
           painted.get(index)?.element.remove();
           painted.delete(index);
         }

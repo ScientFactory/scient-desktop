@@ -12,8 +12,7 @@ function documentFor(body: string) {
       "\n\\end{document}",
   );
 }
-function mounted(body: string) {
-  const doc = documentFor(body);
+function mounted(body: string, doc = documentFor(body)) {
   const host = document.createElement("div");
   host.style.cssText = "height:560px;width:720px";
   document.body.append(host);
@@ -396,4 +395,25 @@ it("keeps a partially visible paragraph still when a visible line is edited", as
   await userEvent.keyboard("Z");
   expect(f.doc.source()).toContain("Z");
   expect(scroll.scrollTop).toBe(top);
+});
+
+it("keeps the focused run through sparse citation refreshes and remeasures its height", async () => {
+  const body = "Results \\cite{key} here.\n\n" + "Later paragraph.\n\n".repeat(100);
+  const doc = documentFor(body);
+  const subscribe = doc.paper.subscribe.bind(doc.paper);
+  // Reproduce the compiler's sparse notification for a distant dependency.
+  doc.paper.subscribe = (listener) =>
+    subscribe((point) => listener(point, 0, doc.paper.length, [0, 90]));
+  using f = mounted(body, doc);
+  const run = activeRun(f.host);
+  const row = run.closest<HTMLElement>("[data-block]")!;
+  const height = row.offsetHeight;
+  const prefix = "An additional measurement. ".repeat(8);
+  run.firstChild!.textContent = prefix + run.textContent;
+  document.getSelection()!.collapse(run.firstChild, prefix.length);
+  run.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: prefix }));
+  expect(activeRun(f.host)).toBe(run);
+  expect(row.offsetHeight).toBeGreaterThan(height);
+  await userEvent.keyboard("Z");
+  expect(f.doc.source()).toContain(prefix + "ZResults \\cite{key} here.");
 });
