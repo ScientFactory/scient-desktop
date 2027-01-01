@@ -3934,8 +3934,16 @@ export const layer: Layer.Layer<
               projectionStore.getNodeErrorItems,
             ));
           if (fits && !recoverOverflow) return resumed.success;
-          if (recoverOverflow && resumed.success.pendingBackgroundTasks?.length)
-            return yield* failForPendingWork;
+          // A worker retry can reuse the loaded thread without repeating the resume
+          // that reported these tasks. Stop this send until the user tries again.
+          if (recoverOverflow && resumed.success.pendingBackgroundTasks?.length) {
+            yield* settleStartFailure({
+              signal: "provider-thread-load-failure",
+              title: "Provider turn failed to start",
+              error: new ContextHandoffBackgroundWorkError(),
+            });
+            return undefined;
+          }
           // SCIENT-FORK:END
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread);

@@ -238,7 +238,7 @@ start a new thread instead.
 
 If Antigravity reports that the input exceeds its token limit, check which
 actions already finished before continuing. Shorten a large message or file.
-When Antigravity also reports that the existing conversation is nearly full,
+When the existing conversation accounts for most of the rejected input,
 your next message can start a fresh session in this thread with selected
 history. Scient shows the handoff and does not resend the failed request.
 

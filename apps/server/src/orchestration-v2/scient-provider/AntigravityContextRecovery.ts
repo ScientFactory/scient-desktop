@@ -4,7 +4,6 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { isDeliveredProviderTurn } from "@t3tools/contracts/orchestrationV2";
-import { handoffBudget } from "@t3tools/provider-core/server/handoffBudget";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,27 +30,13 @@ export const shouldRecoverAntigravityContext = Effect.fnUntraced(function* (
     run.usageLimitContinuationOfRunId
   )
     return false;
-  // Require the occupied window alone to leave no room beyond the standard
-  // work reserve. Never charge the new prompt or its attachments to history.
-  if (
-    handoffBudget({
-      tokenCap: null,
-      providerThread: thread,
-      nativeContextEstimate: 0,
-      userText: "",
-      attachments: [],
-    }) > 0
-  )
-    return false;
-  const previous = (ordinal: number) =>
-    projection.runs.findLast(
-      (source) =>
-        source.providerThreadId === thread.id &&
-        source.ordinal < ordinal &&
-        source.startedAt !== null &&
-        source.status !== "rolled_back",
-    );
-  const failed = previous(run.ordinal);
+  const failed = projection.runs.findLast(
+    (source) =>
+      source.providerThreadId === thread.id &&
+      source.ordinal < run.ordinal &&
+      source.startedAt !== null &&
+      source.status !== "rolled_back",
+  );
   if (
     failed?.status !== "failed" ||
     !failed.completedAt ||
@@ -59,12 +44,15 @@ export const shouldRecoverAntigravityContext = Effect.fnUntraced(function* (
     !modelSelectionsEqual(failed.modelSelection, run.modelSelection)
   )
     return false;
-  const baseline = previous(failed.ordinal);
-  if (
-    baseline?.status !== "completed" ||
-    !modelSelectionsEqual(baseline.modelSelection, run.modelSelection)
-  )
-    return false;
+  // A failed /compact or an agent wake-up can also hit the limit. Look past
+  // those failures, but never take proof of delivery from the old session.
+  const baseline = projection.runs.findLast(
+    (source) =>
+      source.providerThreadId === thread.id &&
+      source.ordinal < failed.ordinal &&
+      source.status === "completed",
+  );
+  if (!baseline || !modelSelectionsEqual(baseline.modelSelection, run.modelSelection)) return false;
   const hasDeliveredRoot = (source: OrchestrationV2Run) => {
     const attempt = projection.attempts.find((item) => item.id === source.activeAttemptId);
     if (!attempt || attempt.nativeThreadId !== nativeId || attempt.providerThreadId !== thread.id)
@@ -81,10 +69,11 @@ export const shouldRecoverAntigravityContext = Effect.fnUntraced(function* (
   const errors = yield* getErrors(run.threadId, failed.id, failed.rootNodeId);
   return errors.some(({ failure }) => {
     const rejected = antigravityInputLimit(failure);
-    return (
-      rejected !== undefined &&
-      rejected.limit === usage.maxTokens &&
-      rejected.count - usage.usedTokens < rejected.limit
-    );
+    if (!rejected || rejected.limit !== usage.maxTokens || usage.usedTokens > rejected.limit)
+      return false;
+    // The last usage update can predate a large tool result. Compare it to
+    // the rejected input itself. Only move when measured history accounts for
+    // more than the rest of that input, so a large addition alone can't qualify.
+    return usage.usedTokens > rejected.count - usage.usedTokens;
   });
 });
