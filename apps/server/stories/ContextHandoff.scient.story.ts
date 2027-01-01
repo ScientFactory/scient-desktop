@@ -501,6 +501,33 @@ describe("Spec: a handoff within the provider's context window", () => {
     );
   });
 
+  // ACP expands a command only when the prompt starts with it, so nothing may come before it.
+  it.effect(
+    "a switched agent that runs a command first gets the history with the next prompt",
+    () => {
+      const t = Thread.ref("command-after-switch");
+      const acpModel = { instanceId: ProviderInstanceId.make("acp"), model: "acp-model" };
+      const story = Story.make({
+        name: "command-after-switch",
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          acp: { driver: "acp", capabilities: AcpProviderCapabilities },
+        },
+      });
+      const { codex, acp } = story.providers;
+      return story(
+        ...begins(t),
+        Story.when(Thread.send(t, "/implement do X", { modelSelection: acpModel })),
+        ...unloads(t, codex),
+        ...answers(t, acp, "/implement do X"),
+        Story.when(Thread.send(t, "CONTINUE")),
+        ...answers(t, acp, /ORIGINAL_REQUEST[\s\S]*ORIGINAL_WORK[\s\S]*User message:\nCONTINUE$/),
+        Story.runs(t, ["completed", "completed", "completed"]),
+      );
+    },
+  );
+
   it.effect(
     "a large prompt fits beside the history when the provider reports a large window",
     () => {
