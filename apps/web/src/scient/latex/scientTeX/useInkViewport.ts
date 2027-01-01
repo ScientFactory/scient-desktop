@@ -1,3 +1,4 @@
+import { createMathRenderer } from "./mathRenderer";
 import "../mathCommandCompletion.css";
 import { trackProjectHistory } from "./inkProjectHistory";
 import { trackInkHistory } from "./inkSavedHistory";
@@ -345,6 +346,8 @@ export function useInkViewport(options: InkDocumentOptions) {
     const initialSession = initialSessionRef.current;
     const view = mountInk(paperHostRef.current, initialSession.paper, {
       toolbar: false,
+      browserProse: true,
+      renderMath: createMathRenderer(),
       clipboardPort: inkClipboardPort(),
       scrollContainer: visualScroll.current,
       pageMetrics: initialPageMetrics.current,
