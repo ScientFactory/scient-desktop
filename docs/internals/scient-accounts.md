@@ -1319,7 +1319,8 @@ password or save a typed one. Connectors wait until the attempt ends.
 A university counts as signed in only once `checkAccountNow` reaches a journal,
 before anything is recorded; then the return tab and leftovers close and waiting papers continue.
 `snapshot.attempts` lists the tabs of running and pending attempts; `authorizePreviewTab` refuses
-every guarded preview operation on them, and on a university's own sign-in pages, and
+every guarded preview operation on them, and on a university's own sign-in pages (a journal that
+OpenAthens' managed proxy shows, `openAthensProxiedSite`, is not one), and
 `scient_account_browser_session` refuses a site with an attempt under way, and any site of a
 profile an attempt runs or waits in (the attempt's `profileId`), checked right before the cookie
 read: cookies belong to the profile, and a sign-in may have reached any site. While an attempt runs,
