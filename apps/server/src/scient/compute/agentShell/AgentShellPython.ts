@@ -27,6 +27,8 @@ import {
 
 const PYTHON = ComputeLanguageId.make("python");
 const REFRESH_EVERY = Duration.minutes(5);
+/** One folder that stopped answering must not hold up the others. */
+const INSPECT_WITHIN = Duration.seconds(20);
 
 const selectedPython = (
   languages: ReadonlyArray<{
@@ -53,7 +55,10 @@ export const layerRoutes = Layer.effectDiscard(
     const layout = agentShellLayout((yield* ServerConfig).computeDir);
 
     const inspect = (cwd: string | null) =>
-      computeGateway.inspectRuntimes({ cwd, refresh: false, languageIds: [PYTHON] }).pipe(
+      // Without `refresh` Compute answers from its last look and looks again afterwards, so a new
+      // .venv would take two rounds to arrive.
+      computeGateway.inspectRuntimes({ cwd, refresh: true, languageIds: [PYTHON] }).pipe(
+        Effect.timeout(INSPECT_WITHIN),
         Effect.map((result) => selectedPython(result.languages)),
         Effect.orElseSucceed(() => null),
       );
@@ -70,24 +75,27 @@ export const layerRoutes = Layer.effectDiscard(
       }
     });
 
+    const enabled = settings.getSettings.pipe(
+      Effect.map((current) => current.scientificComputing.agentShellPython === true),
+    );
+
+    const turnOff = Effect.fn("AgentShellPython.turnOff")(function* () {
+      // Never turned on: leave no trace in the profile.
+      if (!(yield* fs.exists(layout.root))) return;
+      yield* fs.remove(layout.bootstrap).pipe(Effect.ignore);
+      yield* writeFileStringAtomically({
+        filePath: layout.routes,
+        contents: agentShellRoutesFile({
+          enabled: false,
+          defaultPython: null,
+          projects: [],
+          layout,
+        }),
+      });
+    });
+
     const refresh = Effect.fn("AgentShellPython.refresh")(function* () {
-      const current = yield* settings.getSettings;
-      const enabled = current.scientificComputing.agentShellPython === true;
-      if (!enabled) {
-        // Never turned on: leave no trace in the profile.
-        if (!(yield* fs.exists(layout.root))) return;
-        yield* fs.remove(layout.bootstrap).pipe(Effect.ignore);
-        yield* writeFileStringAtomically({
-          filePath: layout.routes,
-          contents: agentShellRoutesFile({
-            enabled: false,
-            defaultPython: null,
-            projects: [],
-            layout,
-          }),
-        });
-        return;
-      }
+      if (!(yield* enabled)) return yield* turnOff();
       yield* materialize(layout);
       const defaultPython = yield* inspect(null);
       const shells = yield* projects.listShells();
@@ -103,10 +111,12 @@ export const layerRoutes = Layer.effectDiscard(
           ),
         { concurrency: 2 },
       );
+      // Looking through the projects can take a while, and the setting may have changed meanwhile.
+      if (!(yield* enabled)) return yield* turnOff();
       yield* writeFileStringAtomically({
         filePath: layout.routes,
         contents: agentShellRoutesFile({
-          enabled,
+          enabled: true,
           defaultPython,
           projects: routes,
           layout,
@@ -118,7 +128,7 @@ export const layerRoutes = Layer.effectDiscard(
       yield* prune();
     });
 
-    // The timer and settings changes both refresh; one at a time, so the last write wins in order.
+    // The timer and settings changes both refresh, one at a time.
     const serial = yield* Semaphore.make(1);
     const refreshLogged = refresh().pipe(
       serial.withPermit,
@@ -127,19 +137,30 @@ export const layerRoutes = Layer.effectDiscard(
       ),
     );
     yield* refreshLogged.pipe(Effect.repeat(Schedule.spaced(REFRESH_EVERY)), Effect.forkScoped);
-    yield* Effect.scoped(
+    /** Runs `action` for each change to Compute's settings, compared by value. */
+    const onChange = <R>(action: Effect.Effect<void, never, R>) =>
       settings.subscribeChanges.pipe(
         Effect.flatMap((changes) =>
           Stream.runForEach(
             changes.pipe(
-              // Interpreter choices and the setting both live here; compared by value.
               Stream.map((next) => JSON.stringify(next.scientificComputing)),
               Stream.changes,
             ),
-            () => refreshLogged,
+            () => action,
           ),
         ),
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+    yield* onChange(refreshLogged);
+    // Turning off does not wait for a refresh that is still looking through the projects.
+    yield* onChange(
+      enabled.pipe(
+        Effect.flatMap((on) => (on ? Effect.void : turnOff())),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Agent shell Python was not turned off", cause),
+        ),
       ),
-    ).pipe(Effect.forkScoped);
+    );
   }),
 );

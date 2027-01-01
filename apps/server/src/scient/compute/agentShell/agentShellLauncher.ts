@@ -134,17 +134,22 @@ def stdin_source():
     import tempfile
 
     head = b""
-    with tempfile.TemporaryFile() as copy:
-        while True:
-            chunk = os.read(0, 65536)
-            if not chunk:
-                break
-            copy.write(chunk)
-            if len(head) <= TEXT_LIMIT:
-                head += chunk
-        copy.flush()
-        copy.seek(0)
-        os.dup2(copy.fileno(), 0)
+    with tempfile.TemporaryFile(buffering=0) as copy:
+        try:
+            while True:
+                chunk = os.read(0, 65536)
+                if not chunk:
+                    break
+                rest = memoryview(chunk)
+                while rest:
+                    rest = rest[copy.write(rest) :]
+                if len(head) <= TEXT_LIMIT:
+                    head += chunk
+            copy.seek(0)
+            os.dup2(copy.fileno(), 0)
+        except OSError as error:
+            # Part of the program has left the pipe, and the rest alone is a different program.
+            sys.exit("Scient could not pass this program on to Python: %s" % error)
     return decode(head)
 
 
@@ -153,6 +158,9 @@ def source_of(kind, value, cwd):
         return stdin_source()
     if kind == "command":
         return decode(value.encode("utf-8", "surrogateescape"))
+    if not os.path.isfile(os.path.join(cwd, value)):
+        # A named pipe gives its contents once, to the interpreter.
+        return "", False
     with open(os.path.join(cwd, value), "rb") as handle:
         return decode(handle.read(TEXT_LIMIT + 1))
 

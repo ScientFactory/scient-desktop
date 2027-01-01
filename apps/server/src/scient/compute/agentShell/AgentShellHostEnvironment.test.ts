@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
-import { agentShellHostEnvironment } from "./AgentShellHostEnvironment.ts";
-import { agentShellLayout } from "./agentShellFiles.ts";
+import { agentShellCodexArgs, agentShellHostEnvironment } from "./AgentShellHostEnvironment.ts";
+import { AGENT_SHELL_MARKER, agentShellLayout } from "./agentShellFiles.ts";
 
 const HOST: NodeJS.ProcessEnv = { PATH: "/usr/bin", HOME: "/home/a" };
 
@@ -47,6 +47,29 @@ describe("agent shell host environment", () => {
         expect(off.environment).toBe(HOST);
         expect(off.written).toBe(false);
       }
+    }),
+  );
+
+  it.effect("keeps Codex out of a login shell only while the shims are in use", () =>
+    Effect.gen(function* () {
+      const args = (PATH: string, files: Readonly<Record<string, string>>) =>
+        agentShellCodexArgs(
+          { PATH },
+          FileSystem.makeNoop({
+            exists: (path) => Effect.succeed(path in files),
+            readFileString: (path) =>
+              path in files ? Effect.succeed(files[path]!) : Effect.die("missing"),
+          }),
+        );
+      const bin = "/state/agent-shell/bin";
+      const shims = { [`${bin}/${AGENT_SHELL_MARKER}`]: "" };
+      const routes = "/state/agent-shell/routes.json";
+      const KEPT = ["-c", "allow_login_shell=false"];
+      const path = `/codex:${bin}:/usr/bin`;
+      expect(yield* args(path, { ...shims, [routes]: '{"enabled":true}' })).toEqual(KEPT);
+      expect(yield* args(path, { ...shims, [routes]: '{"enabled":false}' })).toEqual([]);
+      expect(yield* args(path, {})).toEqual([]);
+      expect(yield* args("/usr/bin", shims)).toEqual([]);
     }),
   );
 

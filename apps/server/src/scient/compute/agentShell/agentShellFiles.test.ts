@@ -3,7 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AGENT_SHELL_MARKER,
   agentShellBootstrap,
-  agentShellCodexArgs,
   agentShellLayout,
   agentShellRoutesFile,
   agentShellShimFiles,
@@ -30,16 +29,6 @@ describe("agent shell files", () => {
       env.PATH = "/only";
       expect(env.PATH).toBe("/only");
     });
-  });
-
-  it("keeps Codex out of a login shell only when its PATH has the shims", () => {
-    const { bin } = agentShellLayout("/Users/a b/compute");
-    expect(agentShellCodexArgs(withAgentShellPath({ PATH: "/usr/bin" }, bin))).toEqual([
-      "-c",
-      "allow_login_shell=false",
-    ]);
-    expect(agentShellCodexArgs({ PATH: "/usr/bin:/bin" })).toEqual([]);
-    expect(agentShellCodexArgs({})).toEqual([]);
   });
 
   describe("shims", () => {

@@ -3,12 +3,16 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { ServerConfig } from "../../../config.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { agentShellLauncherSource } from "./agentShellLauncher.ts";
 import {
+  AGENT_SHELL_MARKER,
+  agentShellBinOnPath,
   agentShellLayout,
+  agentShellRoutesBeside,
   agentShellShimFiles,
   agentShellSupported,
   withAgentShellPath,
@@ -40,6 +44,35 @@ export const materialize = Effect.fn("AgentShellPython.materialize")(function* (
     );
 });
 
+const RoutesSwitch = Schema.fromJsonString(Schema.Struct({ enabled: Schema.Boolean }));
+const decodeRoutesSwitch = Schema.decodeEffect(RoutesSwitch);
+
+/** Whether routes on disk say the setting was turned off. Before the first ones it is still on. */
+const turnedOff = (fs: FileSystem.FileSystem, routes: string) =>
+  fs.readFileString(routes).pipe(
+    Effect.flatMap(decodeRoutesSwitch),
+    Effect.map(({ enabled }) => !enabled),
+    Effect.orElseSucceed(() => false),
+  );
+
+/**
+ * Codex starts a login shell, whose startup files (macOS `path_helper`, `brew shellenv`) put other
+ * folders ahead of the shims. It keeps PATH as given when told not to. Agents keep the shims on
+ * PATH after the setting is turned off, so that alone does not say they are in use.
+ */
+export const agentShellCodexArgs = Effect.fn("AgentShellPython.codexArgs")(function* (
+  environment: NodeJS.ProcessEnv,
+  fs: FileSystem.FileSystem,
+): Effect.fn.Return<ReadonlyArray<string>> {
+  const bin = agentShellBinOnPath(environment);
+  if (bin === undefined) return [];
+  const ours = yield* fs
+    .exists(`${bin}/${AGENT_SHELL_MARKER}`)
+    .pipe(Effect.orElseSucceed(() => false));
+  if (!ours || (yield* turnedOff(fs, agentShellRoutesBeside(bin)))) return [];
+  return ["-c", "allow_login_shell=false"];
+});
+
 /**
  * The provider host environment, with the shim folder first on PATH when the setting is on at
  * startup. Never fails: anything that goes wrong leaves agents with the environment they had.
@@ -52,6 +85,9 @@ export const agentShellHostEnvironment = Effect.fn("AgentShellPython.hostEnviron
     if (current.scientificComputing.agentShellPython !== true) return environment;
     const layout = agentShellLayout((yield* ServerConfig).computeDir);
     yield* materialize(layout);
+    const fs = yield* FileSystem.FileSystem;
+    // Left from when the setting was last turned off.
+    if (yield* turnedOff(fs, layout.routes)) yield* fs.remove(layout.routes);
     return withAgentShellPath(environment, layout.bin);
   },
   (effect, environment) =>

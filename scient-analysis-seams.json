@@ -419,7 +419,7 @@
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
-      "anchor": "...agentShellCodexArgs(environment),",
+      "anchor": "...(yield* agentShellCodexArgs(environment, fileSystem)),",
       "purpose": "Keep Codex out of a login shell when its PATH has the agent shell Python shims, which login startup files would move behind Homebrew and system folders."
     },
     {

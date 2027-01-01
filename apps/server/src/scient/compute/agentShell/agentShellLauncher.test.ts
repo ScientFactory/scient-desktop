@@ -164,6 +164,13 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
     expect(runs()).toMatchObject([{ kind: "stdin", codeTruncated: true }]);
   });
 
+  it("does not run the rest of a program it could not pass on whole", () => {
+    NodeFS.writeFileSync(NodePath.join(project, "long.py"), "print('ran')\n".repeat(20_000));
+    const result = shell('program=$(<long.py); printf "%s" "$program" | (ulimit -f 1; python3 -)');
+    expect(result).toMatchObject({ status: 1, stdout: "" });
+    expect(result.stderr).toContain("could not pass this program on");
+  });
+
   it("keeps the exit status and notes -c code and project scripts", () => {
     NodeFS.writeFileSync(NodePath.join(project, "job.py"), "import sys\nprint(sys.argv[1:])\n");
     expect(shell("python -c 'import sys; sys.exit(7)'").status).toBe(7);
@@ -241,6 +248,13 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
 
   it("steps aside without a bootstrap interpreter or with unreadable routes", () => {
     NodeFS.writeFileSync(layout.routes, "{");
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
+    const broken = NodePath.join(root, "broken-python");
+    NodeFS.writeFileSync(broken, "", { mode: 0o644 });
+    NodeFS.writeFileSync(layout.bootstrap, broken);
+    expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
+    NodeFS.writeFileSync(layout.bootstrap, PYTHON!);
+    NodeFS.rmSync(layout.launcher);
     expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");
     NodeFS.rmSync(layout.bootstrap);
     expect(shell("python3 -c pass").stdout).toBe("PATH-PYTHON -c pass");

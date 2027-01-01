@@ -50,6 +50,7 @@ const shQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const shShim = (command: string, layout: AgentShellLayout) => {
   const bootstrap = shQuote(layout.bootstrap);
+  const launcher = shQuote(layout.launcher);
   return [
     "#!/bin/sh",
     `# Scient agent shell Python (${command}). Scient writes this file and replaces any edit.`,
@@ -57,8 +58,9 @@ const shShim = (command: string, layout: AgentShellLayout) => {
     "# scient_shell_python.py. Without that interpreter, the next one on PATH runs.",
     "boot=",
     `[ -r ${bootstrap} ] && IFS= read -r boot < ${bootstrap}`,
-    'if [ -n "$boot" ] && [ -f "$boot" ]; then',
-    `  exec "$boot" -I -S ${shQuote(layout.launcher)} ${command} "$@"`,
+    // Nothing falls back after `exec`, so check everything it needs.
+    `if [ -f "$boot" ] && [ -x "$boot" ] && [ -r ${launcher} ]; then`,
+    `  exec "$boot" -I -S ${launcher} ${command} "$@"`,
     "fi",
     "set -f",
     "IFS=:",
@@ -116,14 +118,13 @@ export const withAgentShellPath = (env: NodeJS.ProcessEnv, bin: string): NodeJS.
   return next;
 };
 
-/**
- * Codex starts a login shell, whose startup files (macOS `path_helper`, `brew shellenv`) put other
- * folders ahead of the shims. It keeps PATH as given when told not to.
- */
-export const agentShellCodexArgs = (env: NodeJS.ProcessEnv): ReadonlyArray<string> =>
-  (env.PATH ?? "").split(":").some((entry) => entry.endsWith(`/${AGENT_SHELL_FOLDER}/bin`))
-    ? ["-c", "allow_login_shell=false"]
-    : [];
+/** The shim folder on this PATH, if any. */
+export const agentShellBinOnPath = (env: NodeJS.ProcessEnv) =>
+  (env.PATH ?? "").split(":").find((entry) => entry.endsWith(`/${AGENT_SHELL_FOLDER}/bin`));
+
+/** The `routes.json` beside a shim folder. */
+export const agentShellRoutesBeside = (bin: string) =>
+  NodePathPosix.join(NodePathPosix.dirname(bin), "routes.json");
 
 export interface AgentShellProjectRoute {
   readonly projectId: string;

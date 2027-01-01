@@ -93,7 +93,10 @@ Starting through the shims added about 30 ms to each run on a Mac.
 - Packages added through `PythonLibraries` are on a Compute kernel's path, not the shell's.
 - A project `.venv` without a package that Homebrew Python had now fails where it used to work.
   That matches Compute.
-- New projects wait up to five minutes for a route and use the machine's choice until then.
+- A new project or a new `.venv` can take five minutes to be noticed. Until then the shell uses the
+  previous choice.
+- A Codex process started before the setting was turned off keeps `allow_login_shell=false` until
+  it restarts.
 
 ## Before a wider rollout
 
