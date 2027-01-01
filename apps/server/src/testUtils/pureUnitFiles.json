@@ -304,7 +304,6 @@
   "src/orchestration-v2/ThreadMessageIntake.scient.test.ts",
   "src/orchestration-v2/ThreadSettlementService.scient.test.ts",
   "src/orchestration-v2/ThreadSettlementService.test.ts",
-  "src/orchestration-v2/ThreadStop.scient.test.ts",
   "src/orchestration-v2/ThreadStream.test.ts",
   "src/orchestration-v2/ThreadTransportPerformance.test.ts",
   "src/orchestration-v2/TurnItemPositionStore.test.ts",
