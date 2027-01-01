@@ -12,9 +12,13 @@ import {
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 
+// SCIENT-FORK:START — A signed link, such as a publisher's PDF, is longer than the address a tab's
+// record keeps, and the browser opens it like any other.
+const PREVIEW_AUTOMATION_URL_MAX_LENGTH = 32_768;
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
-  .check(Schema.isMaxLength(2048));
+  .check(Schema.isMaxLength(PREVIEW_AUTOMATION_URL_MAX_LENGTH));
+// SCIENT-FORK:END
 const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
 const PROFILE_GUIDANCE =
   "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";

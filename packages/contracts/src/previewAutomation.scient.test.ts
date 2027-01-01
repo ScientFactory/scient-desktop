@@ -5,6 +5,8 @@ import * as Schema from "effect/Schema";
 import {
   PreviewAutomationClickInput,
   PreviewAutomationEvaluateInput,
+  PreviewAutomationNavigateInput,
+  PreviewAutomationOpenInput,
 } from "./previewAutomation.ts";
 
 describe("PreviewAutomationEvaluateInput", () => {
@@ -35,4 +37,14 @@ describe("PreviewAutomationClickInput", () => {
     );
     expect(Exit.isFailure(decode({ locator: "#save", coordinateSpace: "screenshot" }))).toBe(true);
   });
+});
+
+it("opens a signed link, which is longer than an ordinary address", () => {
+  // A publisher's PDF link signed with temporary AWS credentials carries a token this long.
+  const url = `https://pdf.publisher.example/main.pdf?X-Amz-Security-Token=${"a".repeat(3_000)}`;
+  const open = Schema.decodeUnknownExit(PreviewAutomationOpenInput);
+  const navigate = Schema.decodeUnknownExit(PreviewAutomationNavigateInput);
+  expect(open({ url })).toEqual(Exit.succeed({ url }));
+  expect(navigate({ url })).toEqual(Exit.succeed({ url }));
+  expect(Exit.isFailure(open({ url: `https://example.com/${"a".repeat(40_000)}` }))).toBe(true);
 });
