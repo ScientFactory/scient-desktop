@@ -5004,6 +5004,126 @@ it.effect.each(
 
 describe("ClaudeAdapter custom API endpoint failures", () => {
   it.effect.each([
+    { result: "API Error: Connection refused.", expected: "transport_error" },
+    { result: "API Error: Connection refused (ECONNREFUSED)", expected: "transport_error" },
+    {
+      result: "API Error: Unable to connect to API (ConnectionRefused)",
+      expected: "transport_error",
+    },
+    { result: "API Error: ECONNREFUSED", expected: "transport_error" },
+    { result: "API Error: connect ECONNREFUSED [::1]:8080", expected: "transport_error" },
+    { result: "API Error: ECONNREFUSED by upstream (502)", expected: "assistant_server_error" },
+    {
+      result: "API Error: connect ECONNREFUSED 192.0.2.1:443 from upstream model server",
+      expected: "assistant_server_error",
+    },
+    { result: "API Error: connect ECONNREFUSED 127.0.0.1:1234", expected: "transport_error" },
+    {
+      result: "API Error: Unable to connect to API (ECONNREFUSED)",
+      noAssistant: true,
+      expected: "transport_error",
+    },
+    {
+      result:
+        "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+      expected: "transport_error",
+    },
+    {
+      result: "API Error: Connection refused by upstream model server",
+      expected: "assistant_server_error",
+    },
+    { result: "API Error: Connection refused (502)", expected: "assistant_server_error" },
+    {
+      result: "API Error: Connection refused",
+      auth: true,
+      expected: "assistant_authentication_failed",
+    },
+    { result: "API Error: Connection refused", status: 502, expected: "api_error_502" },
+    { result: "API Error: 502 upstream connection refused", expected: "assistant_server_error" },
+    { result: "API Error: Connection error.", expected: "assistant_server_error" },
+    { result: "Connection refused is a network error.", expected: "completed" },
+  ])(
+    "distinguishes terminal Claude refusals after a retry: $result",
+    ({ result, status, expected, noAssistant, auth }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          environment: {
+            CLAUDE_CONFIG_DIR: "/synthetic/no-claude-config",
+            ANTHROPIC_BASE_URL: "https://user:secret@gateway.example.test/tenant/private?key=abc",
+          },
+        }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("claude-refusal"),
+            text: "Continue.",
+            attachments: [],
+          }),
+        );
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 1,
+            max_retries: 3,
+            retry_delay_ms: 500,
+            error_status: null,
+            error: "unknown",
+            uuid: "00000000-0000-4000-8000-000000000790",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const recovered = expected === "completed";
+        if (!recovered && !noAssistant) {
+          yield* Queue.offer(
+            harness.sdkMessages,
+            makeAssistantErrorFrame({
+              uuid: "00000000-0000-4000-8000-000000000791",
+              error: auth ? "authentication_failed" : "server_error",
+            }),
+          );
+        }
+        yield* Queue.offer(
+          harness.sdkMessages,
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000000792",
+            result,
+            isError: !recovered,
+            terminalReason: recovered ? "completed" : "api_error",
+            ...(status === undefined ? {} : { apiErrorStatus: status }),
+          }),
+        );
+        const terminal = yield* Queue.take(harness.terminalReceipts);
+        assert.equal(terminal.status, recovered ? "completed" : "failed");
+        if (terminal.status !== "failed") return;
+        const refused = expected === "transport_error";
+        assert.equal(
+          terminal.failure.code,
+          refused ? (noAssistant ? "api_error" : "assistant_server_error") : expected,
+        );
+        assert.equal(terminal.failure.retryable, null);
+        assert.deepEqual(terminal.failure.customEndpoint, {
+          origin: "https://gateway.example.test",
+          source: "environment",
+        });
+        if (refused) {
+          assert.equal(terminal.failure.class, "transport_error");
+          assert.equal(
+            terminal.failure.message,
+            "Connection refused. Check the API address, proxy and firewall on the Windows PC running Claude Code.",
+          );
+        } else {
+          assert.equal(terminal.failure.class, "provider_error");
+          if (auth) assert.equal(terminal.failure.authFailure, "invalid");
+          else assert.include(terminal.failure.message, result);
+        }
+      }).pipe(Effect.provide(adapterServices)),
+  );
+
+  it.effect.each([
     {
       name: "a custom endpoint",
       baseUrl: "https://user:secret@gateway.example.test/v1?key=abc",
