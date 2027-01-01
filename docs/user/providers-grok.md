@@ -32,6 +32,17 @@ Scient no longer uses or updates a Grok CLI on your computer, and it doesn't rem
 xAI also offers to [unify accounts and plans](https://docs.grok.com/x-subscription/unify-accounts).
 This can't be undone, and it cancels the old subscriptions. Scient never starts it.
 
+## Permissions
+
+**Supervised** and **Auto** use the SDK sandbox and automatic review. Grok Build asks you to
+decide when the reviewer cannot approve a command or MCP call. **Auto-accept edits** skips
+automatic review and asks before commands leave the sandbox or call external MCP tools.
+Scient's built-in tools, including delegation, run without this extra prompt.
+
+In these modes the agent can edit ordinary workspace files. It asks before deleting a file,
+editing a protected file or writing outside the workspace, apart from allowed temporary folders.
+Each approval applies once. **Full access** turns off the sandbox and approval prompts.
+
 ## Windows
 
 Grok Build can't restrict file access on Windows:
@@ -50,14 +61,12 @@ those computers.
 ## What it supports
 
 - Text, reasoning, tool activity, plans and image attachments.
-- **Steering:** a text message reaches the current run without restarting it. Attachments, or a change
-  that must apply at once, restart the run. If Grok Build can't take the message, it waits for the next
-  turn.
+- **Steering** lets you send text, images and files while the agent works. Changing modes restarts the run.
+- Use `/goal` to set a goal, check its progress, pause it or resume it.
 - **Edit from here** and checkpoint rollback keep the exact earlier history. Going back to the first
   message starts a fresh session.
-- **Forks** start a fresh session with a [portable handoff](./portable-handoffs.md), which can shorten
-  long messages.
-- **Subagents** appear as read-only child threads. Send messages from the parent thread.
+- **Forks** copy the conversation history so you can continue from the same point.
+- Grok Build delegates through Scient. Open the child thread to follow the work or answer a question.
 - Runs happen in your Scient workspace. Cloud agents aren't supported yet.
 
 ## Sandbox blocked on Ubuntu
@@ -85,7 +94,7 @@ The Grok CLI can also install a command named `agent`, which has no `mcp login`.
 installed, run the Cursor CLI by its full path, such as `~/.local/bin/agent`. Signing in to the server
 in the Cursor desktop app isn't enough, because the SDK doesn't read that sign-in.
 
-After you change skills, plugins or MCP sign-ins, run **Restart agent session**.
+A session keeps its MCP connections between messages. Run **Restart agent session** after changing skills, plugins or MCP sign-ins, or to reconnect a server.
 
 ## Optional Cursor CLI
 

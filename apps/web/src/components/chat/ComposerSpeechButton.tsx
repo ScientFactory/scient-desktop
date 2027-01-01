@@ -212,6 +212,7 @@ export function ComposerSpeechRecordingPill(props: {
           props.rawAudio && props.state.errorAction === "retry" ? null : props.state.errorAction
         }
         errorCode={props.state.errorCode}
+        hasRetainedRetry={props.state.hasRetainedRetry}
         disabled={props.disabled ?? false}
         cancelShortcutLabel={props.cancelShortcutLabel ?? null}
         onRetry={props.onStart}

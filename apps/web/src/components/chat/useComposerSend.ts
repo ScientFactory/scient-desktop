@@ -498,6 +498,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
@@ -2423,6 +2424,7 @@ export function useComposerSend(input: ComposerSendInput) {
               }
               // SCIENT-FORK:END
               if (backgroundThreadRef) {
+                toastManager.close(notSentToastId);
                 if (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey) {
                   finalizePromotedDraftThreadByRef(backgroundThreadRef);
                 } else {
@@ -2632,7 +2634,6 @@ export function useComposerSend(input: ComposerSendInput) {
     onError: setThreadError,
   });
   // SCIENT-FORK:END
-  const notSentToastId = `chat-send-draft-not-sent:${draftId}`;
   // Auto balance can move a draft to another machine, and so to another key, while it stays open.
   const isStillOpen = () => currentRouteThreadKeyRef.current !== null;
   const reportDraftChangedBeforeSend = () => {

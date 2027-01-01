@@ -20,6 +20,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import {
+  MAX_REMOTE_UPDATE_CHECKS,
   nextRemoteDesktopUpdateStep,
   offersNotAppliedVersion,
   normalizeRemoteUpdateReason,
@@ -265,6 +266,8 @@ export const listen: Effect.Effect<
         // turned away and its state events can arrive late. A release that did not apply is
         // refused only once the request's own check has finished and the updater still offers it.
         let checkPending = false;
+        // Feed refreshes that left an offer behind the target.
+        let staleAnswers = 0;
         // State events can precede reservation release; re-enqueue refused actions so they retry after release.
         const retries = yield* Queue.unbounded<void>();
         const retryLater = () =>
@@ -290,6 +293,8 @@ export const listen: Effect.Effect<
             : compareSemverVersions(version.replace(/[-+].*$/, ""), target.replace(/[-+].*$/, "")) <
                 0;
         };
+        const offerBehindTarget = (state: DesktopUpdateState) =>
+          behindTarget(state.downloadedVersion ?? state.availableVersion);
         const step = Effect.fn("DesktopRemoteUpdates.step")(function* (
           state: DesktopUpdateState,
         ): Effect.fn.Return<boolean, never, Scope.Scope> {
@@ -301,15 +306,19 @@ export const listen: Effect.Effect<
             return false;
           }
           let next = nextRemoteDesktopUpdateStep(state, attempts, disabledReason);
+          const stale =
+            (next.action === "download" || next.action === "install") && offerBehindTarget(state);
           // A retry can run during a feed check, or before the download releases its reservation.
-          if (next.action === "install" && (yield* updates.isActionActive)) {
+          if ((stale || next.action === "install") && (yield* updates.isActionActive)) {
             yield* retryLater();
             return false;
           }
-          if (next.action === "install" && behindTarget(state.downloadedVersion)) {
+          if (stale) {
+            // A failed check also leaves the old offer in place, so one repeat proves nothing.
+            // A download refreshes the feed itself. A check before it could use up the only good answer.
             next =
-              attempts.checks === 0
-                ? { action: "check" }
+              staleAnswers < MAX_REMOTE_UPDATE_CHECKS
+                ? { action: state.downloadedVersion === null ? "download" : "check" }
                 : {
                     action: "done",
                     outcome: "failed",
@@ -332,8 +341,9 @@ export const listen: Effect.Effect<
                 Effect.flatMap((result) => {
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {
-                    return offersNotAppliedVersion(result.state) ||
-                      behindTarget(result.state.downloadedVersion)
+                    const behind = offerBehindTarget(result.state);
+                    if (behind) staleAnswers += 1;
+                    return behind || offersNotAppliedVersion(result.state)
                       ? Queue.offer(retries, undefined).pipe(Effect.asVoid)
                       : Effect.void;
                   }
@@ -345,14 +355,23 @@ export const listen: Effect.Effect<
               return false;
             case "download":
               attempts = { ...attempts, downloads: attempts.downloads + 1 };
-              yield* updates.download.pipe(
-                Effect.flatMap((result) => {
-                  if (result.accepted) return Effect.void;
-                  attempts = { ...attempts, downloads: attempts.downloads - 1 };
-                  return retryLater();
-                }),
-                Effect.forkScoped,
-              );
+              yield* updates
+                .downloadAccepted((version) => !behindTarget(version))
+                .pipe(
+                  Effect.flatMap((result) => {
+                    const behind = result.accepted && offerBehindTarget(result.state);
+                    if (result.accepted && !behind) return Effect.void;
+                    // Nothing was transferred.
+                    attempts = { ...attempts, downloads: attempts.downloads - 1 };
+                    if (behind) {
+                      staleAnswers += 1;
+                      return Queue.offer(retries, undefined).pipe(Effect.asVoid);
+                    }
+                    return retryLater();
+                  }),
+                  // Reserve the updater before a second queued step can run.
+                  Effect.forkScoped({ startImmediately: true }),
+                );
               return false;
             case "install": {
               if (state.downloadedVersion === null) {

@@ -69,6 +69,7 @@ export type ModelEsque = {
   providerCostLabel?: string | undefined;
   notice?: string | undefined;
   isUnavailable?: boolean | undefined;
+  isHidden?: boolean | undefined;
 };
 
 function escapeRegExp(value: string): string {

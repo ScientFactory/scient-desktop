@@ -173,6 +173,8 @@ export const PROVIDER_SESSION_IDLE_TIMEOUT_MS = NO_RESUME_IDLE_TIMEOUT_MS;
 // SCIENT-FORK:END
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
+/** Leaves restart recovery room to write within the launcher's 5 s stop deadline. */
+const SHUTDOWN_DRAIN_TIMEOUT_MS = 3 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
 
@@ -596,6 +598,9 @@ interface ReleaseEntryInput {
 interface SessionSubscriber {
   readonly queue: Queue.Queue<ProviderSessionEventSignal, Cause.Done>;
   readonly accept: ((event: ProviderAdapter.ProviderAdapterEvent) => boolean) | undefined;
+  /** Resolves when the consumer closes its subscription, after storing what it took. */
+  readonly closed: Deferred.Deferred<void>;
+  consuming: boolean;
 }
 
 type ProviderSessionEventSignal =
@@ -1809,20 +1814,39 @@ export const layerWithOptions = (
 
       // Server shutdown interrupts subscribers rather than ending them: a
       // cleanly ended stream without a terminal fails its run, while an
-      // interrupted one leaves run settlement to restart recovery.
+      // interrupted one leaves run settlement to restart recovery. Consumers
+      // store what was already queued first, since it can hold the finished answer.
       const interruptSubscribers = Effect.fn("ProviderSessionManager.interruptSubscribers")(
         function* (entry: LiveSessionEntry) {
           const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
-          yield* Effect.forEach(
-            subscribers.values(),
-            ({ queue }) => Queue.clear(queue).pipe(Effect.andThen(Queue.interrupt(queue))),
-            { discard: true },
+          return yield* Effect.forEach(subscribers.values(), (subscriber) =>
+            (subscriber.consuming ? Effect.void : Queue.clear(subscriber.queue)).pipe(
+              Effect.andThen(Queue.interrupt(subscriber.queue)),
+              Effect.as(subscriber),
+            ),
           );
         },
       );
 
-      // Server shutdown intentionally clears them; a provider-announced Stop
-      // must let consumers drain them before the stream completes.
+      const awaitInterruptedSubscribers = Effect.fn(
+        "ProviderSessionManager.awaitInterruptedSubscribers",
+      )(function* (entry: LiveSessionEntry, subscribers: ReadonlyArray<SessionSubscriber>) {
+        const consuming = subscribers.filter((subscriber) => subscriber.consuming);
+        const drained = yield* Effect.forEach(consuming, ({ closed }) => Deferred.await(closed), {
+          discard: true,
+        }).pipe(Effect.timeoutOption(SHUTDOWN_DRAIN_TIMEOUT_MS));
+        if (Option.isSome(drained)) return;
+        yield* Effect.logWarning("orchestration-v2.provider-session-shutdown-drain-timeout", {
+          providerSessionId: entry.runtime.providerSessionId,
+          timeoutMs: SHUTDOWN_DRAIN_TIMEOUT_MS,
+        });
+        // Restart recovery settles the run from what was stored so far.
+        yield* Effect.forEach(consuming, ({ queue }) => Effect.exit(Queue.clear(queue)), {
+          discard: true,
+        });
+      });
+
+      // A provider-announced Stop lets consumers drain queued events before the stream completes.
       const endSubscribers = Effect.fn("ProviderSessionManager.endSubscribers")(function* (
         entry: LiveSessionEntry,
         afterDrain: Effect.Effect<void>,
@@ -2440,18 +2464,21 @@ export const layerWithOptions = (
             subagentStatuses: ACTIVE_SUBAGENT_STATUSES,
           });
           const settle = Effect.fnUntraced(function* (subagent: OrchestrationV2Subagent) {
-            const { childThreadId, startedAt } = subagent;
+            const { childThreadId, providerThreadId, startedAt } = subagent;
             if (
               subagent.origin !== "provider_native" ||
               subagent.providerInstanceId !== runtime.instanceId ||
               childThreadId === null ||
+              providerThreadId === null ||
               startedAt === null ||
               DateTime.isGreaterThan(startedAt, loadedAt)
             )
               return;
-            const child = (yield* projectionStore.getThreadRecords(childThreadId, [
-              "providerThreads",
-            ])).providerThreads.find((thread) => thread.id === subagent.providerThreadId);
+            const [child] = (yield* projectionStore.getThreadRecords(
+              childThreadId,
+              ["providerThreads"],
+              { providerThreadIds: [providerThreadId] },
+            )).providerThreads;
             const nativeThreadId = child?.nativeThreadRef?.nativeId;
             if (nativeThreadId == null) return;
             const outcome = yield* subagentOutcome({
@@ -2610,7 +2637,10 @@ export const layerWithOptions = (
         cancelIdle: cancelIdleFiber,
         endSubscribers: (entry: LiveSessionEntry, input: RetiringInput, released) =>
           endSubscribers(entry, afterSubscribersDrain(released, input)),
-        closeSubscribers: interruptSubscribers,
+        closeSubscribers: (entry: LiveSessionEntry) =>
+          interruptSubscribers(entry).pipe(
+            Effect.flatMap((interrupted) => awaitInterruptedSubscribers(entry, interrupted)),
+          ),
         failSubscribers: (entry: LiveSessionEntry, detail, input: RetiringInput, released) =>
           failSubscribers(
             entry,
@@ -3248,11 +3278,12 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerThreadKey: string;
+        readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
-          if (entry === undefined) {
+          if (entry?.runtime !== input.runtime || !entry.attachedThreadIds.has(input.threadId)) {
             return current;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
@@ -3916,9 +3947,15 @@ export const layerWithOptions = (
         ): Effect.fn.Return<ProviderAdapter.ProviderTextSnapshotSubscription> {
           const queue = yield* Queue.unbounded<ProviderSessionEventSignal, Cause.Done>();
           const subscriberId = yield* Ref.getAndUpdate(nextSubscriberId, (value) => value + 1);
+          const subscriber: SessionSubscriber = {
+            queue,
+            accept,
+            closed: yield* Deferred.make<void>(),
+            consuming: false,
+          };
           yield* Ref.update(subscribers, (current) => {
             const updated = new Map(current);
-            updated.set(subscriberId, { queue, accept });
+            updated.set(subscriberId, subscriber);
             return updated;
           });
           // SCIENT-FORK:START — close below ends the text consumer before this removal.
@@ -3946,15 +3983,28 @@ export const layerWithOptions = (
             ),
           );
           // SCIENT-FORK:START — end this subscriber's running-fork text consumer first.
-          const close = textSnapshotRegistry.closeSubscription(subscriberId, removeSubscription);
+          const unsubscribe = textSnapshotRegistry.closeSubscription(
+            subscriberId,
+            removeSubscription,
+          );
           // SCIENT-FORK:END
           const events = Stream.fromQueue(queue).pipe(
+            Stream.onStart(
+              Effect.sync(() => {
+                subscriber.consuming = true;
+              }),
+            ),
             Stream.mapEffect((signal) =>
               signal.type === "event"
                 ? Effect.succeed(signal.event)
                 : Effect.failCause(signal.cause),
             ),
-            Stream.ensuring(close),
+            Stream.ensuring(unsubscribe),
+          );
+          // The stream ends before its last events are stored, so only the consumer's own close counts.
+          const close = unsubscribe.pipe(
+            Effect.andThen(Deferred.succeed(subscriber.closed, undefined)),
+            Effect.asVoid,
           );
           // SCIENT-FORK:START — running-fork text consumer bound to this exact subscriber.
           return textSnapshotRegistry.subscription({ subscriberId, runtime, queue, events, close });
@@ -4100,7 +4150,9 @@ export const layerWithOptions = (
             return runtime.providerSession;
           },
           events: Stream.unwrap(
-            subscribeEvents().pipe(Effect.map((subscription) => subscription.events)),
+            subscribeEvents().pipe(
+              Effect.map(({ events, close }) => events.pipe(Stream.ensuring(close))),
+            ),
           ),
           ensureThread: (input) =>
             observeActivity(
@@ -4126,6 +4178,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -4195,6 +4248,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,
@@ -4226,6 +4280,7 @@ export const layerWithOptions = (
                 markProviderThreadLoaded({
                   providerSessionId,
                   threadId: input.targetThreadId,
+                  runtime,
                   providerThreadKey: providerThreadLoadKey({
                     runtime,
                     providerThread,

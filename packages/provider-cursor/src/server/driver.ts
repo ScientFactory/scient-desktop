@@ -68,6 +68,7 @@ import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as CursorUsageAccounts from "./CursorUsageAccounts.ts";
+import { withInstanceEnvironment } from "./workerEnvironment.ts";
 
 const decodeCursorSettings = Schema.decodeSync(CursorSettings);
 const isSdkRunnerError = Schema.is(CursorAgentSdk.CursorAgentSdkRunnerError);
@@ -181,7 +182,10 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
       const path = yield* Path.Path;
       const httpClient = yield* HttpClient.HttpClient;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const sdkRunner = yield* CursorAgentSdk.CursorAgentSdkRunner;
+      const sdkRunner = yield* withInstanceEnvironment(
+        yield* CursorAgentSdk.CursorAgentSdkRunner,
+        input.environment,
+      );
       const platform = yield* HostProcess.Platform; // SCIENT-FORK
       const hostEnvironment = yield* HostProcess.Environment;
       const processEnv = yield* mergeProviderInstanceEnvironment(
@@ -337,6 +341,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
                           ),
                         ),
                       (session) => session.close.pipe(Effect.ignore),
+                      { interruptible: openInput.forkFrom !== undefined },
                     ),
                   ),
                   auth.withAccess,
@@ -523,6 +528,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
         runtimeModeLimitsForCwd: () => Effect.succeed(cursorRuntimeModeLimits(platform)),
         orchestrationAdapter,
         textGeneration,
+        investigatesCheckout: true,
       } satisfies ProviderInstance;
 
       return yield* runtime.composeInstance(instance);
