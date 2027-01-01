@@ -1,5 +1,6 @@
 import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { createElement } from "react";
 import { type M, msg } from "gt-react";
 import {
   type ComposerThreadDraftState,
@@ -126,7 +127,11 @@ export function showUnconfirmedSend({
             "The host may have received your message. Check the conversation and queue before sending again.",
           ),
         );
-    return detail ? `${detail} ${explanation}` : explanation;
+    // Keep the host's original diagnostic distinct from the local recovery advice,
+    // including when the two use different writing directions.
+    return detail
+      ? [createElement("bdi", { key: "reason" }, detail), " ", explanation]
+      : explanation;
   };
   const toastId = toastManager.add({
     ...stackedThreadToast({
@@ -134,7 +139,7 @@ export function showUnconfirmedSend({
       title: m(msg("Delivery unconfirmed")),
       description: description(recovered),
       timeout: 0,
-      data: { threadRef: ref },
+      data: { threadRef: ref, ...(detail ? { copyText: detail } : {}) },
       ...(recover && !recovered
         ? {
             actionProps: {
