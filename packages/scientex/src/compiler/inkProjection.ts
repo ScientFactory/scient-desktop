@@ -1157,6 +1157,9 @@ export function describe(
           tree,
           fields: state.fields,
           paragraph: state.node.type === "paragraph" && !state.rich,
+          ...((state.node.type === "paragraph" && state.rich) || state.proseFlow
+            ? { richParagraph: true }
+            : {}),
           ...(state.node.type === "paragraph" && /\n[ \t]*\r?\n/u.test(gap)
             ? { paragraphBreak: true }
             : {}),

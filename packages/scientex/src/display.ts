@@ -505,6 +505,8 @@ export interface InkBlock {
     readonly borderless?: boolean;
   };
   readonly paragraph?: boolean;
+  /** A prose paragraph with inline structure that requires semantic layout. */
+  readonly richParagraph?: true;
   /** Blank line separating this prose from the next paragraph. */
   readonly paragraphBreak?: true;
 

@@ -21,6 +21,19 @@ export function literalParagraph(block: InkBlock) {
   return run?.kind === "run" && !run.style && run.text === field.text && !run.math;
 }
 
+// Only compiler-owned prose can be a native text host. The mounted field
+// must additionally have an exact, single text node (checked at activation).
+export function proseField(block: InkBlock, index: number) {
+  const field = block.fields[index];
+  return !!(
+    (block.paragraph || block.richParagraph) &&
+    !block.generatedInvocation &&
+    field?.text &&
+    !field.math &&
+    !field.cell
+  );
+}
+
 // Keep the same native editing host through IME composition, line wrapping
 // and viewport recycling. The row remains the geometry and pointer target.
 export function nativeProse(input: HTMLTextAreaElement, parked: string) {
