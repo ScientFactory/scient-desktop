@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   ProviderSessionId,
   ProviderThreadId,
@@ -102,6 +104,41 @@ it.effect("Stop passes a held interrupt except for the same session", () =>
     assert.equal(claimed.attemptCount, 2, "waiting for a receipt uses no attempt");
     assert.isTrue(yield* outbox.succeed({ effectId: parent.id, workerId: "parent" }));
     assert.equal(yield* claim("other"), "later-parent");
+  }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
+);
+
+// An older request says nothing about files. It may restore them, so it must not overlap a capture.
+it.effect("a rewind that does not say it keeps the files waits for a running capture", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutboxV2;
+    const threadId = ThreadId.make("thread:rewind");
+    const commandId = CommandId.make("rewind");
+    const scopeId = CheckpointScopeId.make("scope");
+    yield* outbox.enqueue([
+      {
+        id: "capture",
+        threadId,
+        commandId,
+        request: { type: "checkpoint.capture", runId: RunId.make("run"), scopeId },
+      },
+      {
+        id: "rewind",
+        threadId,
+        commandId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          checkpointId: CheckpointId.make("checkpoint"),
+          scopeId,
+        },
+      },
+    ]);
+    const claim = (workerId: string) =>
+      outbox.claimNext({ workerId }).pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
+    assert.equal(yield* claim("capturing"), "capture");
+    assert.isUndefined(yield* claim("other"));
+    yield* outbox.succeed({ effectId: "capture", workerId: "capturing" });
+    assert.equal(yield* claim("other"), "rewind");
   }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
 );
 
