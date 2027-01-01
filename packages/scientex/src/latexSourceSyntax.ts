@@ -16,7 +16,6 @@ export {
   latexCommands,
   latexDocumentBoundary,
   latexPreambleEnd,
-  latexUncertainLiterals,
   latexVerbatimArgumentEnd,
   latexSpacesEnd,
   latexFileName,

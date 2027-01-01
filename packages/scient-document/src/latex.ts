@@ -250,11 +250,6 @@ export function latexLexicalFacts(
   return { commands, comments, literals, uncertain };
 }
 
-/** Inline code commands this scanner cannot bound; a scan that must be complete refuses them. */
-export function latexUncertainLiterals(source: string): LatexSourceRange[] {
-  return latexLexicalFacts(source).uncertain;
-}
-
 /** Comments and literal source are never command uses or declaration locations. */
 export function latexSourceCommands(source: string) {
   return latexLexicalFacts(source).commands;
