@@ -175,10 +175,12 @@ When a dispatched message loses its reply, the composer checks the original thre
 message ID. If the outcome remains unknown, the composer restores the message without sending
 it. If a newer draft exists, the warning offers manual recovery once the composer is empty.
 A restored draft saves its original message ID, environment, thread and delivery mode. A content
-edit detaches that identity. Upload progress and saving an image preserve it. After reload,
-an uploaded file may have no local bytes. A retry then checks the saved file IDs and metadata,
-message text, context and settings against a second fingerprint. The original ID must still
-be pending in the same thread. Rehydration keeps the submitted text intact.
+edit prevents a late acknowledgment from clearing the edited draft. Upload progress and
+saving an image preserve automatic cleanup. After reload, a file may have no local bytes.
+For an unconfirmed send the journal also records a fingerprint of the host upload IDs, file
+metadata, text, context and settings. Undoing an edit back to that same submission can then
+reuse its pending ID. Rehydration keeps the submitted text intact. Acknowledgment retires
+both fingerprints together.
 
 Plain Enter retains the original delivery mode even if the thread has since started or
 finished a run. Resolve any visible approval separately before retrying. A retry cannot

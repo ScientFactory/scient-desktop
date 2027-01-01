@@ -1,4 +1,5 @@
 import "~/index.css";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 
 import { createMemoryHistory } from "@tanstack/react-router";
@@ -651,7 +652,7 @@ it.each([
     expect(first.attachments).toHaveLength(1);
     useComposerDraftStore
       .getState()
-      .setFileUpload(ref, "attachment-1", ENVIRONMENT_ID, "saved-file");
+      .setFileUpload(ref, "attachment-1", ENVIRONMENT_ID, "attachment-1");
   }
   if (state.includes("reloaded")) {
     flushComposerDraftPersistence();
@@ -725,6 +726,100 @@ it.each([
     expect(commands[1]?.commandId).not.toBe(first.commandId);
   }
 });
+
+it.each(["unchanged", "undone", "changed"] as const)(
+  "verifies the persisted upload before retrying a reloaded file draft (%s)",
+  async (edit) => {
+    const name = `file-upload-retry-${edit}`;
+    await using _app = await openThread(name, "codex", "gpt-5.4", [CODEX_PROVIDER], {
+      running: true,
+      followUpBehavior: "steer",
+    });
+    const ref = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(name));
+    using transport = loseFirstReceipt();
+    const verified = vi.fn(() =>
+      Effect.succeed({
+        relativeUrl: "/api/assets/test/notes.txt",
+        expiresAt: Date.now() + 60000,
+      }),
+    );
+    using _verify = answerRpc(WS_METHODS.assetsCreateUrl, verified);
+    using _remove = answerRpc(WS_METHODS.attachmentsDelete, () => Effect.void);
+    const text = "Check the sample size";
+    await editor.fill(text);
+    const file = new File(["AAA"], "notes.txt", { type: "text/plain" });
+    // Start after the bytes have arrived. Use the real queue for the send and reload.
+    uploads.useAttachmentUploadStore.setState({
+      uploadsByImageId: {
+        [name]: { status: "ready", environmentId: ENVIRONMENT_ID, attachmentId: "saved-file" },
+      },
+    });
+    useComposerDraftStore.getState().addFiles(
+      ref,
+      [
+        {
+          type: "file",
+          id: name,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+        },
+      ],
+      { appendReference: true },
+    );
+    await vi.waitFor(() => expect(composer.ref?.current?.getSendContext().files).toHaveLength(1));
+    await editor.click();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(transport.commands).toHaveLength(1));
+    transport.reply.resolve();
+    await expect.element(page.getByText("Delivery unconfirmed", { exact: true })).toBeVisible();
+    const first = transport.commands[0]!;
+    if (first.type !== "message.dispatch") throw new Error("Expected dispatch");
+    expect(first.attachments?.[0]?.id).toBe("saved-file");
+    await vi.waitFor(() =>
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(ref)?.files[0]?.uploadedAttachmentId,
+      ).toBe("saved-file"),
+    );
+    flushComposerDraftPersistence();
+    verified.mockClear();
+    uploads.useAttachmentUploadStore.setState({ uploadsByImageId: {} });
+    await useComposerDraftStore.persist.rehydrate();
+    await vi.waitFor(() =>
+      expect(composer.ref?.current?.getSendContext().files[0]?.file).toBeNull(),
+    );
+    await editor.click();
+    const restored = readComposerDraftPrompt(ref);
+    await userEvent.keyboard("{Home}");
+    if (edit === "changed") await userEvent.keyboard("Please ");
+    if (edit === "undone") {
+      await userEvent.keyboard("x{Backspace}");
+      expect(readComposerDraftPrompt(ref)).toBe(restored);
+      expect(
+        useComposerDraftStore.getState().getComposerDraft(ref)?.unconfirmedSend,
+      ).toBeUndefined();
+    }
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(transport.commands).toHaveLength(2));
+    expect(verified).toHaveBeenCalled();
+    if (edit === "changed") {
+      expect(transport.commands[1]?.commandId).not.toBe(first.commandId);
+      expect(transport.commands[1]).toMatchObject({
+        text: `Please ${first.text}`,
+        attachments: first.attachments,
+      });
+      return;
+    }
+    expect(transport.commands[1]).toMatchObject({
+      text: first.text,
+      commandId: first.commandId,
+      messageId: first.messageId,
+      deliveryIntent: "steer",
+      attachments: first.attachments,
+    });
+  },
+);
 
 it("keeps an ordinary retry on plain Enter when a new run now defaults to steer", async () => {
   const name = "ordinary-retry";

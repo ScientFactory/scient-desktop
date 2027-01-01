@@ -26,7 +26,8 @@ import { collectSelectedScientSkillNames } from "~/scient/skills/selectedSkillNa
 import {
   queueSubmissionId,
   payloadFingerprint,
-  restoredUploadSubmissionId,
+  uploadSubmissionKey,
+  rememberUploadedSubmission,
   acknowledgeQueueSubmission,
   isRejectedSubmission,
   isDispatchCommandError,
@@ -1881,22 +1882,14 @@ export function useComposerSend(input: ComposerSendInput) {
                     : attachment,
                 ),
               });
-              if (
-                originalSubmission &&
-                composerFilesSnapshot.some((file) => file.file === null) &&
-                composerFilesSnapshot.every(
-                  (file) =>
-                    file.file ||
-                    (file.uploadEnvironmentId === environmentId && file.uploadedAttachmentId),
-                )
-              ) {
-                return restoredUploadSubmissionId(
-                  submissionTargetKey,
-                  originalSubmission,
-                  uploadedFileFingerprint,
-                );
-              }
             }
+            const persistedUploads = composerFilesSnapshot.flatMap((file) =>
+              file.file === null &&
+              file.uploadEnvironmentId === environmentId &&
+              file.uploadedAttachmentId
+                ? [file.uploadedAttachmentId]
+                : [],
+            );
             return queueSubmissionId(
               submissionTargetKey,
               payload,
@@ -1906,6 +1899,9 @@ export function useComposerSend(input: ComposerSendInput) {
                   scopeThreadRef(environmentId, threadIdForSend),
                   MessageId.make(id),
                 ),
+              uploadedFileFingerprint && persistedUploads.length === composerFilesSnapshot.length
+                ? uploadSubmissionKey(uploadedFileFingerprint, persistedUploads)
+                : undefined,
             );
           });
           if (submissionIdentityResult._tag === "Failure") {
@@ -2481,8 +2477,26 @@ export function useComposerSend(input: ComposerSendInput) {
                 target: submissionTargetKey,
                 messageId: messageIdForSend,
                 delivery,
-                ...(uploadedFileFingerprint ? { uploadedFileFingerprint } : {}),
               };
+              if (
+                unconfirmed &&
+                uploadedFileFingerprint &&
+                turnAttachmentsResult._tag === "Success"
+              ) {
+                const ids = turnAttachmentsResult.value.flatMap((attachment) =>
+                  attachment.type === "file" ? [attachment.id] : [],
+                );
+                try {
+                  rememberUploadedSubmission(
+                    submissionTargetKey,
+                    messageIdForSend,
+                    uploadSubmissionKey(uploadedFileFingerprint, ids),
+                  );
+                } catch {
+                  // Storage failure must not prevent recovery. A restored draft with
+                  // no matching journal entry refuses to send under a fresh ID.
+                }
+              }
               const error = squashAtomCommandFailure(failure);
               showUnconfirmedSend({
                 ref: scopeThreadRef(environmentId, threadIdForSend),

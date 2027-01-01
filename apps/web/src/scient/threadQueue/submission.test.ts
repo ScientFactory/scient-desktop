@@ -5,7 +5,8 @@ import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestr
 import {
   acknowledgeQueueSubmission,
   queueSubmissionId,
-  restoredUploadSubmissionId,
+  rememberUploadedSubmission,
+  uploadSubmissionKey,
   composerSubmissionMatchesDraft,
   retireRejectedQueueSubmission,
 } from "./submission";
@@ -74,12 +75,33 @@ describe("queueSubmissionId", () => {
 
   it("allows only an unchanged uploaded file retry in its original outstanding thread", async () => {
     const messageId = await queueSubmissionId(target, payload);
-    const original = { messageId, uploadedFileFingerprint: "saved" };
-    expect(restoredUploadSubmissionId(target, original, "saved")).toBe(messageId);
-    expect(() => restoredUploadSubmissionId(target, original, "changed")).toThrow();
-    expect(() => restoredUploadSubmissionId("other", original, "saved")).toThrow();
+    const key = uploadSubmissionKey("saved", ["file"]);
+    rememberUploadedSubmission(target, messageId, key);
+    const restore = (thread: string, upload: string) =>
+      queueSubmissionId(thread, { persisted: upload }, messageId, undefined, upload);
+    expect(await restore(target, key)).toBe(messageId);
+    await expect(restore(target, uploadSubmissionKey("changed", ["file"]))).rejects.toThrow();
+    await expect(restore(target, uploadSubmissionKey("saved", ["other"]))).rejects.toThrow();
+    await expect(restore("other", key)).rejects.toThrow();
     acknowledgeQueueSubmission(target, messageId);
-    expect(() => restoredUploadSubmissionId(target, original, "saved")).toThrow();
+    rememberUploadedSubmission(target, messageId, key);
+    await expect(restore(target, key)).rejects.toThrow();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("releases both file identities when an identical later send sees the first admission", async () => {
+    const original = await queueSubmissionId(target, payload);
+    const key = uploadSubmissionKey("saved", ["file"]);
+    rememberUploadedSubmission(target, original, key);
+    const next = await queueSubmissionId(
+      target,
+      { persisted: key },
+      undefined,
+      (id) => id === original,
+      key,
+    );
+    expect(next).not.toBe(original);
+    acknowledgeQueueSubmission(target, next);
     expect(localStorage.length).toBe(0);
   });
 

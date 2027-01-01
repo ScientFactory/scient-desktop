@@ -424,7 +424,6 @@ const UnconfirmedSubmission = Schema.Struct({
   target: Schema.String,
   messageId: MessageId,
   delivery: Schema.Literals(["auto", "queue", "steer", "restart"]),
-  uploadedFileFingerprint: Schema.optionalKey(Schema.String),
 });
 export type UnconfirmedSubmission = typeof UnconfirmedSubmission.Type;
 // SCIENT-FORK:END

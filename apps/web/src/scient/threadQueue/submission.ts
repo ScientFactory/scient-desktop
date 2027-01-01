@@ -1,6 +1,7 @@
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react";
 import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import { randomUUID } from "../../lib/utils";
 import * as Schema from "effect/Schema";
@@ -58,7 +59,7 @@ export async function payloadFingerprint(payload: unknown): Promise<string> {
   const digest = globalThis.crypto?.subtle
     ? new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
     : sha256(bytes);
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return bytesToHex(digest);
 }
 
 function requirePendingSubmission(saved: string | undefined, expected: string) {
@@ -72,20 +73,21 @@ function requirePendingSubmission(saved: string | undefined, expected: string) {
   return expected;
 }
 
-/** Persisted uploads have no local bytes. Require both the unchanged draft fingerprint
- * and its exact outstanding ID in this thread, without writing a second journal entry. */
-export function restoredUploadSubmissionId(
-  targetKey: string,
-  original: { messageId: string; uploadedFileFingerprint?: string },
-  fingerprint: string,
-) {
-  const journal = readSubmissionJournal(`scient-queue-submission:${targetKey}`);
-  return requirePendingSubmission(
-    original.uploadedFileFingerprint === fingerprint
-      ? Object.values(journal).find((id) => id === original.messageId)
-      : undefined,
-    original.messageId,
+// The upload IDs are the host's references for these exact files. File names and
+// sizes alone could match a different upload after reattaching local bytes.
+export function uploadSubmissionKey(fingerprint: string, uploadIds: readonly string[]) {
+  return bytesToHex(
+    sha256(new TextEncoder().encode(JSON.stringify(["uploads", fingerprint, uploadIds]))),
   );
+}
+
+/** Index the same outstanding operation under its persisted form. Editing detaches
+ * automatic draft cleanup, but undoing the edit must still replay this command. */
+export function rememberUploadedSubmission(targetKey: string, id: string, uploadKey: string) {
+  const key = `scient-queue-submission:${targetKey}`;
+  const journal = readSubmissionJournal(key);
+  if (!Object.values(journal).includes(id) || journal[uploadKey] === id) return;
+  localStorage.setItem(key, JSON.stringify({ ...journal, [uploadKey]: id }));
 }
 
 /** Lost responses retain every outstanding intent, even while newer drafts are sent. */
@@ -94,16 +96,22 @@ export async function queueSubmissionId(
   payload: unknown,
   expectedId?: string,
   alreadyAdmitted?: (id: string) => boolean,
+  uploadKey?: string,
 ): Promise<string> {
   const fingerprint = await payloadFingerprint(payload);
   const key = `scient-queue-submission:${targetKey}`;
   const journal = readSubmissionJournal(key);
   // Another window or a late projection can retire this draft while Send is preparing it.
-  if (expectedId !== undefined) return requirePendingSubmission(journal[fingerprint], expectedId);
-  const saved = journal[fingerprint];
+  // Retain the original lookup for attempts first made from persisted files.
+  const saved = journal[fingerprint] ?? (uploadKey ? journal[uploadKey] : undefined);
+  if (expectedId !== undefined) return requirePendingSubmission(saved, expectedId);
   // An earlier window may have closed before its acknowledgement arrived. A newly
   // composed message is distinct once we can prove admission of the previous one.
   if (saved && !alreadyAdmitted?.(saved)) return saved;
+  if (saved) {
+    // Admission retires both the original byte fingerprint and the uploaded form.
+    for (const [key, value] of Object.entries(journal)) if (value === saved) delete journal[key];
+  }
   const id = `qitem_${randomUUID()}`;
   localStorage.setItem(key, JSON.stringify({ ...journal, [fingerprint]: id }));
   return id;
