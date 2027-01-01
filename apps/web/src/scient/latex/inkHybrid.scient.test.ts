@@ -1,0 +1,66 @@
+import { expect, it } from "vite-plus/test";
+import { createScientexSession } from "@scientfactory/scientex";
+import { compileScientex } from "./latexVisualDocument";
+import { createInkSession } from "./scientTeX/inkDocument";
+import { multiOwnerFixture } from "./inkMultiOwnerFixture";
+
+function open(text: string) {
+  return createScientexSession(
+    "\\documentclass{article}\n\\begin{document}\n" + text + "\n\\end{document}",
+  );
+}
+it("keeps the physical chapter line ending across Enter, another edit and Undo", () => {
+  const body = "Alpha beta.\n\nGamma delta.\n";
+  using fixture = multiOwnerFixture(undefined, body);
+  const old = fixture.read().editorSnapshot;
+  const session = createInkSession(compileScientex(old.source, 0, old.setupSource), old, {
+    write: fixture.write,
+    read: fixture.read,
+    reveal: () => {},
+  });
+  const p = session.paper;
+  const point = { block: 1, field: 0, caret: 5 };
+  expect(p.transform!(p.revision, point, 5, "split")).toBe(true);
+  expect(fixture.chapter.getSnapshot().draftSource).toBe("Alpha\n\n beta.\n\nGamma delta.\n");
+  expect(session.canOpen).toBe(true);
+  expect(p.replace(p.revision, { ...point, caret: 6 }, "AlphaZ")).toBe(true);
+  expect(p.history(false)).toBe(true);
+  expect(p.history(false)).toBe(true);
+  expect(fixture.chapter.getSnapshot().draftSource).toBe(body);
+});
+it("separates the local splice from the distant reference", () => {
+  const session = open(
+    [
+      "Alpha beta.",
+      ...Array<string>(100).fill("Paragraph."),
+      "\\section{Methods}\\label{m}",
+      "See \\ref{m}.",
+    ].join("\n\n"),
+  );
+  const p = session.paper;
+  let observed;
+  p.subscribe((_, at, count, dirty) => {
+    observed = { at, count, dirty };
+  });
+  expect(p.transform!(0, { block: 0, field: 0, caret: 5 }, 5, "split")).toBe(true);
+  expect(observed).toEqual({ at: 0, count: 2, dirty: [103] });
+});
+it("groups contiguous insertions but preserves the next independent edit", () => {
+  const session = open("Text.");
+  const p = session.paper;
+  const group = {};
+  for (const [i, prefix] of ["A", "AB", "ABC"].entries())
+    expect(
+      p.replace(p.revision, { block: 0, field: 0, caret: i + 1 }, prefix + "Text.", group),
+    ).toBe(true);
+  expect(p.replace(p.revision, { block: 0, field: 0, caret: 4 }, "ABCDText.", {})).toBe(true);
+  for (const [redo, text] of [
+    [false, "ABCText."],
+    [false, "Text."],
+    [true, "ABCText."],
+    [true, "ABCDText."],
+  ] as const) {
+    expect(p.history(redo)).toBe(true);
+    expect(p.block(0).fields[0]!.text).toBe(text);
+  }
+});

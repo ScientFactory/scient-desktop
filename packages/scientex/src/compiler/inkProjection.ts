@@ -1241,13 +1241,32 @@ export function describe(
           pageBreak: false,
         }
       : (() => {
+          // Only unnumbered delimiters have no counter or alignment state.
+          // Declared commands require their original scope, so leave them in Source.
+          const body =
+            state.node.type === "latexDisplayMath" && state.source.length <= 2048
+              ? /^(?:\\\[([\s\S]+)\\\]|\$\$([\s\S]+)\$\$)$/u.exec(state.source.trim())
+              : null;
+          const formula = body?.[1] ?? body?.[2];
+          const preview =
+            formula &&
+            !Array.from(formula.matchAll(/\\([a-zA-Z]+)/gu)).some((m) =>
+              Object.hasOwn(state.context.setup?.math.macros ?? {}, m[1]!),
+            );
           const isPageBreak = /^\s*\\(?:newpage|clearpage)\s*$/u.test(state.source);
           return {
             tree: null,
             fields: [],
             display: false,
             pageBreak: isPageBreak,
-            ...(isPageBreak ? {} : { protectedBlock: { label: protectedBlockLabel(state.block) } }),
+            ...(isPageBreak
+              ? {}
+              : {
+                  protectedBlock: {
+                    label: protectedBlockLabel(state.block),
+                    ...(preview ? { formula } : {}),
+                  },
+                }),
           };
         })();
   const origin = macroOrigins.get(block);

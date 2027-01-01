@@ -1321,7 +1321,29 @@ export function parseMath(
             if (!item) return;
             return { kind: "row", presentation: "vector", items: [item] };
           }
-          if (/^\\(?:textsf|textcolor|textbf|textit|mathrm)\b/u.test(def) && def.includes("#1")) {
+          // A styling wrapper can be transparent only if its entire body
+          // is the argument. Generated operators and fences own no editable bytes.
+          const operator = /^\\mathrm\{([A-Za-z]+)\}\(#1\)$/u.exec(def);
+          if (operator) {
+            if (depth >= maxDepth) return;
+            skipSpace();
+            const arg = group(depth + 1);
+            if (!arg) return;
+            return scoped(
+              {
+                kind: "row",
+                items: [
+                  { ...glyph(operator[1]!), uprightOperator: true },
+                  glyph("("),
+                  arg,
+                  glyph(")"),
+                ],
+              },
+              from,
+              pos,
+            );
+          }
+          if (/^\\(?:textsf|textbf|textit|mathrm|textcolor\{[a-zA-Z]+\})\{#1\}$/u.test(def)) {
             if (depth >= maxDepth) return;
             skipSpace();
             const item = textArg(depth + 1) ?? argument(depth + 1);

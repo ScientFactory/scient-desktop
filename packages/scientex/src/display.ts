@@ -86,6 +86,7 @@ export type InkNode =
       kind: "symbol";
       /** A generated operator immediately preceding an editable argument. */
       operatorPrefix?: true;
+      uprightOperator?: true;
       prose?: boolean;
       reference?: boolean;
       destination?: number;
@@ -465,7 +466,7 @@ export interface InkBlock {
     readonly widths?: readonly (string | undefined)[];
     readonly parts: readonly InkNode[];
   };
-  readonly protectedBlock?: { readonly label: string };
+  readonly protectedBlock?: { readonly label: string; readonly formula?: string };
   readonly contents?: {
     readonly heading: string;
     readonly items: readonly {
@@ -588,7 +589,7 @@ export interface InkDocument {
     point: InkPoint,
     text: string,
   ): { preview: string; choices?: readonly InkChoice[] } | boolean;
-  replace(revision: number, point: InkPoint, text: string): boolean;
+  replace(revision: number, point: InkPoint, text: string, typingGroup?: object): boolean;
   /** One atomic change, with one update per field in document order. */
   replaceFields?(revision: number, updates: readonly { point: InkPoint; text: string }[]): boolean;
   selectionSteps?(point: InkPoint): readonly InkSelection[];
@@ -628,8 +629,9 @@ export interface InkDocument {
   command?(revision: number, point: InkPoint, end: number, command: InkCommand): boolean;
   history(redo: boolean): boolean;
   subscribe(
-    // When supplied, dirty lists the exact changed rows in a same-length
-    // document. The range remains a conservative fallback for older views.
+    // With a length change the range is the splice and dirty contains
+    // additional dependent rows in post-splice coordinates. With no length
+    // change dirty contains all affected rows and overrides the range.
     listener: (
       point: InkPoint,
       changedAt?: number,

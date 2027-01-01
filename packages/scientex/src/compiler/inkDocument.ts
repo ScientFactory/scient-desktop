@@ -246,7 +246,37 @@ export function createInkSession(
     const { start, removed, inserted } = lastDelta;
     inverseDeltas.set(step, { start, removed: inserted, inserted: removed });
   }
-  function record(step: Step) {
+  // Group only contiguous literal insertions, after each individual write
+  // has been accepted. Recovery still sees each change in lastDelta.
+  let burst: { group: object; step: Step } | undefined;
+  function record(step: Step, group?: object) {
+    const previous = burst?.step;
+    if (
+      group &&
+      burst?.group === group &&
+      previous &&
+      undo.at(-1) === previous &&
+      previous.at === step.at &&
+      previous.after.items[0] === step.before.items[0] &&
+      previous.after.point.caret === step.before.point.caret &&
+      lastDelta &&
+      !lastDelta.removed
+    ) {
+      const inverse = inverseDeltas.get(previous);
+      if (
+        inverse &&
+        !inverse.inserted &&
+        inverse.start + inverse.removed.length === lastDelta.start
+      ) {
+        const combined = { at: step.at, before: previous.before, after: step.after };
+        inverseDeltas.set(combined, { ...inverse, removed: inverse.removed + lastDelta.inserted });
+        undo[undo.length - 1] = combined;
+        burst = { group, step: combined };
+        redo.length = 0;
+        return;
+      }
+    }
+    burst = group ? { group, step } : undefined;
     if (undo.length >= 500) undo.shift();
     rememberInverse(step);
     undo.push(step);
@@ -516,6 +546,10 @@ export function createInkSession(
       const indices = [...dirty].sort((a, b) => a - b);
       return publish(point, 0, blocks.length, indices);
     }
+    // Indices in derived already refer to the spliced document. Report
+    // them separately so a distant reference cannot invalidate every row.
+    if (before.length !== after.length && derived.length + after.length <= 64)
+      return publish(point, at, after.length, derived);
     return publish(point, 0, blocks.length);
   }
   function refreshContextIfStructural(
@@ -658,7 +692,7 @@ export function createInkSession(
     }
     return changed.length ? changed : false;
   }
-  function commit(step: Step, range?: { from: number; to: number; text: string }) {
+  function commit(step: Step, range?: { from: number; to: number; text: string }, group?: object) {
     if (step.selection && owner.projectSelection && owner.read) {
       const project = owner.read();
       if (project?.editorSnapshot !== snapshot) return false;
@@ -710,7 +744,7 @@ export function createInkSession(
       }
     }
     if (!write(step, true, range)) return false;
-    record(step);
+    record(step, group);
     return publishEdit(step.after.point, step.at, step.before.items, step.after.items);
   }
   function compile(
@@ -1542,7 +1576,7 @@ export function createInkSession(
         { from, to, text: replacement },
       );
     },
-    replace(version, point, text) {
+    replace(version, point, text, group) {
       const i = point.block;
       const current = blocks[i];
       if (version !== revision || !current) return false;
@@ -1579,6 +1613,7 @@ export function createInkSession(
           after: { point: { ...point }, items: [next] },
         },
         { from, to, text: changed.replacement },
+        plain(current) && plain(next) ? group : undefined,
       );
     },
     history(forward) {

@@ -209,7 +209,14 @@ export function createActions(edit: EditContext) {
       const pos = current.ranges[k]!;
       const a = current.source.slice(0, pos + p.caret),
         b = current.source.slice(pos + end);
-      const left = compile(current, a, !a.trim() || plain(current), eol + eol);
+      const start = edit.start(i);
+      const project = edit.owner.read?.();
+      const owner = project?.map({
+        snapshotId: edit.snapshot.id,
+        assembled: { from: start, to: start + current.source.length },
+      })?.physical;
+      const separator = owner?.normalizeInsertion?.("\n\n") ?? eol + eol;
+      const left = compile(current, a, !a.trim() || plain(current), separator);
       const right = compile(current, b, !b.trim() || plain(current));
       if (!right?.view.fields.length) return false;
       return (

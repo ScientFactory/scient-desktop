@@ -238,6 +238,7 @@ export function registerCell(
     switch (n.kind) {
       case "symbol":
       case "run": {
+        if (n.kind === "symbol" && n.uprightOperator) state.requiresMathLayout = true;
         if (n.delimiterSize || (n.kind === "symbol" && (n.space || /^[â€–âˆ£âˆ¥]$/u.test(n.text))))
           state.requiresMathLayout = true;
         const from = n.from;
