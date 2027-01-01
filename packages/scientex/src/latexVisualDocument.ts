@@ -4562,11 +4562,18 @@ export function openTitleField(source: string, field: "title" | "author" | "date
     edit(current: string, next: string): LatexSourceEdit | null {
       if (current !== source || /[\r\n]/u.test(next)) return null;
       if (value === next) return { source, patches: [] };
+      // Retain the spelling of untouched TeX units, including literal curly quotes.
+      const { prefix, suffix } = matchingEnds(
+        value.length,
+        next.length,
+        (i, j) => value[i] === next[j],
+      );
+      const edit = { base: value, same: latexKeptEnds(prefix, suffix, value.length, next.length) };
       const after = entry
         ? {
             ...before,
             frontMatter: before.frontMatter.map((item) =>
-              item === entry ? { ...entry, pieces: [{ editable: true, text: next }] } : item,
+              item === entry ? { ...entry, pieces: [{ editable: true, text: next, edit }] } : item,
             ),
           }
         : { ...before, [field]: next };

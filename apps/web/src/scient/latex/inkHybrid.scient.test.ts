@@ -1,3 +1,4 @@
+import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import { advanceInkHistory } from "./scientTeX/inkSavedHistory";
 import { advanceProjectHistory } from "./scientTeX/inkProjectHistory";
 import { expect, it } from "vite-plus/test";
@@ -69,6 +70,16 @@ it("groups contiguous insertions but preserves the next independent edit", () =>
     expect(p.history(redo)).toBe(true);
     expect(p.block(0).fields[0]!.text).toBe(text);
   }
+});
+
+it("preserves the spelling of title text outside the dialog edit", () => {
+  const source =
+    "\\title{Methods in Alzheimer’s research}\n\\begin{document}\\maketitle\\end{document}";
+  const dialog = openTitleField(source, "title")!;
+  const edit = dialog.edit(source, dialog.value.replace("Methods", "Methods applied"))!;
+  expect(applyDocumentSourcePatches(source, edit.patches)).toBe(
+    source.replace("Methods", "Methods applied"),
+  );
 });
 
 it("keeps complex declarations intact and escapes literal edits without losing punctuation", () => {
