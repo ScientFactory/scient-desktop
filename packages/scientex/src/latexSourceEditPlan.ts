@@ -39,7 +39,7 @@ export interface LatexEditorSourceSnapshot {
 export interface LatexVisualEditRequest {
   readonly snapshot: LatexEditorSourceSnapshot;
   readonly edit: LatexSourceEdit;
-  /** A paragraph edited in its leading literal field. Never authorizes a write. */
+  /** A paragraph edited within one literal prose field. Never authorizes a write. */
   readonly paragraph?: { readonly from: number; readonly to: number };
   /** Extra assertion for a known live field. Never a substitute for planning. */
   readonly expectedTarget?: {

@@ -364,17 +364,21 @@ export function createInkSession(
         end: patch.end + delta,
       };
     }
-    const leadingProse = (entry: Entry, end: number) => {
-      const field = entry.view.fields[0];
-      return (
-        entry.block.node.type === "paragraph" &&
-        field &&
-        !field.math &&
-        entry.ranges[0] === 0 &&
-        end <= field.text.length &&
-        entry.source.startsWith(field.text)
-      );
-    };
+    // Hint only when the entire patch belongs to a literal prose field
+    // before and after the edit. A selection across markup needs reassembly.
+    const withinProse = (entry: Entry, end: number) =>
+      entry.block.node.type === "paragraph" &&
+      !entry.view.generatedInvocation &&
+      entry.view.fields.some((field, index) => {
+        const offset = entry.ranges[index]!;
+        return (
+          !field.math &&
+          !field.cell &&
+          offset <= patch.start - at &&
+          end <= offset + field.text.length &&
+          entry.source.startsWith(field.text, offset)
+        );
+      });
     writing = true;
     try {
       const result = owner.write({
@@ -388,8 +392,8 @@ export function createInkSession(
         ...(expectedTarget &&
         before.items.length === 1 &&
         after.items.length === 1 &&
-        leadingProse(before.items[0]!, patch.end - at) &&
-        leadingProse(after.items[0]!, patch.start - at + patch.replacement.length)
+        withinProse(before.items[0]!, patch.end - at) &&
+        withinProse(after.items[0]!, patch.start - at + patch.replacement.length)
           ? { paragraph: { from: at, to: at + original.length } }
           : {}),
       });

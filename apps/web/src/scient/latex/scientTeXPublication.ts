@@ -2,7 +2,7 @@ import type { VisualProject } from "./latexProjectContext";
 import { publishProjectSpans } from "./latexProjectRanges";
 import { SOURCE_LIMIT, type VisualProjectFile } from "./latexProjectVisual";
 import type { LatexVisualEditRequest } from "./latexSourceEditPlan";
-import { latexPreambleEnd } from "./latexSourceSyntax";
+import { latexLexicalFacts, latexPreambleEnd } from "./latexSourceSyntax";
 import { validateDocumentSourcePatches } from "@scientfactory/scient-document";
 
 function literalPatch(edit: LatexVisualEditRequest["edit"]) {
@@ -26,7 +26,71 @@ function literalPatch(edit: LatexVisualEditRequest["edit"]) {
   }
 }
 
-// Only leading literal text inside a unique contiguous file can use this path.
+const PLAIN = /^\s*[\p{L}\p{M}\p{N}.,!?'"():+-]/u;
+
+/** The line after the last blank line before `at`, or the document's opening. */
+function readingStart(source: string, at: number, opening: number, spanFrom: number) {
+  const floor = Math.max(opening, spanFrom);
+  let line = source.lastIndexOf("\n", at - 1) + 1;
+  while (line > floor) {
+    const previous = line === 1 ? 0 : source.lastIndexOf("\n", line - 2) + 1;
+    if (previous < floor) break;
+    if (/^[ \t]*\r?\n$/u.test(source.slice(previous, line))) return line;
+    line = previous;
+  }
+  // An included file's first lines continue the text that includes it.
+  return opening < spanFrom ? null : opening;
+}
+
+// Assembly reads command names and their arguments. A literal edit may
+// move offsets only outside those ranges, with the same boundary before
+// the next argument. The session independently verifies both text fields.
+function movesOffsetsOnly(
+  source: string,
+  { start, end, replacement }: { start: number; end: number; replacement: string },
+  from: number,
+  to: number,
+) {
+  const before = source.slice(from, start);
+  const { comments, literals, uncertain } = latexLexicalFacts(before);
+  if (comments.length || literals.length || uncertain.length) return false;
+  let braces = 0,
+    brackets = 0,
+    text = 0,
+    word = false;
+  for (const token of before.matchAll(/[{}$[\]]|\\(?:([A-Za-z@]+)|[^]?)/gu)) {
+    const [mark, name] = token;
+    // The change itself would name this command.
+    if (mark === "\\") return false;
+    if (mark === "[") brackets++;
+    else if (mark === "]") brackets--;
+    else {
+      if (mark === "{") braces++;
+      else if (mark === "}") braces--;
+      text = token.index + mark.length;
+      word = name !== undefined;
+    }
+    // What closes here was opened before this text: its extent is not known.
+    if (braces < 0 || brackets < 0) return false;
+  }
+  if (braces || brackets || word) return false;
+  const next = /[\\{}$%]/gu;
+  next.lastIndex = end;
+  const close = Math.min(next.exec(source)?.index ?? to, to);
+  const lead = before.slice(text);
+  const tail = source.slice(end, close);
+  return (
+    (/\S/u.test(lead) ||
+      (PLAIN.test(lead + source.slice(start, end) + tail) &&
+        PLAIN.test(lead + replacement + tail))) &&
+    // `input@path` is looked for as text, without its backslash.
+    !/@/u.test(lead + tail) &&
+    // The one reader of plain text across a blank line: `\csname name\endcsname`.
+    !source.startsWith("\\endcsname", close)
+  );
+}
+
+// Only plain text inside a unique contiguous file can use this path.
 // Keep physical coordinates separate from assembled offsets and include seams.
 export function publishParagraph(
   project: VisualProject,
@@ -78,11 +142,6 @@ export function publishParagraph(
 
   const patch = literalPatch(edit);
   const { from, to } = paragraph;
-  // A rich paragraph may have a math or formatting suffix. Keep the entire
-  // suffix byte-identical and prove the edit stays inside its literal prefix.
-  const literal = /^[\p{L}\p{M}\p{N} .,!?'"():+-]+/u.exec(source.slice(from, to))?.[0];
-  // Standalone prose only. Never extend a command name or alter a directive,
-  // its arguments, a paragraph separator or the document opening.
   if (
     !patch ||
     !Number.isSafeInteger(from) ||
@@ -92,28 +151,28 @@ export function publishParagraph(
     from < span.from ||
     to > span.to ||
     patch.start - span.from !== expectedTarget.start ||
-    patch.end - span.from !== expectedTarget.end ||
-    from <= latexPreambleEnd(source) ||
-    !/\r?\n\r?\n$/u.test(source.slice(Math.max(0, from - 4), from)) ||
-    !/^\r?\n\r?\n/u.test(source.slice(to, to + 4)) ||
-    !literal ||
-    patch.end > from + literal.length ||
-    (from + literal.length < to && !/[\\$]/u.test(source[from + literal.length]!))
+    patch.end - span.from !== expectedTarget.end
   )
     return null;
+  const opening = latexPreambleEnd(source);
+  if (from <= opening) return null;
+  const reading = readingStart(source, patch.start, opening, span.from);
+  if (reading === null || !movesOffsetsOnly(source, patch, reading, span.to)) return null;
   const next = source.slice(0, patch.start) + patch.replacement + source.slice(patch.end);
-  const text = next.slice(from, to + next.length - source.length);
+  const delta = next.length - source.length;
+  const line = next.slice(
+    next.lastIndexOf("\n", patch.start - 1) + 1,
+    (source.indexOf("\n", patch.end) + 1 || source.length) + delta,
+  );
+  // Never make a paragraph break, nor accept a draft that differs elsewhere.
   if (
-    !text ||
-    (literal.length < to - from && !/^[\p{L}\p{N}]/u.test(text)) ||
-    text.trim() !== text ||
+    !line.trim() ||
     after.contents !==
       before.contents.slice(0, expectedTarget.start) +
         patch.replacement +
         before.contents.slice(expectedTarget.end)
   )
     return null;
-  const delta = next.length - source.length;
   if (!root && next.length + (snapshot.rootSource?.length ?? SOURCE_LIMIT) >= SOURCE_LIMIT)
     return null;
   const at = document.spans.indexOf(span);
