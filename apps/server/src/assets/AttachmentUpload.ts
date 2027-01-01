@@ -237,9 +237,7 @@ const reserveLargeUploadSpace = (
           (outcome) => Effect.sync(() => (typeof outcome === "function" ? outcome() : undefined)),
         );
         if (admitted === "stale") continue;
-        if (admitted === "full") {
-          return { ok: false, status: 507, detail: "Not enough disk space for this file." };
-        }
+        if (admitted === "full") return insufficientStorage;
         return { ok: true };
       }
       return { ok: false, status: 503, detail: "The server is busy with other uploads." };

@@ -271,7 +271,7 @@ export function resolveAddressBarInput(
       .replace(/^[^@]*@/, "")
       .replace(/:\d+$/, "");
     const named =
-      (/^\d+(?:\.\d+){1,2}$/.test(typedHost) && !/^10\.\d{4,9}$/.test(address)) ||
+      (/^\d+(?:\.\d+){1,2}$/.test(typedHost) && !/^10\.\d{4,9}\/?$/.test(trimmed)) ||
       DOMAIN_NAME_PATTERN.test(typedHost) ||
       normalizeHostname(typedHost).endsWith(".localhost") ||
       (authority.includes("@") && /^[^.]+(?:\.[^.]+)+\.?$/.test(typedHost));

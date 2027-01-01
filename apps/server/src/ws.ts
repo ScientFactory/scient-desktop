@@ -3251,6 +3251,7 @@ export const layerServerLifecycleAndTelemetryWsRpc = (
         [WS_METHODS.serverReportClientActivity]: (input) =>
           backgroundPolicy.reportClientActivity(currentSessionId, rpcClientId, {
             ...input,
+            // SCIENT-FORK: only this computer's desktop sign-in may claim the desktop.
             clientKind: vouchedClientKind(currentSubject ?? "", input.clientKind),
           }),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>

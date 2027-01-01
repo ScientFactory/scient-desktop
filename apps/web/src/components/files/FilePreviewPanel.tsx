@@ -726,7 +726,7 @@ function WorkspaceVideoPreview(props: {
   const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
-    withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0),
+    withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // SCIENT-FORK:START — native watcher changes refresh the media locator.
@@ -740,7 +740,7 @@ function WorkspaceVideoPreview(props: {
         ? null
         : `${props.workspaceMutationId ?? ""}:${props.refreshKey}`),
     // SCIENT-FORK:END
-    props.refreshRevision ?? 0,
+    props.refreshRevision,
   );
   const revisionSuffix =
     revision === null

@@ -570,6 +570,7 @@ export class ServerSettingsService extends Context.Service<
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     // SCIENT-FORK:START — provider revocation can read current unresolved settings without trusting an older emission.
+    /** `requireDecoded` fails where reads give defaults or leave out an instance with a bad key. */
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
       options?: { readonly requireDecoded?: boolean; readonly allowUnresolvedSecrets?: boolean },

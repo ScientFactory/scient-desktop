@@ -34,6 +34,9 @@ describe("resolveAddressBarInput (Scient)", () => {
 
   it("searches for incomplete paper identifiers and opens domain names", () => {
     expect(resolveAddressBarInput("10.1056")).toBe("https://duckduckgo.com/?q=10.1056");
+    expect(resolveAddressBarInput("10.5281/")).toBe("https://duckduckgo.com/?q=10.5281%2F");
+    expect(resolveAddressBarInput("//10.5281/")).toBe("https://10.0.20.161/");
+    expect(resolveAddressBarInput("10.5281:8443/")).toBe("https://10.0.20.161:8443/");
     expect(resolveAddressBarInput("v1.2")).toBe("https://duckduckgo.com/?q=v1.2");
     expect(resolveAddressBarInput("123456")).toBe("https://duckduckgo.com/?q=123456");
     expect(resolveAddressBarInput("nejm.org/doi/x")).toBe("https://nejm.org/doi/x");
