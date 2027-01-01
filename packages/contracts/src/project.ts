@@ -286,7 +286,7 @@ export const ProjectEntryKind = Schema.Literals(["file", "directory"]);
 export type ProjectEntryKind = typeof ProjectEntryKind.Type;
 
 export const ProjectSearchEntriesInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   query: TrimmedString.check(Schema.isMaxLength(256)),
   limit: PositiveInt.check(Schema.isLessThanOrEqualTo(PROJECT_SEARCH_ENTRIES_MAX_LIMIT)),
   kind: Schema.optional(ProjectEntryKind),
@@ -309,7 +309,7 @@ export const ProjectSearchEntriesResult = Schema.Struct({
 export type ProjectSearchEntriesResult = typeof ProjectSearchEntriesResult.Type;
 
 export const ProjectSearchContentsInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   // Preserve whitespace because it is significant in content queries.
   query: Schema.String.check(
     Schema.isNonEmpty(),
@@ -415,7 +415,7 @@ export type ProjectDirectoryOperation = typeof ProjectDirectoryOperation.Type;
 // Untracked files git ignores. Wholly ignored folders such as `node_modules`
 // are left out, so the list stays small enough to pick from.
 export const ProjectListIgnoredFilesInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   /** Case-insensitive path substring, applied before the listing cap. */
   query: Schema.optionalKey(TrimmedString.check(Schema.isMaxLength(256))),
 });
@@ -461,11 +461,11 @@ function decodedProjectErrorMessage(props: object): string | undefined {
 export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchEntriesError>()(
   "ProjectSearchEntriesError",
   {
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     queryLength: Schema.optional(NonNegativeInt),
     limit: Schema.optional(PositiveInt),
     failure: Schema.optional(ProjectEntriesFailure),
-    normalizedCwd: Schema.optional(TrimmedNonEmptyString),
+    normalizedCwd: Schema.optional(NonBlankString),
     timeout: Schema.optional(TrimmedNonEmptyString),
     detail: Schema.optional(TrimmedNonEmptyString),
     message: TrimmedNonEmptyString,
@@ -492,11 +492,11 @@ export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchE
 export class ProjectSearchContentsError extends Schema.TaggedError<ProjectSearchContentsError>()(
   "ProjectSearchContentsError",
   {
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     queryLength: Schema.optional(NonNegativeInt),
     limit: Schema.optional(PositiveInt),
     failure: Schema.optional(ProjectEntriesFailure),
-    normalizedCwd: Schema.optional(TrimmedNonEmptyString),
+    normalizedCwd: Schema.optional(NonBlankString),
     timeout: Schema.optional(TrimmedNonEmptyString),
     detail: Schema.optional(TrimmedNonEmptyString),
     message: TrimmedNonEmptyString,
@@ -581,7 +581,7 @@ export class ProjectListDirectoryError extends Schema.TaggedError<ProjectListDir
 }
 
 export const ProjectReadFileInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   // Workspace-relative or absolute host path; only workspace-relative paths are writable.
   relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
@@ -723,11 +723,11 @@ type ProjectFileFailureContext = {
 export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileError>()(
   "ProjectReadFileError",
   {
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     relativePath: Schema.optional(FilePathString),
     failure: Schema.optional(ProjectFileFailure),
     resolvedPath: Schema.optional(FilePathString),
-    resolvedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+    resolvedWorkspaceRoot: Schema.optional(NonBlankString),
     operation: Schema.optional(ProjectFileOperation),
     operationPath: Schema.optional(FilePathString),
     mutationId: Schema.optional(TrimmedNonEmptyString),
@@ -753,7 +753,7 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
 }
 
 export const ProjectWriteFileInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   relativePath: FilePathString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
   // SCIENT-FORK:START — Scient's guarded file mutations.
@@ -945,11 +945,11 @@ export type ProjectCreateFromThreadResult = typeof ProjectCreateFromThreadResult
 export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileError>()(
   "ProjectWriteFileError",
   {
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     relativePath: Schema.optional(FilePathString),
     failure: Schema.optional(ProjectFileFailure),
     resolvedPath: Schema.optional(FilePathString),
-    resolvedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+    resolvedWorkspaceRoot: Schema.optional(NonBlankString),
     operation: Schema.optional(ProjectFileOperation),
     operationPath: Schema.optional(FilePathString),
     currentRevision: Schema.optional(TrimmedNonEmptyString),

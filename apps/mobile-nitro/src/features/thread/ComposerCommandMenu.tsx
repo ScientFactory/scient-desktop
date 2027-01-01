@@ -479,7 +479,10 @@ function modelItems(
   return rankComposerModelMentions(
     options.filter(
       (option) =>
-        ready.has(option.selection.instanceId) && !option.isLegacy && !option.isUnavailable, // SCIENT-FORK
+        ready.has(option.selection.instanceId) &&
+        !option.isLegacy &&
+        !option.isHidden &&
+        !option.isUnavailable, // SCIENT-FORK
     ),
     query,
     (option) => ({

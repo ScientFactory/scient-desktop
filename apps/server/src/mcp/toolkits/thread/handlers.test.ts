@@ -232,7 +232,7 @@ it.effect.each(["read-only", "approval-required"] as const)(
     }),
 );
 
-it("queueEntry cuts queued text at a whole grapheme", () => {
+it("queueEntry shows a raw DEL and cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");
   const entry = (text: string) =>
     queueEntry(
@@ -247,6 +247,8 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
   expect(entry(`${"a".repeat(999)}🇺🇸`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry(`${"a".repeat(999)}ကါ`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
+  // regression: #43474 a raw DEL broke the Claude thread that read it.
+  expect(entry("x\u007fy")).toMatchObject({ text: "x␡y", truncated: false });
 });
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {

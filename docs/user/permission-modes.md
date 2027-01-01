@@ -69,6 +69,10 @@ you can respond without switching threads.
 Scient offers no **Auto-accept edits** for fx, and **Full access** only with fx 0.0.14 or later. An fx
 thread set to a mode its fx lacks runs in **Supervised**.
 
+In Grok Build, **Supervised** uses the same automatic review as **Auto**. Replying to a request for
+approval declines that action and sends your feedback to the agent. **Cancel** stops the turn.
+See [Grok Build permissions](./providers-grok.md#permissions).
+
 Grok Build can't restrict file access on Windows, so **Auto-accept edits** can't start there and is
 marked unavailable. A thread already set to it keeps that mode and says why it can't start. See
 [Grok Build on Windows](./providers-grok.md#windows).
