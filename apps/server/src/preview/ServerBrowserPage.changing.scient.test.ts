@@ -211,6 +211,32 @@ describe("a snapshot of a page that is not settled", () => {
     expect(accessibilityTree).not.toContain(secret);
   });
 
+  it("rechecks the refs after a child navigates during a focused read", async () => {
+    await show('<button autofocus onclick="document.title=123">Active</button><iframe></iframe>');
+    await page.locator("button").focus();
+    const evaluate = page.evaluate.bind(page);
+    let changed = false;
+    page.evaluate = (async (fn: string, arg: string) => {
+      if (!changed && arg === "missing text") {
+        changed = true;
+        await page.frames()[1]!.goto("about:blank#updated");
+      }
+      return evaluate(fn, arg);
+    }) as Page["evaluate"];
+    const result = await ServerBrowserPage.snapshotMetadata({
+      page,
+      cdp,
+      renderScale: 1,
+      query: "missing text",
+      ...timeline,
+    });
+    expect(changed).toBe(true);
+    const ref = /button "Active".*?\[ref=([^\]]+)\]/.exec(String(result.accessibilityTree))?.[1];
+    expect(ref).toBeDefined();
+    await ServerBrowserPage.click(page, { locator: "aria-ref=" + ref });
+    expect(await page.title()).toBe("123");
+  });
+
   it("reads the page a chain of redirects ends on", async () => {
     for (const step of [0, 1, 2, 3]) bodies[`/step${step}`] = { body: `<h1>Step ${step}</h1>` };
     await show("<h1>Start</h1>");
@@ -248,6 +274,67 @@ describe("a snapshot of a page that is not settled", () => {
       reason: "dialogPending",
     });
   });
+});
+
+it("a cancelled waiter leaves a settled job for the next caller", async () => {
+  vi.useFakeTimers();
+  try {
+    const page = { once: () => {}, off: () => {} } as unknown as Page;
+    const pending = Promise.withResolvers<unknown>();
+    const cdp = {
+      send: async (_: string, params: { expression: string }) =>
+        params.expression === "0" ? { result: { value: 0 } } : pending.promise,
+    } as unknown as CDPSession;
+    const started = ServerBrowserPage.evaluate(page, cdp, { expression: "work()" }, 1_000).catch(
+      (cause: Error) => cause.message,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const jobId = /jobId: "([^"]+)"/.exec(String(await started))?.[1];
+    if (!jobId) throw new Error("Missing job");
+    pending.resolve({ result: { type: "string", value: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    const controller = new AbortController();
+    const waiting = ServerBrowserPage.evaluate(
+      page,
+      cdp,
+      { jobId },
+      1_000,
+      undefined,
+      controller.signal,
+    );
+    queueMicrotask(() => controller.abort());
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+    expect(await ServerBrowserPage.evaluate(page, cdp, { jobId }, 1_000)).toBe("done");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("a fragment commit cannot answer an interrupted document navigation", async () => {
+  const url = ORIGIN + "/report";
+  const frame = { url: () => url + "#earlier" };
+  const request = {
+    isNavigationRequest: () => true,
+    frame: () => frame,
+    url: () => url,
+    failure: () => ({ errorText: "net::ERR_ABORTED" }),
+  };
+  const listeners = new Map<string, (arg: unknown) => void>();
+  const interrupted = new Error("is interrupted by another navigation");
+  const page = {
+    on: (event: string, fn: (arg: unknown) => void) => listeners.set(event, fn),
+    off: (event: string) => listeners.delete(event),
+    mainFrame: () => frame,
+    waitForNavigation: async () => null,
+    goto: async () => {
+      listeners.get("request")?.(request);
+      listeners.get("framenavigated")?.(frame);
+      listeners.get("requestfailed")?.(request);
+      throw interrupted;
+    },
+  } as unknown as Page;
+  await expect(ServerBrowserPage.goTo(page, url, 500)).rejects.toBe(interrupted);
+  expect(listeners.size).toBe(0);
 });
 
 it("calls a page that never stops navigating changed, in time for its caller", async () => {

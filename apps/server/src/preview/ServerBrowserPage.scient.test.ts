@@ -53,6 +53,56 @@ describe("a snapshot keeps the page's text whatever happens to its picture", () 
       },
     }) as unknown as CDPSession;
 
+  it("propagates a permanent frame error without retrying it as navigation", async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new Error("CDP session closed");
+      const send = vi.fn(async () => {
+        throw failure;
+      });
+      const result = ServerBrowserPage.snapshotMetadata({
+        page: fakePage(),
+        cdp: { send } as unknown as CDPSession,
+        renderScale: 1,
+        ...timeline,
+      }).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await result).toBe(failure);
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("charges time in the queue and stops after a late frame answer", async () => {
+    vi.useFakeTimers();
+    try {
+      const gate = Promise.withResolvers<void>();
+      const page = fakePage();
+      const tree = vi.spyOn(page, "ariaSnapshot");
+      const session = fakeCdp(never);
+      const cdp = {
+        send: async (method: "Page.getFrameTree") => {
+          if (method === "Page.getFrameTree") await gate.promise;
+          return session.send(method);
+        },
+      } as unknown as CDPSession;
+      const input = { page, cdp, renderScale: 1, ...timeline, deadlineMs: 350 };
+      let failure: unknown;
+      void ServerBrowserPage.snapshotMetadata(input).catch((cause: unknown) => (failure = cause));
+      await vi.advanceTimersByTimeAsync(351);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(failure).toMatchObject({
+        tag: "PreviewAutomationTimeoutError",
+        detail: { timeoutMs: 350, pendingStages: ["frames"] },
+      });
+      expect(tree).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("answers with text, tree and the reason when the browser draws no frame", async () => {
     vi.useFakeTimers();
     try {

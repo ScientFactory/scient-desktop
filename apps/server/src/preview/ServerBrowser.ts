@@ -1100,7 +1100,8 @@ const make = Effect.gen(function* () {
     const gate = Promise.withResolvers<void>();
     const reopened = affected.map((tab) => {
       const key = tabKey(tab.threadId, tab.tabId);
-      const url = ServerBrowserPage.withoutDataPayload(tab.page.url()).slice(0, 2048);
+      // SCIENT-FORK: Restore from the live address. A display prefix can name a different page.
+      const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
       const promise = gate.promise
         .then(async () => {
           const { sessions } = await runPromise(manager.list({ threadId: tab.threadId }));
@@ -1110,11 +1111,8 @@ const make = Effect.gen(function* () {
           if (!snapshot)
             throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
           // The page it was on loads again, as a new tab's first page does, now in the new data.
-          return createTab(
-            /^https?:/.test(url)
-              ? { ...snapshot, navStatus: { _tag: "Loading", url, title: "" } }
-              : snapshot,
-          );
+          // SCIENT-FORK: Keep the full URL out of the bounded session snapshot.
+          return createTab(snapshot, undefined, /^https?:/.test(url) ? url : undefined);
         })
         .finally(() => {
           pendingTabs.delete(key);
@@ -5014,6 +5012,7 @@ const make = Effect.gen(function* () {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           // SCIENT-FORK
+          deadlineMs,
           query: snapshotInput?.query,
           otherBytes: snapshotInput?.otherBytes,
           fullScreenshot: snapshotInput?.fullScreenshot,

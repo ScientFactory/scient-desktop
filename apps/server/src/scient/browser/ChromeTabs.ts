@@ -186,6 +186,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         consoleEntries: [],
         networkEntries: [],
         actionTimeline: [],
+        deadlineMs: deadline,
         query: options.query,
         otherBytes: options.otherBytes,
         fullScreenshot: options.fullScreenshot,

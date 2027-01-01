@@ -3348,6 +3348,25 @@ it.effect("honors a binding an earlier server run recorded, and records its own 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("reloads the complete long address after a profile clear", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      yield* browserHostReady;
+      yield* reportWorkAndHome(browser);
+      const url = "https://example.test/report?key=" + "a".repeat(3000) + "&end=1";
+      yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url, reuseExistingTab: false, show: false, profileId: "profile-work" },
+      });
+      yield* browser.closeProfile!("profile-work");
+      expect(contexts.at(-1)!.page.goto.mock.calls[0]?.[0]).toBe(url);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("closes a keyed tab on a Clear instead of reopening it in the new data", () =>
   Effect.scoped(
     Effect.gen(function* () {

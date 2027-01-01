@@ -424,10 +424,10 @@ const pageChanged = () =>
     detail: { failureClass: "snapshot_page_changed" },
   });
 // SCIENT-FORK:START
-const isPageChanged = (cause: unknown) =>
-  isServerBrowserOperationError(cause) &&
-  (cause.detail as { failureClass?: unknown } | undefined)?.failureClass ===
-    "snapshot_page_changed";
+const snapshotFailure = (cause: unknown) =>
+  isServerBrowserOperationError(cause)
+    ? (cause.detail as { failureClass?: unknown } | undefined)?.failureClass
+    : undefined;
 /** What Chromium and Playwright answer once the document a read was about is gone. */
 const DOCUMENT_GONE =
   /Execution context was destroyed|Cannot find context with specified id|No frame (?:for|with) given id|Inspected target navigated|[Ff]rame (?:was|got) detached/;
@@ -440,17 +440,20 @@ type SnapshotStage = typeof PreviewAutomationSnapshotStage.Type;
  * screenshot. A stage whose own timeout fired has stopped running but is still the cause.
  */
 interface SnapshotStages {
+  // SCIENT-FORK: A queued read has only the time left on its caller's clock.
+  readonly timeoutMs: number;
+  closed: boolean;
   readonly running: Map<SnapshotStage, number>;
   readonly timedOut: Set<SnapshotStage>;
 }
 
-const snapshotTimedOut = (stages?: SnapshotStages) =>
+const snapshotTimedOut = (stages: SnapshotStages) =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
-    message: `Snapshot capture timed out after ${SNAPSHOT_TIMEOUT_MS}ms. Try the snapshot again.`,
+    message: `Snapshot capture timed out after ${stages.timeoutMs}ms. Try the snapshot again.`,
     detail: {
-      timeoutMs: SNAPSHOT_TIMEOUT_MS,
-      pendingStages: stages ? [...new Set([...stages.timedOut, ...stages.running.keys()])] : [],
+      timeoutMs: stages.timeoutMs,
+      pendingStages: [...new Set([...stages.timedOut, ...stages.running.keys()])],
     },
   });
 
@@ -458,7 +461,11 @@ const frameUnanswered = () =>
   new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message: `A frame on the page didn't answer within ${FRAME_ANSWER_MS}ms, so its content couldn't be checked for hidden values. Try the snapshot again.`,
-    detail: { timeoutMs: FRAME_ANSWER_MS, pendingStages: ["frames"] },
+    detail: {
+      timeoutMs: FRAME_ANSWER_MS,
+      pendingStages: ["frames"],
+      failureClass: "snapshot_frame_unanswered",
+    },
   });
 
 const isTimeout = (cause: unknown) => cause instanceof Error && cause.name === "TimeoutError";
@@ -642,7 +649,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
     read: (before?: ReadonlyArray<FrameValues | undefined>) =>
       Promise.all(
         readers.map((reader, i) => {
-          if (i === 0) return reader.read().catch(() => Promise.reject(pageChanged()));
+          if (i === 0) return reader.read();
           return before && !before[i] ? undefined : answered(reader.read());
         }),
       ),
@@ -1135,7 +1142,8 @@ type SnapshotInput = {
   readonly renderScale: number | "display";
   // SCIENT-FORK: Chrome tabs supply their zoom through display metrics.
   readonly zoomFactor?: number;
-  // SCIENT-FORK
+  // SCIENT-FORK: performance.now() deadline shared with the queue and handback.
+  readonly deadlineMs?: number;
   readonly query?: string | undefined;
   readonly otherBytes?: number | undefined;
   readonly fullScreenshot?: boolean | undefined;
@@ -1293,9 +1301,12 @@ const capture = async (
   const metadataOnly = parts === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
+    // SCIENT-FORK: A late answer must not start another stage or publish stale refs.
+    if (stages.closed || Date.now() >= deadline) throw snapshotTimedOut(stages);
     running.set(stage, (running.get(stage) ?? 0) + 1);
     try {
       const result = await operation();
+      if (stages.closed || Date.now() >= deadline) throw snapshotTimedOut(stages);
       stages.timedOut.delete(stage);
       return result;
     } catch (cause) {
@@ -1327,7 +1338,7 @@ const capture = async (
   const rendering = await track("metrics", () => renderingOf(input));
   const { renderScale, viewport } = rendering;
   // A late metrics reply must not begin a capture after viewers have resumed.
-  if (Date.now() >= deadline) throw snapshotTimedOut();
+  if (Date.now() >= deadline) throw snapshotTimedOut(stages);
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
   const state = refsFor(input.page);
   invalidateRefs(input.page);
@@ -1430,8 +1441,11 @@ const capture = async (
       ? wholeTree.slice(0, MAX_VISIBLE_TEXT_LENGTH)
       : selectSnapshotTree(wholeTree, rendering.css, room));
   if (input.query && focused?.matches === 0) {
-    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
-    if (state.revision !== revision) throw pageChanged();
+    const query = input.query;
+    const sections = await track("page state", () =>
+      answered(input.page.evaluate(collapsedSections, query)),
+    );
+    if (state.revision !== revision || state.generation !== generation) throw pageChanged();
     if (sections?.length)
       accessibilityTree += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
   }
@@ -1462,19 +1476,32 @@ const PAGE_SETTLE_MS = 100;
 const snapshotTurns = new WeakMap<Page, number>();
 
 const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
-  const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
-  const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
+  // SCIENT-FORK: The snapshot limit also applies when no request budget was supplied.
+  const timeoutMs =
+    input.deadlineMs === undefined
+      ? SNAPSHOT_TIMEOUT_MS
+      : Math.max(
+          0,
+          Math.min(SNAPSHOT_TIMEOUT_MS, Math.floor(input.deadlineMs - performance.now())),
+        );
+  const deadline = Date.now() + timeoutMs;
+  const stages: SnapshotStages = {
+    timeoutMs,
+    closed: false,
+    running: new Map(),
+    timedOut: new Set(),
+  };
+  if (timeoutMs === 0) throw snapshotTimedOut(stages);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(snapshotTimedOut(stages)), SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout(() => reject(snapshotTimedOut(stages)), timeoutMs);
   });
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // SCIENT-FORK:START
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  let answeredCaller = false;
   const mayReadAgain = () =>
-    !answeredCaller && Date.now() < deadline && snapshotTurns.get(input.page) === turn;
+    !stages.closed && Date.now() < deadline && snapshotTurns.get(input.page) === turn;
   const captured = (async () => {
     for (let pass = 1; ; pass++) {
       const startedAt = Date.now();
@@ -1483,13 +1510,17 @@ const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : "";
         const failure = DOCUMENT_GONE.test(message) ? pageChanged() : cause;
-        if (!mayReadAgain() || message === VALUE_TOO_LONG) throw failure;
+        if (!mayReadAgain()) throw failure;
+        // A frame that stopped answering after the tree was taken may no longer
+        // appear in a fresh tree. Never return the first, unchecked tree.
+        const kind = snapshotFailure(failure);
+        if (pass === 1 && kind === "snapshot_frame_unanswered") continue;
+        if (kind !== "snapshot_page_changed") throw failure;
         if (pass === 1) continue;
         // Another failure would only repeat. A page that moved on, as through redirects, is read
         // where it stops, if there is time for a pass as long as this one.
         const took = Date.now() - startedAt;
-        if (!isPageChanged(failure) || Date.now() + PAGE_SETTLE_MS + took >= deadline)
-          throw failure;
+        if (Date.now() + PAGE_SETTLE_MS + took >= deadline) throw failure;
         await new Promise((resolve) => setTimeout(resolve, PAGE_SETTLE_MS));
         if (!mayReadAgain()) throw failure;
       }
@@ -1512,7 +1543,7 @@ const runSnapshot = async (input: SnapshotInput, parts: SnapshotParts) => {
   } catch (cause) {
     throw isTimeout(cause) ? snapshotTimedOut(stages) : cause;
   } finally {
-    answeredCaller = true;
+    stages.closed = true;
     clearTimeout(timer);
     waiters.delete(onDialog);
   }
@@ -2821,6 +2852,8 @@ export const evaluate = async (
       );
     }
   }
+  // Cancellation can race the settled branch too. A cancelled waiter claims nothing.
+  caller?.throwIfAborted();
   if (jobId !== undefined) jobs.delete(jobId);
   const result = await evaluation;
   // SCIENT-FORK:END
@@ -2941,51 +2974,57 @@ const isMainNavigation = (page: Page, request: Request) => {
 export const goTo = async (page: Page, url: string, timeout: number) => {
   const deadline = performance.now() + timeout;
   const wanted = withoutHash(URL.parse(url)?.href ?? url);
-  const outcome = Promise.withResolvers<void>();
-  void outcome.promise.catch(Function.constVoid);
+  const stop = new AbortController();
   let requested: Request | undefined;
+  const committed = Promise.withResolvers<boolean>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onFailed = (request: Request) => {
+    if (request === requested) committed.resolve(false);
+  };
   const onRequest = (request: Request) => {
     if (!isMainNavigation(page, request)) return;
     const from = request.redirectedFrom?.();
-    if (from ? from === requested : withoutHash(request.url()) === wanted) requested = request;
-  };
-  const onFailed = (request: Request) => {
-    if (request === requested)
-      outcome.reject(new Error(`page.goto: ${request.failure()?.errorText ?? "net::ERR_FAILED"}`));
-  };
-  const onNavigated = (frame: Frame) => {
-    if (
-      requested &&
-      frame === page.mainFrame() &&
-      withoutHash(frame.url()) === withoutHash(requested.url())
-    )
-      outcome.resolve();
+    if (requested) {
+      if (from === requested) requested = request;
+      return;
+    }
+    if (from || withoutHash(request.url()) !== wanted) return;
+    requested = request;
+    // Only the response attached to this commit identifies the document. A matching
+    // address alone can be a fragment change, a reload or a different navigation.
+    void page
+      .waitForNavigation({
+        waitUntil: "commit",
+        signal: stop.signal,
+        timeout: 0,
+        url: (at) =>
+          requested !== undefined && withoutHash(at.href) === withoutHash(requested.url()),
+      })
+      .then(
+        (response) => committed.resolve(response !== null && response.request() === requested),
+        // Playwright may reject before the matching requestfailed event carries the cause.
+        Function.constVoid,
+      );
   };
   page.on("request", onRequest);
   page.on("requestfailed", onFailed);
-  page.on("framenavigated", onNavigated);
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await page.goto(url, { timeout, waitUntil: "commit" });
   } catch (cause) {
     const interrupted =
       cause instanceof Error && cause.message.includes("is interrupted by another navigation");
     if (!interrupted || !requested) throw cause;
-    const expired = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new DOMException(`page.goto: Timeout ${timeout}ms exceeded.`, "TimeoutError")),
-        Math.max(0, deadline - performance.now()),
-      );
-    });
-    await Promise.race([outcome.promise, expired]).catch((failure: unknown) => {
-      // Aborted, it was replaced after all.
-      throw failure instanceof Error && failure.message.includes("ERR_ABORTED") ? cause : failure;
-    });
+    timer = setTimeout(() => committed.resolve(false), Math.max(0, deadline - performance.now()));
+    if (await committed.promise) return;
+    const failure = requested.failure();
+    if (failure && !failure.errorText.includes("ERR_ABORTED"))
+      throw new Error(`page.goto: ${failure.errorText}`, { cause });
+    throw cause;
   } finally {
     clearTimeout(timer);
+    stop.abort();
     page.off("request", onRequest);
     page.off("requestfailed", onFailed);
-    page.off("framenavigated", onNavigated);
   }
 };
 // SCIENT-FORK:END
