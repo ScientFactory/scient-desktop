@@ -51,6 +51,24 @@ export interface InkBibliography {
   readonly compiled?: readonly (Omit<InkReferenceEntry, "label"> & { label?: string })[];
 }
 
+// Keep the invalidation check and the bibliography reader on the same
+// citation grammar, including optional locators and commented-out commands.
+function citationCommands(source: string) {
+  return latexWithoutComments(source).matchAll(
+    /\\(nocite|cite[pt]?|parencite|textcite|autocite|footcite)\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}/gu,
+  );
+}
+
+export function sameCitations(before: string, after: string) {
+  if (!before.includes("cite") && !after.includes("cite")) return true;
+  const prior = citationCommands(before);
+  for (const match of citationCommands(after)) {
+    const other = prior.next();
+    if (other.done || other.value[1] !== match[1] || other.value[2] !== match[2]) return false;
+  }
+  return !!prior.next().done;
+}
+
 // Use actual citation order for the numeric preview. Generated bibliography
 // entries are presentation data, never offsets into the editable source.
 function bibliographyFor(
@@ -62,10 +80,7 @@ function bibliographyFor(
   let all = false;
   for (const block of blocks) {
     if (!block.source.includes("cite") || block.node.attrs?.environment === "lstlisting") continue;
-    const text = latexWithoutComments(block.source);
-    for (const match of text.matchAll(
-      /\\(nocite|cite[pt]?|parencite|textcite|autocite|footcite)\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}/gu,
-    )) {
+    for (const match of citationCommands(block.source)) {
       for (const item of match[2]!.split(",")) {
         const key = item.trim();
         if (key === "*" && match[1] === "nocite") all = true;

@@ -77,6 +77,26 @@ it("resolves local IEEE-style citations relative to the root and follows a speci
   expect(p.f.writes).toEqual([]);
 });
 
+it("reuses citation order while typing and refreshes it on insertion and undo", async () => {
+  using p = paper("See \\cite{first}.\r\n\r\n\\bibliography{refs}");
+  p.update([bib]);
+  const index = p.session.citations();
+  const keys = () =>
+    Array.from(
+      p.host.querySelectorAll<HTMLElement>("[data-ink-bibliography-key]"),
+      (el) => el.dataset.inkBibliographyKey,
+    );
+  expect(keys()).toEqual(["first"]);
+  await userEvent.click(p.host.querySelector<HTMLElement>('[data-ink-field="0"]')!);
+  await userEvent.keyboard("{Home}A");
+  expect(p.session.current().source).toBe(p.f.initial.replace("See", "ASee"));
+  expect(p.session.citations()).toBe(index);
+  expect(p.view.command({ kind: "insertCitation", key: "second" })).toBe(true);
+  expect(keys()).toEqual(["second", "first"]);
+  expect(p.session.paper.history(false)).toBe(true);
+  expect(keys()).toEqual(["first"]);
+});
+
 it("uses the current compiled order and rejects compiled output with a different citation set", () => {
   using p = paper("See \\cite{first,second}.\r\n\r\n\\bibliography{refs}");
   const output =

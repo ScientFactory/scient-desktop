@@ -5,7 +5,7 @@ import { latexRunningPageStyle, latexRunningPageFields } from "../latexPageLayou
 import { latexGraphicsPaths } from "../latexGraphics";
 import { latexPreambleEnd } from "../latexSourceSyntax";
 import { latexVisualFontMetrics, latexVisualLayoutProfile } from "../latexVisualLayout";
-import { citationTarget, inkContext, type InkBibliography } from "./inkProse";
+import { citationTarget, inkContext, sameCitations, type InkBibliography } from "./inkProse";
 import { type InkDocument, type InkPoint } from "../display";
 import {
   latexOwnedSourcePatch,
@@ -599,8 +599,25 @@ export function createInkSession(
       })
     )
       return false;
+    // A local prose edit can leave every citation in place. Keep the existing
+    // index in that case, without bypassing any other structural checks.
+    const checkCitations =
+      bibliography &&
+      !(
+        before.length === after.length &&
+        before.every((entry, j) => {
+          const next = after[j]!;
+          return (
+            entry === next ||
+            (entry.block.node.type === "paragraph" &&
+              next.block.node.type === "paragraph" &&
+              entry.block.id === next.block.id &&
+              sameCitations(entry.source, next.source))
+          );
+        })
+      );
     const contributes = ({ block: { node, source } }: Entry) =>
-      (bibliography &&
+      (checkCitations &&
         /\\(?:nocite|cite[pt]?|parencite|textcite|autocite|footcite)\b/u.test(source)) ||
       node.type === "heading" ||
       node.type === "latexScientific" ||
