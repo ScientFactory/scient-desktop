@@ -10244,14 +10244,28 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           yield* updateQuestion("pending");
         } else {
           yield* updateQuestion("pending");
+          // SCIENT-FORK:START — provider failure alone does not pause Scient's queue.
+          const question = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.status === "queued",
+          );
+          assert.isDefined(question);
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:hold-question`),
+                type: "run.updated",
+                threadId,
+                occurredAt: yield* DateTime.now,
+                payload: { ...question, queueHeld: true },
+              },
+            ],
+          });
+          // SCIENT-FORK:END
           yield* parent.end("work", status);
         }
         assert.equal(yield* wakeStatus, "queued");
-        if (!compacting) {
-          // SCIENT-FORK: a queued question takes precedence in the shell until withdrawn.
-          assert.equal((yield* parent.runFor("work")).status, status);
-          assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "queued");
-        }
+        if (!compacting)
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, status);
 
         yield* TestClock.adjust("1 second");
         yield* updateQuestion("resolved");

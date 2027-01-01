@@ -1973,7 +1973,10 @@ it("saves every file selected in the explorer and carries on past one that fails
   // A single file uses the preview path, even when its name looks like a line range.
   await userEvent.click(screen.getByRole("button", { name: "Save a copy to this device" }));
   await vi.waitFor(() => expect(saved).toHaveLength(1));
-  expect(_fetch).toHaveBeenCalledWith(expect.stringMatching(/\/workspace\/report:12-15$/));
+  // SCIENT-FORK: a single copy always fetches the current revision.
+  expect(_fetch).toHaveBeenCalledWith(expect.stringMatching(/\/workspace\/report:12-15$/), {
+    cache: "no-store",
+  });
   expect(saved).toEqual([relativePath]);
   await userEvent.click(screen.getByRole("button", { name: "Select three files" }));
   const save = screen.getByRole("button", { name: "Save 3 files" });

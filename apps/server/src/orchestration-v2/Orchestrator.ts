@@ -21622,10 +21622,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // SCIENT-FORK:START — the task that created the child has no task runs, and a failed root
       // can still own live native child turns. Cancelling it waits only for its work to stop.
       if (taskRuns.length === 0) {
-        const taskProgress = delegatedTaskProgress(childControls, {
-          includeUnstartedResults: true,
-          limitedRunIds: options.limitedRunIds,
-        }).state;
+        // A parent Stop leaves the user's held message in the child. It still waits for
+        // native work that can outlive that child's root.
+        const taskProgress = delegatedTaskProgress(
+          options.task.completionDelivery?.state === "disposed"
+            ? {
+                ...childControls,
+                runs: childControls.runs.filter((run) => run.status !== "queued" || !run.queueHeld),
+              }
+            : childControls,
+          { includeUnstartedResults: true, limitedRunIds: options.limitedRunIds },
+        ).state;
         if (
           options.task.cancelledRunId === childRun.id
             ? taskProgress === "working"

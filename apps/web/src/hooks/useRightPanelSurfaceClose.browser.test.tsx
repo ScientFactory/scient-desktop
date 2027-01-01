@@ -59,6 +59,7 @@ vi.mock("../composerDraftStore", async () => {
   const Schema = await import("effect/Schema");
   return {
     // SCIENT-FORK: An unused side chat has no draft in flight when its tab closes.
+    hasComposerDraftFromAnotherTab: () => false,
     composerTargetKey: (ref: ScopedThreadRef) => scopedThreadKey(ref),
     useComposerDraftStore: Object.assign(() => null, {
       getState: () => ({ sendingDraftsByThreadKey: {} }),

@@ -255,6 +255,7 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  // SCIENT-FORK:START — a confirmed refusal is distinct from a timeout.
   it.effect.each([
     {
       steer: "the provider refused",
@@ -272,9 +273,10 @@ describe("Spec: Steering & Completion Races", () => {
     },
     {
       steer: "the provider never answered",
+      unanswered: true,
       outcome: () => [Story.advance("2 seconds")],
     },
-  ])("[#70902] Stop marks a steer $steer as cancelled and says so", ({ outcome }) => {
+  ])("[#70902] Stop accounts for a steer $steer", ({ unanswered = false, outcome }) => {
     const t1 = Thread.ref("stop-refused-steer-visible");
     return story(
       Story.runningTurn(t1, "first"),
@@ -284,8 +286,23 @@ describe("Spec: Steering & Completion Races", () => {
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       ...outcome(t1),
-      Story.runs(t1, ["interrupted"]),
+      // SCIENT-FORK: a confirmed refusal keeps the message available to send once.
+      Story.runs(t1, unanswered ? ["interrupted"] : ["interrupted", "queued:held"]),
       Story.projection(t1, (p) => {
+        if (!unanswered) {
+          const held = p.runs.find((run) => run.queueHeld);
+          assert.equal(
+            p.messages.find((message) => message.id === held?.userMessageId)?.text,
+            "redirect",
+          );
+          assert.isFalse(
+            p.turnItems.some(
+              (item) =>
+                item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+            ),
+          );
+          return;
+        }
         const steer = p.turnItems.find(
           (item) => item.type === "user_message" && item.inputIntent === "steer",
         );
@@ -301,6 +318,8 @@ describe("Spec: Steering & Completion Races", () => {
       }),
     );
   });
+
+  // SCIENT-FORK:END
 
   it.effect(
     "queues a steering message until turn completion when the provider declines steering",

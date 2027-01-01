@@ -6713,6 +6713,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           checkpointRows,
           contextHandoffRows,
           contextTransferRows,
+          inheritedMessages,
         ] = yield* Effect.all(
           [
             (fields !== undefined && !fields.includes("runs")) ||
@@ -7672,6 +7673,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               AND ${threadId} IN (source_thread_id, target_thread_id)
             ORDER BY rowid ASC
           `,
+            // SCIENT-FORK:START — read shared history alongside local messages.
+            window !== undefined ||
+            (fields !== undefined && !fields.includes("messages")) ||
+            filter?.messageRunIds !== undefined ||
+            matchesNothing(filter?.messageIds, filter?.messageRoles)
+              ? Effect.succeed([])
+              : readInheritedMessages(threadId, {
+                  ...(filter?.messageIds === undefined ? {} : { messageIds: filter.messageIds }),
+                  ...(filter?.messageRoles === undefined
+                    ? {}
+                    : {
+                        itemTypes: filter.messageRoles.flatMap((role) =>
+                          role === "user"
+                            ? ["user_message"]
+                            : role === "assistant"
+                              ? ["assistant_message"]
+                              : [],
+                        ),
+                      }),
+                }).pipe(
+                  Effect.map((rows) =>
+                    rows.filter(
+                      (message) =>
+                        (filter?.messageIds === undefined ||
+                          filter.messageIds.includes(message.id)) &&
+                        (filter?.messageRoles === undefined ||
+                          filter.messageRoles.includes(message.role)) &&
+                        filter?.messageRunIds === undefined,
+                    ),
+                  ),
+                ),
+            // SCIENT-FORK:END
           ],
           { concurrency: "unbounded" },
         );
@@ -7903,32 +7936,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         // Windowed reads add the messages of the inherited rows they show (readForkProjection).
         // Filters apply in SQL first, so excluded payloads are never read; a run
         // filter excludes them all (shared messages have no run here).
-        const inheritedMessages =
-          window !== undefined ||
-          (fields !== undefined && !fields.includes("messages")) ||
-          filter?.messageRunIds !== undefined ||
-          matchesNothing(filter?.messageIds, filter?.messageRoles)
-            ? []
-            : (yield* readInheritedMessages(threadId, {
-                ...(filter?.messageIds === undefined ? {} : { messageIds: filter.messageIds }),
-                ...(filter?.messageRoles === undefined
-                  ? {}
-                  : {
-                      itemTypes: filter.messageRoles.flatMap((role) =>
-                        role === "user"
-                          ? ["user_message"]
-                          : role === "assistant"
-                            ? ["assistant_message"]
-                            : [],
-                      ),
-                    }),
-              })).filter(
-                (message) =>
-                  (filter?.messageIds === undefined || filter.messageIds.includes(message.id)) &&
-                  (filter?.messageRoles === undefined ||
-                    filter.messageRoles.includes(message.role)) &&
-                  filter?.messageRunIds === undefined,
-              );
         const orderedMessages = [...inheritedMessages, ...localMessages];
         // SCIENT-FORK:END
         const projection = {
@@ -9494,7 +9501,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             // A long thread's handoffs list megabytes of omitted item IDs. Cut them in SQLite unless this
             // start can deliver the handoff, count it as covered or write it back: a rewind resends fork
             // history on any provider thread, and settling a cut turn rewrites what its session took.
-            const [checkpointScopes, contextHandoffs] = yield* Effect.all(
+            const [checkpointScopes, contextHandoffs, inheritedConversation] = yield* Effect.all(
               [
                 sql<PayloadRow>`
                   SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
@@ -9522,6 +9529,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 -- SCIENT-FORK:END
               ) ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId))),
+                // SCIENT-FORK: a fork's inherited request is part of its conversation,
+                // as the fork shows it (a kept version first).
+                conversation[0]?.present === 1
+                  ? Effect.succeed(false)
+                  : sql<{ present: number }>`
+                SELECT EXISTS(
+                  SELECT 1 FROM (
+                    SELECT COALESCE(frozen.message_json, message.payload_json) AS payload_json
+                    FROM scient_read_fork_history AS history
+                    LEFT JOIN scient_fork_frozen_items AS frozen
+                      ON frozen.thread_id = history.thread_id
+                        AND frozen.position = history.position
+                    LEFT JOIN orchestration_v2_projection_messages AS message
+                      ON message.message_id = history.message_id
+                    WHERE history.thread_id = ${threadId}
+                      AND history.source_thread_id <> ${threadId}
+                      AND history.item_type = 'user_message'
+                  ) AS shown
+                  WHERE json_extract(shown.payload_json, '$.role') = 'user'
+                    AND (lower(trim(json_extract(shown.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
+                      OR json_array_length(shown.payload_json, '$.attachments') > 0)
+                ) AS present
+              `.pipe(Effect.map((rows) => rows[0]?.present === 1)),
               ],
               { concurrency: "unbounded" },
             );
@@ -9647,29 +9677,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
                   );
             const loadedIds = new Set(messages.map((message) => message.id));
-            // SCIENT-FORK: a fork's inherited request is part of its conversation,
-            // as the fork shows it (a kept version first).
-            const inheritedConversation =
-              conversation[0]?.present !== 1 &&
-              (yield* sql<{ present: number }>`
-                SELECT EXISTS(
-                  SELECT 1 FROM (
-                    SELECT COALESCE(frozen.message_json, message.payload_json) AS payload_json
-                    FROM scient_read_fork_history AS history
-                    LEFT JOIN scient_fork_frozen_items AS frozen
-                      ON frozen.thread_id = history.thread_id
-                        AND frozen.position = history.position
-                    LEFT JOIN orchestration_v2_projection_messages AS message
-                      ON message.message_id = history.message_id
-                    WHERE history.thread_id = ${threadId}
-                      AND history.source_thread_id <> ${threadId}
-                      AND history.item_type = 'user_message'
-                  ) AS shown
-                  WHERE json_extract(shown.payload_json, '$.role') = 'user'
-                    AND (lower(trim(json_extract(shown.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE})) <> '/compact'
-                      OR json_array_length(shown.payload_json, '$.attachments') > 0)
-                ) AS present
-              `)[0]?.present === 1;
             return {
               omittedCompletedRuns,
               hasConversation:

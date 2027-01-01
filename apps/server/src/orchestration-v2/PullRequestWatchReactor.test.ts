@@ -1507,9 +1507,19 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         orchestrator.getThreadRecords(merged.threadId, ["messages"]),
         ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
       );
+      // SCIENT-FORK:START — advancing the test clock does not drain the SQLite reader.
+      const eventSink = yield* EventSink.EventSinkV2;
+      const afterSequence = yield* orchestrator.getThreadEventSequence(merged.threadId);
       const sweep = yield* Effect.forkChild(reactor.sweep);
       yield* Deferred.await(slowRead);
       yield* TestClock.adjust("1 minute");
+      // The slow request still has four minutes left. The other thread must commit its wake now.
+      yield* eventSink.stream({ threadId: merged.threadId, afterSequence }).pipe(
+        Stream.filter(({ event }) => event.type === "run.created"),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      // SCIENT-FORK:END
       const duringSlowRead = yield* wakes;
       yield* TestClock.adjust("5 minutes");
       yield* Fiber.join(sweep);

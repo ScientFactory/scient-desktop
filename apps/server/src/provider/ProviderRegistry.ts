@@ -509,7 +509,7 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
       provider.auth.status !== "unknown"
     );
   }
-  // SCIENT-FORK:START — Droid, Pi and Scient Agent catalogs are authoritative.
+  // SCIENT-FORK:START — defer to the host for its remaining provider-specific catalogs.
   const scientRetain = scientRetainMissingProviderModels(provider);
   if (scientRetain !== undefined) return scientRetain;
   // SCIENT-FORK:END
@@ -600,7 +600,7 @@ const mergeProviderModels = (
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
-    // SCIENT-FORK:START — Pi, Scient Agent and Droid model authority.
+    // SCIENT-FORK:START — Scient Agent and Droid model authority.
     const scientModel = mergeScientProviderModel(provider, model, previousBySlug);
     if (scientModel !== undefined) return scientModel;
     // SCIENT-FORK:END

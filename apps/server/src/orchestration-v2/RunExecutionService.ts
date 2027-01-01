@@ -2883,6 +2883,8 @@ export const layer: Layer.Layer<
         // Later updates of a call's row release nothing, so its progress does not break up paragraphs.
         const startsAgentCall = (item: OrchestrationV2TurnItem) =>
           responseStreamingMode === "paragraph" &&
+          // SCIENT-FORK: a call from another run cannot release this run’s child text.
+          (item.runId === null || item.runId === input.run.id) &&
           agentCallTypes.has(item.type) &&
           !storedCallIds.has(item.id) &&
           !inheritedBackgroundTurnItemsById.has(item.id);

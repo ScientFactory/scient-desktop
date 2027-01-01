@@ -19,6 +19,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
   disposeRetiredEventConsumer,
   interruptAndJoinRetirement,
+  interruptBounded,
   isReplacementRequested,
   retireUnusableOwner,
   makeSessionRetirement,
@@ -4398,8 +4399,17 @@ export const layerWithOptions = (
                 entry?.runtime !== runtime ||
                 entry.scope !== sessionScope ||
                 releasingRuntimes.has(runtime)
-              )
+              ) {
+                // A shared server can still be running this exact turn. Ask it directly without
+                // touching the successor session or joining the close that is draining us.
+                if (runtime.backgroundTaskProbeAfterStop !== undefined)
+                  return yield* interruptBounded({
+                    runtime,
+                    request,
+                    interruptTimeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                  });
                 return;
+              }
             }
             yield* observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(

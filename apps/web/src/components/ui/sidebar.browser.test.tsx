@@ -141,12 +141,12 @@ it("resets the width on a double-click, but not on one that ended a drag", async
 it("closes a sidebar row's tooltip as soon as the sidebar scrolls", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
-      <div className="flex h-48 w-64 flex-col">
+      <div className="flex flex-col" style={{ height: 192, width: 256 }}>
         <SidebarContent>
           <SharedTooltipTrigger label="Thread details" render={<button type="button" />}>
             Thread
           </SharedTooltipTrigger>
-          <div className="h-96 shrink-0" />
+          <div style={{ height: 384, flexShrink: 0 }} />
         </SidebarContent>
       </div>
     </SharedTooltipProvider>,

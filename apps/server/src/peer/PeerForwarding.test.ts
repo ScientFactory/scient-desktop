@@ -886,7 +886,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       expect((yield* Ref.get(seen)).waits.map(({ timeoutMs }) => timeoutMs)).toEqual([45_000]);
 
       // The box cannot see that the user steered the caller here, so the wait there is cut short.
-      const steered = yield* a.call("thread:laptop-steered", "t3_thread_wait", {
+      const steered = yield* a.call("thread:laptop-steered", "scient_thread_wait", {
         environmentId: box.environmentId,
         threadId: boxThread,
         runId: endlessRun,

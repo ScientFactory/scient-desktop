@@ -70,5 +70,229 @@
   "6a037c09da0ccf569a2b": {
     "kind": "intentional",
     "reason": "MermaidViewer uses Scient's diagram card for rendering, resource checks, recovery and exports. The outer surface handles Select All and retains Space and Shift+Space for paging. See MermaidViewer.scient.browser.test.tsx."
+  },
+  "2ec4844ebabc97810a61": {
+    "kind": "equivalent",
+    "reason": "layerMcpTransport merges the progress heartbeat with the host registration layer. McpHttpServer.test covers streaming tool calls."
+  },
+  "a11a2eb417f1a3c82432": {
+    "kind": "equivalent",
+    "reason": "Claude passes onPreToolUse through makeClaudeQueryOptions. The active startTurn still initializes skippedForSteer and checks onlyStoppedWorkflows before restarting."
+  },
+  "93a7665c91b0bc990bff": {
+    "kind": "equivalent",
+    "reason": "Claude passes onPreToolUse through makeClaudeQueryOptions. The active startTurn still initializes skippedForSteer and checks onlyStoppedWorkflows before restarting."
+  },
+  "a47bba558d08a3d19253": {
+    "kind": "equivalent",
+    "reason": "Claude passes onPreToolUse through makeClaudeQueryOptions. The active startTurn still initializes skippedForSteer and checks onlyStoppedWorkflows before restarting."
+  },
+  "7313ba93131a1f44e358": {
+    "kind": "intentional",
+    "reason": "The title lane remains independent. The outbox also orders pending starts, attachment pruning and Scient Stop receipts while letting answers and interrupts pass a steer."
+  },
+  "d5313ae335be2f49f09e": {
+    "kind": "intentional",
+    "reason": "Worktree setup still blocks the queue. Scient holds user stops and declined messages, while ordinary provider failure leaves later work eligible. See runtimeLayer and SteeringCompletion integration cases."
+  },
+  "792ae1e88ee69d1ec07f": {
+    "kind": "intentional",
+    "reason": "Worktree setup still blocks the queue. Scient holds user stops and declined messages, while ordinary provider failure leaves later work eligible. See runtimeLayer and SteeringCompletion integration cases."
+  },
+  "77f8e46b5fe287792430": {
+    "kind": "intentional",
+    "reason": "Scient commits group changes with the shared-group guard and propagates delegated Stop ownership through the caller context."
+  },
+  "ff9462874aa4489b5f1b": {
+    "kind": "intentional",
+    "reason": "The handoff view supplies both archived and legacy payloads. Start reads project metadata before trimming and rollback follows the recorded history source."
+  },
+  "c9b23a2aa2b55175add7": {
+    "kind": "intentional",
+    "reason": "Paged render and attachment ownership queries retain data still shown by forks. An ordinal-only range cannot establish sole ownership. See AttachmentRollbackPrune.integration."
+  },
+  "2c70ad49600ef9a8dfa5": {
+    "kind": "intentional",
+    "reason": "SessionRetirement owns the physical close and pump join. Subscriber interruption and draining remain coordinated with that close and retained text. See ProviderSessionManager tests."
+  },
+  "323ad255b1c3e628e4c9": {
+    "kind": "intentional",
+    "reason": "SessionRetirement owns the physical close and pump join. Subscriber interruption and draining remain coordinated with that close and retained text. See ProviderSessionManager tests."
+  },
+  "735cacd22a431b4c80b9": {
+    "kind": "intentional",
+    "reason": "SessionRetirement owns the physical close and pump join. Subscriber interruption and draining remain coordinated with that close and retained text. See ProviderSessionManager tests."
+  },
+  "e333a0df1e3f8f80c0cd": {
+    "kind": "equivalent",
+    "reason": "The managed Codex startup check uses holdsManagedRuntime after removing stale staging entries. Deferred startup still avoids PATH probes."
+  },
+  "8995346f25690d6a8a7f": {
+    "kind": "equivalent",
+    "reason": "resolveRootCliCommand takes one array with the complete Scient setup arguments and the owning server base directory."
+  },
+  "5a605458af7dbfa878e4": {
+    "kind": "intentional",
+    "reason": "Scient inspects local changes and nested submodules in the isolated checkout and retains worktrees with Compute output. The helpers take checkout and gitlink state directly. See storageCleanup tests."
+  },
+  "07374b8acc2a7adfc1dd": {
+    "kind": "intentional",
+    "reason": "Scient inspects local changes and nested submodules in the isolated checkout and retains worktrees with Compute output. The helpers take checkout and gitlink state directly. See storageCleanup tests."
+  },
+  "166ca8b154bbbba80ae8": {
+    "kind": "intentional",
+    "reason": "Scient inspects local changes and nested submodules in the isolated checkout and retains worktrees with Compute output. The helpers take checkout and gitlink state directly. See storageCleanup tests."
+  },
+  "7b2190f478d321bc0d2e": {
+    "kind": "intentional",
+    "reason": "Scient inspects local changes and nested submodules in the isolated checkout and retains worktrees with Compute output. The helpers take checkout and gitlink state directly. See storageCleanup tests."
+  },
+  "8f25d5aa5a9255d88aa3": {
+    "kind": "intentional",
+    "reason": "Scient positions a reopened thread separately from bounded live follow. See MessagesTimeline and responseFollow browser tests."
+  },
+  "13a651a06602725b8539": {
+    "kind": "equivalent",
+    "reason": "workspaceFileHostPath resolves the literal preview name for the shelf and the single-file copy action, including names ending in a line range. See FilePreviewPanel.browser."
+  },
+  "b249903a2c4bf62c19be": {
+    "kind": "equivalent",
+    "reason": "workspaceFileHostPath resolves the literal preview name for the shelf and the single-file copy action, including names ending in a line range. See FilePreviewPanel.browser."
+  },
+  "13596461878cd6b98458": {
+    "kind": "intentional",
+    "reason": "Keyboard and prepared submissions go through the Scient composer dispatch and draft receipt paths. Dispatch mode is selected at submission."
+  },
+  "fe626127b92c36cc466f": {
+    "kind": "intentional",
+    "reason": "Retained images remint URLs on observed mutations and manual refresh through the shelf and mint revision. See FilePreviewPanel browser image reload cases."
+  },
+  "1ce43bc1438b5b95c4c9": {
+    "kind": "intentional",
+    "reason": "The Markdown surface publishes revision-checked saves through the Scient file save coordinator. See docs/internals/scient-file-saving.md."
+  },
+  "714a96426345986f78e2": {
+    "kind": "intentional",
+    "reason": "The Scient update pill and progress cards own local and remote updates. The T3 confirmation dialog and its pending check counter have no mount here."
+  },
+  "c4a4c23cfd52b6f9cd28": {
+    "kind": "intentional",
+    "reason": "The Scient update pill and progress cards own local and remote updates. The T3 confirmation dialog and its pending check counter have no mount here."
+  },
+  "cf2d55d072bfd827ba11": {
+    "kind": "intentional",
+    "reason": "The Scient update pill and progress cards own local and remote updates. The T3 confirmation dialog and its pending check counter have no mount here."
+  },
+  "712bc816d1a7b4fdfdd1": {
+    "kind": "intentional",
+    "reason": "The Scient update pill and progress cards own local and remote updates. The T3 confirmation dialog and its pending check counter have no mount here."
+  },
+  "6ab8e4d9274715c34695": {
+    "kind": "equivalent",
+    "reason": "The picker and its cache use a shared offered set. Custom models bypass hiding and an unavailable current choice stays labeled separately."
+  },
+  "68794a416f34eacd6e83": {
+    "kind": "equivalent",
+    "reason": "runTask clears failed releases and startup retries, then recovers the first binding with a guard for the active webhook delivery as well as the schedule."
+  },
+  "1456580e33cdd7ee0ef8": {
+    "kind": "equivalent",
+    "reason": "runTask clears failed releases and startup retries, then recovers the first binding with a guard for the active webhook delivery as well as the schedule."
+  },
+  "c943b74b030754c87367": {
+    "kind": "equivalent",
+    "reason": "ChatView reads HiddenThreadContext and registers the mounted visible composer with the snapshot coordinator, including the side chat target."
+  },
+  "f3853910bf585fd522b2": {
+    "kind": "equivalent",
+    "reason": "ChatView reads HiddenThreadContext and registers the mounted visible composer with the snapshot coordinator, including the side chat target."
+  },
+  "312e2e73a9ad4b081269": {
+    "kind": "equivalent",
+    "reason": "The global and inline controls share ComposerSpeechRecordingPill. It passes state.hasRetainedRetry to the error control and distinguishes silence from a retryable failure."
+  },
+  "84bfb49f4c7d09eb6794": {
+    "kind": "equivalent",
+    "reason": "The global and inline controls share ComposerSpeechRecordingPill. It passes state.hasRetainedRetry to the error control and distinguishes silence from a retryable failure."
+  },
+  "a956bde088a4dbc2c38e": {
+    "kind": "equivalent",
+    "reason": "The global and inline controls share ComposerSpeechRecordingPill. It passes state.hasRetainedRetry to the error control and distinguishes silence from a retryable failure."
+  },
+  "1d88fc25d18dd8da43c4": {
+    "kind": "equivalent",
+    "reason": "The global and inline controls share ComposerSpeechRecordingPill. It passes state.hasRetainedRetry to the error control and distinguishes silence from a retryable failure."
+  },
+  "71701bcac3b64f5ac771": {
+    "kind": "equivalent",
+    "reason": "The send path closes notSentToastId for the actual backgroundThreadRef before finalizing the promoted draft."
+  },
+  "861fc3a8b0a5a4c004f8": {
+    "kind": "equivalent",
+    "reason": "The sticky section uses logical end padding so the control follows the reading direction."
+  },
+  "78c8fc0c44ebd8f32fb1": {
+    "kind": "equivalent",
+    "reason": "hasComposerDraftFromAnotherTab delegates to the cross-window store. It compares persisted content with the synced draft for that key and preserves the chat on unreadable storage."
+  },
+  "73cf45134db8c777397e": {
+    "kind": "equivalent",
+    "reason": "hasComposerDraftFromAnotherTab delegates to the cross-window store. It compares persisted content with the synced draft for that key and preserves the chat on unreadable storage."
+  },
+  "93f976142dba5bf7e64d": {
+    "kind": "equivalent",
+    "reason": "hasComposerDraftFromAnotherTab delegates to the cross-window store. It compares persisted content with the synced draft for that key and preserves the chat on unreadable storage."
+  },
+  "dc73d2d969fd8ee8751e": {
+    "kind": "intentional",
+    "reason": "Scient does not attach account analytics identifiers to authorization requests. Analytics remain consent gated."
+  },
+  "b435bda71756ed281be1": {
+    "kind": "equivalent",
+    "reason": "ACP records before and after counts in context.compactionCounts keyed by native tool call ID and reads them when settling the pending compaction."
+  },
+  "8e01c7debe8f8fa6f2ed": {
+    "kind": "equivalent",
+    "reason": "ACP records before and after counts in context.compactionCounts keyed by native tool call ID and reads them when settling the pending compaction."
+  },
+  "3076d577d69a10a6de79": {
+    "kind": "equivalent",
+    "reason": "The shared Cursor error mapping sets refusedBeforePrompt for a restart blocked by background work."
+  },
+  "4c14ec92cdffcafe0e2d": {
+    "kind": "intentional",
+    "reason": "The reserved host MCP name is scient, matching the registered host in approval routing."
+  },
+  "a5f8d55830e2a8ce3388": {
+    "kind": "intentional",
+    "reason": "The host composes awareness and background tool names in both delivery channels. The delivered digest includes the current capabilities."
+  },
+  "4b2f0b95fac5ce5a8058": {
+    "kind": "equivalent",
+    "reason": "The driver applies withInstanceEnvironment to the SDK runner and makes native fork opening interruptible while keeping the Scient command catalog."
+  },
+  "8e60c79e7bb8411a84be": {
+    "kind": "equivalent",
+    "reason": "The lazy OpenCode v2 adapter advertises hasReadSteers alongside its host MCP injection capability."
+  },
+  "fb82513ec2460f651a5b": {
+    "kind": "intentional",
+    "reason": "OpenCode tracks MCP ownership per target. Reconnect, turn preparation and shutdown traverse state.mcp and state.userMcp and release shared sessions only at the last claim."
+  },
+  "d08f4e4f45c898261c95": {
+    "kind": "intentional",
+    "reason": "OpenCode tracks MCP ownership per target. Reconnect, turn preparation and shutdown traverse state.mcp and state.userMcp and release shared sessions only at the last claim."
+  },
+  "6976f689e6ffdb281916": {
+    "kind": "intentional",
+    "reason": "OpenCode tracks MCP ownership per target. Reconnect, turn preparation and shutdown traverse state.mcp and state.userMcp and release shared sessions only at the last claim."
+  },
+  "299cff2a2afe20f13924": {
+    "kind": "intentional",
+    "reason": "Turn start trims the framed and legacy metadata view and reads inherited conversation state with checkpoint scopes and handoffs. ProjectionStore.test retains T3's four waits."
+  },
+  "d28fdebc7fb208fed70d": {
+    "kind": "intentional",
+    "reason": "A known archive size lets the vendor fallback be cancelled immediately. The worker installs cleanup before enabling interruption of the install itself. AntigravityInstallation.test checks both cancellation states."
   }
 }
