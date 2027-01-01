@@ -375,7 +375,8 @@ export function scientBrowseKeyDownCapture({
   readonly submitCurrentPath: () => void;
 }) {
   return (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.target !== projectPathInputRef.current) return;
+    // Leave held Enter to the input's repeat guard, including across clone steps.
+    if (event.target !== projectPathInputRef.current || event.repeat) return;
     const browseEnterAction = resolveBrowseEnterAction({
       canSubmitBrowsePath,
       forceSubmitCurrentPath: isNewProjectFolderDraft,
