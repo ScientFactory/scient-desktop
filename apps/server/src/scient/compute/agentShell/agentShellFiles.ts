@@ -128,6 +128,7 @@ export const agentShellRoutesBeside = (bin: string) =>
 
 export interface AgentShellProjectRoute {
   readonly projectId: string;
+  /** With links resolved, as the launcher sees its working directory. */
   readonly root: string;
   /** Null when Compute would refuse to run (a broken project environment): the shell steps aside. */
   readonly python: string | null;

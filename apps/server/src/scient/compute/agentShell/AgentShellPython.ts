@@ -102,12 +102,13 @@ export const layerRoutes = Layer.effectDiscard(
       const routes: ReadonlyArray<AgentShellProjectRoute> = yield* Effect.forEach(
         shells.filter((shell) => !shell.archivedAt),
         (shell) =>
-          inspect(shell.workspaceRoot).pipe(
-            Effect.map((python) => ({
-              projectId: shell.id,
-              root: shell.workspaceRoot,
-              python,
-            })),
+          fs.realPath(shell.workspaceRoot).pipe(
+            Effect.timeout(INSPECT_WITHIN),
+            Effect.flatMap((root) =>
+              inspect(shell.workspaceRoot).pipe(Effect.map((python) => ({ root, python }))),
+            ),
+            Effect.orElseSucceed(() => ({ root: shell.workspaceRoot, python: null })),
+            Effect.map((route) => ({ projectId: shell.id, ...route })),
           ),
         { concurrency: 2 },
       );

@@ -22,8 +22,8 @@ PARENT_RUN = "SCIENT_SHELL_PYTHON_RUN"
 
 
 def inside(path, root):
-    # The working directory arrives with links resolved; a registered project may be one.
-    path, root = os.path.realpath(path), os.path.realpath(root)
+    # Both have links resolved already. Never look at the roots themselves: one on a network drive
+    # that went away would stall Python in every project.
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
@@ -205,7 +205,7 @@ def main():
         if kind not in ("command", "stdin", "script") or (value is None and kind != "stdin"):
             python = None
         elif kind == "script" and (
-            project is None or not inside(os.path.join(cwd, value), project["root"])
+            project is None or not inside(os.path.realpath(os.path.join(cwd, value)), project["root"])
         ):
             python = None
     except Exception:

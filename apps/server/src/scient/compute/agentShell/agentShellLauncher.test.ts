@@ -200,12 +200,37 @@ describe.runIf(PYTHON !== null)("agent shell launcher with a real interpreter", 
     expect(runs()).toHaveLength(1);
   });
 
-  it("follows a project folder registered through a link", () => {
+  it("finds the project from a folder reached through a link", () => {
     const link = NodePath.join(root, "link");
     NodeFS.symlinkSync(project, link);
-    writeRoutes({ projectRoot: link });
     expect(shell("python3 -c 'print(1)'", { cwd: link }).stdout).toBe("1");
     expect(runs()).toHaveLength(1);
+  });
+
+  it("never looks at another project's folder, which may be on a drive that went away", () => {
+    const trace = NodePath.join(root, "trace.py");
+    NodeFS.writeFileSync(
+      trace,
+      [
+        "import os, runpy, sys",
+        "looked = []",
+        "for name in ('stat', 'lstat', 'readlink', 'open', 'listdir'):",
+        "    def watch(path, *args, _real=getattr(os, name), **more):",
+        "        looked.append(str(path))",
+        "        return _real(path, *args, **more)",
+        "    setattr(os, name, watch)",
+        "os.execv = lambda *_: (print([p for p in looked if 'gone' in p]), sys.exit(0))",
+        "sys.argv = sys.argv[1:]",
+        "runpy.run_path(sys.argv[0], run_name='__main__')",
+      ].join("\n"),
+    );
+    writeRoutes({ projectRoot: NodePath.join(root, "gone") });
+    const result = NodeChildProcess.spawnSync(
+      PYTHON!,
+      [trace, layout.launcher, "python3", "--version"],
+      { cwd: project, env: environment(), encoding: "utf8" },
+    );
+    expect(result).toMatchObject({ status: 0, stdout: "[]\n" });
   });
 
   it("leaves modules, prompts, other folders, an activated environment and the off switch to PATH", () => {
