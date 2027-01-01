@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,8 +9,42 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as CheckpointCapture from "./CheckpointCaptureService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
+
+// The worker retries a failed capture and holds the thread's next turn behind it, but only when it
+// hears about the failure.
+it.effect("reports a failed capture instead of finishing the run's finalization", () => {
+  const run = {
+    threadId: ThreadId.make("thread-failed-capture"),
+    runId: RunId.make("run-failed-capture"),
+    scopeId: CheckpointScopeId.make("scope-failed-capture"),
+  };
+  const failure = new CheckpointCapture.CheckpointCaptureExecutionError(run);
+  return Effect.gen(function* () {
+    const finalization = yield* RunFinalization.RunFinalizationService;
+    const error = yield* Effect.flip(finalization.finalize(run));
+    assert.equal(error.operation, "capture-checkpoint");
+    assert.strictEqual(error.cause, failure);
+  }).pipe(
+    Effect.provide(
+      RunFinalization.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(CheckpointCapture.CheckpointCaptureServiceV2, {
+              execute: () => Effect.fail(failure),
+            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getCheckpointRefresh: () => Effect.succeed({ scopes: [] }),
+            }),
+            Layer.mock(RunFinalization.RunFinalizationObserver)({}),
+          ),
+        ),
+      ),
+    ),
+  );
+});
 
 // A rewind re-reads the root with every repository; a later turn re-reads only what it changed.
 it.effect("a newer repository refresh never drops a pending folder it does not re-read", () => {
